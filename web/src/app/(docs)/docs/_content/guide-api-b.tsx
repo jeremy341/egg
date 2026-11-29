@@ -26,12 +26,12 @@ const related = (pages: [string, string][]) => (
 );
 
 const RESOURCE_EXAMPLE = `curl --fail-with-body \\
-  -H "Authorization: Bearer $NEST_TOKEN" \\
-  "$NEST_URL/api/v1/deployments/$DEPLOYMENT_ID/resource-analysis"`;
+  -H "Authorization: Bearer $EGG_TOKEN" \\
+  "$EGG_URL/api/v1/deployments/$DEPLOYMENT_ID/resource-analysis"`;
 
 const VOLUME_EXAMPLE = `curl --fail-with-body \\
-  -H "Authorization: Bearer $NEST_TOKEN" \\
-  "$NEST_URL/api/v1/deployments/$DEPLOYMENT_ID/deployment-volumes"`;
+  -H "Authorization: Bearer $EGG_TOKEN" \\
+  "$EGG_URL/api/v1/deployments/$DEPLOYMENT_ID/deployment-volumes"`;
 
 const sampleRelease = {
   id: "release-id",
@@ -52,8 +52,8 @@ const sampleRelease = {
   durationMs: 1000,
 };
 
-const SEARCH_EXAMPLE = `curl -X POST "$NEST_URL/api/mcp/compact" \\
-  -H "Authorization: Bearer $NEST_TOKEN" \\
+const SEARCH_EXAMPLE = `curl -X POST "$EGG_URL/api/mcp/compact" \\
+  -H "Authorization: Bearer $EGG_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{
     "jsonrpc": "2.0",
@@ -66,8 +66,8 @@ const SEARCH_EXAMPLE = `curl -X POST "$NEST_URL/api/mcp/compact" \\
   }'`;
 
 const LIST_JOBS_EXAMPLE = `curl -X GET \\
-  -H "Authorization: Bearer $NEST_TOKEN" \\
-  "$NEST_URL/api/v1/projects/$PROJECT_ID/jobs"`;
+  -H "Authorization: Bearer $EGG_TOKEN" \\
+  "$EGG_URL/api/v1/projects/$PROJECT_ID/jobs"`;
 
 const DELETE_PROJECT_EXAMPLE = JSON.stringify(
   {
@@ -104,14 +104,14 @@ export const GUIDE_API_B: Record<string, () => ReactNode> = {
         caption="Query endpoints and required scopes"
         head={["Endpoint", "Scope"]}
         rows={[
-          [<C key="resource">analyze_deployment_resources</C>, <C key="resource-scope">resources:read</C>],
-          [<C key="volumes">get_deployment_volumes</C>, <C key="volume-scope">deployments:read</C>],
+          [<C key="resource">GET /api/v1/deployments/{"{deploymentId}"}/resource-analysis</C>, <C key="resource-scope">resources:read</C>],
+          [<C key="volumes">GET /api/v1/deployments/{"{deploymentId}"}/deployment-volumes</C>, <C key="volume-scope">deployments:read</C>],
         ]}
       />
 
       <H2 id="api-query-examples" title="Examples" />
       <P>
-        Set <C>NEST_URL</C>, <C>NEST_TOKEN</C> and <C>DEPLOYMENT_ID</C>, then copy the command that matches your
+        Set <C>EGG_URL</C>, <C>EGG_TOKEN</C> and <C>DEPLOYMENT_ID</C>, then copy the command that matches your
         question.
       </P>
       <CodeBlock label="Resource recommendation" code={RESOURCE_EXAMPLE} />
@@ -136,7 +136,7 @@ export const GUIDE_API_B: Record<string, () => ReactNode> = {
       <H2 id="api-releases-parameters" title="Parameters" />
       <List>
         <li>
-          <B>projectId.</B> The project id from <C>list_projects</C>.
+          <B>projectId.</B> The project id from <C>GET /api/v1/projects</C>.
         </li>
         <li>
           <B>limit.</B> Releases per page, from 1 to 100. The default is 20.
@@ -151,13 +151,13 @@ export const GUIDE_API_B: Record<string, () => ReactNode> = {
 
       <H2 id="api-releases-example" title="Example" />
       <P>
-        Copy the request, then set <C>NEST_URL</C>, <C>NEST_TOKEN</C> and <C>PROJECT_ID</C> for your Egg account.
+        Copy the request, then set <C>EGG_URL</C>, <C>EGG_TOKEN</C> and <C>PROJECT_ID</C> for your Egg account.
       </P>
       <CodeBlock
         label="Terminal"
         code={[
-          'curl -sS -G "$NEST_URL/api/v1/projects/$PROJECT_ID/releases" \\',
-          '  -H "Authorization: Bearer $NEST_TOKEN" \\',
+          'curl -sS -G "$EGG_URL/api/v1/projects/$PROJECT_ID/releases" \\',
+          '  -H "Authorization: Bearer $EGG_TOKEN" \\',
           '  --data-urlencode "limit=20"',
         ].join("\n")}
       />
@@ -200,7 +200,7 @@ export const GUIDE_API_B: Record<string, () => ReactNode> = {
         so send one message per request.
       </P>
       <P>
-        Set <C>NEST_URL</C> to your Egg address and <C>NEST_TOKEN</C> to the token. Then run a search:
+        Set <C>EGG_URL</C> to your Egg address and <C>EGG_TOKEN</C> to the token. Then run a search:
       </P>
       <CodeBlock label="Terminal" code={SEARCH_EXAMPLE} />
 
@@ -233,7 +233,7 @@ export const GUIDE_API_B: Record<string, () => ReactNode> = {
       </P>
       <P>
         Egg stores one command per job and keeps only its latest status, not a run history. A job accepts exactly one
-        step. The run id is the job&apos;s own id. Cancel pauses the job&apos;s timer. It does not stop a run that has
+        step. There are no run ids. Pass the job&apos;s id wherever a <C>runId</C> is asked for. Cancel pauses the job&apos;s timer. It does not stop a run that has
         already started.
       </P>
 
