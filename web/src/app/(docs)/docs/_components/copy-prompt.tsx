@@ -52,7 +52,7 @@ export function CopyPromptButton({
   const chatgpt = ask ? `https://chatgpt.com/?q=${ask}` : null;
 
   return (
-    <span className="inline-flex items-center rounded-md border">
+    <span className="relative inline-flex items-center rounded-md border">
       <button
         type="button"
         onClick={copy}
@@ -63,7 +63,7 @@ export function CopyPromptButton({
         <AgentMarks />
         <Swap value={copied}>{copied ? "Prompt copied" : label}</Swap>
       </button>
-      <details className="group relative">
+      <details className="group">
         <summary
           aria-label="Preview prompt"
           title="Preview prompt"
