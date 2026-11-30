@@ -1,77 +1,61 @@
 # Egg
 
-A Vercel-style dashboard for deploying projects to [Hack Club Nest](https://guides.hackclub.app) servers. Push to GitHub and Egg builds your app and puts it live on your own Nest container, with logs, rollbacks and previews.
+Deploy GitHub projects to a [Hack Club Nest](https://guides.hackclub.app/) container you already have. Egg connects to that container over SSH and gives you a dashboard for builds, previews, logs, and rollbacks.
 
-Egg is made by a Hack Club member. It is not an official Hack Club product, and the Nest team does not run it.
+Egg is an independent project by a Hack Club member. It is not operated by Hack Club or the Nest team.
 
-![The Egg homepage: "Deploy to your Nest."](docs/images/home.png)
+![Egg homepage with links to deploy a project and read the docs](docs/images/home.png)
 
-**Status:** working. The dashboard, deploy pipeline, GitHub integration, uptime monitor and analytics are built. The roadmap below lists what is not.
+## Deploy a project
 
-## What it looks like
+1. Run Egg using the quick start below or the [self-hosting guide](docs/selfhost/README.md).
+2. Connect your Nest container. Egg gives you a dedicated SSH public key to add in the Nest dashboard.
+3. Import a GitHub repo, choose the production branch, and deploy. For GitHub Actions builds, Egg can open a pull request in the app's repo with the build workflow. Review that workflow before merging it.
+4. Open the deployment to watch the build and runtime logs. If a release fails its health check, Egg can restore the previous release.
 
-| | |
+Egg runs the dashboard and the deployment worker. Your application runs on the target you connected, not on the machine running the dashboard. Choose GitHub Actions or a build on the target; target builds run under CPU and memory limits.
+
+## After the first deploy
+
+| If you need to… | Use… |
 | --- | --- |
-| ![Projects overview with container usage and recent deployments](docs/images/projects.png) | ![Deployments list with filters and search](docs/images/deployments.png) |
-| **Projects.** What needs attention, container load, and the latest deployments. | **Deployments.** Search and filter by status, environment and project. |
+| Inspect a release | Build logs, searchable runtime logs, service health, and rollback |
+| Review a branch before shipping | Branch previews and previews for same-repository pull requests. Fork PRs are not built. |
+| Operate a running app | Domains, environment variables, restarts, scheduled jobs, and uptime alerts |
+| Check what users are seeing | Opt-in page analytics and a public project status page |
+| Work from a terminal or script | The [Egg CLI](docs/developers/cli.md), typed SDK, or REST API |
 
-![Settings page with display name, pixel character and appearance options](docs/images/themes.png)
+![Egg projects view showing deployment activity and container usage](docs/images/projects.png)
 
-**Settings.** Built-in themes, a custom theme editor and VS Code theme import.
+Domain mapping on Nest still involves a step in the Nest dashboard. Egg shows the instructions and checks DNS. Egg was built for Nest; other Linux targets are described in the [self-hosting guide](docs/selfhost/README.md), but haven't been verified end to end. Docker workload availability depends on what the target supports.
 
-## What it does
+## Run Egg locally
 
-- Sign in with Hack Club Auth, or with a local password when you run your own copy
-- Connect one or more Nest servers with a dedicated SSH key, added in the Nest dashboard
-- Import GitHub repositories; deploy on push, from a deploy hook, or by hand
-- Builds run in GitHub Actions by default (recommended): Egg opens a pull request that adds the workflow, and the finished release is sent to Egg with a scoped build credential. Or build on your own Nest container under a memory and CPU cap
-- Branch previews, health-checked deploys with automatic revert, and rollback to the last five releases
-- Pull-request previews: a same-repository pull request links to its preview, gets one updated comment, and is cleaned up when it closes (forks are never built)
-- Build and runtime logs (runtime logs are searchable), environment variables, custom domains, and a restart without redeploying
-- Scheduled jobs: cron-style commands run as systemd timers on the container
-- Uptime checks and usage history: the worker checks each live project and samples server load, memory and disk every 5 minutes (`MONITOR_INTERVAL_MS`, 0 turns it off), and alerts the project's Discord or Slack webhook when an app stops answering and when it recovers
-- Per-project memory and CPU history (systemd accounting for that service only)
-- Page-view analytics: a small cookie-free script the owner adds to their site, with views, visitors, top pages, referrers, speed and errors, custom events, locations and a live view. No IP addresses are stored; 90 days of history
-- A public status page per project, and a public status page for Nest and Egg themselves
-- A file manager and terminal for each project, an Activity page, and an account page with signed-in browsers and account deletion
-- A guided first-project tour for new users
-- Projects are single-owner: each project belongs to one account, and only that account can see and manage it
-- A REST API (v1), an SDK and a command-line tool
-- Themes: several built in, a custom theme editor and VS Code theme import
-
-## Run it yourself
-
-You can run the whole app privately on your own computer, with no Hack Club account. Set `LOCAL_MODE=1` and sign in with a local password that you set on your first visit. It can also run on your own server with Docker Compose and Caddy. Apps deploy to a Hack Club Nest container; a server you own over SSH is written for but not tested.
+You'll need Git, Node.js **22.13 or newer**, and pnpm **11.20.0**. You don't need a Hack Club account to run the dashboard in local mode.
 
 ```bash
-cd web
+git clone https://github.com/jeremy341/egg.git
+cd egg/web
 pnpm install
-pnpm run setup   # creates .env.local with random secrets
-pnpm dev         # http://localhost:3000, deployment worker included
+pnpm run setup
+pnpm dev
 ```
 
-- [docs/selfhost/README.md](docs/selfhost/README.md): the step-by-step guide, including Compose, backup and upgrade.
-- [docs/selfhost/customising.md](docs/selfhost/customising.md): the name, colours, ports and build memory.
-- [docs/design/self-host-gaps.md](docs/design/self-host-gaps.md): what a non-Hack-Club setup cannot do yet.
+Open <http://localhost:3000>. Setup creates `web/.env.local` with local sign-in enabled and a recovery secret for the first visit. Keep that file private. For a trial without a Nest account, see the [stand-in target instructions](docs/selfhost/README.md). For a server install with Docker Compose and Caddy, use the same self-hosting guide.
 
-## Not built yet
+## Connect an AI agent
 
-- Request counts and latency (analytics counts page views reported by the script, not server requests)
-- Alert channels other than a Discord or Slack webhook, and per-project disk use
+Egg offers Model Context Protocol (MCP) endpoints at `/api/mcp` and `/api/mcp/compact`. They expose Egg operations through the same API registry as REST. An agent can inspect deployments and logs, or deploy and roll back when its token allows it. Give it the narrowest token it needs, and start with the read-only view for inspection. The [MCP setup guide](docs/mcp-setup.md) covers OAuth, personal tokens, and tool filters. The [agent API guide](docs/agent-setup.md) covers the API descriptions and rollout checks.
 
-## Start here (for contributors)
+### Credit: Hack Club Orchard
 
-1. [docs/decisions.md](docs/decisions.md): what has been decided, and why.
-2. [docs/nest-research.md](docs/nest-research.md): how Nest works (SSH, the bastion, containers, networking, acceptable use), and what is still unverified.
-3. [docs/planning/02-decided-feature-scope.md](docs/planning/02-decided-feature-scope.md): the Version 1 scope.
-4. [docs/backend-setup.md](docs/backend-setup.md): backend setup, security notes and the API.
+[Hack Club Orchard](https://github.com/hackclub/orchard) inspired Egg's MCP and AI-agent features, especially its grouped tools, compact endpoint, scoped access, and deployment-inspection workflow. Thanks to the Orchard team and contributors. Read [Orchard's MCP docs](https://docs.orchard.hackclub.com/mcp/) for the original approach and [Egg's Orchard comparison](docs/design/orchard-comparison.md) for how the two map.
 
-The other planning files are the research and history behind those decisions.
+Egg isn't an Orchard distribution and doesn't require it to run. Orchard manages a Kubernetes-backed app platform; Egg focuses on deploying to an existing Nest container. Egg does not provision Orchard clusters or managed Postgres.
 
-## Code
+## More documentation
 
-The web app is in [web/](web/). Its README covers the stack, design rules, and how to run it.
-
-## Not in this repo
-
-The raw Vercel documentation captures and the full feature catalogs (about 17 MB) stay in the planning vault. Add them here if they're needed.
+- [Self-hosting, backups, upgrades, and troubleshooting](docs/selfhost/README.md)
+- [Backend configuration, security, and API](docs/backend-setup.md)
+- [Repo layout and development commands](web/README.md)
+- [Design decisions](docs/decisions.md) and [Nest research](docs/nest-research.md)
