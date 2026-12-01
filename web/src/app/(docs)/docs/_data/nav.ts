@@ -175,32 +175,59 @@ export const DOCS_NAV: DocsGroup[] = [
       {
         id: "api-resources",
         title: "Projects through the API",
-        subsections: [],
+        subsections: [
+          { id: "api-resources-what-it-does", title: "What it does" },
+          { id: "api-resources-parameters", title: "Parameters" },
+          { id: "api-resources-example", title: "Example" },
+        ],
       },
       {
         id: "api-configuration",
         title: "Configuration through the API",
-        subsections: [],
+        subsections: [
+          { id: "api-configuration-what", title: "What it does" },
+          { id: "api-configuration-parameters", title: "Parameters" },
+          { id: "api-configuration-example", title: "Example" },
+          { id: "api-configuration-deployment-settings", title: "Deployment settings" },
+          { id: "api-configuration-keep-values-private", title: "Keep values private" },
+        ],
       },
       {
         id: "api-releases",
-        title: "Releases",
-        subsections: [],
+        title: "Release history API",
+        subsections: [
+          { id: "api-releases-what", title: "What it does" },
+          { id: "api-releases-parameters", title: "Parameters" },
+          { id: "api-releases-example", title: "Example" },
+        ],
       },
       {
         id: "api-query",
-        title: "Reading deployment state",
-        subsections: [],
+        title: "Resource analysis and volumes",
+        subsections: [
+          { id: "api-query-what", title: "What it does" },
+          { id: "api-query-parameters", title: "Parameters" },
+          { id: "api-query-examples", title: "Examples" },
+        ],
       },
       {
         id: "api-monitoring",
         title: "Monitoring and notifications API",
-        subsections: [],
+        subsections: [
+          { id: "api-monitoring-what-it-does", title: "What it does" },
+          { id: "api-monitoring-parameters", title: "Endpoints and scopes" },
+          { id: "api-monitoring-example", title: "Example" },
+        ],
       },
       {
         id: "api-agent-safety",
         title: "Agent safety rules",
-        subsections: [],
+        subsections: [
+          { id: "api-agent-safety-what", title: "What it does" },
+          { id: "api-agent-safety-parameters", title: "Parameters" },
+          { id: "api-agent-safety-jobs", title: "Scheduled jobs" },
+          { id: "api-agent-safety-destructive", title: "Destructive actions" },
+        ],
       },
     ],
   },

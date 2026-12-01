@@ -243,7 +243,7 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
           [
             <C key="k227">port</C>,
             "No",
-            "The port the app listens on, from 1024 to 65535. Ports 20000 to 29999 are reserved for previews. No other project on the server may use the port.",
+            "The port the app listens on. Source projects use 1024 to 65535. Image apps default to 80. Ports 20000 to 29999 are reserved for previews, and no other project on the server may use the port.",
           ],
         ]}
       />
@@ -271,8 +271,8 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
 
       <H2 id="api-resources-example" title="Example" />
       <P>
-        Set <C>EGG_URL</C> to your Egg address and <C>EGG_TOKEN</C> to a token with <C>projects:write</C>. Then run the two
-        requests in order.
+        Set <C>EGG_URL</C> to your Egg address and <C>EGG_TOKEN</C> to a token with <C>projects:write</C> and{" "}
+        <C>deployments:write</C>. Then run the two requests in order.
       </P>
       <List ordered>
         <li>
@@ -297,7 +297,7 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
   "api-monitoring": () => (
     <Section
       id="api-monitoring"
-      intro="Read project containers and health, deployment logs, resource signals and visitor analytics. Manage signed notification channels and their delivery history."
+      intro="Read project containers and health, deployment logs, resource signals and visitor analytics. Review signed notification channels and their delivery history."
     >
       <H2 id="api-monitoring-what-it-does" title="What it does" />
       <P>
@@ -325,7 +325,7 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
           [
             <C key="k291">GET /api/v1/projects/{"{projectId}"}/logs/search</C>,
             <C key="k292">logs:read</C>,
-            "Service journal lines, filtered by text, level (info, warn or error) and a time range of 1h, 24h or 7d, with a page limit.",
+            "Service journal lines, filtered by text, level (all or problems, where problems means warnings and errors) and a time range of 1h, 24h or 7d, with a page limit.",
           ],
           [
             <C key="k298">GET /api/v1/deployments/{"{deploymentId}"}/build-logs</C>,
