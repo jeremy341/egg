@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { checkDockerCapabilities, composeMainVolumes, deployDockerRelease, parseComposeMount, validateComposeSpec, validateResolvedCompose } from "./docker-target";
+import { buildArgNames, checkDockerCapabilities, composeMainVolumes, deployDockerRelease, dockerfileBuildFlags, parseComposeMount, validateComposeSpec, validateResolvedCompose } from "./docker-target";
 
 const capabilities = { engine: true, compose: true, nesting: true, cgroupLimits: true, disk: true, portMapping: true };
 
@@ -130,5 +130,34 @@ describe("resolved Compose volumes", () => {
     const bind = resolved({ data: { name: "egg-demo_data" } }, [{ type: "bind", source: "/etc", target: "/etc" }]);
     expect(validateResolvedCompose(bind, opts).errors)
       .toEqual([expect.stringMatching(/declared named volumes/)]);
+  });
+});
+
+describe("Dockerfile build flags", () => {
+  it("emits the target stage and build-arg names, sorted and deduplicated, never a value", () => {
+    expect(
+      dockerfileBuildFlags({ targetStage: "builder", buildArgNames: ["Z_TOKEN", "APP_ENV", "APP_ENV", "1bad"] })
+    ).toEqual(["--target", "builder", "--build-arg", "APP_ENV", "--build-arg", "Z_TOKEN"]);
+  });
+
+  it("emits nothing for empty or unusable settings", () => {
+    expect(dockerfileBuildFlags({})).toEqual([]);
+    expect(dockerfileBuildFlags({ targetStage: null, buildArgNames: [] })).toEqual([]);
+    expect(dockerfileBuildFlags({ targetStage: "-weird stage", buildArgNames: null })).toEqual([]);
+  });
+});
+
+describe("buildArgNames", () => {
+  it("reads the sealed build-arguments blob and sorts the keys", () => {
+    const blob = JSON.stringify({ Z_TOKEN: "sealed", APP_ENV: "sealed", "1bad": "sealed" });
+    expect(buildArgNames(blob)).toEqual(["APP_ENV", "Z_TOKEN"]);
+  });
+
+  it("yields no names for junk or an empty store", () => {
+    expect(buildArgNames("not json")).toEqual([]);
+    expect(buildArgNames('""')).toEqual([]);
+    expect(buildArgNames("{}")).toEqual([]);
+    expect(buildArgNames(null)).toEqual([]);
+    expect(buildArgNames(["APP_ENV"])).toEqual([]);
   });
 });

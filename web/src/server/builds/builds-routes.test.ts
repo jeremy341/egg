@@ -649,13 +649,13 @@ describe("POST /api/builds/upload", () => {
     expect(await readUpload(dep.id)).not.toBeNull();
   });
 
-  it("is refused for a project that builds on the container", async () => {
-    const boxed = await newProject(`Boxed${port}`);
+  it("rejects a stale build credential after a project switches to container builds", async () => {
+    const boxed = await newProject(`Boxed${port}`, { buildLocation: "github" });
     const boxedToken = (await createBuildCredentials(boxed.id)).productionUploadToken;
+    await ctx.db.update(schema.projects).set({ buildLocation: "container" }).where(eq(schema.projects.id, boxed.id));
     await enqueueDeployment(boxed, { env: "production", source: "webhook", branch: "main", commitSha: COMMIT });
     const res = await upload(boxedToken, goodRelease());
-    expect(res.status).toBe(409);
-    expect((await res.json()).error.code).toBe("build_location_not_github");
+    await expectSame401(res);
     expect(filesInUploads()).toEqual([]);
   });
 

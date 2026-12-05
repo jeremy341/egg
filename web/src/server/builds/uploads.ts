@@ -59,6 +59,8 @@ export const WAIT_TIMEOUT_MESSAGE = "GitHub did not send the build in time. Chec
 export class GithubBuildError extends Error {}
 
 export type UploadMeta = {
+  /** The archive source. Missing on sidecars written before the archive deploy path existed. */
+  source?: "github" | "archive";
   sha256: string;
   commit: string;
   branch: string;
@@ -174,14 +176,16 @@ export async function findWaiting(
       )
     )
     .orderBy(asc(schema.deployments.createdAt));
-  const matching = rows.filter((d) => d.source !== "rollback" && (d.commitSha === null || d.commitSha.toLowerCase() === commit));
+  const matching = rows.filter(
+    (d) => d.source !== "rollback" && d.source !== "archive" && (d.commitSha === null || d.commitSha.toLowerCase() === commit)
+  );
   const open = matching.filter((d) => !hasUpload(d.id));
   const waiting = open.find((d) => d.commitSha !== null) ?? open[0] ?? null;
   const received = matching.find((d) => hasUpload(d.id)) ?? null;
   return { waiting, received };
 }
 
-async function eventLog(deploymentId: string, level: "info" | "warn", message: string) {
+export async function eventLog(deploymentId: string, level: "info" | "warn", message: string) {
   const log = new DeploymentLogger(deploymentId);
   log.log(level, message);
   await log.flush().catch(() => {});
@@ -197,9 +201,10 @@ async function eventLog(deploymentId: string, level: "info" | "warn", message: s
 async function streamToFile(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
-  limits: { idleMs: number; maxDurationMs: number }
+  limits: { idleMs: number; maxDurationMs: number; source?: "github" | "archive" }
 ): Promise<{ file: string; sha256: string; bytes: number }> {
   const file = path.join(uploadsDir(), `incoming-${randomUUID()}.part`);
+  const archive = limits.source === "archive";
   // A deadline rejects this promise, which ends the read or drain it is racing. Nothing else observes it.
   let stop!: (err: HttpError) => void;
   const stopped = new Promise<never>((_, reject) => {
@@ -223,14 +228,22 @@ async function streamToFile(
   try {
     if (body) {
       overall = setTimeout(
-        () => stop(new HttpError(408, "The build from GitHub took too long to arrive. Run the workflow again.", "upload_too_long")),
+        () => stop(new HttpError(
+          408,
+          archive ? "The uploaded archive took too long to arrive. Upload it again." : "The build from GitHub took too long to arrive. Run the workflow again.",
+          "upload_too_long"
+        )),
         limits.maxDurationMs
       );
       const reader = body.getReader();
       try {
         for (;;) {
           idle = setTimeout(
-            () => stop(new HttpError(408, "The build from GitHub stopped arriving. Run the workflow again.", "upload_stalled")),
+            () => stop(new HttpError(
+              408,
+              archive ? "The uploaded archive stopped arriving. Upload it again." : "The build from GitHub stopped arriving. Run the workflow again.",
+              "upload_stalled"
+            )),
             limits.idleMs
           );
           const { done, value } = await Promise.race([reader.read(), stopped]);
@@ -273,6 +286,20 @@ async function streamToFile(
   }
 }
 
+export type StagedArchiveUpload = { file: string; sha256: string; bytes: number };
+
+/** Stage a user archive with the same bounded stream receiver used by GitHub builds. */
+export async function streamArchiveToFile(
+  body: ReadableStream<Uint8Array> | null,
+  limits: { maxBytes?: number; idleMs?: number; maxDurationMs?: number } = {}
+): Promise<StagedArchiveUpload> {
+  return streamToFile(body, Math.min(limits.maxBytes ?? MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES), {
+    idleMs: limits.idleMs ?? UPLOAD_IDLE_MS,
+    maxDurationMs: limits.maxDurationMs ?? UPLOAD_MAX_MS,
+    source: "archive",
+  });
+}
+
 // ----------------------------------------------------------------- concurrency
 
 const inFlight = { total: 0, byProject: new Map<string, number>() };
@@ -311,6 +338,11 @@ function takeUploadSlot(projectId: string, maxTotal: number, maxPerProject: numb
   };
 }
 
+/** Reserve the shared receive capacity for a non-GitHub archive upload. */
+export function reserveUploadSlot(projectId: string): () => void {
+  return takeUploadSlot(projectId, MAX_CONCURRENT_UPLOADS, MAX_CONCURRENT_UPLOADS_PER_PROJECT);
+}
+
 /** Claim the deployment's upload slot, then put the archive in place. Throws 409 when someone got there first. */
 function attach(deploymentId: string, partFile: string, meta: UploadMeta): void {
   const side = fileFor(deploymentId, "json");
@@ -333,6 +365,23 @@ function attach(deploymentId: string, partFile: string, meta: UploadMeta): void 
     rmSync(side, { force: true });
     throw e;
   }
+}
+
+/** Attach a user archive to the deployment created for that exact request. */
+export function attachArchiveUpload(
+  deploymentId: string,
+  partFile: string,
+  meta: { sha256: string; bytes: number; branch: string }
+): void {
+  attach(deploymentId, partFile, {
+    source: "archive",
+    sha256: meta.sha256,
+    commit: "",
+    branch: meta.branch,
+    run: "",
+    bytes: meta.bytes,
+    receivedAt: Date.now(),
+  });
 }
 
 /**
@@ -371,13 +420,17 @@ async function receiveUpload(a: UploadOptions): Promise<{ deploymentId: string }
   const maxBytes = Math.min(a.maxBytes ?? MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES);
   const db = await getDb();
   const project = await db
-    .select({ buildLocation: schema.projects.buildLocation })
+    .select({
+      sourceProvider: schema.projects.sourceProvider,
+      deploymentMode: schema.projects.deploymentMode,
+      buildLocation: schema.projects.buildLocation,
+    })
     .from(schema.projects)
     .where(eq(schema.projects.id, projectId))
     .get();
   if (!project) throw new HttpError(401, BAD_BUILD_CREDENTIAL, "unauthorized");
-  if (project.buildLocation !== "github") {
-    throw new HttpError(409, "This project builds on the container, not on GitHub.", "build_location_not_github");
+  if (project.sourceProvider !== "github" || project.deploymentMode !== "native" || project.buildLocation !== "github") {
+    throw new HttpError(409, "This project is not configured for a native GitHub build.", "build_location_not_github");
   }
   if (a.contentLength !== null && a.contentLength > maxBytes) {
     throw new HttpError(413, "That archive is too large.", "too_large");
@@ -441,6 +494,7 @@ async function receiveUpload(a: UploadOptions): Promise<{ deploymentId: string }
   const id = again.waiting.id;
   try {
     attach(id, streamed.file, {
+      source: "github",
       sha256: streamed.sha256,
       commit: h.commit,
       branch: h.branch,
@@ -473,7 +527,9 @@ export async function readUpload(deploymentId: string): Promise<ReceivedUpload |
     throw new GithubBuildError("The build GitHub sent could not be read. Run the workflow again.");
   }
   if (statSync(archivePath).size !== meta.bytes || (await sha256File(archivePath)) !== meta.sha256) {
-    throw new GithubBuildError("The build GitHub sent did not match its checksum when it was read again. Run the workflow again.");
+    throw new GithubBuildError(meta.source === "archive"
+      ? "The uploaded archive did not match its checksum when it was read again. Upload it again."
+      : "The build GitHub sent did not match its checksum when it was read again. Run the workflow again.");
   }
   return { archivePath, meta };
 }
@@ -501,19 +557,21 @@ export async function waitForUpload(a: {
   branch: string;
   timeoutMs?: number;
   pollMs?: number;
+  source?: "github" | "archive";
   signal?: AbortSignal;
   isCanceled?: () => Promise<boolean>;
   log: { info: (m: string) => void; warn: (m: string) => void };
 }): Promise<ReceivedUpload> {
   const timeoutMs = a.timeoutMs ?? UPLOAD_WAIT_MS;
   const pollMs = a.pollMs ?? UPLOAD_POLL_MS;
+  const archive = a.source === "archive";
   const deadline = Date.now() + timeoutMs;
   const minutes = Math.max(1, Math.round(timeoutMs / 60_000));
-  a.log.info(
-    a.commit
+  a.log.info(archive
+    ? `Waiting for the uploaded archive for up to ${minutes} minutes.`
+    : a.commit
       ? `Waiting for GitHub to send the build for commit ${a.commit.slice(0, 7)} on ${a.branch}, for up to ${minutes} minutes.`
-      : `Waiting for GitHub to send the next build for ${a.branch}, for up to ${minutes} minutes.`
-  );
+      : `Waiting for GitHub to send the next build for ${a.branch}, for up to ${minutes} minutes.`);
   try {
     for (;;) {
       if (a.signal?.aborted || (a.isCanceled && (await a.isCanceled()))) {
@@ -521,13 +579,17 @@ export async function waitForUpload(a: {
       }
       const got = await readUpload(a.deploymentId);
       if (got) {
-        a.log.info("The build from GitHub arrived and its checksum is still correct.");
+        a.log.info(archive
+          ? "The uploaded archive arrived and its checksum is still correct."
+          : "The build from GitHub arrived and its checksum is still correct.");
         return got;
       }
       const left = deadline - Date.now();
       if (left <= 0) {
-        a.log.warn("Timed out waiting for the build from GitHub.");
-        throw new GithubBuildError(WAIT_TIMEOUT_MESSAGE);
+        a.log.warn(archive ? "Timed out waiting for the uploaded archive." : "Timed out waiting for the build from GitHub.");
+        throw new GithubBuildError(archive
+          ? "The uploaded archive did not arrive in time. Upload it again, then deploy again."
+          : WAIT_TIMEOUT_MESSAGE);
       }
       await sleep(Math.min(pollMs, left), a.signal);
     }

@@ -40,12 +40,15 @@ export type BuildRequest = {
   enableDownloadCache?: boolean;
 };
 
+export type BuildCommit = { sha: string; message: string; author: string };
+
 export type BuildResult = {
   archivePath: string;
   npmLockHash?: string | null;
   sha256: string;
   sizeBytes: number;
-  commit: { sha: string; message: string; author: string };
+  /** Null when the source archive has no Git commit. */
+  commit: { sha: string | null; message: string; author: string };
   spec: RuntimeSpec;
   files: ProjectFiles;
   /** Folder to delete when the deployment finishes. */
@@ -476,7 +479,7 @@ export async function cloneSource(
   log: LogFn,
   line: (l: string) => void,
   limits: Partial<CloneLimits> = {}
-): Promise<BuildResult["commit"]> {
+): Promise<BuildCommit> {
   if (req.source.provider !== "generic") assertCloneUrl(req.source.cloneUrl);
   if (req.source.provider === "generic" && req.source.token) throw new BuildError("Generic Git supports public repositories only.");
   assertGitRef(req.source.branch);

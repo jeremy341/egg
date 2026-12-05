@@ -49,6 +49,19 @@ export async function createBuildCredentials(projectId: string, now = new Date()
   >;
   const db = await getDb();
   await db.transaction(async (tx) => {
+    const project = await tx
+      .select({
+        sourceProvider: schema.projects.sourceProvider,
+        deploymentMode: schema.projects.deploymentMode,
+        buildLocation: schema.projects.buildLocation,
+      })
+      .from(schema.projects)
+      .where(eq(schema.projects.id, projectId))
+      .get();
+    if (!project) throw new HttpError(404, "Project not found.", "not_found");
+    if (project.sourceProvider !== "github" || project.deploymentMode !== "native" || project.buildLocation !== "github") {
+      throw new HttpError(400, "Build credentials require a native GitHub project that builds on GitHub Actions.", "validation");
+    }
     await tx.delete(schema.buildCredentials).where(eq(schema.buildCredentials.projectId, projectId));
     await tx.insert(schema.buildCredentials).values(
       SCOPES.map((scope) => ({
@@ -74,6 +87,9 @@ export async function createBuildCredentials(projectId: string, now = new Date()
 /** The owner's way in: checks the project is theirs, makes the credentials and records that they were made. */
 export async function createBuildCredentialsForUser(userId: string, projectId: string, now = new Date()) {
   const project = await getProjectForUser(userId, projectId);
+  if (project.sourceProvider !== "github" || project.deploymentMode !== "native" || project.buildLocation !== "github") {
+    throw new HttpError(400, "Build credentials require a native GitHub project that builds on GitHub Actions.", "validation");
+  }
   const made = await createBuildCredentials(project.id, now);
   await audit(userId, "build_credentials.create", project.id);
   return made;
@@ -106,8 +122,12 @@ export async function verifyBuildCredential(
       hash: schema.buildCredentials.tokenHash,
       createdAt: schema.buildCredentials.createdAt,
       expiresAt: schema.buildCredentials.expiresAt,
+      sourceProvider: schema.projects.sourceProvider,
+      deploymentMode: schema.projects.deploymentMode,
+      buildLocation: schema.projects.buildLocation,
     })
     .from(schema.buildCredentials)
+    .innerJoin(schema.projects, eq(schema.projects.id, schema.buildCredentials.projectId))
     .where(
       and(
         eq(schema.buildCredentials.tokenHash, hash),
@@ -116,7 +136,12 @@ export async function verifyBuildCredential(
       )
     )
     .get();
-  if (!row) return null;
+  if (
+    !row ||
+    row.sourceProvider !== "github" ||
+    row.deploymentMode !== "native" ||
+    row.buildLocation !== "github"
+  ) return null;
   if (!safeEqual(row.hash, hash)) return null;
 
   // Before upload scopes were split, environment tokens had the same prefixes and remained valid for 90 days.

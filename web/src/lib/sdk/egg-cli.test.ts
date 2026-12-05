@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { parseCli, run } from "../../../scripts/egg-cli.mjs";
 
@@ -520,6 +523,82 @@ describe("egg env names", () => {
   it("gives JSON with --json", async () => {
     const r = await egg(["env", "names", "my-app", "--json"], { ...PROJECTS, "GET /api/v1/projects/p_1/env": reply(200, { env }) });
     expect(JSON.parse(r.out)).toEqual({ env });
+  });
+});
+
+describe("egg env pull", () => {
+  // The server can repeat a key across targets; the file gets one line per key.
+  const EXPORT = {
+    "GET /api/v1/projects/p_1/env/export": reply(200, {
+      env: [
+        { key: "DATABASE_URL", target: "all", value: "__PLACEHOLDER__" },
+        { key: "API_KEY", target: "production", value: "__PLACEHOLDER__" },
+        { key: "DATABASE_URL", target: "preview", value: "__PLACEHOLDER__" },
+      ],
+    }),
+  };
+
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "egg-env-pull-"));
+  });
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("writes every variable name once as KEY=__PLACEHOLDER__, sorted, with no values", async () => {
+    const file = join(dir, "placeholders.env");
+    const r = await egg(["env", "pull", "my-app", "--out", file], { ...PROJECTS, ...EXPORT });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Wrote 2");
+    const text = readFileSync(file, "utf8");
+    const lines = text.split("\n").filter((line) => line && !line.startsWith("#"));
+    expect(lines).toEqual(["API_KEY=__PLACEHOLDER__", "DATABASE_URL=__PLACEHOLDER__"]);
+    expect(text).not.toContain("production");
+    expect(text).not.toContain("preview");
+  });
+
+  it("refuses to overwrite a file it did not write", async () => {
+    const file = join(dir, "existing.env");
+    writeFileSync(file, "MINE=1\n", "utf8");
+    const r = await egg(["env", "pull", "my-app", "--out", file], { ...PROJECTS, ...EXPORT });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("already exists");
+    expect(readFileSync(file, "utf8")).toBe("MINE=1\n");
+  });
+
+  it("replaces its own earlier file", async () => {
+    const file = join(dir, "again.env");
+    await egg(["env", "pull", "my-app", "--out", file], { ...PROJECTS, ...EXPORT });
+    const r = await egg(["env", "pull", "my-app", "--out", file], { ...PROJECTS, ...EXPORT });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Wrote 2");
+  });
+
+  it("writes nothing when the server sends anything but placeholders", async () => {
+    const file = join(dir, "blocked.env");
+    const bad = {
+      "GET /api/v1/projects/p_1/env/export": reply(200, { env: [{ key: "LEAK", target: "all", value: "super-real-secret" }] }),
+    };
+    const r = await egg(["env", "pull", "my-app", "--out", file], { ...PROJECTS, ...bad });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("placeholders");
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("gives JSON with --json", async () => {
+    const file = join(dir, "j.env");
+    const r = await egg(["env", "pull", "my-app", "--out", file, "--json"], { ...PROJECTS, ...EXPORT });
+    expect(JSON.parse(r.out)).toEqual({ file, keys: 2 });
+  });
+});
+
+describe("egg ui", () => {
+  it("loads the bundled dashboard and reports missing credentials before starting the terminal", async () => {
+    const result = await egg(["ui"], {}, {}, {});
+
+    expect(result.code).toBe(2);
+    expect(result.err).toBe("egg ui needs EGG_TOKEN and EGG_URL in the environment.\n");
   });
 });
 

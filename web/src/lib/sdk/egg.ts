@@ -925,6 +925,10 @@ export class Egg {
   getEnvVars(projectId: string): Promise<{ env: EnvVarValue[] }> {
     return this.request("GET", `/projects/${seg(projectId)}/env/values`);
   }
+  /** Placeholder-only variable names for the safe CLI env pull export. */
+  exportEnvPlaceholders(projectId: string): Promise<{ env: Array<{ key: string; target: EnvTarget; value: "__PLACEHOLDER__" }> }> {
+    return this.request("GET", `/projects/${seg(projectId)}/env/export`);
+  }
   setEnvVarSecret(
     projectId: string,
     key: string,

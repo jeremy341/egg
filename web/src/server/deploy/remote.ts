@@ -155,10 +155,20 @@ export function unitFile(args: {
   pathPrefix?: string;
   /** Short hash of the server id; isolates same-slug projects from other accounts. */
   scope?: string;
+  /** Runtime CPU ceiling for the project, in cores. */
+  cpuCores?: number;
+  /** Runtime memory ceiling for the project, in megabytes. */
+  memoryLimitMb?: number;
 }) {
   const path = args.pathPrefix
     ? `Environment=PATH=${args.pathPrefix}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n`
     : "";
+  const cpuQuotaPercent = Number.isFinite(args.cpuCores) && Number(args.cpuCores) > 0
+    ? Math.max(10, Math.round(Math.min(Number.MAX_SAFE_INTEGER, Number(args.cpuCores) * 100)))
+    : null;
+  const memoryLimit = Number.isFinite(args.memoryLimitMb) && Number(args.memoryLimitMb) > 0
+    ? Math.max(1, Math.floor(Number(args.memoryLimitMb)))
+    : null;
   return (
     ownershipMarker(args.slug, args.scope) +
     `[Unit]\nDescription=${args.description.replace(/[\r\n]/g, " ")}\nAfter=network.target\n\n` +
@@ -170,7 +180,11 @@ export function unitFile(args: {
     `ExecStart=/bin/bash -lc ${JSON.stringify(systemdEscape(`exec ${args.startCommand}`))}\n` +
     `Restart=always\nRestartSec=3\n` +
     // The kernel's out-of-memory killer takes a build (which runs at +500) before this app.
-    `OOMScoreAdjust=${APP_OOM_SCORE_ADJUST}\n\n` +
+    `OOMScoreAdjust=${APP_OOM_SCORE_ADJUST}\n` +
+    // These are the project's runtime ceilings; the host's limits still apply.
+    (cpuQuotaPercent === null ? "" : `CPUQuota=${cpuQuotaPercent}%\n`) +
+    (memoryLimit === null ? "" : `MemoryMax=${memoryLimit}M\nMemorySwapMax=0\n`) +
+    `\n` +
     `[Install]\nWantedBy=multi-user.target\n`
   );
 }
@@ -514,18 +528,53 @@ export function runtimeLogs(unit: string, lines: number, since?: string, until?:
  * Nothing here changes anything, and every step tolerates failure so a stopped
  * or missing service still produces a readable answer.
  */
-export function serviceStatus(args: { unit: string; port: number | null; path: string }) {
+export function serviceStatus(args: {
+  unit: string;
+  port: number | null;
+  path: string;
+  /** Optional generated Egg `current` link and its exact releases directory. */
+  currentLink?: string;
+  releaseRoot?: string;
+}) {
   const path = args.path.startsWith("/") ? args.path : `/${args.path}`;
+  const releaseProbe = args.currentLink && args.releaseRoot
+    ? `read_egg_release() {\n` +
+      `  local target release\n` +
+      `  [ -L ${shellQuote(args.currentLink)} ] || return 1\n` +
+      `  target=$(readlink -- ${shellQuote(args.currentLink)} 2>/dev/null) || return 1\n` +
+      `  case "$target" in ${shellQuote(`${args.releaseRoot}/`)}*) ;; *) return 1 ;; esac\n` +
+      `  release=$(basename -- "$target")\n` +
+      `  [ "$target" = ${shellQuote(args.releaseRoot)}"/$release" ] && [ -d "$target" ] && [ ! -L "$target" ] || return 1\n` +
+      `  [[ "$release" =~ ^${UUID_RE}$ ]] || return 1\n` +
+      `  printf '%s\\n' "$release"\n` +
+      `}\nrelease_before=$(read_egg_release 2>/dev/null || true)\n`
+    : "";
+  const releaseResult = args.currentLink && args.releaseRoot
+    ? `release_after=$(read_egg_release 2>/dev/null || true)\n` +
+      `if [ -n "$release_before" ] && [ "$release_before" = "$release_after" ]; then echo "EGG_RELEASE=$release_before"; else echo "EGG_RELEASE="; fi\n`
+    : "";
   return (
     `unit=${shellQuote(args.unit)}\nport=${Number(args.port)}\npath=${shellQuote(path)}\n` +
-    `echo "EGG_ACTIVE=$(systemctl is-active "$unit" 2>/dev/null || true)"\n` +
+    releaseProbe +
+    `state=$(systemctl is-active "$unit" 2>/dev/null || true)\n` +
+    `echo "EGG_ACTIVE=$state"\n` +
     `systemctl show "$unit" -p LoadState -p ActiveState -p SubState -p MainPID -p NRestarts -p InvocationID ` +
-    `-p MemoryCurrent -p CPUUsageNSec -p ActiveEnterTimestampMonotonic -p ExecMainStatus -p Result 2>/dev/null | sed 's/^/EGG_/' || true\n` +
+    `-p Result -p ExecMainCode -p ExecMainStatus ` +
+    `-p MemoryCurrent -p CPUUsageNSec -p ActiveEnterTimestampMonotonic 2>/dev/null | sed 's/^/EGG_/' || true\n` +
     `echo "EGG_RESULT=$(systemctl show "$unit" -p Result --value 2>/dev/null || true)"\n` +
     `echo "EGG_UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || true)"\n` +
     (args.port === null ? "" : `if command -v curl >/dev/null 2>&1; then\n` +
     `  echo "EGG_HTTP=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 3 "http://127.0.0.1:$port$path" || true)"\n` +
     `fi\n`) +
+    releaseResult +
+    // When the unit is failed, hand over a bounded final journal window so Egg
+    // can keep a durable crash snapshot. Read last so nothing after it can be
+    // mistaken for probe output; the reader stops trusting EGG_ keys here.
+    `if [ "$state" = failed ]; then\n` +
+    `  echo EGG_CRASH_BEGIN\n` +
+    `  journalctl -u "$unit" -n 40 --no-pager -o short-iso 2>/dev/null | cut -c1-2000 || true\n` +
+    `  echo EGG_CRASH_END\n` +
+    `fi\n` +
     `true\n`
   );
 }
@@ -635,6 +684,22 @@ export function dockerCreateCommand(a: {
   return args.map(shellQuote).join(" ");
 }
 
+/** Update the runtime limits of a running container without recreating it. */
+export function dockerUpdateLimitsCommand(a: {
+  container: string;
+  memoryMb?: number;
+  cpus?: number;
+  pidsLimit?: number;
+}): string {
+  if (!DOCKER_NAME.test(a.container)) throw new Error("The container name is not valid.");
+  const limits = [
+    ...(Number.isFinite(a.memoryMb) && Number(a.memoryMb) > 0 ? [`--memory=${Math.floor(Number(a.memoryMb))}m`] : []),
+    ...(Number.isFinite(a.cpus) && Number(a.cpus) > 0 ? [`--cpus=${Math.max(0.1, Number(Number(a.cpus).toFixed(2)))}`] : []),
+    ...(Number.isFinite(a.pidsLimit) && Number(a.pidsLimit) > 0 ? [`--pids-limit=${Math.max(1, Math.floor(Number(a.pidsLimit)))}`] : []),
+  ];
+  return ["docker", "update", "--restart=no", ...limits, a.container].join(" ");
+}
+
 /**
  * Swap the project's container to this release and restart the unit. The new
  * container is created first under a temporary name, so a failed create
@@ -698,6 +763,23 @@ export function dockerComposeConfigScript(a: { composeFile: string; canonical: s
     // The canonical YAML is what later commands run. Refuse parser-level escape
     // hatches there even though the JSON is the form Egg validates.
     `if grep -qE '(^|:[[:space:]]+|-[[:space:]]+)!{1,2}[a-zA-Z]|(^|:[[:space:]]+|-[[:space:]]+)[&*][a-zA-Z0-9_-]+|^[[:space:]]*<<[[:space:]]*:' ${shellQuote(a.canonical)}; then echo 'The Compose file uses YAML tags, anchors or merge keys, which Egg does not allow.' >&2; exit 1; fi\n`
+  );
+}
+
+/**
+ * Write a Docker config with the project's registry credentials into a private
+ * folder for one deploy, so `docker compose pull` can authenticate through
+ * DOCKER_CONFIG. Concatenated after the Compose config script, before the pull
+ * step runs. The credentials themselves never appear in a command or in the
+ * log: the config is written from the script's stdin, mode 600, and the folder
+ * sits inside the release, so a failed build discards it with the release.
+ */
+export function dockerAuthConfigScript(a: { dir: string; configJson: string }) {
+  return (
+    `set -euo pipefail\n` +
+    `rm -rf ${shellQuote(a.dir)}\n` +
+    `mkdir -p ${shellQuote(a.dir)}\n` +
+    `(umask 077 && printf '%s' ${shellQuote(a.configJson)} > ${shellQuote(`${a.dir}/config.json`)})\n`
   );
 }
 

@@ -195,3 +195,58 @@ describe("push events", () => {
     expect(await ctx.db.select().from(schema.githubInstallations).where(eq(schema.githubInstallations.id, 1))).toHaveLength(0);
   });
 });
+
+describe("push watch paths", () => {
+  const sha = (c: string) => (c.repeat(8) + "0".repeat(32)).slice(0, 40);
+  const push = (ref: string, after: string, commits: { added?: string[]; removed?: string[]; modified?: string[] }[] | undefined, repo = "sam/paths") => ({
+    ref,
+    after,
+    repository: { full_name: repo },
+    commits,
+  });
+
+  beforeAll(async () => {
+    await createProject(userId, {
+      serverId,
+      name: "Paths",
+      repoUrl: "https://github.com/sam/paths",
+      repoFullName: "sam/paths",
+      runtime: "node",
+      port: 3011,
+      watchPathsInclude: ["src/**"],
+    });
+    await createProject(userId, {
+      serverId,
+      name: "Excluded",
+      repoUrl: "https://github.com/sam/excl",
+      repoFullName: "sam/excl",
+      runtime: "node",
+      port: 3012,
+      watchPathsInclude: ["**"],
+      watchPathsExclude: ["docs/**"],
+    });
+  });
+
+  it("skips a push that touches no watched path, and says why", async () => {
+    const r = await handleGithubEvent("push", push("refs/heads/main", sha("a"), [{ modified: ["README.md"] }]));
+    expect(r.deployments).toHaveLength(0);
+    expect(r.note).toBe("skipped 1 project(s) with no watched path changes");
+    const r2 = await handleGithubEvent("push", push("refs/heads/main", sha("b"), [{ modified: ["src/app.ts"], removed: ["old.ts"] }]));
+    expect(r2.deployments).toHaveLength(1);
+    expect(r2.note).toBeUndefined();
+  });
+
+  it("lets an exclude pattern win over an include match", async () => {
+    const r = await handleGithubEvent("push", push("refs/heads/main", sha("c"), [{ modified: ["docs/guide.md"] }], "sam/excl"));
+    expect(r.deployments).toHaveLength(0);
+    const r2 = await handleGithubEvent("push", push("refs/heads/main", sha("d"), [{ added: ["docs/a.md", "src/app.ts"] }], "sam/excl"));
+    expect(r2.deployments).toHaveLength(1);
+  });
+
+  it("deploys anyway when the payload does not say what changed", async () => {
+    const r = await handleGithubEvent("push", push("refs/heads/main", sha("e"), undefined));
+    expect(r.deployments).toHaveLength(1);
+    const r2 = await handleGithubEvent("push", push("refs/heads/main", sha("f"), []));
+    expect(r2.deployments).toHaveLength(1);
+  });
+});

@@ -56,6 +56,50 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const name = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
 /** An image reference Docker itself resolved: repository, optional registry port and tag/digest. */
 const IMAGE_REF = /^[a-zA-Z0-9][a-zA-Z0-9._/-]*(?::[0-9]+)?(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]*)?(?:@sha256:[a-f0-9]{64})?$/;
+/** A Docker ARG name, the same shape Egg already requires of variable names. */
+const BUILD_ARG_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The `--target` and `--build-arg` flags of a Dockerfile build, in a fixed
+ * order, dropping anything that would not survive into the real command. No
+ * value is ever part of these flags: each build argument's value rides the
+ * build variables file the capped build script loads before Docker runs, so
+ * `--build-arg KEY` (no value) inherits it and neither the echoed command nor
+ * the log ever carries the value.
+ */
+export function dockerfileBuildFlags(o: {
+  targetStage?: string | null;
+  buildArgNames?: string[] | null;
+}): string[] {
+  const flags: string[] = [];
+  if (o.targetStage && name.test(o.targetStage)) flags.push("--target", o.targetStage);
+  for (const key of [...new Set(o.buildArgNames ?? [])].sort()) {
+    if (BUILD_ARG_NAME.test(key)) flags.push("--build-arg", key);
+  }
+  return flags;
+}
+
+/**
+ * The ARG names stored for a project: its build-arguments JSON blob with each
+ * value sealed, so only the names are usable here. Anything malformed yields
+ * no names rather than a guess.
+ */
+export function buildArgNames(blob: unknown): string[] {
+  let args: unknown = blob;
+  if (typeof blob === "string") {
+    const text = blob.trim();
+    if (!text) return [];
+    try {
+      args = JSON.parse(text);
+    } catch {
+      return [];
+    }
+  }
+  if (!record(args)) return [];
+  return Object.keys(args)
+    .filter((key) => BUILD_ARG_NAME.test(key))
+    .sort();
+}
 
 export type ComposeMount = { volume: string; target: string; readOnly: boolean };
 
