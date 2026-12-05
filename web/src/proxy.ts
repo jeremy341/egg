@@ -32,13 +32,17 @@ const PUBLIC = [
   /^\/api\/stats$/,
   // The homepage deployments feed: public rows of projects whose owners opted in, public repositories only.
   /^\/api\/public\/deployments$/,
-  // The public Nest status page and its data: whether Egg can reach Nest, nothing about any user.
+  // The public Nest status page and the public status-page JSON data (project
+  // pages render server-side; collections serve JSON): nothing about any user.
   /^\/nest-status$/,
-  /^\/api\/status\/nest$/,
+  /^\/api\/status\//,
   // The anonymous security report intake, this exact path only. The public /security form posts here and reads
   // one boolean from GET. The route checks origin, rate limits and size itself. The administrator inbox is under /api/admin.
   /^\/api\/security-reports$/,
   /^\/api\/v1\//,
+  // OAuth protocol routes are anonymous at the proxy; registration/token rate
+  // limits and the authorize route's consent/session checks run in the handlers.
+  /^\/api\/oauth\/(?:authorize|register|token)$/,
   /^\/api\/mcp$/,
 ];
 

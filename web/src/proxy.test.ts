@@ -40,6 +40,7 @@ describe("pages that stay public", () => {
     "/stats",
     "/nest-status",
     "/api/status/nest",
+    "/api/status/collections/abc12345",
     "/api/public/deployments",
     "/status/abc",
     "/api/analytics/script",
