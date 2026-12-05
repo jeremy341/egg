@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import {
   SESSION_COOKIE,
   createSession,
@@ -14,6 +15,8 @@ import { createLocalCredential, localCredential, replaceLocalCredential } from "
 import { hashLocalPassword, localPasswordProblem, verifyLocalPassword } from "@/server/auth/local-password";
 import { revokeOtherSessions } from "@/server/account";
 import { deleteSession } from "@/server/auth/session";
+import { getDb, schema } from "@/server/db";
+import { assertSignupsEnabled } from "@/server/instance-flags";
 
 const LOCAL_OWNER_ID = "local:owner";
 
@@ -30,6 +33,12 @@ function signInError(c: ReturnType<typeof config>, code: string) {
  */
 export const POST = handle(async (req: NextRequest) => {
   if (!localModeEnabled()) throw new HttpError(404, "Not found", "not_found");
+  const db = await getDb();
+  const localOwner = await db.select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.hackClubId, LOCAL_OWNER_ID))
+    .get();
+  if (!localOwner) await assertSignupsEnabled();
   const c = config();
   const ip = clientIp(req.headers);
   // Route handlers do not expose the socket address. With no trusted proxy,

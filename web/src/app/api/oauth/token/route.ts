@@ -2,6 +2,11 @@ import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 import { measureBackendRequest } from "@/server/backend-metrics";
 import { readCappedText } from "@/server/api-v1-http";
+import {
+  exchangeCode as exchangePublicCode,
+  isPublicOAuthClient,
+  OAuthTokenError as PublicOAuthTokenError,
+} from "@/server/auth/oauth-server";
 import { HttpError } from "@/server/http";
 import { clientIp, rateLimiter } from "@/server/rate-limit";
 import { exchangeCode, exchangeRefreshToken } from "@/server/oauth";
@@ -171,6 +176,27 @@ export const POST = oauthRoute(async (req: NextRequest) => {
 
   const limited = tokenRateLimit(req, fields.client_id);
   if (limited) return limited;
+
+  if (await isPublicOAuthClient(fields.client_id!)) {
+    if (fields.client_secret !== undefined) {
+      problem("invalid_client", "Public OAuth clients do not use a client secret.");
+    }
+    try {
+      const token = await exchangePublicCode(new URLSearchParams(fields));
+      return NextResponse.json(
+        {
+          access_token: token.accessToken,
+          token_type: token.tokenType,
+          expires_in: token.expiresIn,
+          scope: token.scope,
+        },
+        { status: 200, headers: NO_STORE }
+      );
+    } catch (err) {
+      if (err instanceof PublicOAuthTokenError) return oauthError(err.error, err.description);
+      throw err;
+    }
+  }
 
   // The exchange consumes the code and issues the token in one transaction.
   // client_secret is optional: PKCE alone authenticates public clients.
