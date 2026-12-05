@@ -87,15 +87,14 @@ export const runners = {
   async deployMetrics(nest, [deploymentId], flags, out, deps, _fail, kit) {
     const data = await nest.getDeploymentMetrics(deploymentId);
     return kit.printData(data, flags, deps, out, (visible) => {
-      const samples = visible.samples ?? [];
-      if (samples.length === 0) return `No metrics for deployment ${kit.clean(deploymentId)}.\n`;
+      const points = visible.metrics?.points ?? [];
+      if (points.length === 0) return `No metrics for deployment ${kit.clean(deploymentId)}.\n`;
       return kit.table(
-        ["TIME", "CPU %", "MEMORY MB", "RESTARTS"],
-        samples.map((sample) => [
-          kit.clean(sample.at),
-          kit.dash(kit.clean(sample.cpuPercent)),
-          kit.dash(kit.clean(sample.memoryMb)),
-          kit.clean(sample.restarts),
+        ["TIME", "CPU %", "MEMORY MB"],
+        points.map((point) => [
+          kit.clean(point.at),
+          kit.dash(kit.clean(point.cpuPercent)),
+          kit.dash(kit.clean(point.memMb)),
         ])
       );
     });

@@ -1,0 +1,16 @@
+apiVersion: score.dev/v1b1
+metadata:
+  name: frontend-app
+containers:
+  web:
+    image: ghcr.io/example/web:latest
+service:
+  ports:
+    http:
+      port: 8080
+frontend:
+  hosts:
+    - app.example.com
+  routes:
+    - path: /
+      port: 8080

@@ -1,5 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
+import { maybePruneAuditLog } from "@/server/audit-retention";
 
 /**
  * Who did what. Written next to the change itself and never allowed to break
@@ -38,6 +39,7 @@ export async function audit(
       orgId: scope.orgId ?? null,
       at: new Date(),
     });
+    await maybePruneAuditLog();
   } catch (err) {
     console.warn("audit write failed", err instanceof Error ? err.message : err);
   }
@@ -68,7 +70,15 @@ export const LABELS: Record<string, string> = {
   "env.sets.variables.set": "Saved shared environment variables in",
   "env.sets.variables.replace": "Replaced shared environment variables in",
   "env.sets.variables.delete": "Removed shared environment variables from",
+  "envset.create": "Created an environment set",
+  "envset.update": "Changed an environment set",
+  "envset.delete": "Deleted an environment set",
+  "envset.set": "Saved a shared variable on",
+  "envset.unset": "Removed a shared variable from",
+  "registry.set": "Saved a registry credential for",
+  "registry.delete": "Removed a registry credential from",
   "deploy.redeploy": "Redeployed",
+  "deploy.archive": "Started an archive deployment of",
   "deploy.rollback": "Rolled back",
   "deploy.cancel": "Canceled a deployment of",
   "deployment.start": "Started",
@@ -92,6 +102,7 @@ export const LABELS: Record<string, string> = {
   "server.rotate_key": "Replaced the SSH key for",
   "server.build_memory": "Changed the build memory limit for",
   "server.build_cpu": "Changed the build CPU limit for",
+  "resource-limits.set": "Changed resource limits for",
   "project.cleanup_request": "Scheduled project cleanup for",
   "account.cleanup_request": "Scheduled account cleanup",
   "account.cleanup_cancel_failed": "Dropped a failed cleanup after acknowledging possibly-unremoved projects",
@@ -125,6 +136,7 @@ export const LABELS: Record<string, string> = {
   "security_report.delete": "Deleted a security report",
   "security_report.capacity_low": "Warned that the security report inbox is nearly full",
   "security_report.source": "Counted an anonymous security report submission",
+  "security.scan": "Ran a configuration security review on",
   "server.disconnect": "Disconnected",
   "domain.update": "Changed domain",
   "analytics.enable": "Turned on analytics for",
@@ -139,12 +151,19 @@ export const LABELS: Record<string, string> = {
   "account.sessions_revoke_all": "Signed out all other browsers",
   "monitor.down": "Detected downtime on",
   "monitor.up": "Detected recovery of",
+  "alert_rule.create": "Added an alert rule to",
+  "alert_rule.update": "Changed an alert rule of",
+  "alert_rule.delete": "Removed an alert rule from",
+  "alert_rule.fire": "Alert rule fired on",
+  "alert_rule.resolve": "Alert rule recovered on",
   "container.orphan_remove": "Removed a leftover from the container",
   "terminal.open": "Opened a terminal on",
   "terminal.close": "Closed a terminal on",
   "token.create": "Created an access token",
   "token.revoke": "Revoked an access token",
   "token.update": "Edited an access token",
+  "oauth.grant": "Granted API access to",
+  "oauth.deny": "Denied API access to",
   "key.create": "Created SSH key",
   "key.revoke": "Revoked SSH key",
   "key.rotate": "Replaced an SSH key for",
@@ -171,6 +190,13 @@ export const LABELS: Record<string, string> = {
   "webhook.delete": "Deleted a webhook",
   "webhook.rotate": "Replaced the secret of a webhook",
   "webhook.test": "Sent a test message to a webhook",
+  "destination.create": "Created a notification destination",
+  "destination.update": "Changed a notification destination",
+  "destination.delete": "Deleted a notification destination",
+  "destination.test": "Sent a test message to a notification destination",
+  "destination.replay": "Replayed failed deliveries to",
+  "destination.route": "Routed notifications of",
+  "destination.unroute": "Stopped routing notifications of",
   "provider.disconnect": "Disconnected a provider",
 };
 

@@ -142,11 +142,16 @@ describe("deploy-core CLI commands", () => {
 
   it("reads the selected deployment's metrics", async () => {
     const metrics = {
-      deploymentId: "dep_1",
-      projectId: "project_1",
-      window: 3600,
-      bucket: 60,
-      samples: [{ at: "2026-01-02T03:04:05.000Z", cpuPercent: 12, memoryMb: 256, restarts: 0 }],
+      metrics: {
+        deploymentId: "dep_1",
+        projectId: "project_1",
+        hours: 24,
+        sampleCount: 1,
+        sampled: false,
+        memPeakMb: 256,
+        cpuPeakPercent: 12,
+        points: [{ at: "2026-01-02T03:04:05.000Z", cpuPercent: 12, memMb: 256 }],
+      },
     };
     const result = await egg(["deploy", "metrics", "dep_1"], {
       "GET /api/v1/deployments/dep_1/metrics": reply(200, metrics),

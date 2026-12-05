@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   jobs: vi.fn(),
   jobStatuses: vi.fn(),
   jobLogs: vi.fn(),
+  latestJobLogs: vi.fn(),
   job: vi.fn(),
   runJob: vi.fn(),
   bulk: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("@/server/scheduled-jobs", () => ({
   deleteJob: mocks.job,
   runJob: mocks.runJob,
   fetchJobLogs: mocks.jobLogs,
+  fetchLatestJobLogs: mocks.latestJobLogs,
 }));
 vi.mock("@/server/deployments-bulk", () => ({
   MAX_BULK: 50,
@@ -109,6 +111,7 @@ beforeEach(() => {
   mocks.jobs.mockReset().mockResolvedValue([]);
   mocks.jobStatuses.mockReset().mockResolvedValue([]);
   mocks.jobLogs.mockReset().mockResolvedValue([]);
+  mocks.latestJobLogs.mockReset().mockResolvedValue({ runId: null, lines: [] });
   mocks.job.mockReset().mockResolvedValue({});
   mocks.runJob.mockReset().mockResolvedValue(undefined);
   mocks.bulk.mockReset().mockResolvedValue([]);
@@ -150,7 +153,7 @@ describe("slow-SSH gates on the remaining SSH-backed routes", () => {
     for (let i = 0; i < RATE_LIMITS.sshCall.limit; i++) {
       expect((await jobLogsRoute(req("/api/projects/p/jobs/j/logs", "GET"), ctxJob("p", "j"))).status).toBe(200);
     }
-    expect(mocks.jobLogs).toHaveBeenCalledTimes(RATE_LIMITS.sshCall.limit);
+    expect(mocks.latestJobLogs).toHaveBeenCalledTimes(RATE_LIMITS.sshCall.limit);
     expect((await listJobsRoute(req("/api/projects/p/jobs?status=1", "GET"), ctxId("p"))).status).toBe(429);
     expect((await updateJobRoute(req("/api/projects/p/jobs/j", "PATCH", {}), ctxJob("p", "j"))).status).toBe(429);
     expect((await deleteJobRoute(req("/api/projects/p/jobs/j", "DELETE"), ctxJob("p", "j"))).status).toBe(429);

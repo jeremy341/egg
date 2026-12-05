@@ -32,6 +32,13 @@ const PARAMS: Record<string, string> = {
   jobId: "JOB",
   crashId: "CRASH",
   containerId: "CID",
+  setId: "SET",
+  installationId: "123",
+  id: "COL",
+  service: "web",
+  registry: "ghcr.io",
+  groupId: "CE",
+  destinationId: "DEST",
 };
 
 function recorder() {
@@ -45,16 +52,28 @@ function recorder() {
 
 type Call$ = (nest: Egg) => Promise<unknown>;
 
-/** One call per endpoint id. A new endpoint without a line here fails the test below. */
+// These routes are covered by their dedicated HTTP handlers: the metrics
+// response is Prometheus text, and archive uploads need a raw gzip request body.
+const NON_JSON_CLIENT_ENDPOINTS = new Set(["get_prometheus_metrics", "deploy_project_archive"]);
+const CLIENT_ENDPOINTS = ENDPOINTS.filter((e) => !NON_JSON_CLIENT_ENDPOINTS.has(e.id));
+
+/** One call per JSON endpoint id. A new endpoint without a line here fails the test below. */
 const CLIENT_CALLS: Record<string, Call$> = {
   get_me: (n) => n.me(),
   list_projects: (n) => n.listProjects(),
   get_project: (n) => n.getProject("P"),
+  list_project_templates: (n) => n.listProjectTemplates(),
   create_project: (n) =>
     n.createProject({ serverId: "S", name: "App", repoUrl: "https://github.com/a/b.git", runtime: "node", port: 3000 }),
+  create_project_from_template: (n) => n.createProjectFromTemplate({ template: "static-vite", serverId: "S" }),
   update_project: (n) => n.updateProject("P", { autoDeploy: false }),
   delete_project: (n) => n.deleteProject("P"),
   list_deployments: (n) => n.listDeployments("P"),
+  get_project_usage: (n) => n.getProjectUsage("P", { window: "24h" }),
+  get_usage: (n) => n.getUsage({ window: "30d" }),
+  get_project_usage_recommendations: (n) => n.getProjectUsageRecommendations("P", { window: "7d" }),
+  get_project_resource_limits: (n) => n.getProjectResourceLimits("P"),
+  set_project_resource_limits: (n) => n.setProjectResourceLimits("P", { cpuCores: 1.5, memoryLimitMb: 1024 }),
   deploy_branch: (n) => n.deploy("P"),
   deploy_from_github_url: (n) => n.deployFromGithubUrl("P", "https://github.com/a/b"),
   redeploy: (n) => n.redeploy("D"),
@@ -63,12 +82,14 @@ const CLIENT_CALLS: Record<string, Call$> = {
   get_rollout: (n) => n.rollout("D", { wait: true }),
   restart_service: (n) => n.restartService("P"),
   get_deployment: (n) => n.getDeployment("D"),
-  get_deployment_metrics: (n) => n.getDeploymentMetrics("D", { window: 12, bucket: 15 }),
+  get_deployment_metrics: (n) => n.getDeploymentMetrics("D", { hours: 24 }),
   get_deployment_logs: (n) => n.getDeploymentLogs("D"),
   list_releases: (n) => n.listReleases("P"),
   analyze_deployment_resources: (n) => n.analyzeDeploymentResources("D"),
   get_deployment_volumes: (n) => n.getDeploymentVolumes("D"),
   get_logs: (n) => n.getLogs("P"),
+  list_crash_events: (n) => n.listCrashEvents("P"),
+  get_crash_event: (n) => n.getCrashEvent("P", "CE"),
   list_domains: (n) => n.listDomains(),
   add_domain: (n) => n.addDomain({ serverId: "S", domain: "app.example.com", port: 3000, projectId: "P" }),
   verify_domain: (n) => n.verifyDomain("DOM"),
@@ -90,8 +111,26 @@ const CLIENT_CALLS: Record<string, Call$> = {
   rotate_deploy_hook: (n) => n.rotateDeployHook("P"),
   revoke_deploy_hook: (n) => n.revokeDeployHook("P"),
   get_notifications: (n) => n.getNotifications("P"),
+  get_instance_flags: (n) => n.getInstanceFlags(),
+  set_instance_flag: (n) => n.setInstanceFlag("announcement", "Maintenance window"),
+  get_smtp_settings: (n) => n.getSmtpSettings(),
+  save_smtp_settings: (n) => n.saveSmtpSettings({ host: "smtp.example.com", port: 587, username: null, fromAddress: "noreply@example.com", secure: false }),
   test_notification: (n) => n.testNotification("P"),
   get_alerts: (n) => n.getAlerts("P"),
+  list_alert_rules: (n) => n.listAlertRules("P"),
+  create_alert_rule: (n) => n.createAlertRule("P", { name: "Rule", metric: "cpu", threshold: 80 }),
+  update_alert_rule: (n) => n.updateAlertRule("P", "R", { threshold: 90 }),
+  delete_alert_rule: (n) => n.deleteAlertRule("P", "R"),
+  list_notification_destinations: (n) => n.listNotificationDestinations(),
+  create_notification_destination: (n) =>
+    n.createNotificationDestination({ name: "Chan", kind: "discord", url: "https://discord.com/api/webhooks/1/2" }),
+  update_notification_destination: (n) => n.updateNotificationDestination("DEST", { name: "Chan" }),
+  delete_notification_destination: (n) => n.deleteNotificationDestination("DEST"),
+  test_notification_destination: (n) => n.testNotificationDestination("DEST"),
+  replay_destination_events: (n) => n.replayNotificationDestination("DEST", { limit: 5, since: "2026-11-05T12:00:00.000Z" }),
+  list_project_notification_destinations: (n) => n.listProjectNotificationDestinations("P"),
+  set_project_notification_destination: (n) => n.setProjectNotificationDestination("P", "DEST", { events: ["alerts"] }),
+  remove_project_notification_destination: (n) => n.removeProjectNotificationDestination("P", "DEST"),
   get_status_page: (n) => n.getStatusPage("P"),
   get_analytics: (n) => n.getAnalytics("P"),
   get_activity: (n) => n.getActivity(),
@@ -152,7 +191,7 @@ const CLIENT_CALLS: Record<string, Call$> = {
   triage_deployment_error: (n) => n.triageDeploymentError("P", "FP", {}),
   diagnose_deployment: (n) => n.diagnoseDeployment("D"),
   get_deployment_next_steps: (n) => n.getDeploymentNextSteps("D"),
-  list_github_repos: (n) => n.listGithubRepos(),
+  list_github_repos: (n) => n.listGithubRepos(123),
   get_github_status: (n) => n.getGithubStatus(),
   add_env_vars: (n) => n.addEnvVars("P", { variables: [] }),
   set_env_vars: (n) => n.setEnvVars("P", { variables: [] }),
@@ -212,7 +251,51 @@ const CLIENT_CALLS: Record<string, Call$> = {
   get_anomalies: (n) => n.getAnomalies("P"),
   get_attack_signals: (n) => n.getAttackSignals("P"),
   get_resource_recommendation: (n) => n.getResourceRecommendation("P"),
-  get_observability_link: (n) => n.getObservabilityLink("P"),};
+  get_observability_link: (n) => n.getObservabilityLink("P"),
+  get_deployment_rollout: (n) => n.getDeploymentRollout("D"),
+  update_domain: (n) => n.updateDomain("DOM", { port: 4000 }),
+  create_status_collection: (n) => n.createStatusCollection({ name: "Status", projectIds: ["P"] }),
+  list_status_collections: (n) => n.listStatusCollections(),
+  update_status_collection: (n) => n.updateStatusCollection("COL", { published: true }),
+  delete_status_collection: (n) => n.deleteStatusCollection("COL"),
+  get_deploy_hook: (n) => n.getDeployHook("P"),
+  get_build_credentials: (n) => n.getBuildCredentials("P"),
+  create_build_credentials: (n) => n.createBuildCredentials("P"),
+  revoke_build_credentials: (n) => n.revokeBuildCredentials("P"),
+  export_env_placeholders: (n) => n.exportEnvPlaceholders("P"),
+  list_env_sets: (n) => n.listEnvSets(),
+  create_env_set: (n) => n.createEnvSet({ name: "Shared" }),
+  update_env_set: (n) => n.updateEnvSet("SET", { name: "Shared" }),
+  delete_env_set: (n) => n.deleteEnvSet("SET", "Shared"),
+  list_env_set_vars: (n) => n.listEnvSetVars("SET"),
+  set_env_set_var: (n) => n.setEnvSetVar("SET", "KEY", { value: "v" }),
+  delete_env_set_var: (n) => n.deleteEnvSetVar("SET", "KEY"),
+  create_scheduled_job: (n) => n.createScheduledJob("P", { name: "Cleanup", schedule: "0 * * * *", command: "true" }),
+  update_scheduled_job: (n) => n.updateScheduledJob("P", "JOB", { name: "Cleanup" }),
+  get_scheduled_job_logs: (n) => n.getScheduledJobLogs("P", "JOB"),
+  list_scheduled_jobs: (n) => n.listScheduledJobs("P"),
+  list_scheduled_job_runs: (n) => n.listScheduledJobRuns("P", "JOB"),
+  get_scheduled_job_run: (n) => n.getScheduledJobRun("P", "JOB", "RUN"),
+  get_scheduled_job_run_logs: (n) => n.getScheduledJobRunLogs("P", "JOB", "RUN"),
+  run_scheduled_job: (n) => n.runScheduledJob("P", "JOB"),
+  cancel_scheduled_job: (n) => n.cancelScheduledJob("P", "JOB"),
+  cancel_scheduled_job_run: (n) => n.cancelScheduledJobRun("P", "JOB", "RUN"),
+  list_github_installations: (n) => n.listGithubInstallations(),
+  list_github_branches: (n) => n.listGithubBranches(123, "owner/repo"),
+  get_resource_overview: (n) => n.getResourceOverview(),
+  get_service_status: (n) => n.getServiceStatus("P"),
+  list_containers: (n) => n.listContainers("P"),
+  get_workload_health: (n) => n.getWorkloadHealth("P", "web"),
+  get_workload_logs: (n) => n.getWorkloadLogs("P", "web"),
+  import_score_project: (n) => n.importScoreProject({ scoreYaml: "score", serverId: "S", repoUrl: "https://github.com/a/b.git" }),
+  list_project_registry_credentials: (n) => n.listProjectRegistryCredentials("P"),
+  set_project_registry_credential: (n) => n.setProjectRegistryCredential("P", "ghcr.io", { username: "robot", secret: "secret" }),
+  delete_project_registry_credential: (n) => n.deleteProjectRegistryCredential("P", "ghcr.io"),
+  list_security_findings: (n) => n.listSecurityFindings("P"),
+  scan_security_findings: (n) => n.scanSecurityFindings("P"),
+  scan_project_image: (n) => n.scanProjectImage("P", { imageRef: "alpine:3.20" }),
+  list_project_image_scans: (n) => n.listProjectImageScans("P"),
+};
 
 function expectedPath(template: string): string {
   return template.replace(/\{([^}]+)\}/g, (_, name: string) => {
@@ -223,12 +306,14 @@ function expectedPath(template: string): string {
 }
 
 describe("the typed client covers the whole public API", () => {
-  it("has a client call for every endpoint, and none for an endpoint that is gone", () => {
-    const ids = ENDPOINTS.map((e) => e.id).sort();
+  it("has a client call for every JSON endpoint, and keeps raw-only routes out", () => {
+    const rawOnly = ENDPOINTS.filter((e) => NON_JSON_CLIENT_ENDPOINTS.has(e.id)).map((e) => e.id).sort();
+    expect(rawOnly).toEqual(["deploy_project_archive", "get_prometheus_metrics"]);
+    const ids = CLIENT_ENDPOINTS.map((e) => e.id).sort();
     expect(Object.keys(CLIENT_CALLS).sort()).toEqual(ids);
   });
 
-  it.each(ENDPOINTS.map((e) => [e.id, e.method, e.path] as const))("%s uses %s %s", async (id, method, path) => {
+  it.each(CLIENT_ENDPOINTS.map((e) => [e.id, e.method, e.path] as const))("%s uses %s %s", async (id, method, path) => {
     const call = CLIENT_CALLS[id];
     expect(call, `The client has no method for ${id}`).toBeTypeOf("function");
     const { nest, calls } = recorder();
@@ -279,11 +364,15 @@ describe("request bodies and queries of the newer calls", () => {
     await nest.writeFile("P", { path: "shared/a.txt", content: "hi", overwrite: true });
     await nest.updateProject("P", { port: 4000 });
     await nest.terminalOpen("P", { cols: 120, rows: 40 });
+    await nest.setProjectResourceLimits("P", { cpuCores: null, memoryLimitMb: 1024 });
+    await nest.replayNotificationDestination("DEST", { limit: 5, since: "2026-11-05T12:00:00.000Z" });
     expect(calls[0].url).toBe("https://x.test/api/v1/projects/P/env/A%20B");
     expect(JSON.parse(calls[0].init.body!)).toEqual({ value: "secret", target: "preview" });
     expect(JSON.parse(calls[1].init.body!)).toEqual({ path: "shared/a.txt", content: "hi", overwrite: true });
     expect(JSON.parse(calls[2].init.body!)).toEqual({ port: 4000 });
     expect(JSON.parse(calls[3].init.body!)).toEqual({ cols: 120, rows: 40 });
+    expect(JSON.parse(calls[4].init.body!)).toEqual({ cpuCores: null, memoryLimitMb: 1024 });
+    expect(JSON.parse(calls[5].init.body!)).toEqual({ limit: 5, since: "2026-11-05T12:00:00.000Z" });
   });
 
   it("sends flags and paths as query strings, and leaves out what was not given", async () => {

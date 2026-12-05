@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
@@ -14,9 +14,9 @@ import { terminals } from "@/server/terminal";
  * has a short list of scopes and an expiry. Tokens can NOT create other tokens,
  * and they can never reach leftover removal, the permission switches, or account,
  * session and token management: those stay with a signed-in browser on purpose.
- * The terminal and file scopes exist but are tight: they last 7 days at most
- * (see `SHORT_LIVED_SCOPES`) and only work while the owner has the matching
- * per-server switch on.
+ * Terminal, file-change and saved-job execution scopes are short-lived:
+ * they last 7 days at most (see `SHORT_LIVED_SCOPES`). Terminal and file
+ * changes also need the owner's matching per-server switch.
  */
 
 export const SCOPES = [
@@ -32,7 +32,9 @@ export const SCOPES = [
   "domains:read",
   "domains:write",
   "notifications:read",
+  "notifications:write",
   "alerts:read",
+  "alerts:write",
   "analytics:read",
   "activity:read",
   "resources:read",
@@ -48,17 +50,19 @@ export type Scope = (typeof SCOPES)[number];
 export const SCOPE_LABEL: Record<Scope, string> = {
   "projects:read": "Read projects, their settings and status page",
   "projects:write": "Create, change and delete projects, including build and start commands",
-  "deployments:read": "Read deployments and build output",
+  "deployments:read": "Read deployments, build output and whether a deploy hook is set",
   "deployments:write": "Deploy, redeploy, cancel and roll back, and replace or revoke the deploy hook",
-  "jobs:read": "List scheduled command jobs and read their latest status and logs",
-  "jobs:write": "Create, change, run and delete scheduled command jobs",
   "logs:read": "Read runtime logs",
-  "env:read": "Read environment variable names, targets, secret flags and values explicitly marked non-secret",
+  "jobs:read": "Read scheduled jobs, their timer state, recent output and run history",
+  "jobs:write": "Create, change, run and delete saved jobs (expires within 7 days)",
+  "env:read": "Read environment variable names, targets and secret flags; values are available only for variables explicitly marked non-secret",
   "env:write": "Set and remove environment variables",
   "domains:read": "Read domains",
   "domains:write": "Add, check and remove domains",
   "notifications:read": "Read notification settings and send a test message",
+  "notifications:write": "Create and route notification destinations (Discord, Slack, webhooks)",
   "alerts:read": "Read alert settings and history",
+  "alerts:write": "Create, change and delete custom alert rules",
   "analytics:read": "Read visitor analytics and client error groups",
   "activity:read": "Read your activity log",
   "resources:read": "Read CPU, memory and disk, now and over time",
@@ -71,14 +75,16 @@ export const SCOPE_LABEL: Record<Scope, string> = {
 };
 
 /**
- * Scopes that act on the container itself. A token holding one lives at most
- * `SHORT_LIVED_MAX_DAYS` days, enforced when it is created and when it is edited.
- * The owner's per-server switch (terminal, file changes) must also be on.
+ * Permissions that can run commands on the container or change files. A token
+ * holding one lives at most `SHORT_LIVED_MAX_DAYS` days, enforced on create/edit.
+ * Terminal and file changes also need the owner's matching per-server switch;
+ * jobs:write only manages named saved jobs and starts their saved commands;
+ * it does not provide an ad-hoc command endpoint.
  */
-export const SHORT_LIVED_SCOPES: readonly Scope[] = ["terminal:use", "files:write"];
+export const SHORT_LIVED_SCOPES: readonly Scope[] = ["terminal:use", "files:write", "jobs:write"];
 export const SHORT_LIVED_MAX_DAYS = 7;
 
-export const SHORT_LIVED_NOTE = `A token with the terminal or file change permission expires in ${SHORT_LIVED_MAX_DAYS} days at most.`;
+export const SHORT_LIVED_NOTE = "A token with the terminal or file change permission, or saved-job run permission, expires in " + SHORT_LIVED_MAX_DAYS + " days at most.";
 
 export const holdsShortLivedScope = (scopes: readonly string[]) =>
   scopes.some((s) => (SHORT_LIVED_SCOPES as readonly string[]).includes(s));
@@ -90,6 +96,7 @@ const DAY = 86_400_000;
 export const createTokenInput = z.object({
   name: z.string().trim().min(1, "Give the token a name.").max(60),
   scopes: z.array(z.enum(SCOPES)).min(1, "Pick at least one permission.").max(SCOPES.length),
+  projectIds: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
   /** Days until it expires. Left out, it is 90 days, or 7 for a token that holds a container scope. */
   expiresInDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365)]).optional(),
 });
@@ -117,6 +124,7 @@ export type TokenSummary = {
   name: string;
   prefix: string;
   scopes: Scope[];
+  projectIds: string[];
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string;
@@ -130,6 +138,7 @@ export function summarize(row: TokenRow, now = Date.now()): TokenSummary {
     name: row.name,
     prefix: row.prefix,
     scopes: parseScopes(row.scopes),
+    projectIds: parseProjectIds(row.projectIds),
     createdAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
     expiresAt: row.expiresAt.toISOString(),
@@ -142,6 +151,17 @@ function parseScopes(raw: string): Scope[] {
   try {
     const list = JSON.parse(raw) as unknown;
     return Array.isArray(list) ? list.filter((s): s is Scope => (SCOPES as readonly string[]).includes(s as string)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseProjectIds(raw: string): string[] {
+  try {
+    const list = JSON.parse(raw) as unknown;
+    return Array.isArray(list)
+      ? [...new Set(list.filter((id): id is string => typeof id === "string" && id.length > 0))]
+      : [];
   } catch {
     return [];
   }
@@ -167,6 +187,17 @@ export async function createApiToken(userId: string, raw: unknown, now = new Dat
       throw new HttpError(400, `You can have up to ${MAX_TOKENS_PER_USER} active tokens. Revoke one first.`, "limit");
     }
 
+    const projectIds = [...new Set(input.projectIds ?? [])];
+    if (projectIds.length > 0) {
+      const ownedProjects = await tx
+        .select({ id: schema.projects.id })
+        .from(schema.projects)
+        .where(and(eq(schema.projects.userId, userId), inArray(schema.projects.id, projectIds)));
+      if (ownedProjects.length !== projectIds.length) {
+        throw new HttpError(400, "Every selected project must belong to your account.", "validation");
+      }
+    }
+
     const short = holdsShortLivedScope(input.scopes);
     const days = input.expiresInDays ?? (short ? SHORT_LIVED_MAX_DAYS : 90);
     if (short && days > SHORT_LIVED_MAX_DAYS) {
@@ -180,6 +211,7 @@ export async function createApiToken(userId: string, raw: unknown, now = new Dat
       prefix: secret.slice(0, TOKEN_PREFIX.length + 6),
       hash: sha256Hex(secret),
       scopes: JSON.stringify([...new Set(input.scopes)]),
+      projectIds: JSON.stringify(projectIds),
       createdAt: now,
       lastUsedAt: null,
       expiresAt: new Date(now.getTime() + days * DAY),
@@ -275,7 +307,7 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
   return summarize(rows[0], now.getTime());
 }
 
-export type Principal = { userId: string; tokenId: string; scopes: Scope[] };
+export type Principal = { userId: string; tokenId: string; scopes: Scope[]; projectIds?: string[] };
 
 /**
  * Map an OAuth token's hierarchical MCP scopes onto the API scopes the rest of
@@ -327,7 +359,12 @@ export async function principalFor(secret: string | null, now = new Date()): Pro
   if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() > 3_600_000) {
     await db.update(schema.apiTokens).set({ lastUsedAt: now }).where(eq(schema.apiTokens.id, row.id));
   }
-  return { userId: row.userId, tokenId: row.id, scopes: parseScopes(row.scopes) };
+  return {
+    userId: row.userId,
+    tokenId: row.id,
+    scopes: parseScopes(row.scopes),
+    projectIds: parseProjectIds(row.projectIds),
+  };
 }
 
 /** Throw 403 unless the principal holds the scope. */

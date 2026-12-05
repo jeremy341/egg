@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
+import { captureCrashFromJournalLines } from "@/server/crash-events";
 import { getDb, schema } from "@/server/db";
 import { DEFAULT_UNIT_DIR, serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { config } from "@/server/config";
@@ -91,10 +92,11 @@ export async function fetchRuntimeLogPage(
   if (res.code !== 0) {
     throw new HttpError(502, "Could not read the logs from your container.", "upstream");
   }
-  return pageLogLines(
-    res.stdout.split(/\r?\n/).filter((l) => l.length > 0),
-    { lines, asked, q, level, cursor }
-  );
+  const journalLines = res.stdout.split(/\r?\n/).filter((l) => l.length > 0);
+  // Journal reads are also where crashes surface; keep a durable snapshot when
+  // one is in this window. The capture never throws and adds only a small write.
+  await captureCrashFromJournalLines(project.id, journalLines);
+  return pageLogLines(journalLines, { lines, asked, q, level, cursor });
 }
 
 /** Read service journal lines around a timestamp, in journal order. */

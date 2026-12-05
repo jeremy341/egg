@@ -24,11 +24,11 @@ export const DEFAULT_EXPIRY_DAYS = 90;
 export const DEPLOY_SCOPE = "deployments:write";
 
 /**
- * Permissions that act on the container itself. A token that holds one expires
- * within `SHORT_LIVED_DAYS`. Mirrors SHORT_LIVED_SCOPES in server/api-tokens.ts,
- * which enforces it (a test keeps the two equal).
+ * Permissions that can run commands on the container or change files. A token
+ * that holds one expires within `SHORT_LIVED_DAYS`. Mirrors SHORT_LIVED_SCOPES
+ * in server/api-tokens.ts, which enforces it (a test keeps the two equal).
  */
-export const SHORT_LIVED_SCOPES: readonly string[] = ["terminal:use", "files:write"];
+export const SHORT_LIVED_SCOPES: readonly string[] = ["terminal:use", "files:write", "jobs:write"];
 export const SHORT_LIVED_DAYS = 7;
 
 export const holdsShortLived = (scopes: readonly string[]) => scopes.some((s) => SHORT_LIVED_SCOPES.includes(s));
@@ -41,6 +41,7 @@ export function scopeBadge(id: string): string | null {
   if (id === DEPLOY_SCOPE) return "Can start builds";
   if (id === "terminal:use") return "Runs commands";
   if (id === "files:write") return "Changes files";
+  if (id === "jobs:write") return "Runs saved jobs";
   if (id === "projects:write") return "Can change or delete projects";
   return isChangeScope(id) ? "Can change things" : null;
 }
@@ -53,11 +54,14 @@ export function scopeNote(id: string): string | null {
   if (id === "files:write") {
     return "Needs file changes switched on for the server, with the same recent sign-in rule. Only the shared/ folder can change, never the live release.";
   }
+  if (id === "jobs:write") {
+    return "Creates, changes, pauses or resumes saved jobs, and can start a saved command. It cannot send an ad-hoc command or stop one already running; tokens with this permission expire within 7 days.";
+  }
   return null;
 }
 
 export const SHORT_LIVED_NOTE =
-  "A token with the terminal or file change permission expires in 7 days at most, so a lost token stops working soon.";
+  "A token with the terminal or file change permission, or saved-job run permission, expires in 7 days at most, so a lost token stops working soon.";
 
 export type TokenStatus = "active" | "expired" | "revoked";
 export const STATUS_LABEL: Record<TokenStatus, string> = {

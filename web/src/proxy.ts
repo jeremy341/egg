@@ -42,7 +42,7 @@ const PUBLIC = [
   /^\/api\/v1\//,
   // OAuth protocol routes are anonymous at the proxy; registration/token rate
   // limits and the authorize route's consent/session checks run in the handlers.
-  /^\/api\/oauth\/(?:authorize|register|token)$/,
+  /^\/api\/oauth\/(?:authorize|register|token|revoke)$/,
   /^\/api\/mcp$/,
 ];
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DOCS_NAV, DOCS_SECTIONS } from "@/app/(app)/docs/_data/nav";
-import { SUMMARIES } from "@/app/(app)/docs/_data/summaries";
+import { DOCS_NAV, DOCS_SECTIONS } from "@/app/(docs)/docs/_data/nav";
+import { SUMMARIES } from "@/app/(docs)/docs/_data/summaries";
 import { buildDocsMarkdown, buildLlmsTxt, docsMarkdownPath } from "@/server/docs-export";
 
 describe("docs Markdown export", () => {

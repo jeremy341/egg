@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { CONTENT } from "@/app/(app)/docs/_content";
-import { DOCS_NAV, getSection } from "@/app/(app)/docs/_data/nav";
-import { SUMMARIES } from "@/app/(app)/docs/_data/summaries";
+import { CONTENT } from "@/app/(docs)/docs/_content";
+import { DOCS_NAV, getSection } from "@/app/(docs)/docs/_data/nav";
+import { SUMMARIES } from "@/app/(docs)/docs/_data/summaries";
 
 type HtmlText = { kind: "text"; value: string };
 type HtmlElement = { kind: "element"; tag: string; attrs: Record<string, string>; children: HtmlNode[] };

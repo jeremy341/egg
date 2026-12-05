@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { audit, auditKeyNames } from "@/server/audit";
 import { pickCloneSettings, type CloneSettings } from "@/server/clone-settings";
+import { refreshConfigSecurityForProject } from "@/server/config-security";
 import { newId, open, seal } from "@/server/crypto";
 import { getDb, schema, withLockRetry, type Db } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -13,7 +14,7 @@ import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
-import { assertInstallationOwned, GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
+import { assertInstallationOwned, GithubError, listInstallationBranches, verifyGithubRepositoryBranch } from "@/server/github/app";
 import { HttpError, notFound } from "@/server/http";
 import { moveDomainsToPort } from "@/server/domains";
 import { getServerForUser } from "@/server/servers";
@@ -25,6 +26,7 @@ import { assertProjectAccess, type ProjectLevel } from "@/server/permissions";
 import { forgetDeliveriesForDeployments } from "@/server/webhooks";
 import { providerClientForUser, publicProviderClient, repositoryNameFromUrl, validateProviderSource } from "@/server/providers/connections";
 import { genericGitEnvironment } from "@/server/providers/generic";
+import { PREBUILT_COMPOSE_FILE_PATH, PREBUILT_COMPOSE_SERVICE } from "@/server/deploy/prebuilt-compose";
 
 export type ProjectRow = typeof schema.projects.$inferSelect;
 export type DeploymentRow = typeof schema.deployments.$inferSelect;
@@ -73,6 +75,50 @@ const repoFilePath = z
     "Must be a relative path inside the repository"
   );
 
+/** A Docker build stage name, as a Dockerfile's `FROM ... AS <name>` writes it. */
+const dockerTargetStage = z
+  .string()
+  .trim()
+  .max(128)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/, "Stage names use letters, digits, . _ and -, and do not start with . or -");
+
+/** A glob path pattern a push must touch (include) or never count (exclude) for an auto-deploy. */
+const watchPath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (v) => !v.startsWith("/") && !v.split(/[\\/]/).includes("..") && !/[\u0000-\u001f]/.test(v),
+    "Must be a relative path pattern inside the repository"
+  );
+
+/** Build arguments share the build shell's environment, so these are always set by Egg. */
+const RESERVED_BUILD_ARGS = new Set(["PATH", "HOME", "EGG"]);
+
+const buildArgsInput = z
+  .record(z.string().min(1).max(100), z.string().max(10_000))
+  .superRefine((args, ctx) => {
+    for (const key of Object.keys(args)) {
+      if (!ENV_KEY.test(key)) {
+        ctx.addIssue({ code: "custom", message: `Invalid build argument name: ${key}` });
+      } else if (RESERVED_BUILD_ARGS.has(key.toUpperCase())) {
+        ctx.addIssue({ code: "custom", message: `That build argument name is set by Egg: ${key}` });
+      }
+    }
+  })
+  .nullable()
+  .optional();
+
+/** Seal each build-argument value for the project row; null when there is nothing to store. */
+function sealBuildArgs(args: Record<string, string> | null, projectId: string): string | null {
+  if (!args) return null;
+  const sealed = Object.fromEntries(
+    Object.entries(args).map(([key, value]) => [key, seal(value, `build-arg:${projectId}:${key}`)])
+  );
+  return Object.keys(sealed).length ? JSON.stringify(sealed) : null;
+}
+
 /** A git branch name. Every entry point uses this one rule, so a name that is refused in one place is refused everywhere. */
 export const branch = z
   .string()
@@ -104,7 +150,24 @@ const port = z
     `Ports ${PREVIEW_PORT_MIN} to ${PREVIEW_PORT_MAX} are reserved for previews`
   );
 
-export const createProjectInput = z.object({
+/** Lowercase Docker image references with an optional registry, tag, or sha256 digest. */
+const dockerReference = z
+  .string()
+  .min(1)
+  .max(500)
+  .regex(
+    /^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})\/)?[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*(?::[a-z0-9_][a-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})?$/,
+    "Enter a lowercase Docker image reference with an optional tag or sha256 digest"
+  )
+  .refine((value) => !/[\s\u0000-\u001f\u007f]/.test(value), "Image references cannot contain spaces or control characters")
+  .refine((value) => {
+    if (!value.includes("/")) return true;
+    const first = value.split("/")[0];
+    const registryPort = /:([0-9]+)$/.exec(first);
+    return !registryPort || (Number(registryPort[1]) > 0 && Number(registryPort[1]) <= 65535);
+  }, "Registry ports must be between 1 and 65535");
+
+const projectInputShape = z.object({
   serverId: z.string().min(1),
   name: z.string().trim().min(1).max(60),
   slug: z.string().trim().toLowerCase().optional(),
@@ -125,6 +188,8 @@ export const createProjectInput = z.object({
   imageRef: z.string().trim().max(IMAGE_REF_MAX).nullable().optional(),
   /** Image mode only: when Docker pulls the image. Defaults to "auto". */
   pullPolicy: z.enum(PULL_POLICIES).optional(),
+  /** Run this registry image directly; only used in Compose mode. */
+  prebuiltImage: dockerReference.optional(),
   /** Dockerfile path relative to the repository root; used only in "dockerfile" mode. */
   dockerfilePath: repoFilePath.nullable().optional(),
   /** Compose file path relative to the repository root; used only in "compose" mode. */
@@ -133,6 +198,14 @@ export const createProjectInput = z.object({
   composeService: z.string().trim().max(100).nullable().optional(),
   /** Port the container image listens on; used only in Docker modes. */
   containerPort: port.nullable().optional(),
+  /** Build stage to end the image at; used only in "dockerfile" mode. */
+  dockerTargetStage: dockerTargetStage.nullable().optional(),
+  /** Docker build arguments; used only in "dockerfile" mode. Values are sealed on save and never returned. */
+  buildArgs: buildArgsInput,
+  /** Glob path patterns a push must touch before an auto-deploy runs; empty matches every path. */
+  watchPathsInclude: z.array(watchPath).max(50).nullable().optional(),
+  /** Glob path patterns that never count towards an auto-deploy, even when an include pattern matched. */
+  watchPathsExclude: z.array(watchPath).max(50).nullable().optional(),
   installCommand: command,
   buildCommand: command,
   startCommand: command,
@@ -152,13 +225,22 @@ export const createProjectInput = z.object({
   adopted: z.boolean().default(false),
 });
 
+export const createProjectInput = projectInputShape.superRefine((input, ctx) => {
+  if (input.prebuiltImage !== undefined && input.deploymentMode !== "compose") {
+    ctx.addIssue({ code: "custom", path: ["prebuiltImage"], message: "Prebuilt images are only available in Compose mode." });
+  }
+  if (input.prebuiltImage === undefined && input.deploymentMode !== "image" && !input.repoUrl) {
+    ctx.addIssue({ code: "custom", path: ["repoUrl"], message: "A repository URL is required unless you deploy a prebuilt image." });
+  }
+});
+
 /**
  * An update changes only what it sends. Zod 4 fills a default into a key that is left out, even
  * under .partial(), so the defaults of the create schema are removed here first. Otherwise a rename
  * would silently reset the branch, root folder, health path and auto deploy.
  */
-export const updateProjectInput = createProjectInput
-  .omit({ serverId: true, slug: true, repoUrl: true, repoFullName: true, installationId: true, sourceProvider: true, providerConnectionId: true, adopted: true })
+export const updateProjectInput = projectInputShape
+  .omit({ serverId: true, slug: true, repoFullName: true, installationId: true, sourceProvider: true, providerConnectionId: true, adopted: true })
   .extend({
     productionBranch: createProjectInput.shape.productionBranch.removeDefault(),
     rootDir: createProjectInput.shape.rootDir.removeDefault(),
@@ -169,8 +251,14 @@ export const updateProjectInput = createProjectInput
     deployStrategy: createProjectInput.shape.deployStrategy.removeDefault(),
     /** Refuses deletion (and moving to the trash) while on. Set from the app's settings. */
     deletionProtected: z.boolean(),
+    prebuiltImage: dockerReference.nullable().optional(),
   })
-  .partial();
+  .partial()
+  .superRefine((input, ctx) => {
+    if (input.prebuiltImage != null && input.deploymentMode !== undefined && input.deploymentMode !== "compose") {
+      ctx.addIssue({ code: "custom", path: ["prebuiltImage"], message: "Prebuilt images are only available in Compose mode." });
+    }
+  });
 
 export const updateGithubRepositoryInput = z.object({
   repoFullName: z
@@ -264,44 +352,75 @@ async function assertGithubLinks(
   }
 }
 
+/** A linked GitHub source can only be pointed at a branch in its stored repository. */
+async function assertInstalledGithubBranch(
+  userId: string,
+  project: ProjectRow,
+  branchName: string
+): Promise<void> {
+  if (project.installationId === null || !project.repoFullName) return;
+  try {
+    await assertInstallationOwned(userId, project.installationId);
+    const branches = await listInstallationBranches(project.installationId, project.repoFullName);
+    if (!branches.some((branch) => branch.name === branchName)) {
+      throw new HttpError(
+        400,
+        `GitHub does not have a branch named "${branchName}" in ${project.repoFullName}.`,
+        "validation"
+      );
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    if (err instanceof GithubError) {
+      if (err.status === 403) throw new HttpError(403, err.message, "forbidden");
+      if (err.status === 404) throw new HttpError(404, err.message, "github");
+    }
+    throw new HttpError(502, "GitHub could not confirm that branch. Try again later.", "github");
+  }
+}
+
 export async function createProject(userId: string, raw: unknown): Promise<ProjectRow> {
   await assertAccountCanWrite(userId);
   const input = createProjectInput.parse(raw);
   const isImage = input.deploymentMode === "image";
-  if (!isImage && !input.repoUrl) throw new HttpError(400, "Enter the repository URL.", "validation");
-  if (!isImage && !input.runtime) throw new HttpError(400, "Choose a runtime.", "validation");
+  const prebuiltImage = input.prebuiltImage ?? null;
+  const prebuilt = prebuiltImage !== null;
+  const repoUrl = prebuilt ? `docker://${prebuiltImage}` : input.repoUrl;
+  const sourceProvider = prebuilt ? "generic" : input.sourceProvider;
+  if (!isImage && !prebuilt && !repoUrl) throw new HttpError(400, "Enter the repository URL.", "validation");
+  if (!isImage && !prebuilt && !input.runtime) throw new HttpError(400, "Choose a runtime.", "validation");
   if (!isImage && (input.imageRef != null || input.pullPolicy !== undefined)) throw new HttpError(400, "Image settings apply only to image apps.", "validation");
   const imageRef = isImage ? checkImageRef(input.imageRef) : null;
   if (input.port !== undefined && input.listenPort !== undefined && input.port !== input.listenPort) throw new HttpError(400, "Port and listenPort must agree.", "validation");
   const selectedPort = input.listenPort !== undefined ? input.listenPort : (input.port ?? (isImage ? IMAGE_DEFAULT_PORT : undefined));
-  if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
+  if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage && !prebuilt) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
   if (input.workloadKind === "web" && selectedPort == null) throw new HttpError(400, "A web project needs a port.", "validation");
   if (input.workloadKind === "worker" && input.runtime === "static") throw new HttpError(400, "Static sites need a web workload.", "validation");
   if (input.deploymentMode === "dockerfile" && !input.dockerfilePath) throw new HttpError(400, "A Dockerfile project needs the Dockerfile path.", "validation");
-  if (input.deploymentMode === "compose" && (!input.composeFilePath || !input.composeService)) throw new HttpError(400, "A Compose project needs the Compose file path and the service to run.", "validation");
-  if (input.deploymentMode !== "native" && input.buildLocation === "github") throw new HttpError(400, "Container projects build their image on your server. GitHub build settings are for native projects.", "validation");
+  if (input.deploymentMode === "compose" && !prebuilt && (!input.composeFilePath || !input.composeService)) throw new HttpError(400, "A Compose project needs the Compose file path and the service to run.", "validation");
+  if (input.deploymentMode !== "native" && !prebuilt && input.buildLocation === "github") throw new HttpError(400, "Container projects build their image on your server. GitHub build settings are for native projects.", "validation");
   const db = await getDb();
   await getServerForUser(userId, input.serverId);
-  let providerRepoName = input.repoFullName ?? null;
+  let providerRepoName = prebuilt ? null : input.repoFullName ?? null;
 
-  if (isImage) {
-    // An image app has no repository to check; the reference was checked above.
+  if (isImage || prebuilt) {
+    // Image apps and prebuilt Compose projects have no repository to verify.
     providerRepoName = null;
-  } else if (input.sourceProvider === "github") {
+  } else if (sourceProvider === "github") {
     if (input.providerConnectionId) throw new HttpError(400, "GitHub uses an installation, not a provider connection.", "validation");
-    try { assertCloneUrl(input.repoUrl); } catch (e) {
+    try { assertCloneUrl(repoUrl); } catch (e) {
       if (e instanceof BuildError) throw new HttpError(400, e.message, "validation");
       throw e;
     }
-    await assertGithubLinks(userId, input);
-  } else if (input.sourceProvider === "generic") {
+    await assertGithubLinks(userId, { ...input, repoUrl });
+  } else if (sourceProvider === "generic") {
     if (input.providerConnectionId || input.installationId || input.buildLocation === "github") throw new HttpError(400, "Generic Git supports public HTTPS only.", "validation");
-    try { await genericGitEnvironment(input.repoUrl); } catch { throw new HttpError(400, "Enter a public HTTPS repository on a public host.", "validation"); }
+    try { await genericGitEnvironment(repoUrl); } catch { throw new HttpError(400, "Enter a public HTTPS repository on a public host.", "validation"); }
   } else {
     if (input.installationId || input.buildLocation === "github") throw new HttpError(400, "GitHub build settings cannot be used for this provider.", "validation");
-    const api = input.providerConnectionId ? await providerClientForUser(userId, input.providerConnectionId, input.sourceProvider) : publicProviderClient(input.sourceProvider, input.repoUrl);
-    providerRepoName ??= repositoryNameFromUrl(input.repoUrl);
-    await validateProviderSource(api, { repoFullName: providerRepoName, repoUrl: input.repoUrl, productionBranch: input.productionBranch }, !input.providerConnectionId);
+    const api = input.providerConnectionId ? await providerClientForUser(userId, input.providerConnectionId, sourceProvider) : publicProviderClient(sourceProvider, repoUrl);
+    providerRepoName ??= repositoryNameFromUrl(repoUrl);
+    await validateProviderSource(api, { repoFullName: providerRepoName, repoUrl, productionBranch: input.productionBranch }, !input.providerConnectionId);
   }
 
   const slug = input.slug ? input.slug : slugify(input.name);
@@ -360,11 +479,11 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
       serverId: input.serverId,
       slug,
       name: input.name,
-      repoUrl: input.repoUrl,
+      repoUrl,
       repoFullName: providerRepoName,
-      sourceProvider: input.sourceProvider,
-      providerConnectionId: input.providerConnectionId ?? null,
-      installationId: input.installationId ?? null,
+      sourceProvider,
+      providerConnectionId: prebuilt ? null : input.providerConnectionId ?? null,
+      installationId: prebuilt ? null : input.installationId ?? null,
       productionBranch: input.productionBranch,
       rootDir: input.rootDir,
       runtime: input.runtime ?? "command",
@@ -376,19 +495,32 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
       // Container settings only mean something in Docker modes; native projects
       // store none, so switching modes never leaves stale file paths behind.
       dockerfilePath: input.deploymentMode === "dockerfile" ? input.dockerfilePath ?? null : null,
-      composeFilePath: input.deploymentMode === "compose" ? input.composeFilePath ?? null : null,
-      composeService: input.deploymentMode === "compose" ? input.composeService ?? null : null,
+      composeFilePath: input.deploymentMode === "compose"
+        ? prebuilt
+          ? input.composeFilePath?.replace(/\\/g, "/") || PREBUILT_COMPOSE_FILE_PATH
+          : input.composeFilePath ?? null
+        : null,
+      composeService: input.deploymentMode === "compose"
+        ? prebuilt
+          ? input.composeService || PREBUILT_COMPOSE_SERVICE
+          : input.composeService ?? null
+        : null,
+      prebuiltImage,
       containerPort: isImage ? (selectedPort ?? null) : input.deploymentMode === "native" ? null : input.containerPort ?? null,
+      dockerTargetStage: input.deploymentMode === "dockerfile" ? input.dockerTargetStage ?? null : null,
+      buildArgs: input.deploymentMode === "dockerfile" ? sealBuildArgs(input.buildArgs ?? null, id) : null,
+      watchPathsInclude: JSON.stringify(input.watchPathsInclude ?? []),
+      watchPathsExclude: JSON.stringify(input.watchPathsExclude ?? []),
       installCommand: input.installCommand || null,
       buildCommand: input.buildCommand || null,
       startCommand: input.startCommand || null,
       outputDir: input.outputDir || null,
-      buildLocation: input.buildLocation ?? "container",
+      buildLocation: prebuilt ? "container" : input.buildLocation ?? "container",
       buildCacheEnabled: input.buildCacheEnabled ?? false,
       port: selectedPort ?? 0,
       listenPort: selectedPort ?? null,
       healthPath: input.healthPath,
-      autoDeploy: isImage || input.sourceProvider !== "github" || input.adopted ? false : input.autoDeploy,
+      autoDeploy: isImage || prebuilt || sourceProvider !== "github" || input.adopted ? false : input.autoDeploy,
       createdAt: now,
       updatedAt: now,
     }).catch((err: unknown) => {
@@ -402,6 +534,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
     });
   }));
   await audit(userId, "project.create", id, { name: input.name });
+  await refreshConfigSecurityForProject(id);
   return assertOwned(userId, id);
 }
 
@@ -443,7 +576,28 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
   await assertAccountCanWrite(userId);
   const input = updateProjectInput.parse(raw);
   const project = await getProjectAtLevel(userId, projectId, "edit");
-  if (input.autoDeploy && project.sourceProvider !== "github" && !project.providerWebhookSecretEnc) throw new HttpError(400, "Configure a provider webhook before enabling automatic deployments.", "validation");
+  const prebuiltImageTouched = input.prebuiltImage !== undefined;
+  const prebuiltImageChanged = prebuiltImageTouched && input.prebuiltImage !== project.prebuiltImage;
+  const selectedPrebuiltImage = prebuiltImageTouched ? input.prebuiltImage : project.prebuiltImage;
+  const hasPrebuiltImage = selectedPrebuiltImage !== null && selectedPrebuiltImage !== undefined;
+  const clearingPrebuiltImage = input.prebuiltImage === null && project.prebuiltImage !== null;
+  const selectedMode = input.deploymentMode ?? project.deploymentMode;
+
+  if (hasPrebuiltImage && selectedMode !== "compose") throw new HttpError(400, "Prebuilt images are only available in Compose mode.", "validation");
+  if (clearingPrebuiltImage) {
+    if (!input.repoUrl || input.repoUrl.startsWith("docker://")) {
+      throw new HttpError(400, "Provide a repository URL when clearing the prebuilt image.", "validation");
+    }
+    try { await genericGitEnvironment(input.repoUrl); }
+    catch { throw new HttpError(400, "Enter a public HTTPS repository on a public host.", "validation"); }
+  } else if (input.repoUrl !== undefined) {
+    throw new HttpError(400, "A repository URL can only be supplied when clearing a prebuilt image.", "validation");
+  }
+
+  if (!hasPrebuiltImage && input.productionBranch !== undefined && project.sourceProvider === "github") {
+    await assertInstalledGithubBranch(userId, project, input.productionBranch);
+  }
+  if (!hasPrebuiltImage && input.autoDeploy && project.sourceProvider !== "github" && !project.providerWebhookSecretEnc) throw new HttpError(400, "Configure a provider webhook before enabling automatic deployments.", "validation");
   if (input.workloadKind && input.workloadKind !== project.workloadKind) throw new HttpError(400, "Create a separate project to change between a web service and a worker.", "validation");
   if (input.port !== undefined && input.listenPort !== undefined && input.port !== input.listenPort) throw new HttpError(400, "Port and listenPort must agree.", "validation");
   const selectedPort = input.listenPort !== undefined ? input.listenPort : input.port;
@@ -451,7 +605,6 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
   const portTouched = input.port !== undefined || input.listenPort !== undefined;
   if (project.workloadKind === "web" && portTouched && selectedPort === null) throw new HttpError(400, "A web project needs a port.", "validation");
   if (project.workloadKind === "worker" && input.runtime === "static") throw new HttpError(400, "Static sites need a web workload.", "validation");
-  const selectedMode = input.deploymentMode ?? project.deploymentMode;
   const isImage = selectedMode === "image";
   if (isImage) {
     if (input.autoDeploy) throw new HttpError(400, "Image apps deploy when you ask. There is no push to watch.", "validation");
@@ -460,18 +613,52 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
   } else if (input.imageRef != null || input.pullPolicy !== undefined) {
     throw new HttpError(400, "Image settings apply only to image apps.", "validation");
   }
-  if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
-  if (selectedMode === "dockerfile" && (input.dockerfilePath ?? project.dockerfilePath) == null) throw new HttpError(400, "A Dockerfile project needs the Dockerfile path.", "validation");
-  if (selectedMode === "compose" && (input.composeFilePath ?? project.composeFilePath) == null) throw new HttpError(400, "A Compose project needs the Compose file path.", "validation");
-  if (selectedMode === "compose" && (input.composeService ?? project.composeService) == null) throw new HttpError(400, "A Compose project needs the service to run.", "validation");
-  if (selectedMode !== "native" && (input.buildLocation ?? project.buildLocation) === "github") throw new HttpError(400, "Container projects build their image on your server. GitHub build settings are for native projects.", "validation");
+  if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage && !hasPrebuiltImage) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
   const refusal = strategyRefusal({ strategy: input.deployStrategy ?? project.deployStrategy, hasVolume: project.hasVolumes && selectedMode === "compose" });
   if (refusal) throw new HttpError(400, refusal, "validation");
+  const selectedBuildLocation = hasPrebuiltImage ? "container" : input.buildLocation ?? project.buildLocation;
+  const supportsBuildCredentials =
+    project.sourceProvider === "github" && selectedMode === "native" && selectedBuildLocation === "github";
+  const resetBuildCredentials =
+    !supportsBuildCredentials ||
+    (input.buildLocation !== undefined && input.buildLocation !== project.buildLocation) ||
+    (input.deploymentMode !== undefined && input.deploymentMode !== project.deploymentMode);
+  const selectedComposeFilePath = hasPrebuiltImage
+    ? input.composeFilePath || project.composeFilePath || PREBUILT_COMPOSE_FILE_PATH
+    : input.composeFilePath ?? project.composeFilePath;
+  const selectedComposeService = hasPrebuiltImage
+    ? input.composeService || project.composeService || PREBUILT_COMPOSE_SERVICE
+    : input.composeService ?? project.composeService;
+  if (selectedMode === "compose" && selectedComposeFilePath == null) throw new HttpError(400, "A Compose project needs the Compose file path.", "validation");
+  if (selectedMode === "compose" && selectedComposeService == null) throw new HttpError(400, "A Compose project needs the service to run.", "validation");
+  if (!hasPrebuiltImage && selectedMode !== "native" && selectedBuildLocation === "github") throw new HttpError(400, "Container projects build their image on your server. GitHub build settings are for native projects.", "validation");
+  if (project.sourceProvider !== "github" && selectedBuildLocation === "github") throw new HttpError(400, "GitHub build settings cannot be used for this provider.", "validation");
   const db = await getDb();
 
   const clean = Object.fromEntries(
     Object.entries(input).filter(([, v]) => v !== undefined)
   ) as Partial<typeof schema.projects.$inferInsert>;
+  if (prebuiltImageChanged && selectedPrebuiltImage) {
+    clean.repoUrl = `docker://${selectedPrebuiltImage}`;
+  }
+  if (hasPrebuiltImage) {
+    clean.sourceProvider = "generic";
+    clean.providerConnectionId = null;
+    clean.installationId = null;
+    clean.repoFullName = null;
+    clean.autoDeploy = false;
+    clean.buildLocation = "container";
+    clean.composeFilePath = selectedComposeFilePath?.replace(/\\/g, "/");
+    clean.composeService = selectedComposeService;
+  }
+  if (clearingPrebuiltImage) {
+    clean.prebuiltImage = null;
+    clean.repoUrl = input.repoUrl!;
+    clean.autoDeploy = false;
+  }
+  if (input.buildArgs !== undefined) clean.buildArgs = sealBuildArgs(input.buildArgs, project.id);
+  if (input.watchPathsInclude !== undefined) clean.watchPathsInclude = JSON.stringify(input.watchPathsInclude ?? []);
+  if (input.watchPathsExclude !== undefined) clean.watchPathsExclude = JSON.stringify(input.watchPathsExclude ?? []);
   if (portTouched) {
     if (selectedPort != null) { clean.port = selectedPort; clean.listenPort = selectedPort; }
     else if (project.workloadKind === "worker") { clean.port = 0; clean.listenPort = null; }
@@ -516,6 +703,8 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
         containerPort: port.servicePort,
       })));
     }
+    clean.dockerTargetStage = null;
+    clean.buildArgs = null;
   }
   const newPort = selectedPort != null && selectedPort !== project.port ? selectedPort : null;
   await withLockRetry(() => db.transaction(async (tx) => {
@@ -552,10 +741,16 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
         }
         throw err;
       });
+    // Credentials are only valid for a native project whose release is built on GitHub.
+    // Revoke them in the same transaction when settings move the project away from that path.
+    if (resetBuildCredentials) {
+      await tx.delete(schema.buildCredentials).where(eq(schema.buildCredentials.projectId, project.id));
+    }
     // Nest holds the real port mapping: a domain left on the old port must say so.
     if (newPort !== null) await moveDomainsToPort(tx, project.id, newPort);
   }));
   await audit(userId, "project.update", project.id, { fields: Object.keys(clean).join(", ") });
+  await refreshConfigSecurityForProject(projectId);
   return getProjectAtLevel(userId, projectId, "edit");
 }
 

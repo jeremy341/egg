@@ -5,7 +5,7 @@ import { createApiToken, SCOPES, type Scope } from "@/server/api-tokens";
 import { ENDPOINTS } from "@/server/api-v1";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
-import { TOOLS, handleMcpMessage } from "@/server/mcp";
+import { MCP_ENDPOINTS, TOOLS, handleMcpMessage } from "@/server/mcp";
 import { DEFAULT_MAX_BODY_BYTES } from "@/server/api-v1-kit";
 import { createProject, deployBranch } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
@@ -134,11 +134,14 @@ describe("protocol", () => {
     expect(await res.text()).toBe("");
   });
 
-  it("lists one tool per endpoint, with a schema and a description", async () => {
+  it("lists one tool per JSON-callable endpoint, with a schema and a description", async () => {
     const secret = await token();
     const body = await (await send(rpc("tools/list"), secret)).json();
     const names = body.result.tools.map((t: { name: string }) => t.name);
-    expect(names.sort()).toEqual(ENDPOINTS.map((e) => e.id).sort());
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.sort()).toEqual(MCP_ENDPOINTS.map((e) => e.id).sort());
+    expect(names).not.toContain("deploy_project_archive");
+    expect(names).not.toContain("get_prometheus_metrics");
     for (const t of body.result.tools) {
       expect(t.description.length).toBeGreaterThan(40);
       expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
@@ -149,7 +152,7 @@ describe("protocol", () => {
     expect(deploy.inputSchema.properties.branch.type).toBe("string");
     const deps = body.result.tools.find((t: { name: string }) => t.name === "list_deployments");
     expect(deps.inputSchema.properties.limit).toMatchObject({ type: "integer", minimum: 1, maximum: 100, default: 20 });
-    expect(TOOLS).toHaveLength(ENDPOINTS.length);
+    expect(TOOLS).toHaveLength(MCP_ENDPOINTS.length);
   });
 
   it("lists the public docs resources", async () => {
@@ -310,7 +313,7 @@ describe("tools/call", () => {
 
   it("returns a missing scope as a tool error that names it", async () => {
     const secret = await token(["projects:read"]);
-    for (const ep of ENDPOINTS.filter((e) => e.scope !== null && e.scope !== "projects:read")) {
+    for (const ep of MCP_ENDPOINTS.filter((e) => e.scope !== null && e.scope !== "projects:read")) {
       // Every tool is called with one token here; the scope check is what is being tested, not the rate limit.
       rateLimiter().clear();
       const body = await (await call(secret, ep.id, { projectId, deploymentId: theirDeploymentId, serverId })).json();
@@ -399,20 +402,22 @@ describe("the expanded tool list", () => {
   const listTools = async () => ((await (await send(rpc("tools/list"), await token())).json()).result.tools as Tool[]);
   const byName = async () => new Map((await listTools()).map((t) => [t.name, t]));
 
-  it("has one tool per endpoint with the names an agent would expect", async () => {
+  it("has one tool per JSON-callable endpoint with the names an agent would expect", async () => {
     const tools = await byName();
     for (const name of [
       "create_project", "update_project", "delete_project", "set_env_var", "delete_env_var", "list_env_vars", "add_domain",
       "verify_domain", "remove_domain", "get_deployment", "get_deployment_logs", "get_log_context", "get_activity", "get_analytics",
       "get_resource_history", "get_project_resources", "list_servers", "get_container_inventory", "rotate_deploy_hook",
       "revoke_deploy_hook", "get_notifications", "test_notification", "get_alerts", "get_status_page", "list_deployment_errors", "search_logs", "triage_deployment_error",
+      "get_project_resource_limits", "set_project_resource_limits", "replay_destination_events",
       "terminal_open", "terminal_send", "terminal_read", "terminal_close", "list_files", "read_file", "write_file",
       "make_folder", "delete_file",
     ]) {
       expect(tools.has(name), name).toBe(true);
     }
-    expect([...tools.keys()].sort()).toEqual(ENDPOINTS.map((e) => e.id).sort());
-    expect(TOOLS).toHaveLength(ENDPOINTS.length);
+    expect([...tools.keys()].sort()).toEqual(MCP_ENDPOINTS.map((e) => e.id).sort());
+    expect(TOOLS).toHaveLength(MCP_ENDPOINTS.length);
+    expect(tools.has("deploy_project_archive")).toBe(false);
   });
 
   it("marks every tool that deletes or can run commands or change files as destructive, and only writes", async () => {
@@ -443,24 +448,31 @@ describe("the expanded tool list", () => {
       expect(tools.get(name)!.description, name).toMatch(/untrusted/i);
     }
     for (const name of ["write_file", "delete_file", "make_folder"]) expect(tools.get(name)!.description, name).toMatch(/shared\//);
-    for (const ep of ENDPOINTS) expect(tools.get(ep.id)!.description).toContain(ep.scope ? `Needs the ${ep.scope} scope.` : "Needs no scope.");
+    for (const ep of MCP_ENDPOINTS) expect(tools.get(ep.id)!.description).toContain(ep.scope ? `Needs the ${ep.scope} scope.` : "Needs no scope.");
     for (const name of ["set_env_var", "rotate_deploy_hook"]) expect(tools.get(name)!.description).toMatch(/secret|write-only/i);
     expect(tools.get("rotate_deploy_hook")!.description).toMatch(/ONCE/);
   });
 
   it("has strict input schemas that name required fields", async () => {
     const tools = await byName();
+    const replayProperties = tools.get("replay_destination_events")!.inputSchema.properties as Record<string, unknown>;
     for (const t of tools.values()) expect(t.inputSchema).toMatchObject({ type: "object", additionalProperties: false });
     expect(tools.get("set_env_var")!.inputSchema.required).toEqual(expect.arrayContaining(["projectId", "key", "value"]));
     expect(tools.get("terminal_send")!.inputSchema.required).toEqual(expect.arrayContaining(["projectId", "sessionId", "data"]));
     expect(tools.get("create_project")!.inputSchema.required).toEqual(expect.arrayContaining(["serverId", "name"]));
     expect(tools.get("get_log_context")!.inputSchema.required).toEqual(expect.arrayContaining(["projectId", "at"]));
     expect(tools.get("triage_deployment_error")!.inputSchema.required).toEqual(expect.arrayContaining(["projectId", "fingerprint", "action"]));
+    expect(tools.get("set_project_resource_limits")!.inputSchema.required).toContain("projectId");
+    expect(tools.get("set_project_resource_limits")!.inputSchema.properties).toHaveProperty("cpuCores");
+    expect(tools.get("set_project_resource_limits")!.inputSchema.properties).toHaveProperty("memoryLimitMb");
+    expect(tools.get("replay_destination_events")!.inputSchema.required).toContain("destinationId");
+    expect(replayProperties.limit).toMatchObject({ type: "integer", minimum: 1, maximum: 50 });
+    expect(replayProperties.since).toMatchObject({ type: "string", format: "date-time" });
   });
 
   it("declares output schemas and complete annotations for every read-only tool", async () => {
     const tools = await byName();
-    for (const ep of ENDPOINTS) {
+    for (const ep of MCP_ENDPOINTS) {
       const tool = tools.get(ep.id)!;
       expect(tool.annotations, ep.id).toEqual({
         readOnlyHint: ep.readOnly,
@@ -564,6 +576,9 @@ describe("expanded tools/call", () => {
       ["get_alerts", { projectId: theirProjectId }],
       ["get_analytics", { projectId: theirProjectId }],
       ["get_status_page", { projectId: theirProjectId }],
+      ["get_project_resource_limits", { projectId: theirProjectId }],
+      ["set_project_resource_limits", { projectId: theirProjectId, cpuCores: 1 }],
+      ["replay_destination_events", { destinationId: "not-mine" }],
       ["get_container_inventory", { serverId: "not-mine" }],
       ["get_resource_history", { serverId: "not-mine" }],
       ["terminal_open", { projectId: theirProjectId }],
@@ -633,6 +648,8 @@ describe("expanded tools/call", () => {
       ["get_resource_history", { serverId, hours: 0 }],
       ["get_activity", { kind: "everything" }],
       ["get_activity", { cursor: "abc" }],
+      ["set_project_resource_limits", { projectId, cpuCores: 0 }],
+      ["replay_destination_events", { destinationId: "DEST", limit: 0 }],
       ["terminal_open", { projectId, cols: 5 }],
       ["write_file", { projectId, path: "shared/a", content: "x", mode: "777" }],
     ] as const) {

@@ -657,6 +657,28 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         </li>
       </List>
 
+      <H2 id="security-review" />
+      <P>
+        The configuration security review reads stored project settings. <C>GET /api/v1/projects/&#123;projectId&#125;/security</C>{" "}
+        returns current findings; <C>POST /api/v1/projects/&#123;projectId&#125;/security/scan</C> runs a scan now.
+        Project setting changes also refresh the findings.
+      </P>
+      <List>
+        <li>
+          It looks for credential-like values written directly into install, build or start commands. A finding
+          names the command and kind of value but does not repeat the value.
+        </li>
+        <li>
+          It reports public surfaces such as a public status page or homepage feed, and the download cache when it
+          may retain private packages.
+        </li>
+      </List>
+      <Callout tone="note" title="What this scan does not inspect">
+        This review does not read saved environment variable values, inspect Compose file contents or image tags, or
+        check whether a service is exposed over HTTP. It records findings from the settings it can see. It does not
+        change the project or block a deployment.
+      </Callout>
+
       {limits("security-limits", [
         ["Session", "30 days", "The cookie and the stored session both expire. Sign in again.", "server/auth/session.ts (SESSION_DAYS)"],
         ["Fresh sign-in", "5 minutes", "Older than that, turning on Terminal or File changes sends you to Hack Club again, and turning on password sign-in is refused until you sign in again.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
@@ -1600,6 +1622,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Previews kept", "The 2 newest.", <C key="16">KEEP_PREVIEWS, server/deploy/layout.ts</C>],
           ["Preview ports", "20000 to 29999, one per preview.", <C key="17">PREVIEW_PORT_MIN, PREVIEW_PORT_MAX, server/projects.ts</C>],
           ["Environment variables", "100 per project, names up to 100 characters, values up to 10,000.", <C key="18">envInput, server/projects.ts</C>],
+          ["Private registry credentials", "10 per project.", <C key="18b">MAX_REGISTRY_CREDENTIALS, server/registry-credentials.ts</C>],
           ["Bulk cancel or delete of previews", "50 per request.", <C key="19">MAX_BULK, server/deployments-bulk.ts</C>],
         ]}
       />
@@ -1649,6 +1672,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         rows={[
           ["Uptime checks", "Every 5 minutes by default. Down after 2 failed checks in a row, which you can set from 1 to 10 per project.", <C key="1">MONITOR_INTERVAL_MS, server/jobs.ts</C>],
           ["Alert limits", "Disk, memory and CPU 1 to 100, default 90. Slow response 50 to 60000 ms.", <C key="2">server/notify.ts</C>],
+          ["Custom alert rules", "20 per project.", <C key="2b">MAX_ALERT_RULES_PER_PROJECT, server/notify.ts</C>],
+          ["Notification destinations", "20 per account; route to 10 per project.", <C key="2c">MAX_DESTINATIONS_PER_USER, MAX_ROUTES_PER_PROJECT, server/notify.ts</C>],
+          ["Destination delivery history", "30 days.", <C key="2d">DESTINATION_DELIVERY_KEEP_MS, server/notify.ts</C>],
           ["Resource history", "Sampled every 5 minutes, kept 7 days, shown for 24 hours or 7 days.", <C key="3">SAMPLE_KEEP_MS, server/monitor.ts</C>],
           ["Runtime logs", "Up to 300 lines shown, and 300 more each time you press Load older lines. A search or the Warnings and errors level reads up to 1000 lines for each read.", <C key="4">components/logs-view.tsx, lib/log-page.ts</C>],
           ["Alert history", "The newest 50 shown, kept 90 days.", <C key="5">ALERT_KEEP_MS, server/notify.ts</C>],
@@ -2600,20 +2626,30 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         ))}
         <li>
           <ExternalLink href={repoLink("docs/developers/cli.md")}>Egg command line</ExternalLink> (the script is{" "}
-          <ExternalLink href={repoLink("web/scripts/egg-cli.mjs")}>egg-cli.mjs</ExternalLink>) covers 153 commands
-          for projects, deployments, environments, jobs, services, domains, notifications, observability, GitHub,
-          organizations, context, and local Egg information. For example, run <C>egg whoami</C>,{" "}
+          <ExternalLink href={repoLink("web/scripts/egg-cli.mjs")}>egg-cli.mjs</ExternalLink>) covers projects,
+          deployments, environments, scheduled jobs, services, domains, notifications, observability, GitHub,
+          organizations, container inspection and local Egg tasks. For example, run <C>egg whoami</C>,{" "}
           <C>egg projects list</C>, <C>egg deploy create &lt;project&gt;</C>,{" "}
-          <C>egg deploy logs &lt;deployment-id&gt; --follow</C>, <C>egg env names &lt;project&gt;</C>,{" "}
-          <C>egg domains list</C>, or <C>egg status</C>. Remote commands read <C>EGG_TOKEN</C> and{" "}
-          <C>EGG_URL</C> from the environment and never print the token; offline context and information commands do
-          not use a token. Destructive commands require exact confirmation, and a mismatch exits 2. Exit codes are 0
-          for done, 1 for other failures, 2 for wrong use, 3 for authentication, 4 for not found, 6 for rate limits,
-          7 for server errors, and 8 for timeouts. The CLI still lacks alert metric rules, status-page management,
-          environment pull, several observability commands, Compose stack creation, and other operations listed in
-          its command reference.
+          <C>egg deployments rollout &lt;id&gt;</C>, <C>egg deploy logs &lt;deployment-id&gt; --follow</C>,{" "}
+          <C>egg env names &lt;project&gt;</C>, <C>egg env pull &lt;slug&gt; [--out &lt;file&gt;]</C>,{" "}
+          <C>egg env sets list</C>, <C>egg jobs runs list &lt;slug&gt; &lt;job-id&gt;</C>,{" "}
+          <C>egg build credentials show &lt;slug&gt;</C>, <C>egg services list</C>, <C>egg workloads list &lt;slug&gt;</C>,{" "}
+          or <C>egg status</C>. Remote commands read <C>EGG_TOKEN</C> and <C>EGG_URL</C> from the environment and never
+          print the token. Offline commands do not need a token. Destructive commands require exact confirmation,
+          and a mismatch exits 2.
         </li>
       </List>
+      <P>
+        <C>GET /api/v1/projects/&#123;projectId&#125;/env/export</C> needs <C>env:read</C> and returns variable
+        names and targets with <C>__PLACEHOLDER__</C> for every value. Egg never returns saved values.{" "}
+        <C>egg env pull recipe-bot --out recipe-bot.env.example</C> writes the names as placeholder lines; without
+        <C>--out</C>, the CLI writes <C>.env.example</C> in the current folder. It only overwrites an existing
+        file that starts with its <C># Variable names for</C> marker.
+      </P>
+      {code(
+        "Terminal",
+        "curl -H \"Authorization: Bearer $NEST_TOKEN\" https://your-egg/api/v1/projects/PROJECT_ID/env/export"
+      )}
       {steps("api-examples-steps", "Common calls", [
         {
           title: "Check the token",
@@ -2693,17 +2729,23 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         head={["For", "Address"]}
         rows={[
           ["API calls", <C key="1">https://your-egg/api/v1</C>],
-          ["The full reference", <C key="2">https://your-egg/api/v1/openapi.json</C>],
-          ["A short index for agents", <C key="3">https://your-egg/api/v1/agent-spec.json</C>],
+          ["OpenAPI reference", <C key="2">https://your-egg/api/v1/openapi.json</C>],
+          ["Agent specification", <C key="3">https://your-egg/api/v1/agent-spec.json</C>],
           ["AI agents", <C key="4">https://your-egg/api/mcp</C>],
           ["Agents with a small context window", <C key="5">https://your-egg/api/mcp/compact</C>],
+          ["Public docs index", <C key="6">https://your-egg/llms.txt</C>],
+          ["All public docs as Markdown", <C key="7">https://your-egg/llms-full.txt</C>],
+          ["Authenticated agent docs index", <C key="8">https://your-egg/api/docs/llms.txt</C>],
+          ["Authenticated page Markdown", <C key="9">https://your-egg/api/docs/&#123;slug&#125;/md</C>],
         ]}
       />
       <P>
-        Replace <C>your-egg</C> with the address of your Egg. Every address takes the same token in an{" "}
-        <C>Authorization: Bearer</C> header, and none of them reads cookies. The two description documents are public
-        and hold no data. You add <C>?toolsets=</C> or <C>?scope=</C> to either agent address to narrow the tools; the
-        client configuration is in the steps above.
+        Replace <C>your-egg</C> with the address of your Egg. API calls and MCP take an{" "}
+        <C>Authorization: Bearer</C> token and do not read cookies. The OpenAPI and agent-spec documents, public docs
+        index and full Markdown collection contain no account data. The Markdown export and its index under{" "}
+        <C>/api/docs</C> require a signed-in Egg session and do not accept an API token. The export returns a current
+        page with its links rewritten for Markdown readers. Add <C>?toolsets=</C> or <C>?scope=</C> to either agent
+        address to narrow the tools; the client configuration is in the steps above.
       </P>
 
       {limits("api-rates", [

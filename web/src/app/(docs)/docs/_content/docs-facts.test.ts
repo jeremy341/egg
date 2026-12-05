@@ -29,6 +29,14 @@ import { probeIssues, type NestProbe } from "@/server/ssh/probe";
 import { MAX_SERVERS_PER_USER } from "@/server/servers";
 import { JOB_TIMEOUT_SECONDS } from "@/server/deploy/jobs-remote";
 import { MAX_JOBS_PER_PROJECT } from "@/server/scheduled-jobs";
+import {
+  DESTINATION_DELIVERY_KEEP_MS,
+  MAX_ALERT_RULES_PER_PROJECT,
+  MAX_DESTINATIONS_PER_USER,
+  MAX_ROUTES_PER_PROJECT,
+} from "@/server/notify";
+import { MAX_REGISTRY_CREDENTIALS } from "@/server/registry-credentials";
+import { USAGE_RETENTION_HOURS, USAGE_WINDOWS } from "@/server/usage-advisor";
 import { WORKFLOW_PATH, WORKFLOW_SECRET_LIST, PRODUCTION_ENVIRONMENT } from "@/server/builds/workflow";
 import { MAX_ARCHIVE_BYTES } from "@/server/deploy/build";
 import { GETTING_STARTED_STEPS } from "./guide-c";
@@ -754,5 +762,44 @@ describe("the self-hosting guide: request limits, GitHub Actions credentials and
     const runtime = read("web/src/server/deploy/runtime.ts");
     expect(runtime).toContain("Only GET and HEAD are answered.");
     expect(runtime).toContain("python3 -c ${shellQuote(STATIC_PYTHON_SCRIPT)} ${port}");
+  });
+});
+
+describe("new backend documentation facts", () => {
+  const limits = html("limits");
+  const projects = html("projects");
+  const notifications = html("notifications");
+  const monitoring = html("monitoring");
+
+  it("matches the private registry credential cap", () => {
+    expect(MAX_REGISTRY_CREDENTIALS).toBe(10);
+    expect(limits).toContain("10 per project.");
+    expect(projects).toContain("up to 10 registry credentials");
+  });
+
+  it("matches custom alert and notification destination caps", () => {
+    expect(MAX_ALERT_RULES_PER_PROJECT).toBe(20);
+    expect(MAX_DESTINATIONS_PER_USER).toBe(20);
+    expect(MAX_ROUTES_PER_PROJECT).toBe(10);
+    expect(limits).toContain("20 per project.");
+    expect(limits).toContain("20 per account; route to 10 per project.");
+    expect(monitoring).toContain("up to 20 custom alert rules");
+    expect(notifications).toContain("up to 20 destinations");
+    expect(notifications).toContain("up to 10");
+  });
+
+  it("matches destination delivery retention", () => {
+    expect(DESTINATION_DELIVERY_KEEP_MS).toBe(30 * 86_400_000);
+    expect(limits).toContain("Destination delivery history");
+    expect(notifications).toContain("keeps those records for 30 days");
+  });
+
+  it("matches the usage API windows and sample retention", () => {
+    expect(USAGE_WINDOWS).toEqual({ "24h": 24, "7d": 7 * 24, "30d": 30 * 24 });
+    expect(USAGE_RETENTION_HOURS).toBe(7 * 24);
+    expect(monitoring).toContain("24h");
+    expect(monitoring).toContain("7d");
+    expect(monitoring).toContain("30d");
+    expect(monitoring).toContain("Egg retains seven days of resource samples");
   });
 });

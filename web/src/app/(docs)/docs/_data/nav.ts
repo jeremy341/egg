@@ -84,6 +84,8 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "projects-runtimes", title: "Runtimes" },
           { id: "projects-guarantees", title: "What every app can rely on" },
           { id: "projects-docker", title: "Dockerfile and Compose modes" },
+          { id: "projects-build-args", title: "Build arguments and target stage" },
+          { id: "projects-private-images", title: "Private image pulls" },
         ],
       },
       {
@@ -118,7 +120,14 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "deployments-previews", title: "Branch previews" },
         ],
       },
-      { id: "env", title: "Environment variables", subsections: [] },
+      {
+        id: "env",
+        title: "Environment variables",
+        subsections: [
+          { id: "env-settings", title: "Add and manage variables" },
+          { id: "env-export", title: "Export variable names" },
+        ],
+      },
       { id: "logs", title: "Logs", subsections: [] },
       { id: "domains", title: "Domains", subsections: [] },
       {
@@ -158,8 +167,16 @@ export const DOCS_NAV: DocsGroup[] = [
         ],
       },
       { id: "hooks", title: "Deploy hooks", subsections: [] },
+      { id: "score-import", title: "Import a Score workload", subsections: [] },
       { id: "jobs", title: "Scheduled jobs", subsections: [] },
-      { id: "notifications", title: "Notifications", subsections: [] },
+      {
+        id: "notifications",
+        title: "Notifications",
+        subsections: [
+          { id: "notifications-project-webhook", title: "Project webhook" },
+          { id: "notifications-destinations", title: "Account destinations and routing" },
+        ],
+      },
       {
         id: "api",
         title: "Access tokens and the API",
@@ -241,6 +258,9 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "monitoring-service-card", title: "The Service card" },
           { id: "monitoring-resources", title: "Resource use" },
           { id: "monitoring-uptime", title: "Uptime checks and alerts" },
+          { id: "monitoring-usage-advisor", title: "Usage recommendations" },
+          { id: "monitoring-alert-rules", title: "Project alert rules" },
+          { id: "monitoring-crashes", title: "Crash snapshots and error groups" },
         ],
       },
       { id: "status-page", title: "Status page", subsections: [] },
@@ -285,6 +305,7 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "security-vars", title: "Variables and secrets" },
           { id: "security-signin", title: "Sign-in and requests" },
           { id: "security-visibility", title: "Who can see what" },
+          { id: "security-review", title: "Configuration security review" },
         ],
       },
       {

@@ -24,11 +24,11 @@ export type KindFilter = "all" | Exclude<ActivityKind, "other">;
 
 /** Action name prefixes per kind. An action that matches none is "other" and only shows under All. */
 export const KIND_PREFIXES: Record<Exclude<ActivityKind, "other">, readonly string[]> = {
-  projects: ["project.", "env.", "analytics.", "statistics.", "status.", "job.", "adoption.", "homepage_feed."],
+  projects: ["project.", "env.", "envset.", "security.", "analytics.", "statistics.", "status.", "job.", "adoption.", "homepage_feed.", "resource-limits."],
   deployments: ["deploy.", "deployment.", "hook.", "build_token.", "build_credentials."],
   domains: ["domain."],
   servers: ["server.", "container."],
-  access: ["token.", "account.", "auth.", "webhook.", "admin.", "graft.", "security_report.", "provider.", "key.", "registry.", "org."],
+  access: ["token.", "account.", "auth.", "oauth.", "webhook.", "admin.", "graft.", "security_report.", "provider.", "key.", "registry.", "org.", "destination."],
   monitoring: ["monitor.", "alert_rule."],
   terminal: ["terminal.", "file."],
 };
@@ -413,6 +413,10 @@ const FIELD_LABELS: Record<string, string> = {
 const ACTION_FIELD_LABELS: Record<string, Record<string, string>> = {
   "env.set": { name: "Variable", target: "Environment" },
   "env.delete": { name: "Variable" },
+  "envset.create": { name: "Set name" },
+  "envset.update": { name: "New name" },
+  "envset.set": { name: "Variable", target: "Environment" },
+  "envset.unset": { name: "Variable" },
   "project.create": { name: "Project name" },
   "project.delete": { name: "Project name" },
   "project.restore": { name: "Project name" },
@@ -493,6 +497,13 @@ function suffixFor(action: string, m: Record<string, Scalar>): string | null {
       const env = action === "env.set" ? s("target") : null;
       return env ? `: ${name} (${env})` : `: ${name}`;
     }
+    case "envset.set":
+    case "envset.unset": {
+      const name = s("name");
+      if (!name) return null;
+      const env = action === "envset.set" ? s("target") : null;
+      return env ? `: ${name} (${env})` : `: ${name}`;
+    }
     case "project.update":
     case "token.update":
       return s("fields") ? `: ${humanList(s("fields")!)}` : null;
@@ -508,6 +519,9 @@ export function fallbackTargetName(action: string, m: Record<string, Scalar>): s
   const s = (key: string) => (typeof m[key] === "string" ? (m[key] as string) : null);
   if (action.startsWith("domain.")) return s("domain");
   if (action.startsWith("env.sets.")) return s("name");
+  if (action === "destination.create" || action === "destination.delete") return s("name");
+  // A set row is gone for good once deleted, but the record still names it.
+  if (action.startsWith("envset.")) return s("setName") ?? s("name");
   if (action === "project.create" || action === "project.delete" || action === "token.create") return s("name");
   if (action === "server.rotate_key") return s("server");
   // Key rows vanish with their project; the record still names the key or the project it lived under.
@@ -531,6 +545,11 @@ const TARGET_FROM_META: Record<string, string> = {
   "env.sets.variables.set": "name",
   "env.sets.variables.replace": "name",
   "env.sets.variables.delete": "name",
+  "envset.create": "name",
+  "envset.update": "setName",
+  "envset.delete": "name",
+  "envset.set": "setName",
+  "envset.unset": "setName",
 };
 
 /**

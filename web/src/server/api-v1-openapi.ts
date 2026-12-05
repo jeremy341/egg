@@ -21,7 +21,7 @@ const ERROR_TEXT: Record<number, string> = {
   502: "The container could not be reached.",
 };
 
-const DESCRIPTION = `Manage your Egg projects from scripts and AI agents: read and change projects, deployments, environment variables, domains and settings, and (with their own tightly limited permissions) use a terminal and files on the container.
+const DESCRIPTION = `Manage your Egg projects from scripts and AI agents: read and change projects, deployments, environment variables, domains and settings; inspect saved jobs and their current systemd state; run saved jobs; and (with tightly limited permissions) use a terminal and files on the container.
 
 Authenticate every request with a personal access token created in Account:
 \`Authorization: Bearer egg_...\`. Browser sessions (cookies) are never accepted here. Each token has scopes; an endpoint needs the one listed on it.
@@ -32,7 +32,7 @@ Errors are always JSON: \`{ "error": { "code": "...", "message": "..." } }\`.
 
 **Secrets are write-only.** Environment values marked secret, notification webhook URLs and token secrets are never returned. The get_env_vars endpoint returns values only when their flag is explicitly set to non-secret. A deploy hook URL is returned once, by the call that creates it.
 
-**Tightly limited:** the terminal (\`terminal:use\`) and file changes (\`files:write\`) need the owner to have turned the matching switch on for the server, and a token that holds either expires within 7 days. File changes only reach a project's \`shared/\` folder, never the live release.
+**Tightly limited:** the terminal (\`terminal:use\`) and file changes (\`files:write\`) need the owner to have turned the matching switch on for the server, and a token that holds either expires within 7 days. The \`jobs:write\` scope manages named scheduled jobs and can start a saved command; there is no ad-hoc command endpoint, and tokens that hold it expire within 7 days. File changes only reach a project's \`shared/\` folder, never the live release.
 
 **Deliberately not available to tokens:** removing leftovers on the container, container permission switches, account and session management, and token management. These stay with a signed-in browser. The same operations are exposed to AI agents over MCP at \`POST /api/mcp\`.`;
 

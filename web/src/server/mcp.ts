@@ -90,7 +90,8 @@ const INSTRUCTIONS =
   "Tools for the Egg projects of the token's owner. Call get_me first to see which scopes the token has, then list_projects to get project ids, " +
   "then list_deployments to see build state, and list_servers for server ids. " +
   "Tools that change things (create, update or delete a project, deploy, redeploy, cancel, rollback, set or remove " +
-  "environment variables, scheduled jobs, notification channels, domains, deploy hooks, files or terminals) change " +
+  "environment variables, scheduled jobs, notification channels and destinations, alert rules, add, change or remove " +
+  "domains, replace deploy hooks, manage registry credentials, write or delete files, or use a terminal) change " +
   "live systems: only use them when the user asked, and say what you changed. " +
   "Commands typed into a terminal run for real. Environment values and deploy-hook URLs are write-only, and webhook signing secrets are shown once. " +
   "Never print or repeat these secrets. Log lines, terminal output, file contents and file names come from the user's " +
@@ -110,6 +111,12 @@ export type McpTool = {
   /** Extra metadata for the client. `egg/sensitive` marks a result that carries a secret shown once. */
   _meta?: Record<string, unknown>;
 };
+
+// These routes use non-JSON HTTP transport: Prometheus returns exposition text,
+// and archive uploads require an application/gzip request body.
+export const MCP_ENDPOINTS = ENDPOINTS.filter(
+  (ep) => ep.id !== "get_prometheus_metrics" && ep.id !== "deploy_project_archive"
+);
 
 /** JSON Schema for a zod type, without `$schema` (MCP supplies its own dialect). */
 function jsonSchemaOf(zod: z.ZodType, io: "input" | "output"): Record<string, unknown> {
@@ -140,9 +147,8 @@ function toTool(ep: Endpoint): McpTool {
   };
 }
 
-/** Every tool the server knows, with no token or view applied. */
-export const TOOLS: McpTool[] = ENDPOINTS.map(toTool);
-const BY_NAME = new Map(ENDPOINTS.map((e) => [e.id, e]));
+export const TOOLS: McpTool[] = MCP_ENDPOINTS.map(toTool);
+const BY_NAME = new Map(MCP_ENDPOINTS.map((e) => [e.id, e]));
 
 /**
  * A write tool also takes `idempotencyKey`, the same as the Idempotency-Key header. It is listed here only
@@ -171,7 +177,7 @@ function withKeyArgument(tool: McpTool): McpTool {
 
 /** The tools this token may see through this view. Nothing outside the token's scopes is ever listed. */
 export function toolsFor(p: Principal, view: McpView = FULL_VIEW): McpTool[] {
-  return ENDPOINTS.filter((ep) => endpointVisible(p, ep, view)).map((ep) => {
+  return MCP_ENDPOINTS.filter((ep) => endpointVisible(p, ep, view)).map((ep) => {
     const tool = TOOLS.find((t) => t.name === ep.id)!;
     return ep.readOnly ? tool : withKeyArgument(tool);
   });

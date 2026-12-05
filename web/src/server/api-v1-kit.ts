@@ -1,6 +1,8 @@
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Principal, Scope } from "@/server/api-tokens";
-import { HttpError } from "@/server/http";
+import { getDb, schema } from "@/server/db";
+import { HttpError, notFound } from "@/server/http";
 import { rateLimiter } from "@/server/rate-limit";
 
 /**
@@ -78,7 +80,8 @@ export type Endpoint = {
     | "Servers"
     | "Activity"
     | "Terminal"
-    | "Files";
+    | "Files"
+    | "Jobs";
   summary: string;
   /** Written for an AI agent: what it does, when to use it, what comes back. */
   description: string;
@@ -130,6 +133,11 @@ export function endpoint<P extends Shape = Empty, Q extends Shape = Empty, B ext
   const pathParams = (def.pathParams ?? {}) as P;
   const query = (def.query ?? {}) as Q;
   const body = (def.body ?? {}) as B;
+  const run = async (p: Principal, input: z.output<z.ZodObject<P & Q & B>>) => {
+    await enforceProjectScope(p, input);
+    const result = await def.run(p, input);
+    return filterProjectCollections(def.id, result, p.projectIds ?? []);
+  };
   return {
     id: def.id,
     method: def.method,
@@ -151,8 +159,98 @@ export function endpoint<P extends Shape = Empty, Q extends Shape = Empty, B ext
     destructive: def.destructive ?? false,
     maxBodyBytes: def.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
     untrusted: def.untrusted ?? true,
-    run: def.run as Endpoint["run"],
+    run: run as Endpoint["run"],
   };
+}
+
+/**
+ * Enforce project scope at the shared endpoint builder, before any endpoint
+ * service function can read or mutate project data. Most routes carry a
+ * projectId directly; deployments and attached domains use their own ids.
+ */
+async function enforceProjectScope(p: Principal, input: unknown): Promise<void> {
+  const allowed = p.projectIds ?? [];
+  if (allowed.length === 0 || !input || typeof input !== "object") return;
+
+  const fields = input as Record<string, unknown>;
+  const allowedSet = new Set(allowed);
+  const assertProject = (id: string, message = "Project not found") => {
+    if (!allowedSet.has(id)) throw notFound(message);
+  };
+
+  if (typeof fields.projectId === "string") assertProject(fields.projectId);
+  if (Array.isArray(fields.projectIds)) {
+    for (const id of fields.projectIds) {
+      if (typeof id === "string") assertProject(id);
+    }
+  }
+
+  if (typeof fields.deploymentId === "string") {
+    const db = await getDb();
+    const target = await db
+      .select({ projectId: schema.deployments.projectId })
+      .from(schema.deployments)
+      .innerJoin(schema.projects, eq(schema.projects.id, schema.deployments.projectId))
+      .where(and(eq(schema.deployments.id, fields.deploymentId), eq(schema.projects.userId, p.userId)))
+      .get();
+    if (target && !allowedSet.has(target.projectId)) throw notFound("Project not found");
+  }
+
+  if (typeof fields.domainId === "string") {
+    const db = await getDb();
+    const target = await db
+      .select({ projectId: schema.domains.projectId })
+      .from(schema.domains)
+      .where(and(eq(schema.domains.id, fields.domainId), eq(schema.domains.userId, p.userId)))
+      .get();
+    if (target?.projectId && !allowedSet.has(target.projectId)) throw notFound("Domain not found");
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function filterRows(value: unknown, key: string, allowed: ReadonlySet<string>) {
+  if (!Array.isArray(value)) return value;
+  return value.filter((row) => !isRecord(row) || typeof row[key] !== "string" || allowed.has(row[key] as string));
+}
+
+/** Hide project-bearing collection rows from a project-scoped token. */
+function filterProjectCollections(id: string, result: unknown, projectIds: readonly string[]): unknown {
+  if (projectIds.length === 0 || !isRecord(result)) return result;
+  const allowed = new Set(projectIds);
+
+  if (id === "list_projects") {
+    return { ...result, projects: filterRows(result.projects, "id", allowed) };
+  }
+  if (id === "list_domains" && Array.isArray(result.domains)) {
+    return {
+      ...result,
+      domains: result.domains.filter(
+        (domain) => !isRecord(domain) || typeof domain.projectId !== "string" || allowed.has(domain.projectId)
+      ),
+    };
+  }
+  if (id === "get_resource_overview" && Array.isArray(result.servers)) {
+    return {
+      ...result,
+      servers: result.servers.map((server) =>
+        isRecord(server) ? { ...server, projects: filterRows(server.projects, "projectId", allowed) } : server
+      ),
+    };
+  }
+  if (id === "get_container_inventory" && isRecord(result.inventory)) {
+    return {
+      ...result,
+      inventory: {
+        ...result.inventory,
+        projects: filterRows(result.inventory.projects, "projectId", allowed),
+        conflicts: filterRows(result.inventory.conflicts, "projectId", allowed),
+      },
+    };
+  }
+  return result;
 }
 
 export const NOT_FOUND_NOTE = "Returns 404 for an id that does not exist or belongs to someone else.";
@@ -173,6 +271,7 @@ export const serverIdInput = z
   .max(100)
   .describe("The server's id, from list_servers (or a project's serverId).");
 export const domainIdInput = z.string().trim().min(1).max(100).describe("The domain's id, from list_domains.");
+export const envSetIdInput = z.string().trim().min(1).max(100).describe("The environment set's id, from list_env_sets.");
 
 /** A true/false flag that works as a JSON boolean (MCP) and as ?flag=true (REST). */
 export const flagInput = z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]);
