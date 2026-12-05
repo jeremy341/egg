@@ -1,15 +1,20 @@
-import { rmSync } from "node:fs";
+import { lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { open } from "@/server/crypto";
+import { planPullAuth } from "@/server/build-pull-secrets";
+import { receiveUploadedArchive } from "@/server/builds/archives";
 import { receiveGithubRelease } from "@/server/builds/release";
 import { GithubBuildError, discardUpload } from "@/server/builds/uploads";
 import { config, githubConfigured } from "@/server/config";
+import { resolveEnvReferences } from "@/server/env-refs";
 import { installationToken } from "@/server/github/app";
+import { scanProjectImage } from "@/server/image-scans";
 import { getDb, schema } from "@/server/db";
-import { defaultSourceBuilder, type Builder } from "@/server/deploy/build";
+import { defaultSourceBuilder, resolveInside, type Builder } from "@/server/deploy/build";
 import { BuildLockError } from "@/server/deploy/build-lock";
-import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, runContainerBuild } from "@/server/deploy/container-build";
+import { reportCommitStatus } from "@/server/deploy/commit-status";
+import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, dockerfileBuildStep, runContainerBuild } from "@/server/deploy/container-build";
 import { composeMainImage, composeMainVolumes, validateResolvedCompose } from "@/server/deploy/docker-target";
 import { preflightNeeds, sessionPreflight, type PreflightRunner } from "@/server/deploy/container-probe";
 import {
@@ -46,6 +51,13 @@ import { probeSession, type NestProbe } from "@/server/ssh/probe";
 import { buildCpuRange, reportedCpus, reportedMemoryMb } from "@/lib/build-memory";
 import { providerClientForUser, publicProviderClient } from "@/server/providers/connections";
 import { buildProviderSource } from "@/server/providers/source";
+import { registryCredentialsForDeploy, registryDockerConfigJson } from "@/server/registry-credentials";
+import { resourceLimitsFor } from "@/server/project-limits";
+import {
+  buildPrebuiltComposeArtifact,
+  PREBUILT_COMPOSE_FILE_PATH,
+  PREBUILT_COMPOSE_SERVICE,
+} from "@/server/deploy/prebuilt-compose";
 
 export class DeployError extends Error {}
 
@@ -58,6 +70,8 @@ export type PipelineDeps = {
   lockPollMs?: number;
   /** GitHub builds: how long a deployment waits for the release to arrive, and how often it looks. Defaults: 60 minutes, 10 seconds. */
   githubWait?: { timeoutMs?: number; pollMs?: number };
+  /** Archive deployments: how long a deployment waits for its upload, and how often it looks. Defaults: 2 minutes, 1 second. */
+  archiveWait?: { timeoutMs?: number; pollMs?: number };
   connect: (server: ServerRow) => Promise<NestSession>;
   /** Short-lived GitHub token for a private repo, if the App is set up. */
   installationToken?: (installationId: number) => Promise<string>;
@@ -99,6 +113,17 @@ async function load(deploymentId: string) {
     .get();
   if (!server) throw new DeployError("Server not found");
   return { db, dep, project, server };
+}
+
+/** Remove the generated main-service policy before validating or retaining resolved Compose JSON. */
+function withoutMainComposeRestart(input: unknown, serviceName: string): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const compose = input as { services?: Record<string, unknown> };
+  const service = compose.services?.[serviceName];
+  if (typeof service !== "object" || service === null || Array.isArray(service)) return input;
+  const mainService = { ...(service as Record<string, unknown>) };
+  delete mainService.restart;
+  return { ...compose, services: { ...compose.services, [serviceName]: mainService } };
 }
 
 /** Decrypted variables for one environment, minus names we reserve. */
@@ -174,10 +199,69 @@ export async function envForDeployment(
   // Resolve target-specific values within each source first, then layer project
   // values over shared values. Reserved variables are filtered in both layers,
   // leaving Egg's generated runtime values authoritative.
-  return {
+  const merged = {
     ...mergeEnvForDeployment(decryptedShared, env),
     ...mergeEnvForDeployment(decrypted, env),
   };
+  return resolveEnvReferences(merged);
+}
+
+/**
+ * The project's Docker build arguments, sealed at rest and opened only here.
+ * One undecryptable value is skipped with a warning, like envForDeployment:
+ * a lost secret must not stop every deployment, and an ARG Docker never sees
+ * fills with the Dockerfile's own default.
+ */
+async function buildArgsForDeployment(project: Project): Promise<Record<string, string>> {
+  if (project.deploymentMode !== "dockerfile" || !project.buildArgs) return {};
+  let args: unknown;
+  try {
+    args = JSON.parse(project.buildArgs);
+  } catch {
+    return {};
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, valueEnc] of Object.entries(args as Record<string, unknown>)) {
+    if (typeof valueEnc !== "string" || !ENV_KEY.test(key)) continue;
+    try {
+      out[key] = open(valueEnc, `build-arg:${project.id}:${key}`);
+    } catch (err) {
+      console.warn(
+        `Skipping build argument ${key} for project ${project.id}: it cannot be decrypted with the current APP_SECRET.`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+  return out;
+}
+
+/**
+ * Read a Dockerfile from this deployment's local clone, so its FROM images can
+ * be matched against the project's stored registry credentials. An unreadable,
+ * oversized or escaping path yields no text, and so no logins; the build then
+ * simply reports whatever the pull is missing.
+ */
+function dockerfilePullAuthText(workDir: string, rootDir: string, dockerfilePath: string | null): string {
+  // An upload-sourced build has no local clone to read from.
+  if (!workDir) return "";
+  try {
+    const file = resolveInside(path.join(workDir, "src", rootDir), dockerfilePath || "Dockerfile");
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return "";
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The app container's memory ceiling: the host's default tightened by the
+ * project's saved limit. When neither side sets one, pass no flag at all.
+ */
+function appMemoryMb(hostMb: number | undefined, projectMb: number | null): number | undefined {
+  const ceiling = Math.min(hostMb ?? Number.POSITIVE_INFINITY, projectMb ?? Number.POSITIVE_INFINITY);
+  return Number.isFinite(ceiling) ? ceiling : undefined;
 }
 
 /**
@@ -219,7 +303,55 @@ async function setState(
     void notifyDeploymentFinished(id);
     void commentDeploymentOnPr(id);
   }
+  if (state === "building") void reportCommitStatusForDeployment(id, "pending");
+  else if (state === "ready") void reportCommitStatusForDeployment(id, "success");
+  else if (state === "error") void reportCommitStatusForDeployment(id, "failure");
   return true;
+}
+
+/**
+ * Fire-and-forget commit-status reporting on the source provider, mirroring a
+ * deployment's state onto the commit it built. GitHub and generic repositories
+ * have no status API here, and a project without a commit reports nothing. A
+ * failed report must never change the deployment's own outcome, so every
+ * failure is only logged.
+ */
+async function reportCommitStatusForDeployment(id: string, state: "pending" | "success" | "failure"): Promise<void> {
+  try {
+    const db = await getDb();
+    const dep = await db.select().from(schema.deployments).where(eq(schema.deployments.id, id)).get();
+    if (!dep || !dep.commitSha) return;
+    const project = await db.select().from(schema.projects).where(eq(schema.projects.id, dep.projectId)).get();
+    if (!project || project.sourceProvider === "github" || project.sourceProvider === "generic") return;
+    await reportCommitStatus(
+      {
+        sourceProvider: project.sourceProvider,
+        providerConnectionId: project.providerConnectionId,
+        userId: project.userId,
+        repoFullName: project.repoFullName,
+        repoUrl: project.repoUrl,
+      },
+      dep.commitSha,
+      state,
+      `${config().APP_URL}/projects/${project.slug}/deployments/${id}`
+    );
+  } catch (err) {
+    console.warn(`Could not report the ${state} commit status for deployment ${id}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Fire-and-forget image scan of a release that just went live. The scan opens
+ * its own session and stores one bounded Trivy report; a missing scanner
+ * stores nothing, and any failure is only logged — it must not turn a live
+ * release back into an error.
+ */
+async function scanDeploymentImage(project: Project, deploymentId: string, imageRef: string): Promise<void> {
+  try {
+    await scanProjectImage({ project, deploymentId, imageRef });
+  } catch (err) {
+    console.warn(`The image scan of ${imageRef} for deployment ${deploymentId} failed:`, err instanceof Error ? err.message : err);
+  }
 }
 
 async function stateOf(id: string) {
@@ -471,7 +603,8 @@ export async function runDeployJob(
   let previousUnitFile: string | null = null;
   let nextProductionUnitFile: string | null = null;
   // A GitHub build: the release is uploaded by the project's workflow, and nothing is cloned or built here.
-  const githubBuild = project.buildLocation === "github";
+  const prebuiltImage = project.deploymentMode === "compose" ? project.prebuiltImage : null;
+  const githubBuild = !prebuiltImage && project.buildLocation === "github";
   let ownsUpload = false;
 
   try {
@@ -484,21 +617,35 @@ export async function runDeployJob(
       throw new DeployError("The deployment actor no longer has permission to deploy this project.");
     }
     if (!(await setState(deploymentId, "building", { startedAt: new Date() }))) return;
-    ownsUpload = githubBuild;
+    ownsUpload = githubBuild || dep.source === "archive";
     log.info(
       `Deploying ${project.name} (${dep.env}) to ${server.nestUsername}@${server.host}`
     );
 
     const env = await envForDeployment(project.id, dep.env);
     const token =
-      !githubBuild && project.installationId && deps.installationToken
+      !githubBuild && !prebuiltImage && project.installationId && deps.installationToken
         ? await deps.installationToken(project.installationId)
         : null;
-    log.setSecrets([...Object.values(env), token ?? ""]);
+    // Build arguments ride the build environment only: they never reach the
+    // app's runtime env file, and their values are masked in the log like
+    // every other secret.
+    const buildArgs = project.deploymentMode === "dockerfile" ? await buildArgsForDeployment(project) : {};
+    const buildEnv = { ...env, ...buildArgs };
+    log.setSecrets([...Object.values(env), ...Object.values(buildArgs), token ?? ""]);
 
     // ---- source (on this machine). Egg only clones and packs the source here; the install and build
     // run later on the Nest container, under a memory and CPU cap. No project is built on Egg's machine.
-    const built = await measureStage("source", async () => githubBuild
+    const built = await measureStage("source", async () => prebuiltImage
+      ? await buildPrebuiltComposeArtifact({
+          deploymentId,
+          image: prebuiltImage,
+          composeFilePath: project.composeFilePath || PREBUILT_COMPOSE_FILE_PATH,
+          composeService: project.composeService || PREBUILT_COMPOSE_SERVICE,
+          containerPort: project.containerPort,
+          log: log.log,
+        })
+      : githubBuild
       ? await receiveGithubRelease({
           deploymentId,
           commit: dep.commitSha,
@@ -515,6 +662,22 @@ export async function runDeployJob(
           // Anything but "building" (canceled, or the deployment removed) ends the wait.
           isCanceled: async () => (await stateOf(deploymentId)) !== "building",
           wait: deps.githubWait,
+        })
+      : dep.source === "archive"
+      ? await receiveUploadedArchive({
+          deploymentId,
+          runtime: {
+            runtime: project.runtime,
+            installCommand: project.installCommand,
+            buildCommand: project.buildCommand,
+            startCommand: project.startCommand,
+            outputDir: project.outputDir,
+          },
+          log,
+          signal,
+          // Anything but "building" (canceled, or the deployment removed) ends the wait.
+          isCanceled: async () => (await stateOf(deploymentId)) !== "building",
+          wait: deps.archiveWait,
         })
       : await (async () => {
       const request = {
@@ -540,8 +703,10 @@ export async function runDeployJob(
       };
       if (project.sourceProvider === "github") return (deps.sourceBuild ?? defaultSourceBuilder)(request);
       if (project.sourceProvider === "generic") {
-        if (dep.source === "webhook") throw new DeployError("Generic Git does not support provider webhooks.");
-        return (deps.sourceBuild ?? defaultSourceBuilder)({ ...request, source: { ...request.source, token: null, provider: "generic" } });
+        // Push-webhook deployments carry the commit to build; the clone is
+        // anonymous, so pinning that sha is what makes the deploy the pushed one.
+        const sha = dep.source === "redeploy" || dep.source === "webhook" ? dep.commitSha : null;
+        return (deps.sourceBuild ?? defaultSourceBuilder)({ ...request, source: { ...request.source, token: null, provider: "generic", sha } });
       }
       if (!project.repoFullName) throw new DeployError("This source provider is not configured for deployment.");
       if (dep.source === "webhook" && !dep.commitSha) throw new DeployError("A webhook deployment requires a commit.");
@@ -557,11 +722,13 @@ export async function runDeployJob(
     await db
       .update(schema.deployments)
       .set({
-        commitSha: built.commit.sha,
-        commitMessage: githubBuild
+        commitSha: prebuiltImage ? null : built.commit.sha,
+        commitMessage: prebuiltImage
+          ? `Using prebuilt image ${prebuiltImage}`
+          : githubBuild
           ? dep.commitMessage || `Built on GitHub Actions (run ${"run" in built ? built.run : ""})`
           : built.commit.message,
-        author: built.commit.author || dep.author,
+        author: prebuiltImage ? null : built.commit.author || dep.author,
         archiveBytes: built.sizeBytes,
       })
       .where(eq(schema.deployments.id, deploymentId));
@@ -569,12 +736,24 @@ export async function runDeployJob(
     // ---- release on Nest
     // The deployment stays "building" until the build has finished on the container.
     log.info("Connecting to your Nest container");
+    // A Dockerfile build may pull its base images from private registries: log
+    // in with the project's stored registry credentials for the length of the
+    // build, and log out after. Compose pulls read their own DOCKER_CONFIG
+    // auth dir instead, so they need no login here.
+    const pullAuth =
+      project.deploymentMode === "dockerfile"
+        ? await planPullAuth(project, dockerfilePullAuthText(built.workDir, project.rootDir, project.dockerfilePath))
+        : undefined;
     session = await deps.connect(server);
     throwIfCanceled(signal);
     const probe = await getProbe(session, server);
     const home = probe.home;
     const unitInfo = unitPaths(project, dep, home, scope);
     productionUnitName = unitInfo.unit;
+    // Saved project ceilings apply to production deploys only; previews keep the server's.
+    const projectLimits = dep.env === "production"
+      ? await resourceLimitsFor(project.id)
+      : { cpuCores: null, memoryLimitMb: null };
 
     // ---- Docker release naming, for both modes. The unit runs `docker start -a <container>`
     // so systemd keeps its restart, journal, and active checks for the container too.
@@ -593,6 +772,15 @@ export async function runDeployJob(
         protocol: port.protocol,
       }))
       .filter((port) => port.hostPort > 0);
+    // Registry credentials for the prebuilt Compose images. With none stored the
+    // pull runs unauthenticated, exactly as it did before they existed.
+    const registryAuth = composeMode ? await registryCredentialsForDeploy(project.id) : [];
+    const registryAuthDir = `${releaseDir(home, project.slug, dep.releaseId)}/.egg-registry-auth`;
+    // The registry config embeds the pull secrets; mask them like every other
+    // secret in case anything ever echoes the prepare script or pull output.
+    if (registryAuth.length > 0) {
+      log.setSecrets([...Object.values(env), ...Object.values(buildArgs), token ?? "", registryDockerConfigJson(registryAuth)]);
+    }
     // The aux services of the resolved Compose form, and the main service's named volumes, are
     // read from the resolved output after the unpack; they steer activation below.
     let composeAux: string[] = [];
@@ -608,8 +796,11 @@ export async function runDeployJob(
         containerPort: project.containerPort ?? null,
         portMappings: deploymentPortMappings,
         ...(composeMode ? { network: `${composeProject}_default`, volumes: composeVolumes } : {}),
-        memoryMb: probe.memTotalMb ?? undefined,
-        cpus: Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
+        memoryMb: appMemoryMb(probe.memTotalMb ?? undefined, projectLimits.memoryLimitMb),
+        cpus: Math.min(
+          Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
+          projectLimits.cpuCores ?? Number.POSITIVE_INFINITY
+        ),
         pidsLimit: 512,
       });
 
@@ -678,7 +869,7 @@ export async function runDeployJob(
       slug: project.slug,
       releaseId: dep.releaseId,
       built,
-      env,
+      env: buildEnv,
       memoryMb: server.buildMemoryMb,
       cpuCores: Math.min(server.buildCpuQuarters / 4, buildCpuRange(probe.cpus ?? reportedCpus(server.probe)).max),
       containerMemoryMb: probe.memTotalMb ?? reportedMemoryMb(server.probe),
@@ -688,28 +879,49 @@ export async function runDeployJob(
       signal,
       lockPollMs: deps.lockPollMs,
       artifact: githubBuild ? "the release built on GitHub" : undefined,
+      pullAuth,
       recordStage,
       ...(dockerMode && project.deploymentMode === "dockerfile"
         ? {
-            dockerSteps: [{
-              label: "Building the image",
-              command: `docker build -t ${shellQuote(dockerImage)} -f ${shellQuote(project.dockerfilePath ?? "")} .`,
-            }],
+            dockerSteps: [
+              dockerfileBuildStep({
+                image: dockerImage,
+                dockerfilePath: project.dockerfilePath ?? "",
+                targetStage: project.dockerTargetStage,
+                // An empty value is not exported by the build env file, so it
+                // must not set the flag either: the Dockerfile default stands.
+                buildArgNames: Object.keys(buildArgs).filter((k) => buildArgs[k] !== ""),
+              }),
+            ],
           }
         : {}),
       ...(dockerMode && composeMode
         ? {
             dockerPrepare: {
               label: "Reading the Compose file",
-              script: remote.dockerComposeConfigScript({
-                composeFile: `${releaseDir(home, project.slug, dep.releaseId)}/${project.composeFilePath}`,
-                canonical: composePaths.canonical,
-                json: composePaths.json,
-                project: composeProject,
-              }),
+              script:
+                remote.dockerComposeConfigScript({
+                  composeFile: `${releaseDir(home, project.slug, dep.releaseId)}/${project.composeFilePath}`,
+                  canonical: composePaths.canonical,
+                  json: composePaths.json,
+                  project: composeProject,
+                }) +
+                // With credentials stored, a private Docker config is written for this
+                // release before the pull; the pull reads it through DOCKER_CONFIG and
+                // the last step removes it. No credentials, no extra script.
+                (registryAuth.length > 0
+                  ? remote.dockerAuthConfigScript({
+                      dir: registryAuthDir,
+                      configJson: registryDockerConfigJson(registryAuth),
+                    })
+                  : ""),
               jsonPath: composePaths.json,
               steps: (json: unknown) => {
-                const parsed = validateResolvedCompose(json, {
+                const serviceName = project.composeService || PREBUILT_COMPOSE_SERVICE;
+                const validationInput = prebuiltImage
+                  ? withoutMainComposeRestart(json, serviceName)
+                  : json;
+                const parsed = validateResolvedCompose(validationInput, {
                   service: project.composeService ?? "",
                   containerPort: project.containerPort ?? null,
                   project: composeProject,
@@ -726,7 +938,7 @@ export async function runDeployJob(
                 return [
                   {
                     label: "Pulling the Compose images",
-                    command: `docker compose -f ${shellQuote(composePaths.canonical)} -p ${shellQuote(composeProject)} pull`,
+                    command: `${registryAuth.length > 0 ? `DOCKER_CONFIG=${shellQuote(registryAuthDir)} ` : ""}docker compose -f ${shellQuote(composePaths.canonical)} -p ${shellQuote(composeProject)} pull`,
                   },
                   // Compose only pulls; no image with Egg's release tag exists. Tag the
                   // validated image inside the same capped scope so create, prune and
@@ -735,6 +947,12 @@ export async function runDeployJob(
                     label: "Tagging the main image",
                     command: `docker tag ${shellQuote(mainImage)} ${shellQuote(dockerImage)}`,
                   },
+                  // The credentials were only for the pull; drop them once the images are
+                  // local. A build that fails here discards the whole release folder, so
+                  // the config cannot survive the deploy either way.
+                  ...(registryAuth.length > 0
+                    ? [{ label: "Removing the registry credentials", command: `rm -rf ${shellQuote(registryAuthDir)}` }]
+                    : []),
                 ];
               },
             },
@@ -743,6 +961,15 @@ export async function runDeployJob(
       cache: dockerMode ? null : npmCachePlan({ enabled: project.buildCacheEnabled, env: dep.env, lockHash: "npmLockHash" in built ? built.npmLockHash ?? null : null, buildInstall: built.spec.buildInstall, remoteInstall: built.spec.remoteInstall }),
       npmLockHash: "npmLockHash" in built ? built.npmLockHash ?? null : null,
     });
+    if (prebuiltImage) {
+      const readCompose = await session.exec(`cat ${shellQuote(composePaths.json)}`, { signal });
+      if (readCompose.code !== 0 || !readCompose.stdout.trim()) throw new ContainerBuildError("The resolved Compose configuration could not be retained for rollback.");
+      let resolvedCompose: unknown;
+      try { resolvedCompose = JSON.parse(readCompose.stdout); }
+      catch { throw new ContainerBuildError("The resolved Compose configuration could not be read for rollback."); }
+      const safeCompose = withoutMainComposeRestart(resolvedCompose, project.composeService || PREBUILT_COMPOSE_SERVICE);
+      await session.writeFile(composePaths.json, `${JSON.stringify(safeCompose)}\n`, "644", { signal });
+    }
     throwIfCanceled(signal);
     if (composeMode) {
       // A Compose main service with a named volume must be recreated, never run beside a second copy.
@@ -783,6 +1010,8 @@ export async function runDeployJob(
         startCommand,
         pathPrefix: venv,
         scope,
+        cpuCores: projectLimits.cpuCores ?? undefined,
+        memoryLimitMb: projectLimits.memoryLimitMb ?? undefined,
       });
     if (dep.env === "production") {
       const currentUnit = await session.exec(`cat ${shellQuote(`${deps.unitDir}/${unitInfo.unit}`)}`);
@@ -923,6 +1152,9 @@ export async function runDeployJob(
     // The release is already live, so a cancel that arrived after the switch cannot undo it.
     const finished = await setState(deploymentId, "ready", { finishedAt: new Date() }, dep.env === "production");
     if (!finished) throw new DeployError("The pull request closed while its preview was starting.");
+    // The release is live: scan its image in the background. Preview images are
+    // short-lived, so only production ones are scanned.
+    if (dockerMode && dep.env === "production") void scanDeploymentImage(project, deploymentId, dockerImage);
     await cleanup(session, log, project, home, deps.unitDir, dep.env === "production" ? dep.releaseId : (previous?.releaseId ?? null), scope);
     await log.flush();
   } catch (err) {
@@ -1032,6 +1264,8 @@ export async function runRollbackJob(
     const home = probe.home;
     const unit = unitName(project.slug, undefined, scope);
     const previous = await currentProduction(project.id, dep.id);
+    // Rollbacks are production deploys, so the project's saved ceilings apply too.
+    const projectLimits = await resourceLimitsFor(project.id);
 
     throwIfCanceled(signal);
     const exists = await session.exec(
@@ -1126,8 +1360,11 @@ export async function runRollbackJob(
             envFile: envFileOf(home, project.slug, dep.releaseId),
             hostPort: dep.port === 0 ? null : dep.port,
             containerPort: project.containerPort ?? null,
-            memoryMb: probe.memTotalMb ?? undefined,
-            cpus: Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
+            memoryMb: appMemoryMb(probe.memTotalMb ?? undefined, projectLimits.memoryLimitMb),
+            cpus: Math.min(
+              Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
+              projectLimits.cpuCores ?? Number.POSITIVE_INFINITY
+            ),
             pidsLimit: 512,
             ...createExtras,
           }),
@@ -1170,8 +1407,11 @@ export async function runRollbackJob(
                     envFile: envFileOf(home, project.slug, previous.releaseId),
                     hostPort: dep.port === 0 ? null : dep.port,
                     containerPort: project.containerPort ?? null,
-                    memoryMb: probe.memTotalMb ?? undefined,
-                    cpus: Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
+                    memoryMb: appMemoryMb(probe.memTotalMb ?? undefined, projectLimits.memoryLimitMb),
+                    cpus: Math.min(
+                      Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
+                      projectLimits.cpuCores ?? Number.POSITIVE_INFINITY
+                    ),
                     pidsLimit: 512,
                     ...restoreExtras,
                   });
