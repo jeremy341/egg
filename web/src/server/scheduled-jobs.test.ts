@@ -90,7 +90,7 @@ describe("job unit files", () => {
     const quoted = dockerJobCommand({ slug: "demo", containerPort: 3000, command: "echo 'done'" });
     expect(quoted).toBe(`docker exec -e PORT=3000 'egg-demo' sh -lc ${shellQuote("echo 'done'")}`);
     const file = jobServiceFile({ ...base, command: inner });
-    const line = file.split("\n").find((l) => l.startsWith("ExecStart"));
+    const line = file.split("\n").find((l) => l.startsWith("ExecStart="));
     // The unit's login shell hands the command to the container unread: the doubled
     // dollars are systemd's own escaping of the ones the container's shell will see.
     const expected = `ExecStart=/bin/bash -lc ${JSON.stringify(`docker exec -e PORT=8080 'egg-demo' sh -lc 'psql "$$POSTGRES_PASSWORD" && echo $$(whoami)'`)}`;

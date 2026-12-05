@@ -4,9 +4,8 @@
  * People write the five-field form they already know ("*\/15 * * * *"). On the
  * container a systemd timer runs it, so the schedule is turned into an
  * OnCalendar line. Every field is expanded into explicit numbers first, which
- * keeps the conversion small and means nothing the user typed ever reaches
- * systemd as text. Times are UTC, so a job does not depend on the container's
- * time zone.
+ * keeps the conversion small. The only user-supplied text in that line is a
+ * validated IANA time-zone name.
  *
  * Not supported on purpose: names (MON, JAN), "?", "L" and friends, seconds,
  * and setting both day-of-month and day-of-week (cron treats that as "either",
@@ -16,6 +15,50 @@
  */
 
 export const MIN_GAP_MINUTES = 5;
+
+const SAFE_ZONE_NAME = /^[A-Za-z0-9._+-]+(?:\/[A-Za-z0-9._+-]+)*$/;
+const supportedZones = new Set(
+  ((Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("timeZone") ?? [])
+);
+supportedZones.add("UTC");
+
+export class TimeZoneError extends Error {}
+
+/** Validate a named IANA zone and return its canonical IANA identifier. */
+export function parseTimeZone(input: string): string {
+  const zone = input.trim();
+  if (
+    !zone ||
+    zone.length > 100 ||
+    !SAFE_ZONE_NAME.test(zone) ||
+    zone.split("/").some((part) => part === "." || part === "..")
+  ) {
+    throw new TimeZoneError("Use a named IANA time zone, such as UTC or Europe/Berlin.");
+  }
+  let canonical: string;
+  try {
+    canonical = new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+    // Intl also accepts fixed-offset strings such as GMT+03:00. They are useful
+    // for formatting, but they are not named IANA zones and cannot be trusted
+    // to match systemd's installed time-zone database.
+    if (!supportedZones.has(canonical)) {
+      throw new TimeZoneError("Use a named IANA time zone, such as UTC or Europe/Berlin.");
+    }
+  } catch (error) {
+    if (error instanceof TimeZoneError) throw error;
+    throw new TimeZoneError("That is not a recognized IANA time zone.");
+  }
+  return canonical;
+}
+
+export function isTimeZone(input: string): boolean {
+  try {
+    parseTimeZone(input);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type Schedule = {
   /** The expression as normalised for storage, such as "*\/15 * * * *". */
@@ -118,7 +161,7 @@ export function parseSchedule(input: string): Schedule {
   const fields = expanded.split(" ");
   if (fields.length !== 5) {
     throw new ScheduleError(
-      "A schedule has five fields: minute, hour, day of month, month, day of week. For example 30 3 * * * is every day at 03:30 UTC."
+      "A schedule has five fields: minute, hour, day of month, month, day of week. For example 30 3 * * * is every day at 03:30 in the selected time zone."
     );
   }
   const parsed = fields.map((raw, i) => parseField(raw, FIELDS[i]));
@@ -190,22 +233,24 @@ function hasAdjacentActiveDays(s: Schedule): boolean {
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /**
- * The OnCalendar value for a timer. Built only from numbers and fixed day
- * names, so it is safe to put in a unit file.
+ * The OnCalendar value for a timer. Built from numbers, fixed day names and a
+ * validated IANA zone, so arbitrary user text cannot reach a unit file.
  */
-export function toOnCalendar(s: Schedule): string {
+export function toOnCalendar(s: Schedule, timeZone = "UTC"): string {
+  const zone = parseTimeZone(timeZone);
   const dow = s.weekdays.length ? `${s.weekdays.map((d) => DAY_NAMES[d]).join(",")} ` : "";
   const month = s.months.length ? s.months.map((m) => String(m).padStart(2, "0")).join(",") : "*";
   const day = s.days.length ? s.days.map((d) => String(d).padStart(2, "0")).join(",") : "*";
   const hour = s.hours.map((h) => String(h).padStart(2, "0")).join(",");
   const minute = s.minutes.map((m) => String(m).padStart(2, "0")).join(",");
-  return `${dow}*-${month}-${day} ${hour}:${minute}:00 UTC`;
+  return `${dow}*-${month}-${day} ${hour}:${minute}:00 ${zone}`;
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** A short plain-language reading, or the expression itself when it is too unusual to put in words. */
-export function describeSchedule(s: Schedule): string {
+export function describeSchedule(s: Schedule, timeZone = "UTC"): string {
+  const zone = parseTimeZone(timeZone);
   const allHours = s.hours.length === 24;
   const onlyDaysOrAll = s.months.length === 0;
   if (s.days.length === 0 && s.weekdays.length === 0 && onlyDaysOrAll) {
@@ -215,7 +260,7 @@ export function describeSchedule(s: Schedule): string {
       const step = evenStep(s.minutes, 60);
       if (step) return `Every ${step} minutes`;
     }
-    if (s.hours.length === 1 && s.minutes.length === 1) return `Every day at ${two(s.hours[0])}:${two(s.minutes[0])} UTC`;
+    if (s.hours.length === 1 && s.minutes.length === 1) return `Every day at ${two(s.hours[0])}:${two(s.minutes[0])} ${zone}`;
     if (s.minutes.length === 1) {
       const step = evenStep(s.hours, 24);
       if (step) return `Every ${step} hours at :${two(s.minutes[0])}`;
@@ -223,12 +268,12 @@ export function describeSchedule(s: Schedule): string {
   }
   if (s.weekdays.length > 0 && s.days.length === 0 && s.months.length === 0 && s.hours.length === 1 && s.minutes.length === 1) {
     const days = s.weekdays.length === 7 ? "day" : s.weekdays.map((d) => DAY_NAMES[d]).join(", ");
-    return `${days} at ${two(s.hours[0])}:${two(s.minutes[0])} UTC`;
+    return `${days} at ${two(s.hours[0])}:${two(s.minutes[0])} ${zone}`;
   }
   if (s.days.length > 0 && s.months.length === 0 && s.hours.length === 1 && s.minutes.length === 1) {
-    return `Day ${s.days.join(", ")} of each month at ${two(s.hours[0])}:${two(s.minutes[0])} UTC`;
+    return `Day ${s.days.join(", ")} of each month at ${two(s.hours[0])}:${two(s.minutes[0])} ${zone}`;
   }
-  return `${s.expression} (UTC)`;
+  return `${s.expression} (${zone})`;
 }
 
 /** n when the values are 0, n, 2n... all the way around a cycle of `size`, otherwise null. */
@@ -239,36 +284,91 @@ function evenStep(values: number[], size: number): number | null {
   return values.every((v, i) => v === i * step) ? step : null;
 }
 
-/** The next time after `from` that the schedule fires, or null if it never does within about five years. */
-export function nextRun(s: Schedule, from: Date): Date | null {
-  const t = new Date(from.getTime());
-  t.setUTCSeconds(0, 0);
-  t.setUTCMinutes(t.getUTCMinutes() + 1);
-  const limit = from.getTime() + 5 * 366 * 24 * 3600_000;
-  while (t.getTime() <= limit) {
-    const month = t.getUTCMonth() + 1;
-    if (s.months.length && !s.months.includes(month)) {
-      t.setUTCMonth(t.getUTCMonth() + 1, 1);
-      t.setUTCHours(0, 0, 0, 0);
-      continue;
+type LocalParts = { year: number; month: number; day: number; hour: number; minute: number; second: number };
+
+function localPartsAt(date: Date, formatter: Intl.DateTimeFormat): LocalParts {
+  const parts = Object.fromEntries(formatter.formatToParts(date).map((part) => [part.type, part.value]));
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+  };
+}
+
+function zoneOffsetAt(instant: number, formatter: Intl.DateTimeFormat): number {
+  const local = localPartsAt(new Date(instant), formatter);
+  const localAsUtc = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second);
+  return localAsUtc - Math.floor(instant / 60_000) * 60_000;
+}
+
+/** Candidate UTC offsets around a local date, including both sides of DST changes. */
+function offsetsAroundLocalDate(date: number, formatter: Intl.DateTimeFormat): number[] {
+  const hour = 60 * 60_000;
+  const offsets = new Set<number>();
+  for (const delta of [-36, -24, -12, 0, 12, 24, 36]) {
+    offsets.add(zoneOffsetAt(date + delta * hour, formatter));
+  }
+  return [...offsets];
+}
+
+function isSameLocalMinute(parts: LocalParts, year: number, month: number, day: number, hour: number, minute: number) {
+  return parts.year === year && parts.month === month && parts.day === day && parts.hour === hour && parts.minute === minute && parts.second === 0;
+}
+
+/**
+ * The next instant after `from` that the schedule fires in `timeZone`, or null
+ * if it never does within about five years. Searching local calendar dates and
+ * resolving each wall time against nearby offsets skips spring-forward gaps
+ * and considers both occurrences of a repeated fall-back time, like systemd.
+ */
+export function nextRun(s: Schedule, from: Date, timeZone = "UTC"): Date | null {
+  const zone = parseTimeZone(timeZone);
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const now = from.getTime();
+  const localNow = localPartsAt(from, formatter);
+  let date = Date.UTC(localNow.year, localNow.month - 1, localNow.day);
+  const limit = date + 5 * 366 * 24 * 3600_000;
+  const wallTimes = s.hours.flatMap((hour) => s.minutes.map((minute) => ({ hour, minute })));
+
+  while (date <= limit) {
+    const localDate = new Date(date);
+    const year = localDate.getUTCFullYear();
+    const month = localDate.getUTCMonth() + 1;
+    const day = localDate.getUTCDate();
+    const weekday = localDate.getUTCDay();
+    const matchesDate =
+      (!s.months.length || s.months.includes(month)) &&
+      (!s.days.length || s.days.includes(day)) &&
+      (!s.weekdays.length || s.weekdays.includes(weekday));
+
+    if (matchesDate) {
+      const offsets = offsetsAroundLocalDate(date, formatter);
+      let nextInstant: number | null = null;
+      for (const { hour, minute } of wallTimes) {
+        const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute);
+        for (const offset of offsets) {
+          const instant = wallAsUtc - offset;
+          if (instant <= now || (nextInstant !== null && instant >= nextInstant)) continue;
+          if (isSameLocalMinute(localPartsAt(new Date(instant), formatter), year, month, day, hour, minute)) {
+            nextInstant = instant;
+          }
+        }
+      }
+      if (nextInstant !== null) return new Date(nextInstant);
     }
-    const dayOk =
-      (s.days.length === 0 || s.days.includes(t.getUTCDate())) &&
-      (s.weekdays.length === 0 || s.weekdays.includes(t.getUTCDay()));
-    if (!dayOk) {
-      t.setUTCDate(t.getUTCDate() + 1);
-      t.setUTCHours(0, 0, 0, 0);
-      continue;
-    }
-    if (!s.hours.includes(t.getUTCHours())) {
-      t.setUTCHours(t.getUTCHours() + 1, 0, 0, 0);
-      continue;
-    }
-    if (!s.minutes.includes(t.getUTCMinutes())) {
-      t.setUTCMinutes(t.getUTCMinutes() + 1, 0, 0);
-      continue;
-    }
-    return t;
+    date += 24 * 60 * 60_000;
   }
   return null;
 }

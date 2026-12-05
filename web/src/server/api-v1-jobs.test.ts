@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { Principal, Scope } from "@/server/api-tokens";
-import { callEndpoint } from "@/server/api-v1";
+import { callEndpoint, ENDPOINTS } from "@/server/api-v1";
 import { JOBS_ENDPOINTS } from "@/server/api-v1-jobs";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
@@ -123,7 +123,7 @@ beforeEach(() => {
 });
 
 describe("the jobs endpoint list", () => {
-  it("has the seven Orchard job operations exactly once", () => {
+  it("has the main operations plus unique scheduled-job log and timer controls", () => {
     expect(JOBS_ENDPOINTS.map((ep) => ep.id)).toEqual([
       "get_job",
       "get_job_run",
@@ -132,6 +132,8 @@ describe("the jobs endpoint list", () => {
       "update_job",
       "cancel_job_run",
       "replace_job_steps",
+      "get_scheduled_job_logs",
+      "cancel_scheduled_job",
     ]);
     expect(new Set(JOBS_ENDPOINTS.map((ep) => `${ep.method} ${ep.path}`)).size).toBe(JOBS_ENDPOINTS.length);
   });
@@ -176,9 +178,22 @@ describe("the jobs endpoint list", () => {
       path: "/projects/{projectId}/jobs/{jobId}/steps",
       scope: "jobs:write",
     });
+    expect(endpoint("get_scheduled_job_logs")).toMatchObject({
+      method: "GET",
+      path: "/projects/{projectId}/jobs/{jobId}/logs",
+      scope: "jobs:read",
+      untrusted: true,
+    });
+    expect(endpoint("cancel_scheduled_job")).toMatchObject({
+      method: "POST",
+      path: "/projects/{projectId}/jobs/{jobId}/cancel",
+      scope: "jobs:write",
+      destructive: true,
+    });
   });
 
   it("validates inputs before doing any remote work", () => {
+    const tooManySteps = Array.from({ length: 21 }, (_, index) => ({ command: `echo ${index}` }));
     const cases: [string, unknown][] = [
       ["get_job", { projectId: "P", jobId: "" }],
       ["get_job_run", { projectId: "P", jobId: JOB, runId: "x".repeat(101) }],
@@ -187,7 +202,7 @@ describe("the jobs endpoint list", () => {
       ["update_job", { projectId: "P", jobId: JOB, command: "" }],
       ["cancel_job_run", { projectId: "P", jobId: JOB, runId: "" }],
       ["replace_job_steps", { projectId: "P", jobId: JOB, steps: [] }],
-      ["replace_job_steps", { projectId: "P", jobId: JOB, steps: [{ command: "a" }, { command: "b" }] }],
+      ["replace_job_steps", { projectId: "P", jobId: JOB, steps: tooManySteps }],
     ];
     for (const [id, raw] of cases) {
       expect(() => endpoint(id).input.parse(raw), id).toThrow();
@@ -246,6 +261,8 @@ describe("job definition endpoints", () => {
     await expect(call("run_job", writer(), { projectId, jobId: JOB, confirmName: "Nightly clean-up" })).resolves.toEqual({
       jobId: JOB,
       started: true,
+      runId: null,
+      alreadyRunning: false,
     });
     expect(withServerSession).toHaveBeenCalled();
   });
@@ -263,9 +280,51 @@ describe("job definition endpoints", () => {
     const row = await ctx.db.select().from(schema.scheduledJobs).where(eq(schema.scheduledJobs.id, JOB)).get();
     expect(row?.command).toBe("node scripts/prune.js --days 7");
   });
+
+  it("stores multiple ordered steps and the schedule's IANA time zone", async () => {
+    const updated = await call("update_job", writer(), {
+      projectId,
+      jobId: JOB,
+      timeZone: "Europe/Berlin",
+      steps: ["node scripts/prepare.js", "node scripts/prune.js"],
+    });
+    expect(updated).toMatchObject({
+      job: {
+        timeZone: "Europe/Berlin",
+        steps: ["node scripts/prepare.js", "node scripts/prune.js"],
+      },
+    });
+    const row = await ctx.db.select().from(schema.scheduledJobs).where(eq(schema.scheduledJobs.id, JOB)).get();
+    expect(JSON.parse(row!.steps)).toEqual(["node scripts/prepare.js", "node scripts/prune.js"]);
+  });
 });
 
 describe("job run endpoints", () => {
+  it("returns persisted invocation history with systemd run ids", async () => {
+    const runId = "0123456789abcdef0123456789abcdef";
+    const startedAt = new Date("2026-01-02T03:04:05.000Z");
+    await ctx.db.insert(schema.scheduledJobRuns).values({
+      id: `${JOB}:${runId}`,
+      jobId: JOB,
+      invocationId: runId,
+      startedAt,
+      endedAt: new Date(startedAt.getTime() + 1_000),
+      state: "succeeded",
+      exitCode: 0,
+      exitStatus: "0",
+      cancelRequestedAt: null,
+      createdAt: startedAt,
+      updatedAt: startedAt,
+    });
+    const listRuns = ENDPOINTS.find((entry) => entry.id === "list_job_runs");
+    expect(listRuns).toBeDefined();
+    const result = await callEndpoint(reader(), listRuns!, { projectId, jobId: JOB });
+    expect(result).toMatchObject({
+      jobId: JOB,
+      runs: [expect.objectContaining({ runId, state: "succeeded", exitCode: 0 })],
+    });
+  });
+
   it("returns the live status and the project's queued deployment job under the job's id", async () => {
     const result = await call("get_job_run", reader(), { projectId, jobId: JOB, runId: JOB });
     expect(result).toMatchObject({
@@ -286,7 +345,7 @@ describe("job run endpoints", () => {
       call("get_job_run", reader(), {
         projectId,
         jobId: JOB,
-        runId: "44444444-4444-4444-8444-444444444444",
+        runId: "abcdef0123456789abcdef0123456789",
       })
     ).rejects.toMatchObject({ status: 404 });
   });
