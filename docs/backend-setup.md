@@ -139,7 +139,7 @@ All routes except auth and the webhook need a signed-in session. Errors are `{ "
 | `GET /api/deployments?project=` | Deployments |
 | `GET /api/deployments/:id`, `/logs?after=`, `/stream` | One deployment, its log, a live server-sent event stream |
 | `POST /api/deployments/:id/redeploy`, `/rollback`, `/cancel` | Actions |
-| `GET /api/domains`, `POST`, `DELETE /:id`, `POST /:id/verify` | Domain records and DNS check |
+| `GET /api/domains`, `POST`, `PATCH /:id`, `DELETE /:id`, `POST /:id/verify` | Domain records, project or port changes, and DNS verification |
 | `GET /api/github/installations`, `/repos?installation=` | GitHub state |
 | `POST /api/webhooks/github` | GitHub webhook |
 | `POST /api/hooks/deploy/:token` | Deploy hook (public, the token is the credential) `{ branch? }` |

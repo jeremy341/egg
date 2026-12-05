@@ -27,7 +27,7 @@ Each area gets its own scope. Read and write are separate, and anything that can
 | Status page | `GET /projects/{id}/status-page` (published or not, the public URL) | `projects:read` |
 | Analytics | `GET /projects/{id}/analytics?days=1..90` (totals, daily, top pages, top referrers) | `analytics:read` |
 | Resources | `GET /servers/{id}/usage/history?hours=1..168` (server series), `GET /projects/{id}/resources` (per-project memory and CPU) | `resources:read` |
-| Container | `GET /servers` (connected servers with status), `GET /servers/{id}/inventory` (read-only: projects, leftovers, listening ports) | `container:read` |
+| Container | `GET /servers` (connected servers with status), `GET /servers/{id}/inventory` (read-only: Egg-managed project modes and service state, leftovers, listening ports; Docker service state is the systemd supervisor state) | `container:read` |
 | Activity | `GET /activity?kind=&range=&limit=&cursor=` (the same filters and readable labels as the page; secrets hidden) | `activity:read` |
 
 ## Rules
