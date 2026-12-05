@@ -144,6 +144,10 @@ export type RuleView = {
 
 type RuleRow = typeof schema.alertRules.$inferSelect;
 
+function isRuleMetric(metric: string): metric is AlertRuleMetric {
+  return (ALERT_RULE_METRICS as readonly string[]).includes(metric);
+}
+
 export function ruleView(row: RuleRow, now = new Date()): RuleView {
   const status = displayStatus(row, now);
   return {
@@ -169,7 +173,7 @@ export async function listRules(userId: string, projectId: string, now = new Dat
     .from(schema.alertRules)
     .where(eq(schema.alertRules.projectId, projectId))
     .orderBy(asc(schema.alertRules.createdAt));
-  return rows.map((r) => ruleView(r, now));
+  return rows.filter((row) => isRuleMetric(row.metric)).map((row) => ruleView(row, now));
 }
 
 export async function createRule(userId: string, projectId: string, raw: unknown, now = new Date()): Promise<RuleView> {
@@ -204,6 +208,7 @@ async function ownedRule(db: Db, projectId: string, ruleId: string): Promise<Rul
     .where(and(eq(schema.alertRules.id, ruleId), eq(schema.alertRules.projectId, projectId)))
     .get();
   if (!row) throw new HttpError(404, "Alert rule not found", "not_found");
+  if (!isRuleMetric(row.metric)) throw new HttpError(404, "Alert rule not found", "not_found");
   return row;
 }
 
@@ -248,6 +253,7 @@ export async function evaluateRules(
   const fired: string[] = [];
   const resolved: string[] = [];
   for (const rule of rows) {
+    if (!isRuleMetric(rule.metric)) continue;
     const value = metricValue(rule.metric, reading);
     const next = nextRuleState(
       { status: rule.status, breachSince: rule.breachSince, recoverSince: rule.recoverSince },

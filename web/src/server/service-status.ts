@@ -1,7 +1,8 @@
-import { serverDiscriminator, unitName } from "@/server/deploy/layout";
+import { RELEASE_ID, serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { serviceStatus } from "@/server/deploy/remote";
+import { captureCrashEventSafe, crashKindFromResult, detectCrashFromJournal, journalTimestamp } from "@/server/crash-events";
 import { HttpError } from "@/server/http";
-import { getReadableProject } from "@/server/projects";
+import { getReadableProject, type ProjectRow } from "@/server/projects";
 import { getServerForUser, withServerSession } from "@/server/servers";
 import { SshError } from "@/server/ssh/connection";
 
@@ -23,6 +24,14 @@ export type ServiceStatus = {
   result: string | null;
   /** systemd's identifier for the current unit invocation, used to deduplicate crash captures. */
   invocationId: string | null;
+  /** Verified release UUID linked to current before and after the probe. */
+  releaseId: string | null;
+  /** Exit status of the main process, when it exited with one. */
+  exitCode: number | null;
+  /** Signal number that killed the main process, when it was killed. */
+  exitSignal: number | null;
+  /** Bounded journal output captured while the unit was failed. */
+  crashOutput: string[] | null;
   /** One request to the health path. Code 0 means nothing answered. */
   http: { code: number; ms: number | null } | null;
   /**
@@ -45,7 +54,21 @@ function num(value: string | undefined): number | null {
 /** Turn the script's EGG_KEY=value lines into a status. Pure, so it is easy to test. */
 export function parseServiceStatus(stdout: string, at = new Date()): ServiceStatus {
   const kv = new Map<string, string>();
+  // Everything after EGG_CRASH_BEGIN is journal text from the app's own output.
+  // Once it starts, EGG_ keys are never trusted again: a container can print
+  // "EGG_ACTIVE=active" all it likes, it stays snapshot content.
+  const crashOutput: string[] = [];
+  let crashed = false;
   for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (crashed) {
+      if (trimmed !== "EGG_CRASH_END") crashOutput.push(line);
+      continue;
+    }
+    if (trimmed === "EGG_CRASH_BEGIN") {
+      crashed = true;
+      continue;
+    }
     const m = /^EGG_([A-Za-z]+)=(.*)$/.exec(line.trim());
     if (m) kv.set(m[1], m[2].trim());
   }
@@ -80,9 +103,12 @@ export function parseServiceStatus(stdout: string, at = new Date()): ServiceStat
   }
 
   const pid = num(kv.get("MainPID"));
-  const exitReason = kv.get("Result") ?? "";
-  const lastExit =
-    exitReason && exitReason !== "success" ? { code: num(kv.get("ExecMainStatus")), reason: exitReason } : null;
+  const releaseId = kv.get("RELEASE");
+  const exitReason = kv.get("Result") ?? kv.get("RESULT") ?? "";
+  const execStatus = kv.get("ExecMainStatus");
+  const exitStatus = execStatus && /^\d+$/.test(execStatus) && execStatus !== UNSET ? Number(execStatus) : null;
+  const execCode = kv.get("ExecMainCode");
+  const lastExit = exitReason && exitReason !== "success" ? { code: exitStatus, reason: exitReason } : null;
   return {
     lastExit,
     state,
@@ -96,7 +122,11 @@ export function parseServiceStatus(stdout: string, at = new Date()): ServiceStat
     })(),
     restarts: num(kv.get("NRestarts")),
     invocationId: kv.get("InvocationID") || null,
-    result: kv.get("RESULT") || null,
+    releaseId: releaseId && RELEASE_ID.test(releaseId) ? releaseId : null,
+    result: exitReason || null,
+    exitCode: execCode === "exited" ? exitStatus : null,
+    exitSignal: execCode === "killed" ? exitStatus : null,
+    crashOutput: crashed ? crashOutput : null,
     http,
     checkedAt: at.toISOString(),
   };
@@ -124,7 +154,34 @@ export async function fetchServiceStatus(userId: string, projectId: string): Pro
   if (res.code !== 0) {
     throw new HttpError(502, "Could not read the service from your container.", "upstream");
   }
-  return parseServiceStatus(res.stdout);
+  const status = parseServiceStatus(res.stdout);
+  await captureCrashFromStatus(project, status);
+  return status;
+}
+
+/**
+ * Keep a durable crash snapshot when the probe caught the unit failed. The kind
+ * comes from systemd's own Result when it gave one, from the journal markers
+ * otherwise; the occurrence time comes from the journal timestamps, so a probe
+ * that keeps seeing the same failed unit never counts the same crash twice.
+ * Diagnostics: the capture cannot throw and must not slow or break the status.
+ */
+export async function captureCrashFromStatus(project: ProjectRow, status: ServiceStatus) {
+  const kind = crashKindFromResult(status.result, status.exitCode, status.exitSignal);
+  if (!kind) return;
+  const lines = status.crashOutput ?? [];
+  const detection = detectCrashFromJournal(lines);
+  await captureCrashEventSafe({
+    projectId: project.id,
+    kind,
+    result: status.result,
+    exitCode: status.exitCode,
+    exitSignal: status.exitSignal,
+    outputLines: lines,
+    restarts: status.restarts,
+    releaseId: status.releaseId ?? null,
+    at: detection ? journalTimestamp(lines[detection.lineIndex]) : null,
+  });
 }
 
 // ------------------------------------------------------------ last known status

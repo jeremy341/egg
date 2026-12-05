@@ -1,11 +1,13 @@
 import { cache } from "react";
-import { and, asc, count, desc, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lte, max, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
-import type { BuildLocation } from "@/server/db/schema";
+import type { BuildLocation, DeployState } from "@/server/db/schema";
 import { isNestName, ownedParentOf } from "@/server/domain-policy";
 import { notFound } from "@/server/http";
 import { pageLimit, selectDeploymentPage, type DeploymentFilter } from "@/server/deployment-page";
 import { getServerForUser, listServers, publicServer } from "@/server/servers";
+import { buildArgNames } from "@/server/deploy/docker-target";
+import { parseWatchPaths } from "@/server/github/watch-paths";
 import { notifySummary } from "@/server/notify";
 import { getReadableProject } from "@/server/projects";
 import { projectReadableBy } from "@/server/project-roles";
@@ -37,7 +39,16 @@ export type ProjectView = {
   dockerfilePath: string | null;
   composeFilePath: string | null;
   composeService: string | null;
+  prebuiltImage: string | null;
   containerPort: number | null;
+  /** Build stage to end the image at, or null for the last stage; used only in dockerfile mode. */
+  dockerTargetStage: string | null;
+  /** Glob path patterns a push must touch before an auto-deploy runs; empty matches every path. */
+  watchPathsInclude: string[];
+  /** Glob path patterns that never count towards an auto-deploy, even when an include pattern matched. */
+  watchPathsExclude: string[];
+  /** Names of the project's Docker build arguments, sorted. Values are sealed and never returned. */
+  buildArgNames: string[];
   listenPort: number | null;
   servicePorts?: string | null;
   internalDomain?: string | null;
@@ -187,7 +198,12 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       dockerfilePath: p.dockerfilePath,
       composeFilePath: p.composeFilePath,
       composeService: p.composeService,
+      prebuiltImage: p.prebuiltImage,
       containerPort: p.containerPort,
+      dockerTargetStage: p.dockerTargetStage,
+      watchPathsInclude: parseWatchPaths(p.watchPathsInclude),
+      watchPathsExclude: parseWatchPaths(p.watchPathsExclude),
+      buildArgNames: buildArgNames(p.buildArgs),
       listenPort: p.listenPort ?? (p.workloadKind === "worker" ? null : p.port),
       servicePorts: p.servicePorts,
       internalDomain: p.internalDomain,
@@ -445,6 +461,8 @@ export type ProjectResource = {
   name: string;
   /** Result of the worker's last uptime check. */
   monitor: "unknown" | "up" | "down";
+  /** When the uptime state last changed, or null when it never has. */
+  monitorSince: number | null;
   memNow: number | null;
   memPeak: number | null;
   cpuNow: number | null;
@@ -467,6 +485,7 @@ export async function projectResources(
       slug: schema.projects.slug,
       name: schema.projects.name,
       monitor: schema.projects.monitorState,
+      monitorSince: schema.projects.monitorSince,
     })
     .from(schema.projects)
     .where(eq(schema.projects.userId, userId))
@@ -505,12 +524,379 @@ export async function projectResources(
     const cpu = rows.filter((r) => r.cpuPercent !== null);
     return {
       ...p,
-      memNow: mem.at(-1)?.memMb ?? null,
+      monitorSince: p.monitorSince ? p.monitorSince.getTime() : null,
+      memNow: rows.at(-1)?.memMb ?? null,
       memPeak: mem.length ? Math.max(...mem.map((r) => r.memMb as number)) : null,
-      cpuNow: cpu.at(-1)?.cpuPercent ?? null,
+      cpuNow: rows.at(-1)?.cpuPercent ?? null,
       cpuPeak: cpu.length ? Math.max(...cpu.map((r) => r.cpuPercent as number)) : null,
       restarts: rows.at(-1)?.restarts ?? null,
       points,
     };
   });
+}
+
+export type DeploymentMetricPoint = {
+  at: number;
+  memMb: number | null;
+  cpuPercent: number | null;
+};
+
+export type DeploymentServiceMetrics = {
+  deploymentId: string;
+  projectId: string;
+  projectSlug: string;
+  hours: number;
+  sampleCount: number;
+  memPeakMb: number | null;
+  cpuPeakPercent: number | null;
+  points: DeploymentMetricPoint[];
+};
+
+/**
+ * Read only service samples explicitly attributed to one owned deployment.
+ * Old samples and probes whose remote release could not be verified stay out.
+ */
+export async function deploymentServiceMetrics(
+  userId: string,
+  deploymentId: string,
+  hours = 24
+): Promise<DeploymentServiceMetrics> {
+  const db = await getDb();
+  const deployment = await db
+    .select({
+      id: schema.deployments.id,
+      projectId: schema.deployments.projectId,
+      projectSlug: schema.projects.slug,
+    })
+    .from(schema.deployments)
+    .innerJoin(schema.projects, eq(schema.projects.id, schema.deployments.projectId))
+    .where(and(eq(schema.deployments.id, deploymentId), eq(schema.projects.userId, userId)))
+    .limit(1)
+    .get();
+  if (!deployment) throw notFound("Deployment not found");
+
+  const now = new Date();
+  const since = new Date(now.getTime() - hours * 3_600_000);
+  const rows = await db
+    .select({
+      at: schema.projectSamples.at,
+      memMb: schema.projectSamples.memMb,
+      cpuPercent: schema.projectSamples.cpuPercent,
+    })
+    .from(schema.projectSamples)
+    .where(and(
+      eq(schema.projectSamples.projectId, deployment.projectId),
+      eq(schema.projectSamples.deploymentId, deployment.id),
+      gte(schema.projectSamples.at, since),
+      lte(schema.projectSamples.at, now),
+    ))
+    .orderBy(asc(schema.projectSamples.at));
+
+  let memPeakMb: number | null = null;
+  let cpuPeakPercent: number | null = null;
+  for (const row of rows) {
+    if (row.memMb !== null) memPeakMb = memPeakMb === null ? row.memMb : Math.max(memPeakMb, row.memMb);
+    if (row.cpuPercent !== null) cpuPeakPercent = cpuPeakPercent === null ? row.cpuPercent : Math.max(cpuPeakPercent, row.cpuPercent);
+  }
+
+  return {
+    deploymentId: deployment.id,
+    projectId: deployment.projectId,
+    projectSlug: deployment.projectSlug,
+    hours,
+    sampleCount: rows.length,
+    memPeakMb,
+    cpuPeakPercent,
+    points: rows.map((row) => ({ at: row.at.getTime(), memMb: row.memMb, cpuPercent: row.cpuPercent })),
+  };
+}
+
+export type ProjectUsageSeriesPoint = {
+  at: number;
+  memMb: number | null;
+  cpuPercent: number | null;
+  restarts: number | null;
+};
+
+export type ServerUsageSeriesPoint = {
+  at: number;
+  cpuLoad: number | null;
+  cpus: number | null;
+  memUsedMb: number | null;
+  memTotalMb: number | null;
+  diskUsedMb: number | null;
+  diskTotalMb: number | null;
+};
+
+export type ProjectUsageSeries = {
+  project: {
+    id: string;
+    slug: string;
+    serverId: string;
+    alertCpuPct: number;
+    alertMemPct: number;
+    alertDiskPct: number;
+  };
+  projectSamples: ProjectUsageSeriesPoint[];
+  serverSamples: ServerUsageSeriesPoint[];
+};
+
+/** Read the stored service samples and shared-server resource samples for one readable project. */
+export async function projectUsageSeries(
+  userId: string,
+  projectId: string,
+  since: Date,
+  until: Date
+): Promise<ProjectUsageSeries> {
+  const project = await getReadableProject(userId, projectId);
+  const db = await getDb();
+  const projectRows = await db
+    .select({
+      at: schema.projectSamples.at,
+      memMb: schema.projectSamples.memMb,
+      cpuPercent: schema.projectSamples.cpuPercent,
+      restarts: schema.projectSamples.restarts,
+    })
+    .from(schema.projectSamples)
+    .where(and(
+      eq(schema.projectSamples.projectId, project.id),
+      gte(schema.projectSamples.at, since),
+      lte(schema.projectSamples.at, until),
+    ))
+    .orderBy(asc(schema.projectSamples.at));
+  const serverRows = await db
+    .select({
+      at: schema.usageSamples.at,
+      cpuLoad: schema.usageSamples.cpuLoad,
+      cpus: schema.usageSamples.cpus,
+      memUsedMb: schema.usageSamples.memUsedMb,
+      memTotalMb: schema.usageSamples.memTotalMb,
+      diskUsedMb: schema.usageSamples.diskUsedMb,
+      diskTotalMb: schema.usageSamples.diskTotalMb,
+    })
+    .from(schema.usageSamples)
+    .where(and(
+      eq(schema.usageSamples.serverId, project.serverId),
+      gte(schema.usageSamples.at, since),
+      lte(schema.usageSamples.at, until),
+    ))
+    .orderBy(asc(schema.usageSamples.at));
+
+  return {
+    project: {
+      id: project.id,
+      slug: project.slug,
+      serverId: project.serverId,
+      alertCpuPct: project.alertCpuPct,
+      alertMemPct: project.alertMemPct,
+      alertDiskPct: project.alertDiskPct,
+    },
+    projectSamples: projectRows.map((row) => ({
+      at: row.at.getTime(),
+      memMb: row.memMb,
+      cpuPercent: row.cpuPercent,
+      restarts: row.restarts,
+    })),
+    serverSamples: serverRows.map((row) => ({
+      at: row.at.getTime(),
+      cpuLoad: row.cpuLoad,
+      cpus: row.cpus,
+      memUsedMb: row.memUsedMb,
+      memTotalMb: row.memTotalMb,
+      diskUsedMb: row.diskUsedMb,
+      diskTotalMb: row.diskTotalMb,
+    })),
+  };
+}
+
+// ------------------------------------------------------------ resource overview
+
+export type OverviewUsage = {
+  at: number;
+  cpuLoad: number | null;
+  cpus: number | null;
+  memUsedMb: number | null;
+  memTotalMb: number | null;
+  diskUsedMb: number | null;
+  diskTotalMb: number | null;
+};
+
+export type OverviewDeployment = {
+  id: string;
+  state: DeployState;
+  branch: string;
+  sha: string | null;
+  createdAt: number;
+  finishedAt: number | null;
+};
+
+export type OverviewProject = {
+  id: string;
+  serverId: string;
+  slug: string;
+  name: string;
+  monitor: "unknown" | "up" | "down";
+  monitorSince: number | null;
+  /** When the newest retained service sample was taken, or null when none is retained. */
+  sampledAt: number | null;
+  memNow: number | null;
+  memPeak: number | null;
+  cpuNow: number | null;
+  cpuPeak: number | null;
+  restarts: number | null;
+  /** The production deployment Egg marks current, from deployment records. */
+  current: OverviewDeployment | null;
+};
+
+export type OverviewServer = {
+  serverId: string;
+  /** The worker's newest retained sample of the whole container, or null when none is retained. */
+  latest: OverviewUsage | null;
+  projects: OverviewProject[];
+};
+
+/**
+ * The newest retained measurements of everything the person runs, from the
+ * worker's samples and deployment records. Peaks use the requested window;
+ * current readings use each project's newest retained sample. Nothing here
+ * opens an SSH session, and missing samples report null rather than a guess.
+ */
+export async function resourceOverview(userId: string, hours = 24): Promise<OverviewServer[]> {
+  const db = await getDb();
+  const servers = await listServers(userId);
+  const rows = await projectResources(userId, hours);
+
+  const latestProjectSamples = new Map<
+    string,
+    { at: number; memMb: number | null; cpuPercent: number | null; restarts: number | null }
+  >();
+  if (rows.length > 0) {
+    const newest = db
+      .select({
+        projectId: schema.projectSamples.projectId,
+        at: max(schema.projectSamples.at).as("at"),
+      })
+      .from(schema.projectSamples)
+      .where(inArray(schema.projectSamples.projectId, rows.map((r) => r.id)))
+      .groupBy(schema.projectSamples.projectId)
+      .as("newest_project_sample");
+    const samples = await db
+      .select({
+        projectId: schema.projectSamples.projectId,
+        at: schema.projectSamples.at,
+        memMb: schema.projectSamples.memMb,
+        cpuPercent: schema.projectSamples.cpuPercent,
+        restarts: schema.projectSamples.restarts,
+      })
+      .from(schema.projectSamples)
+      .innerJoin(
+        newest,
+        and(
+          eq(schema.projectSamples.projectId, newest.projectId),
+          eq(schema.projectSamples.at, newest.at)
+        )
+      )
+      .orderBy(asc(schema.projectSamples.projectId), desc(schema.projectSamples.id));
+    for (const sample of samples) {
+      if (latestProjectSamples.has(sample.projectId)) continue;
+      latestProjectSamples.set(sample.projectId, {
+        at: sample.at.getTime(),
+        memMb: sample.memMb,
+        cpuPercent: sample.cpuPercent,
+        restarts: sample.restarts,
+      });
+    }
+  }
+
+  const latest = new Map<string, OverviewUsage | null>();
+  for (const s of servers) {
+    const row = await db
+      .select()
+      .from(schema.usageSamples)
+      .where(eq(schema.usageSamples.serverId, s.id))
+      .orderBy(desc(schema.usageSamples.at))
+      .limit(1)
+      .get();
+    latest.set(
+      s.id,
+      row
+        ? {
+            at: row.at.getTime(),
+            cpuLoad: row.cpuLoad,
+            cpus: row.cpus,
+            memUsedMb: row.memUsedMb,
+            memTotalMb: row.memTotalMb,
+            diskUsedMb: row.diskUsedMb,
+            diskTotalMb: row.diskTotalMb,
+          }
+        : null
+    );
+  }
+
+  // The current production release per project. Keep the newest if bad or
+  // legacy data ever leaves more than one row marked current.
+  const currents = new Map<string, OverviewDeployment>();
+  if (rows.length > 0) {
+    const found = await db
+      .select({
+        projectId: schema.deployments.projectId,
+        id: schema.deployments.id,
+        state: schema.deployments.state,
+        branch: schema.deployments.branch,
+        sha: schema.deployments.commitSha,
+        createdAt: schema.deployments.createdAt,
+        finishedAt: schema.deployments.finishedAt,
+      })
+      .from(schema.deployments)
+      .where(
+        and(
+          inArray(
+            schema.deployments.projectId,
+            rows.map((r) => r.id)
+          ),
+          eq(schema.deployments.env, "production"),
+          eq(schema.deployments.isCurrent, true)
+        )
+      )
+      .orderBy(desc(schema.deployments.createdAt), desc(schema.deployments.id));
+    for (const d of found) {
+      if (currents.has(d.projectId)) continue;
+      currents.set(d.projectId, {
+        id: d.id,
+        state: d.state,
+        branch: d.branch,
+        sha: d.sha,
+        createdAt: d.createdAt.getTime(),
+        finishedAt: d.finishedAt ? d.finishedAt.getTime() : null,
+      });
+    }
+  }
+
+  const byServer = new Map<string, OverviewProject[]>();
+  for (const r of rows) {
+    const list = byServer.get(r.serverId) ?? [];
+    const latestSample = latestProjectSamples.get(r.id);
+    list.push({
+      id: r.id,
+      serverId: r.serverId,
+      slug: r.slug,
+      name: r.name,
+      monitor: r.monitor,
+      monitorSince: r.monitorSince,
+      sampledAt: latestSample?.at ?? null,
+      memNow: latestSample?.memMb ?? null,
+      memPeak: r.memPeak,
+      cpuNow: latestSample?.cpuPercent ?? null,
+      cpuPeak: r.cpuPeak,
+      restarts: latestSample?.restarts ?? null,
+      current: currents.get(r.id) ?? null,
+    });
+    byServer.set(r.serverId, list);
+  }
+
+  return servers.map((s) => ({
+    serverId: s.id,
+    latest: latest.get(s.id) ?? null,
+    projects: byServer.get(s.id) ?? [],
+  }));
 }
