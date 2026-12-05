@@ -14,6 +14,16 @@ export const environmentSetInput = z.object({
   name: z.string().trim().min(1, "Give the environment a name.").max(100),
 }).strict();
 
+const environmentSetUpdateInput = z
+  .object({
+    name: environmentSetInput.shape.name.optional(),
+    isDefault: z.boolean().optional(),
+  })
+  .strict()
+  .refine((value) => value.name !== undefined || value.isDefault !== undefined, {
+    message: "Send at least one setting to change.",
+  });
+
 export const environmentSetIdInput = z.string().trim().min(1).max(100);
 
 export type EnvironmentSet = Pick<typeof schema.sharedEnvSets.$inferSelect, "id" | "name" | "isDefault">;
@@ -53,7 +63,11 @@ export async function listEnvironmentSets(userId: string): Promise<EnvironmentSe
     .orderBy(schema.sharedEnvSets.name);
 }
 
-export async function createEnvironmentSet(userId: string, raw: unknown): Promise<EnvironmentSet> {
+export async function createEnvironmentSet(
+  userId: string,
+  raw: unknown,
+  options: { isDefault?: boolean } = {},
+): Promise<EnvironmentSet> {
   const input = environmentSetInput.parse(raw);
   const db = await getDb();
   const row = await withLockRetry(() => db.transaction(async (tx) => {
@@ -71,11 +85,16 @@ export async function createEnvironmentSet(userId: string, raw: unknown): Promis
     if (sameName) throw new HttpError(409, "An environment with that name already exists.", "duplicate_name");
 
     const now = new Date();
+    const isDefault = options.isDefault ?? existing.length === 0;
+    if (isDefault) {
+      await tx.update(schema.sharedEnvSets).set({ isDefault: false, updatedAt: now })
+        .where(and(eq(schema.sharedEnvSets.userId, userId), eq(schema.sharedEnvSets.isDefault, true)));
+    }
     const [created] = await tx.insert(schema.sharedEnvSets).values({
       id: newId(),
       userId,
       name: input.name,
-      isDefault: existing.length === 0,
+      isDefault,
       createdAt: now,
       updatedAt: now,
     }).returning({ id: schema.sharedEnvSets.id, name: schema.sharedEnvSets.name, isDefault: schema.sharedEnvSets.isDefault });
@@ -111,6 +130,54 @@ export async function renameEnvironmentSet(userId: string, setId: string, raw: u
   }));
   await audit(userId, "env.sets.rename", setId, { name: renamed.name });
   return renamed;
+}
+
+/** Rename a set, choose it as default, or clear the current default atomically. */
+export async function updateEnvironmentSet(
+  userId: string,
+  setId: string,
+  raw: unknown,
+): Promise<EnvironmentSet> {
+  const input = environmentSetUpdateInput.parse(raw);
+  const db = await getDb();
+  const result = await withLockRetry(() => db.transaction(async (tx) => {
+    await assertAccountCanWrite(userId, { db: tx });
+    const current = await tx.select().from(schema.sharedEnvSets).where(and(
+      eq(schema.sharedEnvSets.id, setId),
+      eq(schema.sharedEnvSets.userId, userId),
+    )).get();
+    if (!current) throw notFound("Environment not found");
+
+    if (input.name !== undefined && input.name !== current.name) {
+      const sameName = await tx.select({ id: schema.sharedEnvSets.id }).from(schema.sharedEnvSets).where(and(
+        eq(schema.sharedEnvSets.userId, userId),
+        eq(schema.sharedEnvSets.name, input.name),
+        ne(schema.sharedEnvSets.id, setId),
+      )).get();
+      if (sameName) throw new HttpError(409, "An environment with that name already exists.", "duplicate_name");
+    }
+
+    const isDefault = input.isDefault ?? current.isDefault;
+    if (input.isDefault === true && !current.isDefault) {
+      await tx.update(schema.sharedEnvSets).set({ isDefault: false, updatedAt: new Date() })
+        .where(and(eq(schema.sharedEnvSets.userId, userId), eq(schema.sharedEnvSets.isDefault, true)));
+    }
+
+    const changed = (input.name !== undefined && input.name !== current.name) || isDefault !== current.isDefault;
+    if (!changed) return { row: current, changed: false };
+
+    const [row] = await tx.update(schema.sharedEnvSets)
+      .set({ name: input.name ?? current.name, isDefault, updatedAt: new Date() })
+      .where(and(eq(schema.sharedEnvSets.id, setId), eq(schema.sharedEnvSets.userId, userId)))
+      .returning({ id: schema.sharedEnvSets.id, name: schema.sharedEnvSets.name, isDefault: schema.sharedEnvSets.isDefault });
+    if (!row) throw notFound("Environment not found");
+    return { row, changed: true };
+  }));
+
+  if (result.changed) {
+    await audit(userId, "env.sets.update", setId, { name: result.row.name, isDefault: result.row.isDefault });
+  }
+  return result.row;
 }
 
 export async function deleteEnvironmentSet(userId: string, setId: string, confirmName: string): Promise<{ id: string; name: string }> {
