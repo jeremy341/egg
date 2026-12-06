@@ -272,7 +272,7 @@ export async function recordCrashEvent(o: CrashOccurrence): Promise<schema.Crash
     const groupKey = crashGroupKey(o.kind, signature);
     const where = and(eq(schema.crashEvents.projectId, o.projectId), eq(schema.crashEvents.groupKey, groupKey));
 
-    let existing = await db.select().from(schema.crashEvents).where(where).get();
+    const existing = await db.select().from(schema.crashEvents).where(where).get();
     if (!existing) {
       const now = new Date();
       try {

@@ -66,14 +66,11 @@ function principal(userId: string): Principal {
 type MockOptions = { startTls?: boolean; authFailure?: boolean; greeting?: boolean };
 
 function mockSmtp(options: MockOptions = {}) {
-  let socket!: Duplex;
   let commandBuffer = "";
   let inData = false;
   let capturedData = "";
   const commands: string[] = [];
-  const reply = (value: string) => queueMicrotask(() => socket.push(Buffer.from(value, "utf8")));
-
-  socket = new Duplex({
+  const socket = new Duplex({
     read() {},
     write(chunk, _encoding, callback) {
       const value = Buffer.isBuffer(chunk) ? chunk.toString("utf8") : String(chunk);
@@ -116,6 +113,7 @@ function mockSmtp(options: MockOptions = {}) {
       if (response) reply(response);
     },
   });
+  const reply = (value: string) => queueMicrotask(() => socket.push(Buffer.from(value, "utf8")));
   if (options.greeting !== false) reply("220 mock SMTP ready\r\n");
   return {
     socket,
@@ -187,7 +185,7 @@ describe("email notification destinations", () => {
       message.title,
       `${message.title}\n${message.detail}\n${message.link}`
     );
-    let delivery = await ctx.db.select().from(schema.notificationDeliveries)
+    const delivery = await ctx.db.select().from(schema.notificationDeliveries)
       .where(eq(schema.notificationDeliveries.destinationId, destination.id)).get();
     expect(delivery).toMatchObject({ status: "success", attempts: 1, lastErrorCode: null });
 

@@ -920,7 +920,7 @@ export async function cancelScheduledJobRun(
   const job = await getJob(project.id, jobId);
   const outcome = await withMaintenanceLease(`scheduled-job-run:${job.id}`, async () => {
   await syncJobRunHistory(userId, project.id, job.id);
-  let run = await storedJobRun(job.id, runId);
+  const run = await storedJobRun(job.id, runId);
   if (!run) {
     throw notFound("Job run not found");
   }

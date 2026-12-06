@@ -391,7 +391,7 @@ export async function sendMail(
     const greeting = await channel.readReply(commandTimeout);
     if (Math.floor(greeting.code / 100) !== 2) throw new SmtpSendError("smtp_rejected");
 
-    let ehlo = await channel.command("EHLO localhost", 2, commandTimeout);
+    const ehlo = await channel.command("EHLO localhost", 2, commandTimeout);
     if (!settings.secure && extensions(ehlo).has("STARTTLS")) {
       await channel.command("STARTTLS", 2, commandTimeout);
       const plainSocket = channel.detachSocket();
