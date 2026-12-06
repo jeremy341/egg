@@ -335,7 +335,7 @@ const workloadService = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/)
   .describe("The exact Compose service key returned by list_containers. The primary service uses Egg's normal status or journal read.");
 
-const COMPOSE_INSPECTION_ENDPOINTS: Endpoint[] = [
+export const COMPOSE_INSPECTION_ENDPOINTS: Endpoint[] = [
   endpoint({
     id: "list_containers",
     method: "GET",
@@ -402,4 +402,4 @@ const COMPOSE_INSPECTION_ENDPOINTS: Endpoint[] = [
   }),
 ];
 
-export const COMPOSE_ENDPOINTS: Endpoint[] = [...COMPOSE_STACK_ENDPOINTS, ...COMPOSE_INSPECTION_ENDPOINTS];
+export const COMPOSE_ENDPOINTS: Endpoint[] = COMPOSE_STACK_ENDPOINTS;

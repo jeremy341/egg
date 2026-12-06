@@ -45,8 +45,6 @@ export const TOKEN_SCOPES = [
   "jobs:read",
   "jobs:write",
   "logs:read",
-  "jobs:read",
-  "jobs:write",
   "env:read",
   "env:write",
   "domains:read",

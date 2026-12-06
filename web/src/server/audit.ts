@@ -107,6 +107,7 @@ export const LABELS: Record<string, string> = {
   "account.cleanup_request": "Scheduled account cleanup",
   "account.cleanup_cancel_failed": "Dropped a failed cleanup after acknowledging possibly-unremoved projects",
   "admin.maintenance": "Changed maintenance settings",
+  "settings.update": "Changed the instance flag",
   "admin.grant": "Made someone an administrator",
   "admin.ban": "Banned an account",
   "admin.unban": "Lifted a ban on an account",

@@ -48,7 +48,7 @@ import { SERVICES_ENDPOINTS } from "@/server/api-v1-services";
 import { DEPLOYMENT_CRUD_ENDPOINTS } from "@/server/api-v1-deployments";
 import { DEPLOYMENT_METRICS_ENDPOINTS } from "@/server/api-v1-deployment-metrics";
 import { DEPLOY_FROM_URL_ENDPOINTS } from "@/server/api-v1-deploy-from-url";
-import { COMPOSE_ENDPOINTS } from "@/server/api-v1-compose";
+import { COMPOSE_ENDPOINTS, COMPOSE_INSPECTION_ENDPOINTS } from "@/server/api-v1-compose";
 import { VERDICT_ENDPOINTS } from "@/server/api-v1-verdict";
 import { IMAGE_ENDPOINTS } from "@/server/api-v1-images";
 import { ORG_ENDPOINTS } from "@/server/api-v1-orgs";
@@ -517,6 +517,7 @@ export const ENDPOINTS: Endpoint[] = [
   ...DEPLOYMENT_CRUD_ENDPOINTS,
   ...DEPLOYMENT_METRICS_ENDPOINTS,
   ...COMPOSE_ENDPOINTS,
+  ...COMPOSE_INSPECTION_ENDPOINTS,
   ...VERDICT_ENDPOINTS,
   ...IMAGE_ENDPOINTS,
   ...ORG_ENDPOINTS,
