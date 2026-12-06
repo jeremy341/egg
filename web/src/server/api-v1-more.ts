@@ -43,7 +43,6 @@ import {
 } from "@/server/domains";
 import { HttpError, notFound } from "@/server/http";
 import { changeErrorGroup, errorGroups } from "@/server/error-groups";
-import { createDeployHook, revokeDeployHook } from "@/server/hooks";
 import { GithubError, listInstallationRepos, userInstallations } from "@/server/github/app";
 import { createDeployHook, hookStatus, revokeDeployHook } from "@/server/hooks";
 import { getInventory, type Inventory } from "@/server/inventory";

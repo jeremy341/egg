@@ -453,7 +453,7 @@ const SPECS: Record<string, Spec> = {
   list_job_runs: { scope: "jobs:read", handler: scheduledJobRunsRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), owned: true },
   get_job_run: { scope: "jobs:read", handler: scheduledJobRunRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs/${SAMPLE_RUN_ID}`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID, runId: SAMPLE_RUN_ID }), owned: true },
   get_job_run_logs: { scope: "jobs:read", handler: scheduledJobRunLogsRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs/${SAMPLE_RUN_ID}/logs`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID, runId: SAMPLE_RUN_ID }), owned: true },
-  run_job: { scope: "jobs:write", handler: runScheduledJobRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/run`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), owned: true },
+  run_job: { scope: "jobs:write", handler: runScheduledJobRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/run`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), body: () => ({ confirmName: "Scoped job" }), owned: true },
   cancel_scheduled_job: { scope: "jobs:write", handler: cancelScheduledJobRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/cancel`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), owned: true },
   cancel_job_run: { scope: "jobs:write", handler: cancelScheduledJobRunRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs/${SAMPLE_RUN_ID}/cancel`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID, runId: SAMPLE_RUN_ID }), owned: true },
   list_notification_destinations: { scope: "notifications:read", handler: listNotificationDestinationsRoute, method: "GET", path: () => "/notification-destinations", params: () => ({}) },
@@ -479,26 +479,40 @@ const callSpec = (spec: Spec, ids: Ids, secret: string | null) =>
 
 const FIRST = ["get_me", "list_projects", "get_project", "list_deployments", "deploy_branch", "redeploy", "cancel_deployment", "rollback_deployment", "get_logs", "list_domains", "get_server_usage"];
 const SSH_IDS = [
-  "cancel_scheduled_job",
   "cancel_job_run",
+  "cancel_scheduled_job",
   "create_job",
+  "delete_job",
+  "diagnose_deployment",
   "get_container_inventory",
   "get_deployment_logs",
-  "get_logs",
-  "get_project_resources",
-  "get_resource_history",
-  "get_scheduled_job_logs",
+  "get_deployment_volumes",
   "get_job_run",
   "get_job_run_logs",
+  "get_killed_container_logs",
+  "get_log_context",
+  "get_logs",
+  "get_project_container",
+  "get_project_health",
+  "get_project_resources",
+  "get_resource_history",
+  "get_resource_quota",
+  "get_scheduled_job_logs",
   "get_server_usage",
   "get_service_status",
+  "get_volumes",
   "get_workload_health",
   "get_workload_logs",
   "list_containers",
   "list_job_runs",
-  "list_jobs",
+  "list_project_containers",
+  "replace_job_steps",
+  "replay_notification_channel",
   "run_job",
   "scan_project_image",
+  "search_logs",
+  "test_notification_channel",
+  "update_deployment_resources",
   "update_job",
 ];
 
@@ -560,6 +574,7 @@ describe("authentication and scopes", () => {
     const before = await counts();
     const withoutByScope = new Map<Scope, string>();
     for (const [id, spec] of Object.entries(SPECS)) {
+      rateLimiter().clear();
       let without = withoutByScope.get(spec.scope);
       if (!without) {
         without = await token(ALL.filter((s) => s !== spec.scope));

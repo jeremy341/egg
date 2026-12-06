@@ -27,7 +27,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.cleanup());
 
 beforeEach(async () => {
-  await ctx.db.delete(schema.registryCredentials);
+  await ctx.db.delete(schema.projectRegistryCredentials);
 });
 
 describe("build pull registry detection", () => {

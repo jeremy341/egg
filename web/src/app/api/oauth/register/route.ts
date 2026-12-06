@@ -71,7 +71,7 @@ function isPublicRegistration(raw: unknown): boolean {
 }
 
 export const POST = handle(
-  async (req: NextRequest) => {
+  async (req: NextRequest, context: unknown) => {
     const preview = await readCappedText(req.clone(), 16 * 1024);
     let raw: unknown;
     try {
@@ -79,7 +79,7 @@ export const POST = handle(
     } catch {
       raw = null;
     }
-    return isPublicRegistration(raw) ? registerPublic(req) : registerOwnedClient(req);
+    return isPublicRegistration(raw) ? registerPublic(req) : registerOwnedClient(req, context);
   },
   // RFC 7591 public registration has no session cookie and is callable by a
   // native client. The account-owned branch below still applies origin checks.

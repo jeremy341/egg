@@ -210,4 +210,3 @@ export const ENV_SET_ENDPOINTS: Endpoint[] = [
     run: (p, i) => apiDeleteEnvSetVar(p, i.setId, i.key, i.target),
   }),
 ];
-

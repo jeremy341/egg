@@ -83,15 +83,15 @@ export async function setRegistryCredentialForUser(userId: string, projectId: st
     db.transaction(async (tx) => {
       // Only a genuinely new registry consumes a slot, like a new variable name does.
       const existing = await tx
-        .select({ id: schema.registryCredentials.id })
-        .from(schema.registryCredentials)
-        .where(and(eq(schema.registryCredentials.projectId, project.id), eq(schema.registryCredentials.registry, input.registry)))
+        .select({ id: schema.projectRegistryCredentials.id })
+        .from(schema.projectRegistryCredentials)
+        .where(and(eq(schema.projectRegistryCredentials.projectId, project.id), eq(schema.projectRegistryCredentials.registry, input.registry)))
         .get();
       if (!existing) {
         const count = await tx
           .select({ n: sql<number>`count(*)` })
-          .from(schema.registryCredentials)
-          .where(eq(schema.registryCredentials.projectId, project.id))
+          .from(schema.projectRegistryCredentials)
+          .where(eq(schema.projectRegistryCredentials.projectId, project.id))
           .get();
         if ((count?.n ?? 0) >= MAX_REGISTRY_CREDENTIALS) {
           throw new HttpError(400, `A project can have up to ${MAX_REGISTRY_CREDENTIALS} registry credentials.`, "limit");
@@ -99,7 +99,7 @@ export async function setRegistryCredentialForUser(userId: string, projectId: st
       }
       // One upsert: replacing a host's credential updates the row in place.
       await tx
-        .insert(schema.registryCredentials)
+        .insert(schema.projectRegistryCredentials)
         .values({
           id: newId(),
           projectId: project.id,
@@ -110,7 +110,7 @@ export async function setRegistryCredentialForUser(userId: string, projectId: st
           updatedAt: now,
         })
         .onConflictDoUpdate({
-          target: [schema.registryCredentials.projectId, schema.registryCredentials.registry],
+          target: [schema.projectRegistryCredentials.projectId, schema.projectRegistryCredentials.registry],
           set: { username: input.username, secretEnc: valueEnc, updatedAt: now },
         });
     })
@@ -125,14 +125,14 @@ export async function listRegistryCredentialsForUser(userId: string, projectId: 
   const db = await getDb();
   return db
     .select({
-      registry: schema.registryCredentials.registry,
-      username: schema.registryCredentials.username,
-      createdAt: schema.registryCredentials.createdAt,
-      updatedAt: schema.registryCredentials.updatedAt,
+      registry: schema.projectRegistryCredentials.registry,
+      username: schema.projectRegistryCredentials.username,
+      createdAt: schema.projectRegistryCredentials.createdAt,
+      updatedAt: schema.projectRegistryCredentials.updatedAt,
     })
-    .from(schema.registryCredentials)
-    .where(eq(schema.registryCredentials.projectId, project.id))
-    .orderBy(schema.registryCredentials.registry);
+    .from(schema.projectRegistryCredentials)
+    .where(eq(schema.projectRegistryCredentials.projectId, project.id))
+    .orderBy(schema.projectRegistryCredentials.registry);
 }
 
 /** Remove one credential. 404 when the project has none for that host. */
@@ -141,9 +141,9 @@ export async function deleteRegistryCredentialForUser(userId: string, projectId:
   const project = await getProjectForUser(userId, projectId);
   const db = await getDb();
   const deleted = await db
-    .delete(schema.registryCredentials)
-    .where(and(eq(schema.registryCredentials.projectId, project.id), eq(schema.registryCredentials.registry, registry)))
-    .returning({ id: schema.registryCredentials.id });
+    .delete(schema.projectRegistryCredentials)
+    .where(and(eq(schema.projectRegistryCredentials.projectId, project.id), eq(schema.projectRegistryCredentials.registry, registry)))
+    .returning({ id: schema.projectRegistryCredentials.id });
   if (deleted.length === 0) throw new HttpError(404, "No credential is stored for that registry.", "not_found");
   await audit(userId, "registry.delete", project.id, { registry });
   return { deleted: true };
@@ -160,9 +160,9 @@ export async function registryCredentialsForDeploy(
   const db = await getDb();
   const rows = await db
     .select()
-    .from(schema.registryCredentials)
-    .where(eq(schema.registryCredentials.projectId, projectId))
-    .orderBy(schema.registryCredentials.registry);
+    .from(schema.projectRegistryCredentials)
+    .where(eq(schema.projectRegistryCredentials.projectId, projectId))
+    .orderBy(schema.projectRegistryCredentials.registry);
   return rows.flatMap((r) => {
     try {
       return [{ registry: r.registry, username: r.username, secret: open(r.secretEnc, credentialContext(projectId, r.registry)) }];

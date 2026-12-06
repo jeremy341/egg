@@ -151,7 +151,6 @@ export const LABELS: Record<string, string> = {
   "account.sessions_revoke_all": "Signed out all other browsers",
   "monitor.down": "Detected downtime on",
   "monitor.up": "Detected recovery of",
-  "alert_rule.create": "Added an alert rule to",
   "alert_rule.update": "Changed an alert rule of",
   "alert_rule.delete": "Removed an alert rule from",
   "alert_rule.fire": "Alert rule fired on",

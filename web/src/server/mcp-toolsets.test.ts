@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { createApiToken, type Principal, type Scope } from "@/server/api-tokens";
 import { ENDPOINTS } from "@/server/api-v1";
 import { upsertUser } from "@/server/auth/session";
-import { handleMcpMessage, TOOLS, toolsFor } from "@/server/mcp";
+import { handleMcpMessage, MCP_ENDPOINTS, TOOLS, toolsFor } from "@/server/mcp";
 import { endpointVisible, FULL_VIEW, parseMcpView, SENSITIVE_TOOLS, TOOLSET_OF, TOOLSETS, viewAllows } from "@/server/mcp-toolsets";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
@@ -68,9 +68,9 @@ describe("toolset membership", () => {
   });
 
   it("marks one-time deploy-hook and webhook secrets as sensitive", () => {
-    expect([...SENSITIVE_TOOLS]).toEqual(["rotate_deploy_hook", "create_notification_channel"]);
+    expect([...SENSITIVE_TOOLS]).toEqual(["rotate_deploy_hook", "create_notification_channel", "create_build_credentials"]);
     const sensitive = TOOLS.filter((t) => t._meta?.["egg/sensitive"] === true).map((t) => t.name);
-    expect(sensitive).toEqual(["rotate_deploy_hook", "create_notification_channel"]);
+    expect(sensitive).toEqual(["rotate_deploy_hook", "create_build_credentials", "create_notification_channel"]);
   });
 });
 
@@ -112,7 +112,7 @@ describe("toolset filtering over HTTP", () => {
 
   it("lists every toolset when the parameter is absent, as before", async () => {
     const names = await listed("", allScopes);
-    expect(names.sort()).toEqual(ENDPOINTS.map((e) => e.id).sort());
+    expect(names.sort()).toEqual(MCP_ENDPOINTS.map((e) => e.id).sort());
   });
 
 
@@ -203,7 +203,7 @@ describe("tools the token cannot run are not listed", () => {
     const views = [FULL_VIEW, parseMcpView(new URL("http://x/?toolsets=deployments&scope=deploy")), parseMcpView(new URL("http://x/?scope=read"))];
     for (const p of tokens) for (const v of views) {
       const listedNames = toolsFor(p, v).map((t) => t.name).sort();
-      const expected = ENDPOINTS.filter((e) => endpointVisible(p, e, v)).map((e) => e.id).sort();
+      const expected = MCP_ENDPOINTS.filter((e) => endpointVisible(p, e, v)).map((e) => e.id).sort();
       expect(listedNames).toEqual(expected);
       for (const ep of ENDPOINTS) if (!viewAllows(ep, v)) expect(endpointVisible(p, ep, v)).toBe(false);
     }
@@ -214,7 +214,7 @@ describe("sensitive tools", () => {
   it("marks the one-time secret tools with egg/sensitive in tools/list", async () => {
     const tools = await toolsList("", allScopes);
     const flagged = tools.filter((t) => t._meta && t._meta["egg/sensitive"] === true).map((t) => t.name);
-    expect(flagged).toEqual(["rotate_deploy_hook", "create_notification_channel"]);
+    expect(flagged).toEqual(["rotate_deploy_hook", "create_build_credentials", "create_notification_channel"]);
   });
 
   it("keeps the mark when the tool is narrowed into the list", async () => {

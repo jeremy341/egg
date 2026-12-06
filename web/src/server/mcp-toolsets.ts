@@ -226,6 +226,69 @@ export const TOOLSET_OF: Record<string, Toolset> = {
   list_project_containers: "servers",
   get_project_container: "servers",
   get_project_health: "servers",
+
+  // API expansion and compatibility routes added while preserving main's IDs.
+  get_deployment_rollout: "deployments",
+  export_env_placeholders: "env",
+  update_domain: "domains",
+  get_deploy_hook: "hooks",
+  get_build_credentials: "deployments",
+  create_build_credentials: "deployments",
+  revoke_build_credentials: "deployments",
+  get_service_status: "servers",
+  get_resource_overview: "servers",
+  get_scheduled_job_logs: "jobs",
+  cancel_scheduled_job: "jobs",
+  list_github_installations: "core",
+  list_github_installation_repos: "core",
+  list_github_branches: "core",
+  list_containers: "servers",
+  get_workload_health: "servers",
+  get_workload_logs: "logs",
+  list_env_sets: "env",
+  create_env_set: "env",
+  update_env_set: "env",
+  delete_env_set: "env",
+  list_env_set_vars: "env",
+  set_env_set_var: "env",
+  delete_env_set_var: "env",
+  get_prometheus_metrics: "analytics",
+  get_project_usage: "servers",
+  get_project_usage_recommendations: "servers",
+  get_usage: "servers",
+  import_score_project: "projects",
+  list_project_templates: "projects",
+  create_project_from_template: "projects",
+  create_status_collection: "analytics",
+  list_status_collections: "analytics",
+  update_status_collection: "analytics",
+  delete_status_collection: "analytics",
+  get_instance_flags: "core",
+  set_instance_flag: "core",
+  list_security_findings: "alerts",
+  scan_security_findings: "alerts",
+  list_alert_rules: "alerts",
+  create_alert_rule: "alerts",
+  update_alert_rule: "alerts",
+  delete_alert_rule: "alerts",
+  list_notification_destinations: "notifications",
+  create_notification_destination: "notifications",
+  update_notification_destination: "notifications",
+  delete_notification_destination: "notifications",
+  test_notification_destination: "notifications",
+  replay_destination_events: "notifications",
+  list_project_notification_destinations: "notifications",
+  set_project_notification_destination: "notifications",
+  remove_project_notification_destination: "notifications",
+  get_smtp_settings: "notifications",
+  save_smtp_settings: "notifications",
+  scan_project_image: "deployments",
+  list_project_image_scans: "deployments",
+  get_project_resource_limits: "servers",
+  set_project_resource_limits: "servers",
+  deploy_project_archive: "deployments",
+  list_crash_events: "alerts",
+  get_crash_event: "alerts",
 };
 
 /**
@@ -234,7 +297,11 @@ export const TOOLSET_OF: Record<string, Toolset> = {
  * logs and transcripts. Deploy-hook URLs and webhook signing secrets cannot be
  * read again after creation or rotation.
  */
-export const SENSITIVE_TOOLS: ReadonlySet<string> = new Set(["rotate_deploy_hook", "create_notification_channel"]);
+export const SENSITIVE_TOOLS: ReadonlySet<string> = new Set([
+  "rotate_deploy_hook",
+  "create_notification_channel",
+  "create_build_credentials",
+]);
 
 export const SCOPE_LEVELS = ["full", "read", "deploy"] as const;
 export type ScopeLevel = (typeof SCOPE_LEVELS)[number];

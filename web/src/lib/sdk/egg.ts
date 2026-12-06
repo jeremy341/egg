@@ -1481,9 +1481,12 @@ export class Egg {
 
   /** The repositories one linked installation can read, newest push first. Needs `projects:read`. */
   listGithubRepos(installationId?: number): Promise<unknown> {
-    return installationId === undefined
-      ? this.request("GET", "/github/repos")
-      : this.request("GET", "/github/installations/" + seg(installationId) + "/repositories");
+    return this.request("GET", "/github/repos", { installation: installationId });
+  }
+
+  /** Repositories for one linked installation through its path-style route. */
+  listGithubInstallationRepos(installationId: number): Promise<unknown> {
+    return this.request("GET", `/github/installations/${seg(installationId)}/repositories`);
   }
 
   /** The branches of one repository the installation can read, as "owner/name". Needs `projects:read`. */

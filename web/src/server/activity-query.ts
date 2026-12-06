@@ -77,9 +77,9 @@ async function loadLookups(userId: string): Promise<Lookups> {
       .from(schema.sshKeys)
       .where(eq(schema.sshKeys.userId, userId)),
     db
-      .select({ id: schema.envSets.id, name: schema.envSets.name })
-      .from(schema.envSets)
-      .where(eq(schema.envSets.userId, userId)),
+      .select({ id: schema.sharedEnvSets.id, name: schema.sharedEnvSets.name })
+      .from(schema.sharedEnvSets)
+      .where(eq(schema.sharedEnvSets.userId, userId)),
     db
       .select({ id: schema.notificationDestinations.id, name: schema.notificationDestinations.name })
       .from(schema.notificationDestinations)

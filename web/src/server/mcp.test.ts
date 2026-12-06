@@ -481,8 +481,19 @@ describe("the expanded tool list", () => {
         openWorldHint: false,
       });
       if (ep.readOnly) {
-        // Read tools declare a JSON schema for their result; arrays and objects are both valid.
-        expect(["object", "array"]).toContain((tool.outputSchema as { type?: string } | undefined)?.type);
+        // Read tools declare a JSON schema for their result. A discriminated
+        // union has no root type, so check that every branch is an object.
+        const output = tool.outputSchema as {
+          type?: string;
+          oneOf?: Array<{ type?: string }>;
+          anyOf?: Array<{ type?: string }>;
+        } | undefined;
+        const branches = output?.oneOf ?? output?.anyOf;
+        expect(
+          output?.type === "object" || output?.type === "array" ||
+            (branches !== undefined && branches.length > 0 && branches.every((branch) => branch.type === "object" || branch.type === "array")),
+          ep.id
+        ).toBe(true);
       } else {
         expect(tool.outputSchema, ep.id).toBeUndefined();
       }

@@ -300,6 +300,7 @@ export async function checkProjectAlertRules(
   for (const rule of rules) {
     if (!isCustomAlertMetric(rule.metric)) continue;
     if (!rule.enabled) continue;
+    const alertRule = { name: rule.name, metric: rule.metric, threshold: rule.threshold };
     const value = ruleMetricValue(rule.metric, usage, status);
     const breached = value === null ? null : value >= rule.threshold;
     const decision = evaluateAlertRule(
@@ -332,7 +333,7 @@ export async function checkProjectAlertRules(
         value: Math.round(value),
       });
       if (!isMuted(p, now)) {
-        await announceRuleAlert(p, rule, "fire", ruleMessage(rule, "fire", value, rule.holdSeconds * 1000, now), fetcher, deps);
+        await announceRuleAlert(p, alertRule, "fire", ruleMessage(alertRule, "fire", value, rule.holdSeconds * 1000, now), fetcher, deps);
       }
     } else if (decision.action === "resolve" && value !== null) {
       await audit(p.userId, "alert_rule.resolve", p.id, {
@@ -341,7 +342,7 @@ export async function checkProjectAlertRules(
         value: Math.round(value),
       });
       if (!isMuted(p, now) && !rule.mutedFire) {
-        await announceRuleAlert(p, rule, "resolve", ruleMessage(rule, "resolve", value, 0, now), fetcher, deps);
+        await announceRuleAlert(p, alertRule, "resolve", ruleMessage(alertRule, "resolve", value, 0, now), fetcher, deps);
       }
     }
   }

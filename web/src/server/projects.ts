@@ -14,7 +14,7 @@ import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
-import { assertInstallationOwned, GithubError, listInstallationBranches, verifyGithubRepositoryBranch } from "@/server/github/app";
+import { assertInstallationOwned, GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
 import { HttpError, notFound } from "@/server/http";
 import { moveDomainsToPort } from "@/server/domains";
 import { getServerForUser } from "@/server/servers";
@@ -242,6 +242,7 @@ export const createProjectInput = projectInputShape.superRefine((input, ctx) => 
 export const updateProjectInput = projectInputShape
   .omit({ serverId: true, slug: true, repoFullName: true, installationId: true, sourceProvider: true, providerConnectionId: true, adopted: true })
   .extend({
+    repoUrl: projectInputShape.shape.repoUrl.removeDefault(),
     productionBranch: createProjectInput.shape.productionBranch.removeDefault(),
     rootDir: createProjectInput.shape.rootDir.removeDefault(),
     healthPath: createProjectInput.shape.healthPath.removeDefault(),
@@ -361,19 +362,18 @@ async function assertInstalledGithubBranch(
   if (project.installationId === null || !project.repoFullName) return;
   try {
     await assertInstallationOwned(userId, project.installationId);
-    const branches = await listInstallationBranches(project.installationId, project.repoFullName);
-    if (!branches.some((branch) => branch.name === branchName)) {
-      throw new HttpError(
-        400,
-        `GitHub does not have a branch named "${branchName}" in ${project.repoFullName}.`,
-        "validation"
-      );
-    }
+    await verifyGithubRepositoryBranch(project.installationId, project.repoFullName, branchName);
   } catch (err) {
     if (err instanceof HttpError) throw err;
     if (err instanceof GithubError) {
       if (err.status === 403) throw new HttpError(403, err.message, "forbidden");
-      if (err.status === 404) throw new HttpError(404, err.message, "github");
+      if (err.status === 404) {
+        throw new HttpError(
+          400,
+          `GitHub does not have a branch named "${branchName}" in ${project.repoFullName}.`,
+          "validation"
+        );
+      }
     }
     throw new HttpError(502, "GitHub could not confirm that branch. Try again later.", "github");
   }

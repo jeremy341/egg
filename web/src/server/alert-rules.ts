@@ -20,6 +20,10 @@ export const RULE_METRIC_LABEL: Record<AlertRuleMetric, string> = {
   cpu_percent: "CPU share of one core (%)",
   memory_mb: "Memory (MB)",
   latency_ms: "Health check time (ms)",
+  cpu: "CPU usage",
+  memory: "Memory usage",
+  disk: "Disk usage",
+  response_ms: "Response time",
 };
 
 export type DisplayStatus = AlertRuleStatus | "off";
@@ -118,6 +122,12 @@ export function metricValue(
       return reading.memMb;
     case "latency_ms":
       return reading.healthMs;
+    // The newer whole-container rule family is evaluated by monitor.ts.
+    case "cpu":
+    case "memory":
+    case "disk":
+    case "response_ms":
+      return null;
   }
 }
 

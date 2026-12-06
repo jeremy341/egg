@@ -144,7 +144,7 @@ describe("GITHUB_ENDPOINTS", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("exports all seven GitHub endpoints as read tools", () => {
+  it("exports all ten GitHub endpoints as read tools", () => {
     expect(GITHUB_ENDPOINTS.map((e) => e.id)).toEqual([
       "list_github_repos",
       "get_repo_branches",
@@ -153,6 +153,9 @@ describe("GITHUB_ENDPOINTS", () => {
       "detect_repo_config",
       "get_github_status",
       "list_github_deploy_targets",
+      "list_github_installations",
+      "list_github_installation_repos",
+      "list_github_branches",
     ]);
     expect(GITHUB_ENDPOINTS.every((e) => e.method === "GET" && e.scope === "projects:read" && e.bucket === "read" && e.readOnly)).toBe(true);
   });

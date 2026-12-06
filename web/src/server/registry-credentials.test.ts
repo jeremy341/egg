@@ -93,7 +93,7 @@ beforeEach(async () => {
 describe("registry credential service", () => {
   it("seals the secret away and opens it back only for the deploy worker", async () => {
     await setRegistryCredentialForUser(owner.id, project.id, { registry: "ghcr.io", username: "owl", secret: REGISTRY_SECRET });
-    const rows = await ctx.db.select().from(schema.registryCredentials).where(eq(schema.registryCredentials.projectId, project.id));
+    const rows = await ctx.db.select().from(schema.projectRegistryCredentials).where(eq(schema.projectRegistryCredentials.projectId, project.id));
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain(REGISTRY_SECRET);
     expect(await registryCredentialsForDeploy(project.id)).toEqual([{ registry: "ghcr.io", username: "owl", secret: REGISTRY_SECRET }]);
@@ -127,7 +127,7 @@ describe("registry credential service", () => {
       secret: "new-secret",
     });
     expect(saved.registry).toBe("registry.example.com:5000");
-    const rows = await ctx.db.select().from(schema.registryCredentials).where(eq(schema.registryCredentials.projectId, project.id));
+    const rows = await ctx.db.select().from(schema.projectRegistryCredentials).where(eq(schema.projectRegistryCredentials.projectId, project.id));
     expect(rows).toHaveLength(2);
     expect(rows.find((r) => r.registry === "registry.example.com:5000")?.username).toBe("hen");
     expect(await registryCredentialsForDeploy(project.id)).toEqual(
@@ -141,7 +141,7 @@ describe("registry credential service", () => {
   });
 
   it("caps the project at ten credentials but still replaces one at the cap", async () => {
-    await ctx.db.delete(schema.registryCredentials).where(eq(schema.registryCredentials.projectId, project.id));
+    await ctx.db.delete(schema.projectRegistryCredentials).where(eq(schema.projectRegistryCredentials.projectId, project.id));
     for (let i = 0; i < MAX_REGISTRY_CREDENTIALS; i++) {
       await setRegistryCredentialForUser(owner.id, project.id, { registry: `reg${i}.example.com`, username: "owl", secret: "s" });
     }
@@ -163,7 +163,7 @@ describe("registry credential service", () => {
   });
 
   it("removes one host's credential and leaves the rest", async () => {
-    await ctx.db.delete(schema.registryCredentials).where(eq(schema.registryCredentials.projectId, project.id));
+    await ctx.db.delete(schema.projectRegistryCredentials).where(eq(schema.projectRegistryCredentials.projectId, project.id));
     await setRegistryCredentialForUser(owner.id, project.id, { registry: "ghcr.io", username: "owl", secret: REGISTRY_SECRET });
     await setRegistryCredentialForUser(owner.id, project.id, { registry: "quay.io", username: "hen", secret: "quay-token" });
     expect(await deleteRegistryCredentialForUser(owner.id, project.id, "ghcr.io")).toEqual({ deleted: true });

@@ -865,7 +865,7 @@ describe("new deployment and account documentation facts", () => {
     expect(pushSource).toContain('inArray(schema.deployments.state, ["queued", "building", "deploying"])');
     expect(pushSource).toContain("if (!project.autoDeploy) return { handled: true, deployments: [] }");
     expect(projectSettings).toContain("disabled={!githubPush}");
-    expect(projectSource).toContain('autoDeploy: prebuilt || sourceProvider !== "github" || input.adopted ? false : input.autoDeploy');
+    expect(projectSource).toContain('autoDeploy: isImage || prebuilt || sourceProvider !== "github" || input.adopted ? false : input.autoDeploy');
     for (const phrase of ["X-Gitlab-Event", "X-Gitea-Event", "X-Forgejo-Event", "1 MiB", "Duplicate", "watch paths"]) {
       expect(hooks, phrase).toContain(phrase);
     }

@@ -40,7 +40,6 @@ describe("parseServiceStatus", () => {
       memoryMb: 84,
       cpuNs: 2_500_000_000,
       restarts: 2,
-      invocationId: null,
       releaseId: null,
       result: "success",
       exitCode: null,
