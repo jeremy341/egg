@@ -647,6 +647,8 @@ export async function packArchiveWithHash(
     cwd: root,
     portable: true,
     filter: (p, entry) => {
+      // Pending tar jobs can reach the filter after the pipeline has started aborting.
+      if (cap.destroyed) return false;
       const normalized = p.replace(/^\.\//, "").replace(/\\/g, "/");
       const parts = normalized.split("/");
       if (parts[0] === ".git") return false;

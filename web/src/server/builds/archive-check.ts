@@ -1,5 +1,6 @@
-import { openSync, readSync, closeSync } from "node:fs";
-import * as fsPromises from "node:fs/promises";
+import { createReadStream, openSync, readSync, closeSync } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { createGunzip } from "node:zlib";
 import * as tar from "tar";
 import { BuildError, resolveInside } from "@/server/deploy/build";
 import { selectLockfile, type ProjectFiles } from "@/server/deploy/runtime";
@@ -19,6 +20,7 @@ export const MAX_ENTRIES = 200_000;
 export const MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024;
 /** Longest package.json read to learn the Node version a release asks for. */
 const PACKAGE_JSON_MAX = 1024 * 1024;
+const MAX_DECOMPRESSION_RATIO = 1000;
 const MAX_LINK_STEPS = 255;
 
 export class ArchiveError extends Error {}
@@ -98,6 +100,30 @@ function followsSymlink(parts: string[], links: Map<string, string>): boolean {
   return false;
 }
 
+function listGzippedArchive(file: string, onEntry: (entry: tar.ReadEntry) => Promise<void>): Promise<void> {
+  const compressed = createReadStream(file);
+  return pipeline(compressed, createGunzip(), async (body) => {
+    const chunks = body[Symbol.asyncIterator]();
+    let decompressedBytes = 0;
+    const next = async () => {
+      const chunk = await chunks.next();
+      if (!chunk.done) {
+        decompressedBytes += chunk.value.byteLength;
+        if (decompressedBytes > compressed.bytesRead * MAX_DECOMPRESSION_RATIO) {
+          throw new Error("The gzip decompression ratio exceeds the archive limit.");
+        }
+      }
+      return chunk;
+    };
+
+    // Keep the iterator open when tar.list reaches the tar end marker.
+    await tar.list({ input: { [Symbol.asyncIterator]: () => ({ next }) }, strict: true, onEntry });
+    while (!(await next()).done) {
+      // Read through the gzip trailer so gunzip verifies it before inspection succeeds.
+    }
+  });
+}
+
 /** Read every header of a .tar.gz and refuse it if anything in it could leave the release or exhaust the container. */
 export async function inspectArchive(file: string, limits: ArchiveLimits = {}): Promise<ArchiveInfo> {
   const maxEntries = limits.maxEntries ?? MAX_ENTRIES;
@@ -123,53 +149,49 @@ export async function inspectArchive(file: string, limits: ArchiveLimits = {}): 
   let bytes = 0;
 
   try {
-    await tar.list({
-      file,
-      fs: fsPromises,
-      strict: true,
-      async onEntry(entry) {
-        count++;
-        if (count > maxEntries) {
-          throw new ArchiveError(`The archive has more than ${maxEntries.toLocaleString("en-US")} files, so it was refused.`);
+    await listGzippedArchive(file, async (entry) => {
+      count++;
+      if (count > maxEntries) {
+        throw new ArchiveError(`The archive has more than ${maxEntries.toLocaleString("en-US")} files, so it was refused.`);
+      }
+      const type = String(entry.type);
+      if (!KINDS.has(type)) {
+        throw new ArchiveError("The archive has a device, pipe or other special file, so it was refused.");
+      }
+      const parts = clean(entry.path, "a file");
+      const key = parts.join("/");
+      const isLink = type === "SymbolicLink" || type === "Link";
+      if (key === "" && isLink) throw new ArchiveError("The archive has a link in place of the release folder, so it was refused.");
+      if (key !== "") {
+        const earlier = seen.get(key);
+        if (earlier !== undefined && (earlier || isLink)) {
+          throw new ArchiveError("The archive names the same path twice with a link among them, so it was refused.");
         }
-        const type = String(entry.type);
-        if (!KINDS.has(type)) {
-          throw new ArchiveError("The archive has a device, pipe or other special file, so it was refused.");
+        seen.set(key, isLink);
+      }
+      if (type === "SymbolicLink") {
+        const target = String(entry.linkpath ?? "");
+        if (target === "" || target.length > 4096 || target.includes("\u0000") || target.includes("\\")) {
+          throw new ArchiveError("The archive has a symbolic link with a target that is not allowed, so it was refused.");
         }
-        const parts = clean(entry.path, "a file");
-        const key = parts.join("/");
-        const isLink = type === "SymbolicLink" || type === "Link";
-        if (key === "" && isLink) throw new ArchiveError("The archive has a link in place of the release folder, so it was refused.");
-        if (key !== "") {
-          const earlier = seen.get(key);
-          if (earlier !== undefined && (earlier || isLink)) {
-            throw new ArchiveError("The archive names the same path twice with a link among them, so it was refused.");
-          }
-          seen.set(key, isLink);
+        if (target.startsWith("/")) {
+          throw new ArchiveError("The archive has a symbolic link to an absolute path, so it was refused.");
         }
-        if (type === "SymbolicLink") {
-          const target = String(entry.linkpath ?? "");
-          if (target === "" || target.length > 4096 || target.includes("\u0000") || target.includes("\\")) {
-            throw new ArchiveError("The archive has a symbolic link with a target that is not allowed, so it was refused.");
-          }
-          if (target.startsWith("/")) {
-            throw new ArchiveError("The archive has a symbolic link to an absolute path, so it was refused.");
-          }
-          links.set(key, target);
-        } else if (type === "Link") {
-          hard.push({ path: key, target: clean(String(entry.linkpath ?? ""), "a hard link") });
-        } else if (type === "Directory" || type === "GNUDumpDir") {
-          // nothing to add
-        } else {
-          bytes += entry.size;
-          if (bytes > maxBytes) {
-            throw new ArchiveError(`The release is larger than ${Math.round(maxBytes / 1024 / 1024)} MB once unpacked, so it was refused.`);
-          }
-          if (parts.length === 1) rootFiles.add(parts[0]);
-          // The reader pauses on a returned promise, so the body is read before the next entry.
-          if (key === "package.json" && entry.size <= PACKAGE_JSON_MAX) packageJson = await entry.text();
+        links.set(key, target);
+      } else if (type === "Link") {
+        hard.push({ path: key, target: clean(String(entry.linkpath ?? ""), "a hard link") });
+      } else if (type === "Directory" || type === "GNUDumpDir") {
+        // nothing to add
+      } else {
+        bytes += entry.size;
+        if (bytes > maxBytes) {
+          throw new ArchiveError(`The release is larger than ${Math.round(maxBytes / 1024 / 1024)} MB once unpacked, so it was refused.`);
         }
-      },
+        if (parts.length === 1) rootFiles.add(parts[0]);
+        if (key === "package.json" && entry.size <= PACKAGE_JSON_MAX) {
+          packageJson = Buffer.from(await entry.bytes()).toString("utf8");
+        }
+      }
     });
   } catch (error) {
     if (error instanceof ArchiveError) throw error;
