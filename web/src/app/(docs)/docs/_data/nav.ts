@@ -83,9 +83,11 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "projects-settings", title: "Settings" },
           { id: "projects-runtimes", title: "Runtimes" },
           { id: "projects-guarantees", title: "What every app can rely on" },
+          { id: "projects-resource-limits", title: "Runtime resource limits" },
           { id: "projects-docker", title: "Dockerfile and Compose modes" },
           { id: "projects-build-args", title: "Build arguments and target stage" },
           { id: "projects-private-images", title: "Private image pulls" },
+          { id: "projects-image-tags", title: "Mutable image tags" },
         ],
       },
       {
@@ -125,6 +127,7 @@ export const DOCS_NAV: DocsGroup[] = [
         title: "Environment variables",
         subsections: [
           { id: "env-settings", title: "Add and manage variables" },
+          { id: "env-references", title: "References between variables" },
           { id: "env-export", title: "Export variable names" },
         ],
       },
@@ -166,7 +169,15 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "github-actions", title: "Building on GitHub Actions" },
         ],
       },
-      { id: "hooks", title: "Deploy hooks", subsections: [] },
+      {
+        id: "hooks",
+        title: "Deploy hooks",
+        subsections: [
+          { id: "hooks-deploy-url", title: "The deploy hook URL" },
+          { id: "hooks-push-webhooks", title: "Push webhooks from other Git hosts" },
+          { id: "hooks-reference", title: "Limits, errors and example" },
+        ],
+      },
       { id: "score-import", title: "Import a Score workload", subsections: [] },
       { id: "jobs", title: "Scheduled jobs", subsections: [] },
       {
@@ -175,6 +186,7 @@ export const DOCS_NAV: DocsGroup[] = [
         subsections: [
           { id: "notifications-project-webhook", title: "Project webhook" },
           { id: "notifications-destinations", title: "Account destinations and routing" },
+          { id: "notifications-replay", title: "Replay failed deliveries" },
         ],
       },
       {
@@ -259,11 +271,19 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "monitoring-resources", title: "Resource use" },
           { id: "monitoring-uptime", title: "Uptime checks and alerts" },
           { id: "monitoring-usage-advisor", title: "Usage recommendations" },
+          { id: "monitoring-account-usage", title: "Account usage API" },
           { id: "monitoring-alert-rules", title: "Project alert rules" },
           { id: "monitoring-crashes", title: "Crash snapshots and error groups" },
         ],
       },
-      { id: "status-page", title: "Status page", subsections: [] },
+      {
+        id: "status-page",
+        title: "Status page",
+        subsections: [
+          { id: "status-project", title: "One project status page" },
+          { id: "status-collections", title: "Project collections" },
+        ],
+      },
       {
         id: "analytics",
         title: "Analytics",

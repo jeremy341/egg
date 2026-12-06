@@ -672,11 +672,17 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           It reports public surfaces such as a public status page or homepage feed, and the download cache when it
           may retain private packages.
         </li>
+        <li>
+          It checks the configured prebuilt image reference for an untagged image or the mutable tags{" "}
+          <C>latest</C>, <C>main</C>, <C>master</C>, <C>dev</C> and <C>nightly</C>, case-insensitively. These produce a medium{" "}
+          <C>mutable_image_tag</C> finding unless the reference is pinned with <C>@sha256:</C>.
+        </li>
       </List>
       <Callout tone="note" title="What this scan does not inspect">
-        This review does not read saved environment variable values, inspect Compose file contents or image tags, or
-        check whether a service is exposed over HTTP. It records findings from the settings it can see. It does not
-        change the project or block a deployment.
+        This review does not read saved environment variable values, inspect Compose file contents, or check whether
+        a service is exposed over HTTP. It checks the configured prebuilt image reference for mutable tags, but it
+        does not parse image declarations inside Compose YAML. It records findings from the settings it can see. It
+        does not change the project or block a deployment.
       </Callout>
 
       {limits("security-limits", [
@@ -1605,6 +1611,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Servers per account", "5.", <C key="1">MAX_SERVERS_PER_USER, server/servers.ts</C>],
           ["Project name", "1 to 60 characters.", <C key="2">createProjectInput, server/projects.ts</C>],
           ["Project slug", "Lowercase letters, digits and hyphens, 1 to 40 characters, not starting or ending with a hyphen.", <C key="3">SLUG, server/deploy/layout.ts</C>],
+          ["Production project runtime ceilings", "CPU above 0 and up to 16 cores, with at most 2 decimal places; memory from 128 to 65,536 whole MB.", <C key="resource-limits">MIN_PROJECT_CPU_CORES, MAX_PROJECT_CPU_CORES, MAX_PROJECT_CPU_DECIMAL_PLACES, MIN_PROJECT_MEMORY_LIMIT_MB, MAX_PROJECT_MEMORY_LIMIT_MB, server/project-limits.ts</C>],
           ["Port", "1024 to 65535, and not 20000 to 29999, which previews use.", <C key="4">port, server/projects.ts</C>],
           ["Commands", "500 characters each, on one line.", <C key="5">command, server/projects.ts</C>],
           ["Root directory", "200 characters, relative, no ..", <C key="6">rootDir, server/projects.ts</C>],
@@ -1659,7 +1666,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Calls that open a session to your container", "10 a minute per token.", <C key="7">API_LIMITS.ssh</C>],
           ["Terminal input through the API", "300 a minute per token.", <C key="8">API_LIMITS.input</C>],
           ["Invalid tokens", "60 a minute per address. Counted only when TRUST_PROXY is on.", <C key="9">RATE_LIMITS.badToken, server/rate-limit.ts</C>],
-          ["Request body", "16 KB. A file write takes 4 MB, terminal input 64 KB, webhooks 4 KB and the MCP endpoint 64 KB.", <C key="10">DEFAULT_MAX_BODY_BYTES, server/api-v1-kit.ts</C>],
+          ["Request body", "16 KB. A file write takes 4 MB, terminal input 64 KB, account webhook management and ordinary deploy hooks 4 KB, and the MCP endpoint 64 KB.", <C key="10">DEFAULT_MAX_BODY_BYTES, server/api-v1-kit.ts</C>],
           ["File write through the API", "1 MB. A download is 2 MB.", <C key="11">server/api-v1-shell.ts</C>],
           ["List sizes", "Deployments 1 to 100, runtime log lines 1 to 1000, build log lines 1 to 1000, activity 1 to 100, analytics 1 to 90 days, resource history 1 to 168 hours.", <C key="12">query fields in server/api-v1*.ts</C>],
           ["Webhooks", "10 per account.", <C key="13">MAX_WEBHOOKS_PER_USER, server/webhooks.ts</C>],
@@ -2754,7 +2761,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         ["Calls that open a session to your container (build logs, resource history, project resources, the inventory, opening a terminal, files)", "10 a minute", "429.", "server/api-v1-kit.ts (API_LIMITS.ssh)"],
         ["Terminal input", "300 a minute", "429.", "server/api-v1-kit.ts (API_LIMITS.input)"],
         ["Invalid tokens", "60 a minute per address", "429 “Too many requests for unrecognised access tokens.”", "server/rate-limit.ts (RATE_LIMITS.badToken)"],
-        ["Request body", "16 KB (4 MB for a file write, 64 KB for terminal input and for MCP, 4 KB for webhooks)", "413 “The request body is too large.”", "server/api-v1-kit.ts (DEFAULT_MAX_BODY_BYTES), server/api-v1-shell.ts, app/api/mcp/route.ts, server/webhooks-http.ts"],
+        ["Request body", "16 KB (4 MB for a file write, 64 KB for terminal input and MCP, 4 KB for account webhook management and ordinary deploy hooks)", "413 “The request body is too large.”", "server/api-v1-kit.ts (DEFAULT_MAX_BODY_BYTES), server/api-v1-shell.ts, app/api/mcp/route.ts, server/webhooks-http.ts, app/api/hooks/deploy/[token]/route.ts"],
         ["File write and download", "1 MB and 2 MB", "413 “The API writes files of up to 1 MB. Upload larger files in the dashboard.”", "server/api-v1-shell.ts"],
         ["Active tokens", "25", "400 “You can have up to 25 active tokens. Revoke one first.”", "server/api-tokens.ts (MAX_TOKENS_PER_USER)"],
         ["Token life", "7, 30, 90 or 365 days; 7 with terminal or files:write", "400 naming the 7 day rule.", "server/api-tokens.ts (createTokenInput, SHORT_LIVED_MAX_DAYS)"],

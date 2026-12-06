@@ -184,7 +184,10 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
               the running release. Your install, build and production install commands run there, under the cap.
               <br />
               The memory cap is the server’s <B>Build memory (MB)</B>, 512 MB by default, and never more than your
-              container’s memory minus 512 MB. A project with a build step gets at least 1024 MB while it builds, if your container has room for it. The CPU cap is <B>Build CPU limit (cores)</B>.               The build gets no swap and runs at a low CPU priority, so your app wins when the CPU is busy. It
+              container’s memory minus 512 MB. A project with a build step gets at least 1024 MB while it builds, if
+              your container has room for it. The CPU cap is <B>Build CPU limit (cores)</B>.
+              <br />
+              The build gets no swap and runs at a low CPU priority, so your app wins when the CPU is busy. It
               stops after 15 minutes. Your
               running app keeps serving the whole time. One build runs at a time on a container, and another waits
               for up to 30 minutes. If the build fails, runs out of memory, times out or is canceled, Egg deletes
@@ -1173,6 +1176,27 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           Write data there, not into the release folder, which is replaced on every deploy.
         </li>
       </List>
+      <H3 id="projects-resource-limits" />
+      <P>
+        Set production CPU and memory ceilings through{" "}
+        <C>GET /api/v1/projects/&#123;projectId&#125;/resource-limits</C> and{" "}
+        <C>PUT /api/v1/projects/&#123;projectId&#125;/resource-limits</C>. Reading needs <C>projects:read</C> and
+        changing a value needs <C>projects:write</C>. The SDK has{" "}
+        <C>getProjectResourceLimits(projectId)</C> and <C>setProjectResourceLimits(projectId, changes)</C>.
+      </P>
+      <P>
+        <C>cpuCores</C> must be greater than 0 and no higher than 16 cores, with at most two decimal places.{" "}
+        <C>memoryLimitMb</C> must be a whole MB value from 128 through 65,536 MB. Omit a field to leave its
+        saved value alone, or send <C>null</C> to clear that ceiling.
+      </P>
+      <P>
+        These limits only tighten the server&apos;s runtime ceilings. Production deploys and rollbacks apply them to
+        the Docker container and systemd service. Previews keep the server ceilings.
+      </P>
+      <CodeBlock
+        label="Set production resource limits"
+        code={'PUT /api/v1/projects/{projectId}/resource-limits\n{"cpuCores":1.5,"memoryLimitMb":1024}'}
+      />
       <H3 id="projects-docker" />
       <P>
         Native is the default, so your project deploys as a container only once your server passes the Docker
@@ -1234,6 +1258,13 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         <C>https://index.docker.io/v1/</C> in Docker&apos;s auth map. Egg points <C>docker compose pull</C> at the
         temporary config, then removes it after the pull. These credentials authenticate Compose image pulls; they
         do not configure Dockerfile builds.
+      </P>
+      <H3 id="projects-image-tags" />
+      <P>
+        The project security view checks the configured prebuilt image reference. An untagged image, or one tagged{" "}
+        <C>latest</C>, <C>main</C>, <C>master</C>, <C>dev</C> or <C>nightly</C>, case-insensitively, gets a medium{" "}
+        <C>mutable_image_tag</C> finding unless the reference is pinned with <C>@sha256:</C>. The check uses the
+        configured image value; it does not parse image declarations inside a Compose file.
       </P>
       <H2 id="projects-reference" title="Limits, errors and an example" />
       {limits("projects", [
@@ -1952,6 +1983,20 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           </>
         ),
       })}
+      <H3 id="env-references" />
+      <P>
+        Use <C>$&#123;NAME&#125;</C> in a value to insert the value of another variable in the same deployment. Egg
+        resolves references after it combines the account&apos;s shared values with the project&apos;s values, so a
+        project value takes precedence over a shared value with the same name.
+      </P>
+      <P>
+        References can form chains, up to 10 steps. An unknown name, invalid reference, cycle or deeper chain stays
+        as literal <C>$&#123;NAME&#125;</C> text; it does not block the deployment.
+      </P>
+      <CodeBlock
+        label="Reference another variable"
+        code={'BASE_URL=https://example.com\nAPI_URL=${BASE_URL}/api'}
+      />
       <H3 id="env-export" />
       <P>
         To copy a project&apos;s variable names to another machine, call{" "}
@@ -2684,6 +2729,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         or cookie, and the call only queues a build. That build runs on the Egg machine, so your app restarts on your
         container when it goes live. You need a project and a way to send an HTTP POST.
       </P>
+      <H3 id="hooks-deploy-url" />
       {steps("hooks", [
         {
           title: "Create the hook",
@@ -2731,17 +2777,20 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       ])}
       <List>
         <li>
-          A good call answers 202 with <C>{`{ "deployment": { "id", "state", "branch", "env" } }`}</C>, so the state
-          is “queued” and the deployment’s source is “hook”, its author “deploy hook” and its message “Triggered by
-          deploy hook”. Activity records “Deployed through the deploy hook for” the project.
+          A call to the ordinary deploy-hook URL answers 202 with{" "}
+          <C>{`{ "deployment": { "id", "state", "branch", "env" } }`}</C>. The state is “queued” and the deployment’s
+          source is “hook”, its author “deploy hook” and its message “Triggered by deploy hook”. Activity records
+          “Deployed through the deploy hook for” the project.
         </li>
         <li>
-          The build is of the tip of the branch at the moment it runs. A hook cannot name a commit. If the branch
-          does not exist, the deployment ends as Error with “Could not clone the repository…”.
+          A call to <C>/api/hooks/deploy/</C> builds the tip of the branch when it runs and cannot name a commit.
+          Use the push webhook below to build the commit reported by a Git host. If the branch does not exist, the
+          deployment ends as Error with “Could not clone the repository…”.
         </li>
         <li>
-          The body can only hold a <C>branch</C>, with the same rules as a project branch: letters, digits and . _ -
-          /, up to 200 characters, no leading hyphen and no “..”. Any other field is refused.
+          The ordinary <C>/api/hooks/deploy/</C> body can only hold a <C>branch</C>, with the same rules as a
+          project branch: letters, digits and . _ - /, up to 200 characters, no leading hyphen and no “..”. Any
+          other field is refused.
         </li>
         <li>
           The URL looks like <C>/api/hooks/deploy/ndh_</C> followed by 32 characters. It does not expire. There is
@@ -2751,21 +2800,63 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           Replacing or revoking a hook from the API needs the <C>deployments:write</C> permission.
         </li>
       </List>
+      <H3 id="hooks-push-webhooks" />
+      <P>
+        A push webhook uses the same one-time <C>ndh_</C> project token at{" "}
+        <C>POST /api/hooks/push/&#123;token&#125;</C>. GitLab sends{" "}
+        <C>X-Gitlab-Event: Push Hook</C> or <C>Push</C>; Gitea sends <C>X-Gitea-Event: push</C>, and Forgejo sends{" "}
+        <C>X-Forgejo-Event: push</C>. With no provider event header, Egg accepts the generic JSON shape below.
+        Keep the token private.
+      </P>
+      <CodeBlock
+        label="Generic push event"
+        code={`{
+  "ref": "refs/heads/main",
+  "after": "<commit-sha>",
+  "commits": [{ "added": [], "removed": [], "modified": ["src/server.ts"] }],
+  "head_commit": { "message": "Update service", "author": { "name": "Sam" } },
+  "pusher": { "name": "Sam" }
+}`}
+      />
+      <P>
+        The payload needs a branch <C>ref</C> and a valid commit in <C>after</C>. <C>commits</C>,{" "}
+        <C>head_commit</C> and <C>pusher</C> are optional. Tags and deleted branches are ignored. Automatic
+        deployments must already be enabled. The current Settings switch enables them only for GitHub-connected
+        projects. If <C>autoDeploy</C> is off, the route still returns <C>202</C> but queues no deployment. When
+        enabled, the production branch creates a production deployment, and other branches create previews.
+      </P>
+      <P>
+        If the project has watch paths, Egg filters a push when the reported changed paths do not match. If the
+        payload has no path list, Egg cannot filter it and lets the push through. Duplicate deliveries and an
+        already queued or running deployment for the same branch and commit are not queued again. The parser also
+        bounds payload fields, commit lists and paths.
+      </P>
+      <P>
+        A processed request returns <C>202</C> with <C>handled</C>, deployment ids and an optional note. Malformed
+        JSON returns 400, an unknown token returns 404, and a body over 1 MiB returns 413.
+      </P>
+      <P>
+        For a generic Git project, the worker clones anonymously but pins the build to the reported commit named by{" "}
+        <C>after</C>. The branch can move before the worker starts and the deployment still uses that
+        commit. The ordinary <C>/api/hooks/deploy/</C> URL cannot name a commit and builds the branch tip.
+      </P>
+      <H3 id="hooks-reference" />
       <Callout tone="warning" title="Treat it like a password">
         Anyone with the URL can deploy that project. Do not paste it in a public repository or a chat. If it leaks,
         press Make a new URL.
       </Callout>
       {why(
         <>
-          A hook refuses a second call while a deployment is running instead of queueing it, so a script stuck in a
-          loop cannot fill the queue, and the body holds only a branch, so a leaked URL can only build code already
-          in your repository, never run a command or change a setting.
+          The ordinary deploy-hook URL refuses a second call while a deployment is running instead of queueing it,
+          so a script stuck in a loop cannot fill the queue. Its body is limited to a branch so that a leaked URL
+          can only start a build of code already in your repository, never run a command or change a setting.
         </>
       )}
       {limits("hooks", [
         ["Hooks per project", "One", "Make a new URL replaces it.", "server/hooks.ts"],
-        ["Running deployments", "One per project at a time", "409 “A deployment is already running for this project.”", "server/hooks.ts"],
-        ["Request body", "4 KB", "413 “That request is too large.”", "app/api/hooks/deploy/[token]/route.ts"],
+        ["Ordinary deploy-hook call during a deployment", "One per project at a time", "409 “A deployment is already running for this project.”", "server/hooks.ts"],
+        ["Deploy-hook request body", "4 KB", "413 “That request is too large.”", "app/api/hooks/deploy/[token]/route.ts"],
+        ["Push webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/push/[token]/route.ts"],
         ["Branch name", "Same rules as a project branch", "400 with the reason.", "server/hooks.ts"],
       ])}
       {wrong("hooks", [
@@ -3342,7 +3433,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       </P>
       <CodeBlock
         label="Destination API paths"
-        code={"GET /api/v1/notification-destinations\nPOST /api/v1/notification-destinations\nPUT /api/v1/projects/{projectId}/notification-destinations/{destinationId}\nPOST /api/v1/notification-destinations/{destinationId}/test"}
+        code={"GET /api/v1/notification-destinations\nPOST /api/v1/notification-destinations\nPUT /api/v1/projects/{projectId}/notification-destinations/{destinationId}\nPOST /api/v1/notification-destinations/{destinationId}/test\nPOST /api/v1/notification-destinations/{destinationId}/replay"}
       />
       <P>
         Route a project to the <C>alerts</C> event group, the <C>deployments</C> group, or both. Alert rules use
@@ -3355,6 +3446,13 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         short error code. Egg records delivery outcomes as pending, success or failed, with the attempt count and
         error code, and keeps those records for 30 days. The destination API returns a test result but does not
         currently provide a route to list the delivery history.
+      </P>
+      <H3 id="notifications-replay" />
+      <P>
+        The API can replay recent failed deployment and alert deliveries to an enabled destination with{" "}
+        <C>POST /api/v1/notification-destinations/&#123;destinationId&#125;/replay</C>. Each message title starts
+        with <C>Replay:</C>. The response reports <C>replayed</C>, <C>skipped</C> and <C>failures</C>; a token needs{" "}
+        <C>notifications:read</C>. The endpoint sends up to 25 messages per call.
       </P>
       <H2 id="notifications-webhooks" title="Signed webhooks for your own code" />
       <P>
@@ -3635,6 +3733,20 @@ export function isFromEgg(secret, header, body) {
         label="Usage recommendations"
         code="GET /api/v1/projects/{projectId}/usage/recommendations?window=7d"
       />
+      <H3 id="monitoring-account-usage" />
+      <P>
+        The account usage rollup is <C>GET /api/v1/usage</C>, listed in the API as <C>get_usage</C>. It needs{" "}
+        <C>resources:read</C> and accepts <C>24h</C>, <C>7d</C> or <C>30d</C>, with <C>7d</C> as the default. Each
+        project row has mean and peak service CPU as a percentage of one core and mean and peak memory in MB, in
+        <C>cpuMeanPercent</C>, <C>cpuPeakPercent</C>, <C>memMeanMb</C> and <C>memPeakMb</C>. Deployment counts by
+        state cover the full requested window. Each server row has whole-server peaks for CPU load, memory and disk.
+      </P>
+      <P>
+        Resource samples are kept for seven days, so a <C>30d</C> request has at most 168 hours of sample coverage.
+        Deployment counts still cover the full 30 days. Check <C>sampleCoverageHours</C> for the available sample
+        window. The TypeScript client provides <C>getUsage()</C>.
+      </P>
+      <CodeBlock label="Account usage" code="GET /api/v1/usage?window=30d" />
       <H3 id="monitoring-alert-rules" />
       <P>
         Custom alert rules are managed through the project API. A rule watches <C>cpu</C>, <C>memory</C> or{" "}
@@ -3675,11 +3787,12 @@ export function isFromEgg(secret, header, body) {
   ),
 
   "status-page": () => (
-    <Section id="status-page" intro="A public page that says whether one app is answering.">
+    <Section id="status-page" intro="A public page for one app or a collection of apps that shows whether they are answering.">
       <P>
         You need a deployed project and a running worker, so the uptime checks can supply the figures. Egg serves the
         page from its own stored data, so a visitor never reaches your container through it.
       </P>
+      <H3 id="status-project" />
       {steps("status-page", [
         {
           title: "Publish it",
@@ -3778,6 +3891,15 @@ export function isFromEgg(secret, header, body) {
           </>
         ),
       })}
+      <H3 id="status-collections" />
+      <P>
+        A published project collection has a public page at{" "}
+        <C>/status/collections/&#123;key&#125;</C> and a JSON endpoint at{" "}
+        <C>/api/status/collections/&#123;key&#125;</C>. Visitors do not need to sign in, and the proxy allows
+        anonymous requests to the public <C>/api/status/</C> routes. Each row shows the project&apos;s current
+        monitor state and the age of its last successful production deploy, when one exists. Preview and failed
+        deployments do not set that age.
+      </P>
       {related([
         ["monitoring", "Monitoring and uptime"],
         ["notifications", "Notifications"],
