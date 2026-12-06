@@ -3,7 +3,8 @@ import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { spawn } from "node:child_process";
 import { lstat, readdir, statfs } from "node:fs/promises";
 import { devNull } from "node:os";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline as pipelineStream } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
@@ -640,8 +641,8 @@ export async function packArchiveWithHash(
     },
   });
   let limitError: BuildError | null = null;
-  // The filter runs after an asynchronous stat, so `pack` is always assigned by the time it is used.
-  const pack: tar.Pack = tar.create({
+  // tar 8 hands back a web ReadableStream, so the pipeline reads it through Readable.fromWeb.
+  const pack = tar.create({
     gzip: true,
     cwd: root,
     portable: true,
@@ -656,14 +657,14 @@ export async function packArchiveWithHash(
       entries++;
       if (entries > maxEntries) {
         limitError = new BuildError(`${what} contains more than ${maxEntries} source entries.`);
-        pack.destroy(limitError);
+        cap.destroy(limitError);
         return false;
       }
       if ("isFile" in entry && entry.isFile()) {
         unpackedBytes += entry.size;
         if (unpackedBytes > maxUnpackedBytes) {
           limitError = new BuildError(`${what} exceeds the ${maxUnpackedBytes} byte unpacked source limit.`);
-          pack.destroy(limitError);
+          cap.destroy(limitError);
           return false;
         }
       }
@@ -671,7 +672,7 @@ export async function packArchiveWithHash(
     },
   }, ["."]);
   try {
-    await pipelineStream(pack, cap, createWriteStream(archivePath, { flags: "wx", mode: 0o600 }));
+    await pipelineStream(Readable.fromWeb(pack as unknown as WebReadableStream), cap, createWriteStream(archivePath, { flags: "wx", mode: 0o600 }));
   } catch (error) {
     rmSync(archivePath, { force: true });
     if (limitError) throw limitError;

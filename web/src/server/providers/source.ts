@@ -1,9 +1,13 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import path from "node:path";
 import * as tar from "tar";
 import { inspectArchive } from "@/server/builds/archive-check";
 import { BuildError, detectFiles, packArchiveWithHash, resolveInside, type BuildRequest, type BuildResult } from "@/server/deploy/build";
 import { resolveRuntime } from "@/server/deploy/runtime";
+
+// tar 8 reads and writes through the fs it is handed; only the mkdir return type keeps fs/promises from fitting directly.
+const tarFs = fsPromises as unknown as tar.ExtractFS & tar.TarFS;
 
 type ArchiveClient = { branchCommit(repo: string, ref: string): Promise<string>; downloadArchive(repo: string, sha: string, destination: string, signal?: AbortSignal): Promise<void> };
 export async function buildProviderSource(req: BuildRequest, api: ArchiveClient, repo: string, selection: { sha: string | null; requireBranchMatch: boolean }, workDir: string): Promise<BuildResult> {
@@ -18,7 +22,7 @@ export async function buildProviderSource(req: BuildRequest, api: ArchiveClient,
     if (req.signal?.aborted) throw new BuildError("The build was canceled.");
     await inspectArchive(incoming);
     let root: string | undefined; let invalid = false; let entries = 0;
-    await tar.t({ file: incoming, strict: true, onentry(entry) {
+    await tar.t({ file: incoming, fs: tarFs, strict: true, onEntry(entry) {
       // Git provider archives legitimately contain in-tree symbolic links (and
       // hard links); inspectArchive above is what guards their targets, so they
       // are not re-rejected here. Device, pipe and other special files stay refused.
@@ -29,7 +33,7 @@ export async function buildProviderSource(req: BuildRequest, api: ArchiveClient,
       entries++;
     } });
     if (invalid || !entries || !root) throw new BuildError("The provider archive contains unsafe entries.");
-    await tar.x({ file: incoming, cwd: sourceDir, strip: 1, strict: true, preservePaths: false });
+    await tar.x({ file: incoming, fs: tarFs, cwd: sourceDir, strip: 1, strict: true, preservePaths: false });
     const appDir = resolveInside(sourceDir, req.rootDir);
     if (!existsSync(appDir)) throw new BuildError("The root directory does not exist in this repository.");
     const files = detectFiles(appDir); const spec = resolveRuntime(req.runtime, files);

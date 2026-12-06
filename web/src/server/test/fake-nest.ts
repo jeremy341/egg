@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -152,7 +153,7 @@ export function fakeBuilder(
     const found = detectFiles(src);
     const spec = resolveRuntime(req.runtime, found);
     const archivePath = path.join(work, "release.tar.gz");
-    await tar.create({ gzip: true, file: archivePath, cwd: src, portable: true }, ["."]);
+    await tar.create({ gzip: true, file: archivePath, cwd: src, portable: true, fs: fsPromises }, ["."]);
     const sha256 = createHash("sha256").update(readFileSync(archivePath)).digest("hex");
     // Echo a line containing every env value, to prove log masking works.
     req.log("info", `build env: ${Object.values(req.env).join(",")}`);

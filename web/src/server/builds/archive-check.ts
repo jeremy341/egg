@@ -1,4 +1,5 @@
-import { createReadStream, openSync, readSync, closeSync } from "node:fs";
+import { openSync, readSync, closeSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import * as tar from "tar";
 import { BuildError, resolveInside } from "@/server/deploy/build";
 import { selectLockfile, type ProjectFiles } from "@/server/deploy/runtime";
@@ -98,7 +99,7 @@ function followsSymlink(parts: string[], links: Map<string, string>): boolean {
 }
 
 /** Read every header of a .tar.gz and refuse it if anything in it could leave the release or exhaust the container. */
-export function inspectArchive(file: string, limits: ArchiveLimits = {}): Promise<ArchiveInfo> {
+export async function inspectArchive(file: string, limits: ArchiveLimits = {}): Promise<ArchiveInfo> {
   const maxEntries = limits.maxEntries ?? MAX_ENTRIES;
   const maxBytes = limits.maxUnpackedBytes ?? MAX_UNPACKED_BYTES;
 
@@ -110,89 +111,23 @@ export function inspectArchive(file: string, limits: ArchiveLimits = {}): Promis
     closeSync(fd);
   }
   if (head[0] !== 0x1f || head[1] !== 0x8b) {
-    return Promise.reject(new ArchiveError("The upload is not a gzipped tar archive (.tar.gz)."));
+    throw new ArchiveError("The upload is not a gzipped tar archive (.tar.gz).");
   }
 
-  return new Promise<ArchiveInfo>((resolve, reject) => {
-    const seen = new Map<string, boolean>(); // path -> is a link
-    const links = new Map<string, string>(); // symbolic link path -> target
-    const hard: { path: string; target: string[] }[] = [];
-    const rootFiles = new Set<string>();
-    let packageJson: Buffer[] | null = null;
-    let count = 0;
-    let bytes = 0;
-    let finished = false;
+  const seen = new Map<string, boolean>(); // path -> is a link
+  const links = new Map<string, string>(); // symbolic link path -> target
+  const hard: { path: string; target: string[] }[] = [];
+  const rootFiles = new Set<string>();
+  let packageJson: string | null = null;
+  let count = 0;
+  let bytes = 0;
 
-    const src = createReadStream(file);
-    const parser = new tar.Parser({ strict: true });
-
-    const finish = (err?: unknown) => {
-      if (finished) return;
-      finished = true;
-      src.destroy();
-      if (err) reject(err);
-      else {
-        try {
-          resolve(summary());
-        } catch (e) {
-          reject(e);
-        }
-      }
-    };
-
-    const summary = (): ArchiveInfo => {
-      // Every link is followed through the archive's other links; a hard link must name a path inside it.
-      for (const [from, target] of links) {
-        const parent = from.split("/").slice(0, -1);
-        if (landing([...parent, ...target.split("/")], links) === null) {
-          throw new ArchiveError("The archive has a symbolic link that points outside the release, so it was refused.");
-        }
-      }
-      for (const h of hard) {
-        if (landing(h.target, links) === null) {
-          throw new ArchiveError("The archive has a hard link that points outside the release, so it was refused.");
-        }
-        // A hard link to a symlink relocates that symlink inode. Its relative
-        // target would then be interpreted from the hard link's new directory,
-        // which can escape even when the original symlink stayed in the release.
-        if (followsSymlink(h.target, links)) {
-          throw new ArchiveError("The archive has a hard link that refers to a symbolic link, so it was refused.");
-        }
-      }
-      let pkg: { engines?: { node?: unknown }; scripts?: { build?: unknown }; packageManager?: unknown } | null = null;
-      if (packageJson) {
-        try {
-          pkg = JSON.parse(Buffer.concat(packageJson).toString("utf8"));
-        } catch {
-          pkg = null; // a broken package.json shows up when the app is installed
-        }
-      }
-      const engine = typeof pkg?.engines?.node === "string" ? pkg.engines.node.trim().slice(0, 200) : "";
-      return {
-        entries: count,
-        unpackedBytes: bytes,
-        files: {
-          lockfile: selectLockfile((name) => rootFiles.has(name), pkg?.packageManager),
-          hasPackageJson: rootFiles.has("package.json"),
-          hasBuildScript: typeof pkg?.scripts?.build === "string",
-          hasRequirements: rootFiles.has("requirements.txt"),
-          hasPyproject: rootFiles.has("pyproject.toml"),
-          hasGemfile: rootFiles.has("Gemfile"),
-          hasComposer: rootFiles.has("composer.json"),
-          hasCargoLock: rootFiles.has("Cargo.lock"),
-          hasMaven: rootFiles.has("pom.xml"),
-          hasGradle: rootFiles.has("build.gradle") || rootFiles.has("build.gradle.kts"),
-          nodeEngine: engine || null,
-        },
-      };
-    };
-
-    parser.on("entry", (entry: tar.ReadEntry) => {
-      if (finished) {
-        entry.resume();
-        return;
-      }
-      try {
+  try {
+    await tar.list({
+      file,
+      fs: fsPromises,
+      strict: true,
+      async onEntry(entry) {
         count++;
         if (count > maxEntries) {
           throw new ArchiveError(`The archive has more than ${maxEntries.toLocaleString("en-US")} files, so it was refused.`);
@@ -226,27 +161,73 @@ export function inspectArchive(file: string, limits: ArchiveLimits = {}): Promis
         } else if (type === "Directory" || type === "GNUDumpDir") {
           // nothing to add
         } else {
-          bytes += entry.size ?? 0;
+          bytes += entry.size;
           if (bytes > maxBytes) {
             throw new ArchiveError(`The release is larger than ${Math.round(maxBytes / 1024 / 1024)} MB once unpacked, so it was refused.`);
           }
           if (parts.length === 1) rootFiles.add(parts[0]);
-          if (key === "package.json" && (entry.size ?? 0) <= PACKAGE_JSON_MAX) {
-            const chunks: Buffer[] = [];
-            packageJson = chunks;
-            entry.on("data", (d: Buffer) => chunks.push(d));
-            return;
-          }
+          // The reader pauses on a returned promise, so the body is read before the next entry.
+          if (key === "package.json" && entry.size <= PACKAGE_JSON_MAX) packageJson = await entry.text();
         }
-        entry.resume();
-      } catch (e) {
-        entry.resume();
-        finish(e);
-      }
+      },
     });
-    parser.on("end", () => finish());
-    parser.on("error", () => finish(new ArchiveError("The archive could not be read. It may be damaged or not a .tar.gz.")));
-    src.on("error", () => finish(new ArchiveError("The archive could not be read.")));
-    src.pipe(parser);
-  });
+  } catch (error) {
+    if (error instanceof ArchiveError) throw error;
+    throw new ArchiveError("The archive could not be read. It may be damaged or not a .tar.gz.");
+  }
+  return summary(count, bytes, links, hard, rootFiles, packageJson);
+}
+
+/** Every link is followed through the archive's own links; a hard link must name a path inside it. */
+function summary(
+  count: number,
+  bytes: number,
+  links: Map<string, string>,
+  hard: { path: string; target: string[] }[],
+  rootFiles: Set<string>,
+  packageJson: string | null
+): ArchiveInfo {
+  for (const [from, target] of links) {
+    const parent = from.split("/").slice(0, -1);
+    if (landing([...parent, ...target.split("/")], links) === null) {
+      throw new ArchiveError("The archive has a symbolic link that points outside the release, so it was refused.");
+    }
+  }
+  for (const h of hard) {
+    if (landing(h.target, links) === null) {
+      throw new ArchiveError("The archive has a hard link that points outside the release, so it was refused.");
+    }
+    // A hard link to a symlink relocates that symlink inode. Its relative
+    // target would then be interpreted from the hard link's new directory,
+    // which can escape even when the original symlink stayed in the release.
+    if (followsSymlink(h.target, links)) {
+      throw new ArchiveError("The archive has a hard link that refers to a symbolic link, so it was refused.");
+    }
+  }
+  let pkg: { engines?: { node?: unknown }; scripts?: { build?: unknown }; packageManager?: unknown } | null = null;
+  if (packageJson) {
+    try {
+      pkg = JSON.parse(packageJson);
+    } catch {
+      pkg = null; // a broken package.json shows up when the app is installed
+    }
+  }
+  const engine = typeof pkg?.engines?.node === "string" ? pkg.engines.node.trim().slice(0, 200) : "";
+  return {
+    entries: count,
+    unpackedBytes: bytes,
+    files: {
+      lockfile: selectLockfile((name) => rootFiles.has(name), pkg?.packageManager),
+      hasPackageJson: rootFiles.has("package.json"),
+      hasBuildScript: typeof pkg?.scripts?.build === "string",
+      hasRequirements: rootFiles.has("requirements.txt"),
+      hasPyproject: rootFiles.has("pyproject.toml"),
+      hasGemfile: rootFiles.has("Gemfile"),
+      hasComposer: rootFiles.has("composer.json"),
+      hasCargoLock: rootFiles.has("Cargo.lock"),
+      hasMaven: rootFiles.has("pom.xml"),
+      hasGradle: rootFiles.has("build.gradle") || rootFiles.has("build.gradle.kts"),
+      nodeEngine: engine || null,
+    },
+  };
 }
