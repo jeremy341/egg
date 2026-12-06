@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import { completeLogin } from "@/server/auth/hackclub";
 import {
   SESSION_COOKIE,
@@ -18,6 +19,9 @@ import { throttleSignIn } from "@/server/auth/throttle";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { safeEqual, sha256Hex } from "@/server/crypto";
+import { getDb, schema } from "@/server/db";
+import { assertSignupsEnabled } from "@/server/instance-flags";
+import { HttpError } from "@/server/http";
 
 // Clear the OAuth handshake cookie wherever it may be scoped. An old build scoped the
 // unprefixed cookie to /api/auth (and to /); leaving one behind could pair it with the
@@ -81,6 +85,12 @@ export async function GET(req: NextRequest) {
       clearOauthCookies(res);
       return res;
     }
+    const db = await getDb();
+    const existing = await db.select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.hackClubId, profile.id))
+      .get();
+    if (!existing) await assertSignupsEnabled();
     const user = await upsertUser(profile);
     const session = await createSession(
       user.id,
@@ -93,6 +103,11 @@ export async function GET(req: NextRequest) {
     clearOauthCookies(res);
     return res;
   } catch (err) {
+    if (err instanceof HttpError) {
+      const res = NextResponse.json({ error: { code: err.code, message: err.message } }, { status: err.status, headers: err.headers });
+      clearOauthCookies(res);
+      return res;
+    }
     console.error("Hack Club login failed", err);
     return back("login_failed");
   }

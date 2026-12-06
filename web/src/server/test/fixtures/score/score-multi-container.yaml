@@ -1,0 +1,26 @@
+apiVersion: score.dev/v1b1
+kind: Workload
+metadata:
+  name: api-worker
+containers:
+  - name: api
+    image: ghcr.io/example/api:2
+    ports:
+      - 3001
+  - name: worker
+    image: redis:7.4
+    ports:
+      admin: 9090
+    command: ["node", "--no-warnings"]
+    args: ["worker.js"]
+service:
+  ports:
+    web:
+      port: 3000
+      targetPort: 3001
+      protocol: TCP
+frontend:
+  ports:
+    http:
+      port: 3000
+      targetPort: 3001

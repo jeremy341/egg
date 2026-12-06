@@ -6,6 +6,7 @@ import { newId, open, seal } from "@/server/crypto";
 import { getDb, schema, type Db } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { HttpError, notFound } from "@/server/http";
+import { assertServersEnabled } from "@/server/instance-flags";
 import { terminals } from "@/server/terminal";
 import { NestSession, SshError } from "@/server/ssh/connection";
 import { generateServerKey } from "@/server/ssh/keys";
@@ -86,6 +87,7 @@ export async function createServer(
   /** Tests point this at a mock SSH server. The API never passes it. */
   target?: { host: string; port: number }
 ) {
+  await assertServersEnabled();
   const username = validateNestUsername(nestUsername);
   await assertNoAccountCleanup(userId);
   const db = await getDb();

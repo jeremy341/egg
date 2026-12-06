@@ -1,9 +1,19 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/server/auth/current";
+import {
+  baseUrl as publicOAuthBaseUrl,
+  checkAuthorize as checkPublicAuthorize,
+  decideAuthorization,
+  isPublicOAuthClient,
+  startAuthorization,
+} from "@/server/auth/oauth-server";
 import { safeNextPath } from "@/server/auth/redirect";
+import { SCOPES } from "@/server/api-tokens";
+import { readCappedText } from "@/server/api-v1-http";
 import { config } from "@/server/config";
 import { readTextLimited } from "@/server/body-limit";
-import { handle, HttpError } from "@/server/http";
+import { authed, handle, HttpError } from "@/server/http";
+import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import {
   createGrant,
   DEFAULT_MCP_SCOPE,
@@ -139,6 +149,54 @@ function toFailure(err: unknown, ctx: RequestContext): OAuthFailure {
   throw err;
 }
 
+const PUBLIC_NO_STORE = { "Cache-Control": "no-store" };
+
+function publicRedirect(url: URL) {
+  return NextResponse.redirect(url, { status: 303, headers: PUBLIC_NO_STORE });
+}
+
+function publicConsentError(requestId: string, error: "expired" | "scopes") {
+  const url = new URL("/oauth/public-consent", publicOAuthBaseUrl());
+  url.searchParams.set("request", requestId);
+  url.searchParams.set("error", error);
+  return publicRedirect(url);
+}
+
+async function publicAuthorizeGet(req: NextRequest) {
+  const ip = clientIp(req.headers);
+  if (ip) enforceRateLimit("signIn", ip);
+
+  const check = await checkPublicAuthorize(req.nextUrl.searchParams);
+  if (!check.ok) return publicRedirect(check.redirectTo);
+
+  const user = await getCurrentUser();
+  if (!user) return publicRedirect(new URL("/login", publicOAuthBaseUrl()));
+
+  const requestId = await startAuthorization(user.id, check);
+  const consent = new URL("/oauth/public-consent", publicOAuthBaseUrl());
+  consent.searchParams.set("request", requestId);
+  return publicRedirect(consent);
+}
+
+async function publicAuthorizePost(body: string) {
+  const user = await authed();
+  const form = new URLSearchParams(body);
+  const requestId = (form.get("request") ?? "").slice(0, 200);
+  const decision = form.get("decision") === "deny" ? "deny" : "approve";
+  const chosen = form.getAll("scopes").slice(0, SCOPES.length);
+
+  const answer = await decideAuthorization(user.id, requestId, decision, chosen);
+  switch (answer.kind) {
+    case "granted":
+    case "denied":
+      return publicRedirect(answer.to);
+    case "empty":
+      return publicConsentError(requestId, "scopes");
+    default:
+      return publicConsentError(requestId, "expired");
+  }
+}
+
 /**
  * Authorization endpoint. Signed-out visitors are sent to sign in with a safe
  * return path; signed-in visitors are sent to the consent screen. Errors that
@@ -147,6 +205,10 @@ function toFailure(err: unknown, ctx: RequestContext): OAuthFailure {
 export async function GET(req: NextRequest) {
   // State (session, clock) decides the response, so this route is never prerendered.
   await connection();
+  if (await isPublicOAuthClient(req.nextUrl.searchParams.get("client_id") ?? "")) {
+    return publicAuthorizeGet(req);
+  }
+
   const ctx: RequestContext = {};
   try {
     const request = await validateRequest((key) => req.nextUrl.searchParams.get(key), ctx);
@@ -165,6 +227,13 @@ export async function GET(req: NextRequest) {
  * `state`. Denial returns `error=access_denied` to the client instead.
  */
 export const POST = handle(async (req: NextRequest) => {
+  const publicBody = await readCappedText(req.clone(), 32 * 1024);
+  const publicForm = new URLSearchParams(publicBody);
+  if (publicForm.has("request")) return publicAuthorizePost(publicBody);
+
+  if (new TextEncoder().encode(publicBody).byteLength > 16 * 1024) {
+    throw new HttpError(413, "The request body is too large.", "body_too_large");
+  }
   const ctx: RequestContext = {};
   try {
     // OAuth consent is a small form-urlencoded POST. Read it through the

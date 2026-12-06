@@ -64,13 +64,15 @@ beforeEach(async () => {
   vi.setSystemTime(NOW);
   await ctx.db.delete(schema.projectSamples);
   await ctx.db.insert(schema.projectSamples).values([
-    { projectId, at: new Date("2026-11-25T10:00:00.000Z"), memMb: 900, cpuPercent: 90, cpuNs: 1, restarts: 50 },
-    { projectId, at: new Date("2026-11-25T10:59:00.000Z"), memMb: 50, cpuPercent: 5, cpuNs: 1, restarts: 1 },
-    { projectId, at: new Date("2026-11-25T11:05:00.000Z"), memMb: 100, cpuPercent: 10, cpuNs: 1, restarts: 2 },
-    { projectId, at: new Date("2026-11-25T11:10:00.000Z"), memMb: 200, cpuPercent: 20, cpuNs: 1, restarts: 3 },
-    { projectId, at: new Date("2026-11-25T11:19:00.000Z"), memMb: 300, cpuPercent: null, cpuNs: 1, restarts: 5 },
-    { projectId, at: new Date("2026-11-25T12:01:00.000Z"), memMb: 1000, cpuPercent: 100, cpuNs: 1, restarts: 100 },
-    { projectId: otherProjectId, at: new Date("2026-11-25T11:05:00.000Z"), memMb: 999, cpuPercent: 999, cpuNs: 1, restarts: 999 },
+    // Attributed to this release: one older than the window, three inside, one after "now".
+    { projectId, deploymentId, at: new Date("2026-11-25T10:00:00.000Z"), memMb: 900, cpuPercent: 90, cpuNs: 1, restarts: 50 },
+    { projectId, deploymentId, at: new Date("2026-11-25T11:05:00.000Z"), memMb: 100, cpuPercent: 10, cpuNs: 1, restarts: 2 },
+    { projectId, deploymentId, at: new Date("2026-11-25T11:19:00.000Z"), memMb: 300, cpuPercent: null, cpuNs: 1, restarts: 5 },
+    { projectId, deploymentId, at: new Date("2026-11-25T11:59:00.000Z"), memMb: 50, cpuPercent: 5, cpuNs: 1, restarts: 1 },
+    { projectId, deploymentId, at: new Date("2026-11-25T12:01:00.000Z"), memMb: 1000, cpuPercent: 100, cpuNs: 1, restarts: 100 },
+    // A later release of the same project, and another project's samples: never mixed in.
+    { projectId, deploymentId: otherDeploymentId, at: new Date("2026-11-25T11:10:00.000Z"), memMb: 200, cpuPercent: 20, cpuNs: 1, restarts: 3 },
+    { projectId: otherProjectId, deploymentId: otherDeploymentId, at: new Date("2026-11-25T11:05:00.000Z"), memMb: 999, cpuPercent: 999, cpuNs: 1, restarts: 999 },
   ]);
 });
 
@@ -85,37 +87,68 @@ describe("get_deployment_metrics", () => {
     });
   });
 
-  it("buckets the visible project's CPU, memory and cumulative restart deltas", async () => {
-    const result = await callEndpoint(reader(), endpoint(), { deploymentId, window: "1", bucket: "15" });
+  it("reads only samples attributed to this release, inside the requested hours", async () => {
+    const result = await callEndpoint(reader(), endpoint(), { deploymentId, hours: "1" });
     expect(result).toEqual({
-      deploymentId,
-      projectId,
-      window: 1,
-      bucket: 15,
-      samples: [
-        {
-          at: "2026-11-25T11:00:00.000Z",
-          cpuPercent: 15,
-          memoryMb: 150,
-          restarts: 2,
-        },
-        {
-          at: "2026-11-25T11:15:00.000Z",
-          cpuPercent: null,
-          memoryMb: 300,
-          restarts: 2,
-        },
-      ],
+      metrics: {
+        deploymentId,
+        projectId,
+        projectSlug: "metrics-owner",
+        hours: 1,
+        sampleCount: 3,
+        sampled: false,
+        memPeakMb: 300,
+        cpuPeakPercent: 10,
+        points: [
+          { at: "2026-11-25T11:05:00.000Z", memMb: 100, cpuPercent: 10 },
+          { at: "2026-11-25T11:19:00.000Z", memMb: 300, cpuPercent: null },
+          { at: "2026-11-25T11:59:00.000Z", memMb: 50, cpuPercent: 5 },
+        ],
+      },
     });
   });
 
-  it("defaults to 24 hours and 60-minute buckets and bounds both query values", () => {
+  it("condenses a long history to 300 points, with peaks over every source sample", async () => {
+    await ctx.db.delete(schema.projectSamples);
+    await ctx.db.insert(schema.projectSamples).values(
+      Array.from({ length: 301 }, (_, index) => ({
+        projectId,
+        deploymentId,
+        at: new Date(NOW.getTime() - (301 - index) * 60_000),
+        memMb: 10 + (index % 7),
+        cpuPercent: index % 3 === 0 ? null : 1,
+        cpuNs: 1,
+        restarts: index,
+      })),
+    );
+    const result = (await callEndpoint(reader(), endpoint(), { deploymentId })) as {
+      metrics: {
+        deploymentId: string;
+        hours: number;
+        sampleCount: number;
+        sampled: boolean;
+        memPeakMb: number | null;
+        cpuPeakPercent: number | null;
+        points: unknown[];
+      };
+    };
+    expect(result.metrics).toMatchObject({
+      deploymentId,
+      hours: 24,
+      sampleCount: 301,
+      sampled: true,
+      memPeakMb: 16,
+      cpuPeakPercent: 1,
+    });
+    expect(result.metrics.points).toHaveLength(300);
+  });
+
+  it("defaults to 24 hours and bounds the hours value", () => {
     const ep = endpoint();
-    expect(ep.input.parse({ deploymentId })).toMatchObject({ window: 24, bucket: 60 });
-    expect(ep.input.parse({ deploymentId, window: "1", bucket: "5" })).toMatchObject({ window: 1, bucket: 5 });
-    expect(ep.input.parse({ deploymentId, window: "168", bucket: "1440" })).toMatchObject({ window: 168, bucket: 1440 });
-    for (const window of ["0", "169"]) expect(() => ep.input.parse({ deploymentId, window })).toThrow();
-    for (const bucket of ["4", "1441"]) expect(() => ep.input.parse({ deploymentId, bucket })).toThrow();
+    expect(ep.input.parse({ deploymentId })).toMatchObject({ hours: 24 });
+    expect(ep.input.parse({ deploymentId, hours: "1" })).toMatchObject({ hours: 1 });
+    expect(ep.input.parse({ deploymentId, hours: "168" })).toMatchObject({ hours: 168 });
+    for (const hours of ["0", "169", "1.5"]) expect(() => ep.input.parse({ deploymentId, hours })).toThrow();
   });
 
   it("requires deployments:read before reading samples", async () => {

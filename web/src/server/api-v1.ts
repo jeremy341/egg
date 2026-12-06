@@ -48,7 +48,7 @@ import { SERVICES_ENDPOINTS } from "@/server/api-v1-services";
 import { DEPLOYMENT_CRUD_ENDPOINTS } from "@/server/api-v1-deployments";
 import { DEPLOYMENT_METRICS_ENDPOINTS } from "@/server/api-v1-deployment-metrics";
 import { DEPLOY_FROM_URL_ENDPOINTS } from "@/server/api-v1-deploy-from-url";
-import { COMPOSE_ENDPOINTS } from "@/server/api-v1-compose";
+import { COMPOSE_ENDPOINTS, COMPOSE_INSPECTION_ENDPOINTS } from "@/server/api-v1-compose";
 import { VERDICT_ENDPOINTS } from "@/server/api-v1-verdict";
 import { IMAGE_ENDPOINTS } from "@/server/api-v1-images";
 import { ORG_ENDPOINTS } from "@/server/api-v1-orgs";
@@ -57,8 +57,25 @@ import { QUERY_ENDPOINTS } from "@/server/api-v1-query";
 import { RESOURCE_QUOTA_ENDPOINTS } from "@/server/api-v1-resource-quota";
 import { CONTAINER_ENDPOINTS } from "@/server/api-v1-containers";
 import { CRASH_REPORT_ENDPOINTS } from "@/server/api-v1-crash-reports";
+import { ENV_SET_ENDPOINTS } from "@/server/api-v1-env-sets";
+import { PROMETHEUS_METRICS_ENDPOINTS } from "@/server/api-v1-metrics";
+import { USAGE_ENDPOINTS } from "@/server/api-v1-usage";
+import { ACCOUNT_USAGE_ENDPOINTS } from "@/server/api-v1-account-usage";
+import { SCORE_IMPORT_ENDPOINTS } from "@/server/api-v1-score-import";
+import { TEMPLATE_ENDPOINTS } from "@/server/api-v1-templates";
+import { STATUS_COLLECTION_ENDPOINTS } from "@/server/api-v1-status-collections";
+import { INSTANCE_FLAG_ENDPOINTS } from "@/server/api-v1-instance-flags";
+import { CRASH_EVENT_ENDPOINTS } from "@/server/api-v1-crash-events";
+import { REGISTRY_CREDENTIAL_ENDPOINTS } from "@/server/api-v1-registry-credentials";
+import { CONFIG_SECURITY_ENDPOINTS } from "@/server/api-v1-config-security";
+import { ALERT_RULE_ENDPOINTS } from "@/server/api-v1-alert-rules";
+import { NOTIFICATION_DESTINATION_ENDPOINTS } from "@/server/api-v1-notification-destinations";
+import { SMTP_ENDPOINTS } from "@/server/api-v1-smtp";
+import { IMAGE_SCAN_ENDPOINTS } from "@/server/api-v1-image-scans";
+import { RESOURCE_LIMIT_ENDPOINTS } from "@/server/api-v1-resource-limits";
+import { DEPLOY_ARCHIVE_ENDPOINTS } from "@/server/api-v1-deploy-archive";
 import { getDb, schema } from "@/server/db";
-import { notFound, zodToHttp } from "@/server/http";
+import { HttpError, notFound, zodToHttp } from "@/server/http";
 import {
   cancelDeployment,
   createProjectInput,
@@ -69,6 +86,7 @@ import {
 } from "@/server/projects";
 import { deploymentPage, deploymentViews, domainViews, projectViews } from "@/server/queries";
 import { fetchRuntimeLogContext, fetchRuntimeLogPage, fetchRuntimeLogs, fetchUsage } from "@/server/runtime-info";
+import { SshError } from "@/server/ssh/connection";
 
 /**
  * The public API, v1. One list of endpoint descriptions (`ENDPOINTS`) drives
@@ -79,7 +97,9 @@ import { fetchRuntimeLogContext, fetchRuntimeLogPage, fetchRuntimeLogs, fetchUsa
  * This file holds the first endpoints (projects, deployments, logs, domains,
  * usage); `api-v1-more.ts` holds the next round (projects, env, domains, hooks,
  * alerts, analytics, servers, activity) and `api-v1-shell.ts` the terminal and
- * files, which are tightly limited. All are written with `api-v1-kit.ts`.
+ * files, which are tightly limited. `api-v1-github.ts`, `api-v1-jobs.ts`
+ * and `api-v1-env-sets.ts` hold their related endpoints. All are written
+ * with `api-v1-kit.ts`.
  *
  * Deliberately NOT here, and never reachable with a token: leftover removal,
  * container permission switches, account and session management, and token
@@ -237,8 +257,21 @@ export async function apiListDomains(p: Principal, limit = 100, cursor?: string)
 
 export async function apiServerUsage(p: Principal, serverId: string) {
   requireScope(p, "resources:read");
-  const usage = await fetchUsage(p.userId, serverId);
-  return { usage: { serverId, ...usage } };
+  try {
+    const usage = await fetchUsage(p.userId, serverId);
+    return { usage: { serverId, ...usage } };
+  } catch (err) {
+    if (err instanceof SshError) {
+      throw new HttpError(
+        err.kind === "timeout" ? 504 : 502,
+        err.kind === "timeout"
+          ? "Reading usage from your container timed out."
+          : "Could not read usage from your container.",
+        "upstream"
+      );
+    }
+    throw err;
+  }
 }
 
 // -------------------------------------------------------- endpoint descriptions
@@ -450,10 +483,10 @@ const CORE_ENDPOINTS: Endpoint[] = [
     bucket: "ssh",
     tag: "Resources",
     summary: "Read a server's CPU, memory and disk",
-    description: `Read the current CPU load, memory and disk use of one of the owner's servers, measured now over SSH. The server id is a project's serverId. Can fail with 502 if the container is unreachable. ${NOT_FOUND_NOTE}`,
+    description: `Read the current CPU load, memory and disk use of one of the owner's servers, measured now over SSH as the container itself reports them: the 1-minute load average, the CPU count, memory from /proc/meminfo and the disk of the home folder. A figure the probe cannot read is null, never guessed. These are whole-container figures: Egg does not split them per project (per-service figures are get_project_resources), and they say nothing about the physical machine the container runs on beyond what the container can see. The server id is a project's serverId. Can fail with 409 when the server is disconnected or remote access is paused, 502 if the container cannot be reached, or 504 on a timeout. ${NOT_FOUND_NOTE}`,
     pathParams: { serverId },
     response: z.object({ usage: usageSchema }),
-    errors: [400, 404, 502],
+    errors: [400, 404, 409, 502, 504],
     run: (p, i) => apiServerUsage(p, i.serverId),
   }),
 ];
@@ -484,6 +517,7 @@ export const ENDPOINTS: Endpoint[] = [
   ...DEPLOYMENT_CRUD_ENDPOINTS,
   ...DEPLOYMENT_METRICS_ENDPOINTS,
   ...COMPOSE_ENDPOINTS,
+  ...COMPOSE_INSPECTION_ENDPOINTS,
   ...VERDICT_ENDPOINTS,
   ...IMAGE_ENDPOINTS,
   ...ORG_ENDPOINTS,
@@ -492,6 +526,23 @@ export const ENDPOINTS: Endpoint[] = [
   ...DEPLOY_FROM_URL_ENDPOINTS,
   ...RESOURCE_QUOTA_ENDPOINTS,
   ...CONTAINER_ENDPOINTS,
+  ...ENV_SET_ENDPOINTS,
+  ...PROMETHEUS_METRICS_ENDPOINTS,
+  ...USAGE_ENDPOINTS,
+  ...ACCOUNT_USAGE_ENDPOINTS,
+  ...SCORE_IMPORT_ENDPOINTS,
+  ...TEMPLATE_ENDPOINTS,
+  ...STATUS_COLLECTION_ENDPOINTS,
+  ...INSTANCE_FLAG_ENDPOINTS,
+  ...REGISTRY_CREDENTIAL_ENDPOINTS,
+  ...CONFIG_SECURITY_ENDPOINTS,
+  ...ALERT_RULE_ENDPOINTS,
+  ...NOTIFICATION_DESTINATION_ENDPOINTS,
+  ...SMTP_ENDPOINTS,
+  ...IMAGE_SCAN_ENDPOINTS,
+  ...RESOURCE_LIMIT_ENDPOINTS,
+  ...DEPLOY_ARCHIVE_ENDPOINTS,
+  ...CRASH_EVENT_ENDPOINTS,
 ];
 
 export function endpointById(id: string): Endpoint | undefined {
@@ -504,7 +555,7 @@ export function endpointById(id: string): Endpoint | undefined {
  */
 export async function callEndpoint(p: Principal, ep: Endpoint, raw: unknown): Promise<unknown> {
   if (ep.scope !== null) requireScope(p, ep.scope);
-  if (!ep.readOnly && !["cancel_deployment", "terminal_close"].includes(ep.id)) {
+  if (!ep.readOnly && !["cancel_deployment", "cancel_scheduled_job", "cancel_scheduled_job_run", "terminal_close"].includes(ep.id)) {
     const { maintenanceBlocksUser, maintenanceError } = await import("@/server/maintenance");
     if (await maintenanceBlocksUser(p.userId)) throw maintenanceError();
     // Same rule as the browser: a suspended account past its grace period makes no API writes.

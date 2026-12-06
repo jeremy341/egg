@@ -4,6 +4,7 @@ import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { assertGitRef, assertGitSha } from "@/server/deploy/build";
 import { attachPullRequest, closePullRequestPreviews } from "@/server/github/pulls";
+import { anyPathWatched, changedPathsFromPush, watchPathsOf } from "@/server/github/watch-paths";
 import { enqueueDeployment } from "@/server/projects";
 import { HttpError } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
@@ -22,6 +23,8 @@ type PushPayload = {
   head_commit?: { message?: string; author?: { name?: string; username?: string } } | null;
   pusher?: { name?: string };
   installation?: { id?: number };
+  /** The newest 20 commits of the push, with the files each one touched. */
+  commits?: { added?: string[]; removed?: string[]; modified?: string[] }[];
 };
 
 const ZERO_SHA = /^0+$/;
@@ -177,11 +180,24 @@ export async function handleGithubEvent(
     .from(schema.projects)
     .where(and(sameRepo(fullName), eq(schema.projects.autoDeploy, true)));
 
+  // The repository paths this push touched (null when the payload does not say,
+  // e.g. GitHub truncates the commit list), computed once for every project.
+  const changed = changedPathsFromPush(p.commits);
   const created: string[] = [];
+  let skippedByWatchPaths = 0;
   for (const project of projects) {
     try {
       // Only trust events for installations the project's owner can use.
       if (!(await installationTrusted(db, project, p.installation?.id))) continue;
+
+      // A project with watch paths only deploys for pushes that touch a watched
+      // path; an unknown change set deploys anyway, so filtering never loses a
+      // build it cannot judge.
+      const rules = watchPathsOf(project);
+      if (rules && changed && !anyPathWatched(rules, changed)) {
+        skippedByWatchPaths++;
+        continue;
+      }
 
       // A push that is already queued or running for this commit is a retry.
       const dup = await db
@@ -217,7 +233,11 @@ export async function handleGithubEvent(
       console.warn("push deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
-  return { handled: true, deployments: created };
+  return {
+    handled: true,
+    deployments: created,
+    ...(skippedByWatchPaths > 0 ? { note: `skipped ${skippedByWatchPaths} project(s) with no watched path changes` } : {}),
+  };
 }
 
 type PullPayload = {

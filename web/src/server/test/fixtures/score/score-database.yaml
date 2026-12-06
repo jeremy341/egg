@@ -1,0 +1,15 @@
+apiVersion: score.dev/v1b1
+metadata:
+  name: database-app
+containers:
+  web:
+    image: ghcr.io/example/web:latest
+    variables:
+      DATABASE_URL: ${resources.db.connection_string}
+service:
+  ports:
+    http:
+      port: 8080
+resources:
+  db:
+    type: postgres

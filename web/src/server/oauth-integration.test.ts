@@ -138,7 +138,13 @@ describe("OAuth contract", () => {
     expect(meta.revocation_endpoint).toBe(`${APP}/api/oauth/revoke`);
     expect(meta.registration_endpoint).toBe(`${APP}/api/oauth/register`);
     expect(meta.code_challenge_methods_supported).toContain("S256");
-    expect(meta.scopes_supported).toEqual(["mcp:read", "mcp:deploy", "mcp:exec"]);
+    expect(meta.scopes_supported).toEqual(
+      expect.arrayContaining(["mcp:read", "mcp:deploy", "mcp:exec", "projects:read"])
+    );
+    expect(meta.grant_types_supported).toEqual(expect.arrayContaining(["authorization_code", "refresh_token"]));
+    expect(meta.token_endpoint_auth_methods_supported).toEqual(
+      expect.arrayContaining(["none", "client_secret_post"])
+    );
   });
 
   it(
@@ -298,6 +304,83 @@ describe("OAuth contract", () => {
 });
 
 describe("OAuth HTTP endpoints", () => {
+  it("routes public API-token clients through a separate consent URL and token exchange", async () => {
+    const mod = await import("@/app/api/oauth/register/route");
+    const registered = await mod.POST(
+      new NextRequest(`${APP}/api/oauth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Public CLI",
+          redirect_uris: [REDIRECT_URI],
+          token_endpoint_auth_method: "none",
+          grant_types: ["authorization_code"],
+          response_types: ["code"],
+        }),
+      }),
+      undefined
+    );
+    expect(registered.status).toBe(201);
+    const publicClient = (await registered.json()) as { client_id: string };
+
+    const codeVerifier = verifier();
+    const authorize = new URL("/api/oauth/authorize", APP);
+    for (const [key, value] of Object.entries({
+      response_type: "code",
+      client_id: publicClient.client_id,
+      redirect_uri: REDIRECT_URI,
+      scope: "projects:read",
+      state: "public-state",
+      code_challenge: pkceChallenge(codeVerifier),
+      code_challenge_method: "S256",
+    })) authorize.searchParams.set(key, value);
+
+    const authorized = await authorizeGet(new NextRequest(authorize.toString()));
+    expect(authorized.status).toBe(303);
+    const consent = new URL(authorized.headers.get("location")!);
+    expect(consent.pathname).toBe("/oauth/public-consent");
+
+    const answer = new URLSearchParams({
+      request: consent.searchParams.get("request")!,
+      decision: "approve",
+      scopes: "projects:read",
+    });
+    const granted = await authorizePost(
+      new NextRequest(`${APP}/api/oauth/authorize`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: answer.toString(),
+      }),
+      undefined
+    );
+    expect(granted.status).toBe(303);
+    const callback = new URL(granted.headers.get("location")!);
+    expect(callback.searchParams.get("state")).toBe("public-state");
+    const code = callback.searchParams.get("code");
+    expect(code).toBeTruthy();
+
+    const tokenBody = new URLSearchParams({
+      grant_type: "authorization_code",
+      code: code!,
+      client_id: publicClient.client_id,
+      redirect_uri: REDIRECT_URI,
+      code_verifier: codeVerifier,
+    });
+    const tokenResponse = await postToken(
+      new NextRequest(`${APP}/api/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: tokenBody.toString(),
+      })
+    );
+    expect(tokenResponse.status).toBe(200);
+    const issued = (await tokenResponse.json()) as { access_token: string; token_type: string; scope: string };
+    expect(issued.access_token).toBeTruthy();
+    expect(issued.token_type).toBe("Bearer");
+    expect(issued.scope).toBe("projects:read");
+    expect((await authenticate(apiRequest(issued.access_token, "/projects"))).userId).toBe(user.id);
+  });
+
   it("registers a client through POST /api/oauth/register", async () => {
     // Dynamic so a stale/broken register route cannot take down the whole file:
     // this endpoint is owned by the register-route agent.

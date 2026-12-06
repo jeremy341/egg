@@ -80,6 +80,18 @@ describe("source archive resource bounds", () => {
     await expect(packArchive(dir, output, false, "source", () => {}, { maxArchiveBytes: 128 })).rejects.toThrow(/compressed source/i);
     expect(existsSync(output)).toBe(false);
   });
+
+  it("reports the first source limit reached while planning files", async () => {
+    const dir = path.join(root, "over-both-limits");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "a.bin"), Buffer.alloc(4096));
+    writeFileSync(path.join(dir, "b.txt"), "b");
+    writeFileSync(path.join(dir, "c.txt"), "c");
+    const output = path.join(root, "over-both-limits.tar.gz");
+    await expect(packArchive(dir, output, false, "source", () => {}, { maxEntries: 2, maxUnpackedBytes: 1024 }))
+      .rejects.toThrow("source exceeds the 1024 byte unpacked source limit.");
+    expect(existsSync(output)).toBe(false);
+  });
 });
 
 describe("clone size limits", () => {

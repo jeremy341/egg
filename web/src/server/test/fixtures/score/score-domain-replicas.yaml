@@ -1,0 +1,13 @@
+apiVersion: score.dev/v1b1
+metadata:
+  name: routed-app
+  annotations:
+    example.org/domain: app.example.com
+    example.org/replicas: "2"
+containers:
+  web:
+    image: ghcr.io/example/web:latest
+service:
+  ports:
+    http:
+      port: 8080

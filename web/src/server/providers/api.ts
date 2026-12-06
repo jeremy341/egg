@@ -5,7 +5,7 @@ import { open as openFile, unlink } from "node:fs/promises";
 import type { RepoSummary } from "../github/app";
 
 type Kind = "gitlab" | "forgejo" | "codeberg";
-type TransportRequest = { hostname: string; port: number; address: string; path: string; headers: Record<string, string>; signal: AbortSignal };
+type TransportRequest = { hostname: string; port: number; address: string; path: string; headers: Record<string, string>; signal: AbortSignal; method?: "GET" | "POST"; body?: string };
 export type ProviderTransport = (request: TransportRequest) => Promise<{ status: number; body: AsyncIterable<Uint8Array> }>;
 export type ProviderResolver = (hostname: string) => Promise<string[]>;
 type Options = { kind: Kind; instance?: string; headers?: Record<string, string>; resolve?: ProviderResolver; transport?: ProviderTransport; timeoutMs?: number; archiveLimitBytes?: number };
@@ -28,11 +28,13 @@ export async function resolvePublicHost(host: string, resolver: ProviderResolver
   return addresses;
 }
 /** The TLS certificate is verified against the configured hostname while the socket is pinned to the validated address. Node HTTPS does not follow redirects. */
-export const nodeHttpsTransport: ProviderTransport = ({ hostname, port, address, path, headers, signal }) => new Promise((resolve, reject) => {
-  const req = httpsRequest({ hostname, port, path, method: "GET", headers, signal, servername: hostname, family: isIP(address),
+export const nodeHttpsTransport: ProviderTransport = ({ hostname, port, address, path, headers, signal, method = "GET", body }) => new Promise((resolve, reject) => {
+  const req = httpsRequest({ hostname, port, path, method, headers, signal, servername: hostname, family: isIP(address),
     lookup: (_host, _options, callback) => callback(null, address, isIP(address) as 4 | 6),
   }, (res) => resolve({ status: res.statusCode ?? 0, body: res }));
-  req.on("error", reject); req.end();
+  req.on("error", reject);
+  if (body !== undefined) req.write(body);
+  req.end();
 });
 function fail(): never { throw new Error("Invalid provider API response or request"); }
 function object(v: unknown): Record<string, unknown> { if (!v || typeof v !== "object" || Array.isArray(v)) return fail(); return v as Record<string, unknown>; }
@@ -69,13 +71,13 @@ export function createProviderApi(options: Options) {
   if (Object.keys(headers).some((key) => /^(host|connection|proxy-authorization|transfer-encoding|content-length)$/i.test(key))) return fail();
   const timeoutMs = options.timeoutMs ?? 10_000;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) return fail();
-  async function withResponse<T>(path: string, consume: (body: AsyncIterable<Uint8Array>, signal: AbortSignal) => Promise<T>, requestTimeout = timeoutMs, externalSignal?: AbortSignal): Promise<T> {
+  async function withResponse<T>(path: string, consume: (body: AsyncIterable<Uint8Array>, signal: AbortSignal) => Promise<T>, requestTimeout = timeoutMs, externalSignal?: AbortSignal, request: { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> } = {}): Promise<T> {
     const controller = new AbortController();
     if (externalSignal?.aborted) throw new Error("Provider request canceled");
     const operation = async () => {
       const addresses = await resolve(host);
       if (controller.signal.aborted || !addresses.length || addresses.some((a) => !publicIp(a))) return fail();
-      const response = await transport({ hostname: host, port, address: addresses[0], path, headers, signal: controller.signal });
+      const response = await transport({ hostname: host, port, address: addresses[0], path, headers: { ...headers, ...request.headers }, signal: controller.signal, method: request.method, body: request.body });
       if (response.status < 200 || response.status >= 300) return fail();
       return consume(response.body, controller.signal);
     };
@@ -109,6 +111,34 @@ export function createProviderApi(options: Options) {
       const sha = string(commit.id);
       if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha)) return fail();
       return sha.toLowerCase();
+    },
+    async writeCommitStatus(repo: string, sha: string, state: "pending" | "success" | "failure", targetUrl: string): Promise<void> {
+      const id = repoPath(repo, options.kind);
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha) || !["pending", "success", "failure"].includes(state)) return fail();
+      if (typeof targetUrl !== "string" || !targetUrl || targetUrl.length > 2048 || /[\u0000-\u001f\u007f]/.test(targetUrl)) return fail();
+      let target: URL;
+      try { target = new URL(targetUrl); } catch { return fail(); }
+      if ((target.protocol !== "https:" && target.protocol !== "http:") || target.username || target.password) return fail();
+
+      const commit = sha.toLowerCase();
+      const gitlab = options.kind === "gitlab";
+      const providerState = gitlab && state === "failure" ? "failed" : state;
+      const path = gitlab
+        ? `${prefix}/projects/${id}/statuses/${commit}?state=${providerState}&name=Egg%20deploy&target_url=${encodeURIComponent(targetUrl)}`
+        : `${prefix}/repos/${id}/statuses/${commit}`;
+      const body = gitlab ? undefined : JSON.stringify({ state, context: "egg/deploy", target_url: targetUrl });
+      const requestHeaders = body === undefined ? undefined : {
+        "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(body)),
+      };
+      await withResponse(path, async (responseBody, signal) => {
+        let size = 0;
+        for await (const chunk of responseBody) {
+          if (signal.aborted) return fail();
+          size += chunk.byteLength;
+          if (size > 64_000) return fail();
+        }
+      }, timeoutMs, undefined, { method: "POST", body, headers: requestHeaders });
     },
     async downloadArchive(repo: string, sha: string, destination: string, signal?: AbortSignal): Promise<void> {
       const id = repoPath(repo, options.kind);

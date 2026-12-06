@@ -7,6 +7,7 @@ import nextConfig from "../next.config";
 import { config as proxyConfig, proxy } from "@/proxy";
 import { JSON_BODY_LIMIT } from "@/server/body-limit";
 import { MAX_ARCHIVE_BYTES } from "@/server/deploy/build";
+import { MAX_DEPLOY_ARCHIVE_BYTES } from "@/server/builds/archives";
 import { UPLOAD_LIMIT } from "@/server/files-paths";
 import { REPORT_BODY_LIMIT } from "@/server/security-reports";
 
@@ -40,6 +41,7 @@ const WEBHOOK_BYTES = (() => {
 const LARGE_ROUTES = [
   { name: "build upload", sample: "/api/builds/upload", bytes: MAX_ARCHIVE_BYTES, file: "src/app/api/builds/upload/route.ts" },
   { name: "file write", sample: "/api/projects/abc123/files/write", bytes: UPLOAD_LIMIT, file: "src/app/api/projects/[id]/files/write/route.ts" },
+  { name: "deploy archive", sample: "/api/v1/projects/abc123/deploy-archive", bytes: MAX_DEPLOY_ARCHIVE_BYTES, file: "src/app/api/v1/projects/[projectId]/deploy-archive/route.ts" },
   { name: "GitHub webhook", sample: "/api/webhooks/github", bytes: WEBHOOK_BYTES, file: "src/app/api/webhooks/github/route.ts" },
   { name: "security report", sample: "/api/security-reports", bytes: REPORT_BODY_LIMIT, file: "src/app/api/security-reports/route.ts" },
 ];
@@ -88,6 +90,8 @@ describe("routes with large bodies", () => {
       "/api/builds/upload/extra",
       "/api/projects/abc123/files/read",
       "/api/projects/abc123/files/write/extra",
+      "/api/v1/projects/abc123/deploy-archive/extra",
+      "/api/v1/projects/abc123/deploy-archives",
       "/api/projects/abc123/files",
       "/api/projects/files/write",
       "/api/webhooks/github/extra",
@@ -194,6 +198,7 @@ describe("deploy/Caddyfile body limits", () => {
     "/api/projects/abc123/files/write/extra",
     "/api/builds/env",
     "/api/v1/projects",
+    "/api/v1/projects/abc123/deploy-archive/extra",
     "/api/mcp",
     "/api/hooks/deploy/abc",
     "/api/webhooks/other",

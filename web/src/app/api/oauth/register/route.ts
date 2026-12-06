@@ -1,7 +1,10 @@
 import { z } from "zod";
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { jsonResponse, readCappedText } from "@/server/api-v1-http";
+import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { OAUTH_SCOPES, registerClient } from "@/server/oauth";
-import { authed, handle, readJson } from "@/server/http";
+import { registerClient as registerPublicClient } from "@/server/auth/oauth-server";
+import { authed, handle, HttpError, readJson } from "@/server/http";
 
 // The client secret is displayed exactly once (only its hash is stored), so
 // intermediaries must never keep a copy of this response.
@@ -25,7 +28,7 @@ const registerBody = z
   })
   .strict();
 
-export const POST = handle(async (req) => {
+const registerOwnedClient = handle(async (req) => {
   const user = await authed();
   const input = await readJson(req, registerBody);
   const client = await registerClient({ userId: user.id, ...input });
@@ -46,3 +49,46 @@ export const POST = handle(async (req) => {
     { status: 201, headers: NO_STORE }
   );
 });
+
+async function registerPublic(req: NextRequest) {
+  const ip = clientIp(req.headers);
+  if (ip) enforceRateLimit("signIn", ip);
+
+  const text = (await readCappedText(req, 16 * 1024)).trim();
+  if (text === "") throw new HttpError(400, "Send a JSON registration document.", "bad_json");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "The registration document must be JSON.", "bad_json");
+  }
+  return jsonResponse(await registerPublicClient(raw), 201);
+}
+
+function isPublicRegistration(raw: unknown): boolean {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
+  return "client_name" in raw || "redirect_uris" in raw;
+}
+
+export const POST = handle(
+  async (req: NextRequest, context: unknown) => {
+    const preview = await readCappedText(req.clone(), 16 * 1024);
+    let raw: unknown;
+    try {
+      raw = JSON.parse(preview);
+    } catch {
+      raw = null;
+    }
+    return isPublicRegistration(raw) ? registerPublic(req) : registerOwnedClient(req, context);
+  },
+  // RFC 7591 public registration has no session cookie and is callable by a
+  // native client. The account-owned branch below still applies origin checks.
+  { skipOriginCheck: true }
+);
+
+export const GET = handle(
+  async () => {
+    throw new HttpError(405, "This endpoint only accepts POST.", "method_not_allowed", { Allow: "POST" });
+  },
+  { skipOriginCheck: true }
+);

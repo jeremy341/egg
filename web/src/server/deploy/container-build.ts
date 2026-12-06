@@ -20,7 +20,9 @@ import {
   releaseDir,
 } from "@/server/deploy/layout";
 import { ENV_KEY } from "@/server/deploy/runtime";
+import { dockerfileBuildFlags } from "@/server/deploy/docker-target";
 import { SshError, shellQuote, type NestSession } from "@/server/ssh/connection";
+import type { BuildPullAuthPlan } from "@/server/build-pull-secrets";
 
 /**
  * Building on the Nest container. The source is uploaded, unpacked into a new release
@@ -237,6 +239,30 @@ export function buildSteps(spec: {
   if (spec.buildCommand) steps.push({ label: "Building", command: spec.buildCommand });
   if (spec.remoteInstall) steps.push({ label: "Installing production dependencies", command: spec.remoteInstall });
   return steps;
+}
+
+/**
+ * The Dockerfile build step: tag the release image, end at the target stage
+ * when one is set, and forward build arguments by name only. Their decrypted
+ * values ride the build variables file (mode 600, sourced and removed inside
+ * the build), so `--build-arg KEY` inherits them from the build shell and the
+ * command the build script echoes into the log never carries a value.
+ */
+export function dockerfileBuildStep(a: {
+  image: string;
+  dockerfilePath: string;
+  targetStage?: string | null;
+  buildArgNames?: string[] | null;
+}): BuildStep {
+  return {
+    label: "Building the image",
+    command: [
+      "docker build",
+      ...dockerfileBuildFlags(a),
+      `-t ${shellQuote(a.image)}`,
+      `-f ${shellQuote(a.dockerfilePath)} .`,
+    ].join(" "),
+  };
 }
 
 /**
@@ -612,6 +638,8 @@ export type ContainerBuildInput = {
    * steps only ever use the resolved output, never the original file.
    */
   dockerPrepare?: { label: string; script: string; jsonPath: string; steps: (json: unknown) => BuildStep[] };
+  /** Registry logins used only while this Docker build pulls its base or Compose images. */
+  pullAuth?: BuildPullAuthPlan;
 };
 
 /** The pre-upload check. Throws one fix line for the first thing that is missing; changes nothing. */
@@ -859,34 +887,78 @@ export async function runContainerBuild(a: ContainerBuildInput): Promise<{ memor
           const stop = () => {
             void session.script(stopBuildScript(a.releaseId), { timeoutMs: 30_000 }).catch(() => {});
           };
+          const withPullAuth = async <T extends { code: number }>(run: () => Promise<T>): Promise<T> => {
+            let buildFailed = false;
+            try {
+              for (const login of a.pullAuth?.beforeBuild ?? []) {
+                let result: { code: number };
+                try {
+                  // Never attach an output logger here: Docker owns the credential
+                  // response, and the password itself travels only on stdin.
+                  result = await session.exec(login.command, {
+                    stdin: login.stdin,
+                    timeoutMs: 30_000,
+                    signal: runSignal,
+                  });
+                } catch {
+                  if (runSignal.aborted) throw new SshError("Command canceled", "exec");
+                  throw new ContainerBuildError(`Could not log in to registry ${login.host} for this build.`);
+                }
+                if (result.code !== 0) {
+                  throw new ContainerBuildError(`Could not log in to registry ${login.host} for this build.`);
+                }
+              }
+              return await run();
+            } catch (err) {
+              buildFailed = true;
+              throw err;
+            } finally {
+              const failedLogouts: string[] = [];
+              for (const logout of a.pullAuth?.afterBuild ?? []) {
+                try {
+                  const result = await session.exec(logout.command, { timeoutMs: 30_000 });
+                  if (result.code !== 0) failedLogouts.push(logout.host);
+                } catch {
+                  failedLogouts.push(logout.host);
+                }
+              }
+              if (failedLogouts.length > 0) {
+                const message = `Could not log out from ${failedLogouts.join(", ")} after the build.`;
+                log.warn(message);
+                if (!buildFailed) throw new ContainerBuildError(message);
+              }
+            }
+          };
           runSignal.addEventListener("abort", stop, { once: true });
           let code: number;
           try {
-            const res = await measureStage("build", async () => {
+            const res = await measureStage("build", () => withPullAuth(async () => {
               const result = await session.script(
-              cappedBuildScript({
-                home: a.home,
-                slug: a.slug,
-                releaseId: a.releaseId,
-                memoryMb: memoryCapMb,
-                cpuPercent,
-                steps,
-                archiveRoot: dockerMode ? "." : a.built.spec.archiveRoot,
-                hasEnvFile: Object.keys(a.env).length > 0,
-                docker: dockerMode || undefined,
-                cache: a.cache,
-                npmLockHash: a.npmLockHash,
-              }),
-              {
-                // The script enforces the limit itself; this is the backstop if the connection hangs.
-                timeoutMs: (BUILD_TIMEOUT_SECONDS + 120) * 1000,
-                signal: runSignal,
-                outputTailBytes: 65536, onLine: (l, s) => (s === "stderr" ? log.warn(l) : log.info(l)),
-              }
+                cappedBuildScript({
+                  home: a.home,
+                  slug: a.slug,
+                  releaseId: a.releaseId,
+                  memoryMb: memoryCapMb,
+                  cpuPercent,
+                  steps,
+                  archiveRoot: dockerMode ? "." : a.built.spec.archiveRoot,
+                  hasEnvFile: Object.keys(a.env).length > 0,
+                  docker: dockerMode || undefined,
+                  cache: a.cache,
+                  npmLockHash: a.npmLockHash,
+                }),
+                {
+                  // The script enforces the limit itself; this is the backstop if the connection hangs.
+                  timeoutMs: (BUILD_TIMEOUT_SECONDS + 120) * 1000,
+                  signal: runSignal,
+                  outputTailBytes: 65536, onLine: (l, s) => (s === "stderr" ? log.warn(l) : log.info(l)),
+                }
               );
-              if (result.code !== 0) throw new ContainerBuildError(describeBuildFailure(result.code, { memoryCapMb, appRunning: a.appRunning, archiveRoot: a.built.spec.archiveRoot }));
+              if (result.code !== 0) {
+                throw new ContainerBuildError(describeBuildFailure(result.code, { memoryCapMb, appRunning: a.appRunning, archiveRoot: a.built.spec.archiveRoot }));
+              }
               return result;
-            }, record);
+            }), record);
             code = res.code;
           } catch (err) {
             if (err instanceof SshError && err.kind === "timeout") {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
-import { endpoint, projectIdInput, type Endpoint } from "@/server/api-v1-kit";
+import { endpoint, flagInput, projectIdInput, type Endpoint } from "@/server/api-v1-kit";
 import { HttpError, notFound } from "@/server/http";
 import { hookStatus } from "@/server/hooks";
 import { deleteEnvVar, envInput, getProjectForUser, listEnvVars, mergeEnvVars, replaceEnvVars } from "@/server/projects";
@@ -9,6 +9,7 @@ import {
   createJob,
   deleteJob as deleteScheduledJob,
   fetchJobLogs,
+  fetchJobRunHistory,
   fetchJobStatuses,
   jobInput,
   jobPatch,
@@ -16,6 +17,7 @@ import {
   runJob,
   updateJob,
   type JobStatus,
+  type JobRunView,
   type JobView,
 } from "@/server/scheduled-jobs";
 import {
@@ -71,8 +73,10 @@ const jobSchema = z.object({
   id: z.string(),
   name: z.string(),
   schedule: z.string(),
+  timeZone: z.string(),
   description: z.string(),
   command: z.string(),
+  steps: z.array(z.string()),
   enabled: z.boolean(),
   nextRunAt: z.string().nullable(),
   timeoutSeconds: z.number().int(),
@@ -84,7 +88,19 @@ const jobStatusSchema = z.object({
   lastEndedAt: z.string().nullable(),
   armed: z.boolean(),
 });
-const jobPatchFields = jobPatch.shape;
+const jobRunSchema: z.ZodType<JobRunView> = z.object({
+  runId: z.string(),
+  state: z.enum(["running", "cancelling", "succeeded", "failed", "cancelled", "unknown"]),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  exitCode: z.number().int().nullable(),
+  exitStatus: z.string().nullable(),
+  refreshed: z.boolean(),
+});
+const jobPatchFields = {
+  ...jobPatch.shape,
+  timeZone: jobInput.shape.timeZone.removeDefault().optional(),
+};
 const webhookCreateFields = {
   url: createWebhookInput.shape.url,
   projectId: createWebhookInput.shape.projectId,
@@ -180,9 +196,11 @@ export async function apiListDeployWebhookTokens(p: Principal, projectIdValue: s
   };
 }
 
-export async function apiListJobs(p: Principal, projectIdValue: string) {
+export async function apiListJobs(p: Principal, projectIdValue: string, includeStatus = false) {
   requireScope(p, "jobs:read");
-  return { jobs: await listJobs(p.userId, projectIdValue) };
+  const jobs = await listJobs(p.userId, projectIdValue);
+  if (!includeStatus) return { jobs };
+  return { jobs, status: await fetchJobStatuses(p.userId, projectIdValue) };
 }
 
 export async function apiGetJob(p: Principal, projectIdValue: string, jobIdValue: string) {
@@ -236,12 +254,14 @@ export async function apiRunJob(
 
 export async function apiListJobRuns(p: Principal, projectIdValue: string, jobIdValue: string) {
   requireScope(p, "jobs:read");
-  await findJob(p.userId, projectIdValue, jobIdValue);
-  const status = (await fetchJobStatuses(p.userId, projectIdValue)).find((entry) => entry.id === jobIdValue);
-  if (!status) throw notFound("Scheduled job not found");
-  // Egg stores only the current/latest systemd status, not a run history or run ids.
-  const runs: JobStatus[] = status.state === "never" || status.state === "missing" ? [] : [status];
-  return { jobId: jobIdValue, runs };
+  const history = await fetchJobRunHistory(p.userId, projectIdValue, jobIdValue);
+  let status: JobStatus | null = null;
+  try {
+    status = (await fetchJobStatuses(p.userId, projectIdValue)).find((entry) => entry.id === jobIdValue) ?? null;
+  } catch (error) {
+    if (!(error instanceof HttpError) || (error.status !== 502 && error.status !== 504)) throw error;
+  }
+  return { jobId: jobIdValue, ...history, status };
 }
 
 export async function apiGetJobRunLogs(p: Principal, projectIdValue: string, jobIdValue: string) {
@@ -361,11 +381,12 @@ export const ORCHARD_ENDPOINTS: Endpoint[] = [
     bucket: "read",
     tag: "Deployments",
     summary: "List scheduled jobs",
-    description: "List this project's scheduled command jobs and their cron definitions. Times are interpreted in UTC. Egg runs these jobs through systemd on the project's server.",
+    description: "List this project's scheduled jobs, ordered command steps, IANA time zones and next run times. Set status=true to also read each timer's systemd status.",
     pathParams: { projectId },
-    response: z.object({ jobs: z.array(jobSchema) }),
-    errors: [400, 404],
-    run: (p, i) => apiListJobs(p, i.projectId),
+    query: { status: flagInput.default(false).describe("Also read current systemd status for each job." ) },
+    response: z.object({ jobs: z.array(jobSchema), status: z.array(jobStatusSchema).optional() }),
+    errors: [400, 404, 502, 504],
+    run: (p, i) => apiListJobs(p, i.projectId, i.status),
   }),
 
   endpoint({
@@ -377,7 +398,7 @@ export const ORCHARD_ENDPOINTS: Endpoint[] = [
     status: 201,
     tag: "Deployments",
     summary: "Create a scheduled job",
-    description: "Create one scheduled command for a deployed project. The command runs on the owner's server and is a single line; the schedule uses five-field cron in UTC.",
+    description: "Create a scheduled job with one command or an ordered list of commands. Each command runs in order during one systemd activation; schedule times use the supplied IANA time zone.",
     pathParams: { projectId },
     body: jobInput.shape,
     response: z.object({ job: jobSchema }),
@@ -393,11 +414,18 @@ export const ORCHARD_ENDPOINTS: Endpoint[] = [
     scope: "jobs:read",
     bucket: "ssh",
     tag: "Deployments",
-    summary: "Read the latest scheduled-job status",
-    description: "Egg does not retain run history or run ids. This returns at most one live/latest systemd status snapshot, so it is a partial match for listing historical runs.",
+    summary: "List scheduled-job invocation history",
+    description: "List the bounded history of systemd invocations for this job, with each InvocationID, state, timestamps and exit status. The response says whether the container supported invocation ids and whether its journal state was refreshed.",
     pathParams: { projectId, jobId },
-    response: z.object({ jobId: z.string(), runs: z.array(jobStatusSchema) }),
-    errors: [400, 404, 502],
+    response: z.object({
+      jobId: z.string(),
+      invocationIdsSupported: z.boolean().nullable(),
+      journalMarkersInstalled: z.boolean().nullable(),
+      refreshed: z.boolean(),
+      runs: z.array(jobRunSchema),
+      status: jobStatusSchema.nullable(),
+    }),
+    errors: [400, 404, 502, 504],
     run: (p, i) => apiListJobRuns(p, i.projectId, i.jobId),
   }),
 

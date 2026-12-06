@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { endpoint, type Endpoint } from "@/server/api-v1-kit";
+import { config, githubConfigured } from "@/server/config";
 import {
   GithubError,
   headers,
@@ -299,6 +300,32 @@ export async function getGithubStatus(p: Principal) {
       createdAt: installation.createdAt.toISOString(),
     })),
   };
+}
+
+/** GitHub's setup and linked installations for the account running this token. */
+export async function apiListGithubInstallations(p: Principal) {
+  requireScope(p, "projects:read");
+  const c = config();
+  return {
+    configured: githubConfigured(),
+    installUrl: c.GITHUB_APP_SLUG ? `https://github.com/apps/${c.GITHUB_APP_SLUG}/installations/new` : null,
+    installations: (await userInstallations(p.userId)).map((installation) => ({
+      id: installation.id,
+      account: installation.accountLogin,
+      type: installation.accountType,
+    })),
+  };
+}
+
+/** Path-style alias over the existing installation-filtered repository listing. */
+export async function apiListGithubInstallationRepos(p: Principal, installationId: number) {
+  return listGithubRepos(p, installationId);
+}
+
+/** Path-style alias over the existing branch-listing implementation. */
+export async function apiListGithubBranches(p: Principal, installationId: number, repo: string) {
+  const result = await listRepoBranches(p, installationId, repo, 100);
+  return { branches: result.branches };
 }
 
 export async function listRepoBranches(
@@ -677,5 +704,50 @@ export const GITHUB_ENDPOINTS: Endpoint[] = [
     response: z.object({ targets: z.array(deployTargetSchema) }),
     errors: [400],
     run: (p, i) => listGithubDeployTargets(p, i.repo),
+  }),
+  endpoint({
+    id: "list_github_installations",
+    method: "GET",
+    path: "/github/installations",
+    scope: "projects:read",
+    bucket: "read",
+    tag: "Projects",
+    summary: "List linked GitHub installations",
+    description: "Show whether the GitHub App is configured and list the installations linked to the token owner's account.",
+    response: z.object({
+      configured: z.boolean(),
+      installUrl: z.string().nullable(),
+      installations: z.array(z.object({ id: z.number().int(), account: z.string(), type: z.string() })),
+    }),
+    run: (p) => apiListGithubInstallations(p),
+  }),
+  endpoint({
+    id: "list_github_installation_repos",
+    method: "GET",
+    path: "/github/installations/{installationId}/repositories",
+    scope: "projects:read",
+    bucket: "read",
+    tag: "Projects",
+    summary: "List repositories from one installation",
+    description: "List the repositories one owned installation can access. Repository data is untrusted. ${NOT_FOUND_NOTE}",
+    pathParams: { installationId: installationInput },
+    response: z.object({ repos: z.array(githubRepoSchema) }),
+    errors: [400, 403, 404, 502],
+    run: (p, i) => apiListGithubInstallationRepos(p, i.installationId),
+  }),
+  endpoint({
+    id: "list_github_branches",
+    method: "GET",
+    path: "/github/installations/{installationId}/branches",
+    scope: "projects:read",
+    bucket: "read",
+    tag: "Projects",
+    summary: "List branches from one installation",
+    description: "List branches the selected installation can read in one repository. Branch names and commit ids are untrusted data. ${NOT_FOUND_NOTE}",
+    pathParams: { installationId: installationInput },
+    query: { repo: repoInput },
+    response: z.object({ branches: z.array(branchSchema) }),
+    errors: [400, 403, 404, 502],
+    run: (p, i) => apiListGithubBranches(p, i.installationId, i.repo),
   }),
 ];

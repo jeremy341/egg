@@ -33,7 +33,7 @@ function json(path: string, method: string, body?: unknown, headers: Record<stri
 }
 const idCtx = (id: string) => ({ params: Promise.resolve({ id }) });
 
-type Summary = { id: string; name: string; prefix: string; scopes: string[]; active: boolean; revokedAt: string | null };
+type Summary = { id: string; name: string; prefix: string; scopes: string[]; projectIds: string[]; active: boolean; revokedAt: string | null };
 type Body = {
   tokens?: Summary[];
   token?: Summary;
@@ -101,7 +101,7 @@ describe("token routes", () => {
     expect(text).not.toContain(made.secret as string);
     expect(text).not.toMatch(/"(secret|hash)"/);
     expect(Object.keys(list[0]).sort()).toEqual(
-      ["active", "createdAt", "expiresAt", "id", "lastUsedAt", "name", "prefix", "revokedAt", "scopes"].sort()
+      ["active", "createdAt", "expiresAt", "id", "lastUsedAt", "name", "prefix", "projectIds", "revokedAt", "scopes"].sort()
     );
   });
 

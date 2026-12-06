@@ -3,10 +3,11 @@ import { NextRequest } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { createApiToken, SCOPES, type Scope } from "@/server/api-tokens";
 import { ENDPOINTS } from "@/server/api-v1";
+import { v1Route } from "@/server/api-v1-http";
 import { upsertUser } from "@/server/auth/session";
 import { newId, sha256Hex } from "@/server/crypto";
 import { schema } from "@/server/db";
-import { setNotifications } from "@/server/notify";
+import { createNotificationDestination, setNotifications } from "@/server/notify";
 import { createProject, deployBranch, revealEnvVar, setEnvVar } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
 import { enableStatusPage } from "@/server/status-page";
@@ -48,9 +49,11 @@ import { GET as deploymentLogsRoute } from "@/app/api/v1/deployments/[deployment
 import { GET as listEnvRoute } from "@/app/api/v1/projects/[projectId]/env/route";
 import { DELETE as deleteEnvRoute, PUT as setEnvRoute } from "@/app/api/v1/projects/[projectId]/env/[key]/route";
 import { GET as listDomainsRoute, POST as addDomainRoute } from "@/app/api/v1/domains/route";
-import { DELETE as removeDomainRoute } from "@/app/api/v1/domains/[domainId]/route";
+import { DELETE as removeDomainRoute, GET as getIngressRoute, PATCH as updateIngressRoute } from "@/app/api/v1/domains/[domainId]/route";
+import { PATCH as updateDomainRoute } from "@/app/api/v1/domains/[domainId]/settings/route";
 import { POST as verifyDomainRoute } from "@/app/api/v1/domains/[domainId]/verify/route";
-import { DELETE as revokeHookRoute } from "@/app/api/v1/projects/[projectId]/hook/route";
+import { DELETE as revokeHookRoute, GET as listDeployWebhookTokensRoute } from "@/app/api/v1/projects/[projectId]/hook/route";
+import { GET as getDeployHookRoute } from "@/app/api/v1/projects/[projectId]/hook/status/route";
 import { POST as rotateHookRoute } from "@/app/api/v1/projects/[projectId]/hook/rotate/route";
 import { GET as notifyRoute } from "@/app/api/v1/projects/[projectId]/notify/route";
 import { POST as notifyTestRoute } from "@/app/api/v1/projects/[projectId]/notify/test/route";
@@ -71,6 +74,50 @@ import { GET as findRoute } from "@/app/api/v1/find/route";
 import { GET as githubStatusRoute } from "@/app/api/v1/github/status/route";
 import { GET as diagnoseDeploymentRoute } from "@/app/api/v1/deployments/[deploymentId]/diagnosis/route";
 import { GET as deploymentNextStepsRoute } from "@/app/api/v1/deployments/[deploymentId]/next-steps/route";
+import { GET as listAlertRulesRoute, POST as createAlertRuleRoute } from "@/app/api/v1/projects/[projectId]/alert-rules/route";
+import { DELETE as deleteAlertRuleRoute, PATCH as updateAlertRuleRoute } from "@/app/api/v1/projects/[projectId]/alert-rules/[ruleId]/route";
+import { GET as getBuildCredentialsRoute, POST as createBuildCredentialsRoute, DELETE as revokeBuildCredentialsRoute } from "@/app/api/v1/projects/[projectId]/build-credentials/route";
+import { GET as exportEnvPlaceholdersRoute } from "@/app/api/v1/projects/[projectId]/env/export/route";
+import { GET as deploymentMetricsRoute } from "@/app/api/v1/deployments/[deploymentId]/metrics/route";
+import { GET as deploymentRolloutRoute } from "@/app/api/v1/deployments/[deploymentId]/rollout/route";
+import { GET as listEnvSetsRoute, POST as createEnvSetRoute } from "@/app/api/v1/env-sets/route";
+import { DELETE as deleteEnvSetRoute, PATCH as updateEnvSetRoute } from "@/app/api/v1/env-sets/[setId]/route";
+import { GET as listEnvSetVarsRoute } from "@/app/api/v1/env-sets/[setId]/env/route";
+import { DELETE as deleteEnvSetVarRoute, PUT as setEnvSetVarRoute } from "@/app/api/v1/env-sets/[setId]/env/[key]/route";
+import { GET as listGithubInstallationsRoute } from "@/app/api/v1/github/installations/route";
+import { GET as listGithubReposRoute } from "@/app/api/v1/github/installations/[installationId]/repositories/route";
+import { GET as listGithubBranchesRoute } from "@/app/api/v1/github/installations/[installationId]/branches/route";
+import { GET as listScheduledJobsRoute, POST as createScheduledJobRoute } from "@/app/api/v1/projects/[projectId]/jobs/route";
+import { PATCH as updateScheduledJobRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/route";
+import { GET as scheduledJobLogsRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/logs/route";
+import { GET as scheduledJobRunsRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/runs/route";
+import { GET as scheduledJobRunRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/runs/[runId]/route";
+import { GET as scheduledJobRunLogsRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/runs/[runId]/logs/route";
+import { POST as runScheduledJobRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/run/route";
+import { POST as cancelScheduledJobRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/cancel/route";
+import { POST as cancelScheduledJobRunRoute } from "@/app/api/v1/projects/[projectId]/jobs/[jobId]/runs/[runId]/cancel/route";
+import { GET as getServiceStatusRoute } from "@/app/api/v1/projects/[projectId]/status/route";
+import { GET as resourceOverviewRoute } from "@/app/api/v1/resources/overview/route";
+import { GET as projectUsageRoute } from "@/app/api/v1/projects/[projectId]/usage/route";
+import { GET as projectUsageRecommendationsRoute } from "@/app/api/v1/projects/[projectId]/usage/recommendations/route";
+import { GET as listProjectContainersRoute } from "@/app/api/v1/projects/[projectId]/containers/route";
+import { GET as listContainersRoute } from "@/app/api/v1/projects/[projectId]/compose-containers/route";
+import { GET as workloadHealthRoute } from "@/app/api/v1/projects/[projectId]/workloads/[service]/health/route";
+import { GET as workloadLogsRoute } from "@/app/api/v1/projects/[projectId]/workloads/[service]/logs/route";
+import { POST as scoreImportRoute } from "@/app/api/v1/projects/import-score/route";
+import { GET as listRegistryCredentialsRoute } from "@/app/api/v1/projects/[projectId]/registry-credentials/route";
+import { DELETE as deleteRegistryCredentialRoute, PUT as setRegistryCredentialRoute } from "@/app/api/v1/projects/[projectId]/registry-credentials/[registry]/route";
+import { GET as listSecurityFindingsRoute } from "@/app/api/v1/projects/[projectId]/security/route";
+import { POST as scanSecurityFindingsRoute } from "@/app/api/v1/projects/[projectId]/security/scan/route";
+import { GET as getResourceLimitsRoute, PUT as setResourceLimitsRoute } from "@/app/api/v1/projects/[projectId]/resource-limits/route";
+import { GET as listCrashEventsRoute } from "@/app/api/v1/projects/[projectId]/crash-events/route";
+import { GET as crashEventRoute } from "@/app/api/v1/projects/[projectId]/crash-events/[groupId]/route";
+import { GET as listNotificationDestinationsRoute, POST as createNotificationDestinationRoute } from "@/app/api/v1/notification-destinations/route";
+import { DELETE as deleteNotificationDestinationRoute, PATCH as updateNotificationDestinationRoute } from "@/app/api/v1/notification-destinations/[destinationId]/route";
+import { POST as testNotificationDestinationRoute } from "@/app/api/v1/notification-destinations/[destinationId]/test/route";
+import { POST as replayNotificationDestinationRoute } from "@/app/api/v1/notification-destinations/[destinationId]/replay/route";
+import { GET as listProjectNotificationDestinationsRoute } from "@/app/api/v1/projects/[projectId]/notification-destinations/route";
+import { DELETE as removeProjectNotificationDestinationRoute, PUT as setProjectNotificationDestinationRoute } from "@/app/api/v1/projects/[projectId]/notification-destinations/[destinationId]/route";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let me: { id: string };
@@ -84,6 +131,8 @@ let theirDeploymentId: string;
 let errorFingerprint: string;
 let domainId: string;
 let theirDomainId: string;
+let myDestinationId: string;
+let theirDestinationId: string;
 
 // Values that must never come back in any response.
 const ENV_SECRET = "env-secret-value-7f3a9c1d";
@@ -192,6 +241,16 @@ beforeAll(async () => {
   await setEnvVar(me.id, projectId, { key: "API_KEY", value: ENV_SECRET, target: "production" });
   await setEnvVar(other.id, theirProjectId, { key: "THEIR_KEY", value: "their-secret-value", target: "all" });
   await setNotifications(me.id, projectId, { url: NOTIFY_URL, on: "failures" });
+  myDestinationId = (await createNotificationDestination(me.id, {
+    name: "Replay destination",
+    kind: "webhook",
+    url: "https://example.com/hook",
+  })).id;
+  theirDestinationId = (await createNotificationDestination(other.id, {
+    name: "Other replay destination",
+    kind: "webhook",
+    url: "https://example.com/other-hook",
+  })).id;
   await ctx.db.insert(schema.deploymentLogs).values([
     { deploymentId, at: new Date(Date.now() - 3000), level: "info", message: "Cloning" },
     { deploymentId, at: new Date(Date.now() - 2000), level: "warn", message: "Slow install" },
@@ -252,7 +311,7 @@ beforeEach(async () => {
 
 // --------------------------------------------------------------- the table
 
-type Ids = { projectId: string; deploymentId: string; serverId: string; domainId: string };
+type Ids = { projectId: string; deploymentId: string; serverId: string; domainId: string; destinationId: string };
 type Spec = {
   scope: Scope;
   handler: Handler;
@@ -265,8 +324,15 @@ type Spec = {
   owned?: boolean;
 };
 
-const mine: Ids = { get projectId() { return projectId; }, get deploymentId() { return deploymentId; }, get serverId() { return myServerId; }, get domainId() { return domainId; } };
-const theirs: Ids = { get projectId() { return theirProjectId; }, get deploymentId() { return theirDeploymentId; }, get serverId() { return theirServerId; }, get domainId() { return theirDomainId; } };
+const SAMPLE_JOB_ID = "11111111-1111-4111-8111-111111111111";
+const SAMPLE_RUN_ID = "11111111111141118111111111111111";
+const SAMPLE_SET_ID = "22222222-2222-4222-8222-222222222222";
+const SAMPLE_RULE_ID = "33333333-3333-4333-8333-333333333333";
+const SAMPLE_DESTINATION_ID = "44444444-4444-4444-8444-444444444444";
+const SAMPLE_STATUS_COLLECTION_ID = "55555555-5555-4555-8555-555555555555";
+
+const mine: Ids = { get projectId() { return projectId; }, get deploymentId() { return deploymentId; }, get serverId() { return myServerId; }, get domainId() { return domainId; }, get destinationId() { return myDestinationId; } };
+const theirs: Ids = { get projectId() { return theirProjectId; }, get deploymentId() { return theirDeploymentId; }, get serverId() { return theirServerId; }, get domainId() { return theirDomainId; }, get destinationId() { return theirDestinationId; } };
 
 const proj = (suffix: string) => (i: Ids) => `/projects/${i.projectId}${suffix}`;
 const projParams = (i: Ids) => ({ projectId: i.projectId });
@@ -281,6 +347,11 @@ const SPECS: Record<string, Spec> = {
   get_deployment_next_steps: {
     scope: "projects:read", handler: deploymentNextStepsRoute, method: "GET",
     path: (i) => `/deployments/${i.deploymentId}/next-steps`, params: (i) => ({ deploymentId: i.deploymentId }), owned: true,
+  },
+  list_project_templates: { scope: "projects:read", handler: v1Route("list_project_templates"), method: "GET", path: () => "/templates", params: () => ({}) },
+  create_project_from_template: {
+    scope: "projects:write", handler: v1Route("create_project_from_template"), method: "POST", path: () => "/projects/from-template", params: () => ({}),
+    body: (i) => ({ template: "static-vite", serverId: i.serverId }),
   },
   create_project: {
     scope: "projects:write", handler: createProjectRoute, method: "POST", path: () => "/projects", params: () => ({}),
@@ -308,7 +379,10 @@ const SPECS: Record<string, Spec> = {
     scope: "domains:write", handler: addDomainRoute, method: "POST", path: () => "/domains", params: () => ({}),
     body: (i) => ({ serverId: i.serverId, domain: "new.example.com", port: 3000, projectId: i.projectId }), owned: true,
   },
+  get_ingress: { scope: "domains:read", handler: getIngressRoute, method: "GET", path: (i) => `/domains/${i.domainId}`, params: (i) => ({ domainId: i.domainId }), owned: true },
+  update_ingress: { scope: "domains:write", handler: updateIngressRoute, method: "PATCH", path: (i) => `/domains/${i.domainId}`, params: (i) => ({ domainId: i.domainId }), body: () => ({ port: 3001 }), owned: true },
   verify_domain: { scope: "domains:write", handler: verifyDomainRoute, method: "POST", path: (i) => `/domains/${i.domainId}/verify`, params: (i) => ({ domainId: i.domainId }), owned: true },
+  update_domain: { scope: "domains:write", handler: updateDomainRoute, method: "PATCH", path: (i) => `/domains/${i.domainId}/settings`, params: (i) => ({ domainId: i.domainId }), body: () => ({ port: 3001 }), owned: true },
   remove_domain: { scope: "domains:write", handler: removeDomainRoute, method: "DELETE", path: (i) => `/domains/${i.domainId}`, params: (i) => ({ domainId: i.domainId }), owned: true },
   rotate_deploy_hook: {
     scope: "deployments:write", handler: rotateHookRoute, method: "POST", path: proj("/hook/rotate"), params: projParams,
@@ -318,31 +392,150 @@ const SPECS: Record<string, Spec> = {
     scope: "deployments:write", handler: revokeHookRoute, method: "DELETE", path: proj("/hook"), params: projParams,
     body: (i) => ({ confirmName: i.projectId === projectId ? "App" : "Theirs" }), owned: true,
   },
+  list_deploy_webhook_tokens: { scope: "deployments:read", handler: listDeployWebhookTokensRoute, method: "GET", path: proj("/hook"), params: projParams, owned: true },
   get_notifications: { scope: "notifications:read", handler: notifyRoute, method: "GET", path: proj("/notify"), params: projParams, owned: true },
   test_notification: { scope: "notifications:read", handler: notifyTestRoute, method: "POST", path: proj("/notify/test"), params: projParams, owned: true },
   get_alerts: { scope: "alerts:read", handler: alertsRoute, method: "GET", path: proj("/alerts"), params: projParams, owned: true },
   get_status_page: { scope: "projects:read", handler: statusPageRoute, method: "GET", path: proj("/status-page"), params: projParams, owned: true },
+  create_status_collection: { scope: "projects:write", handler: v1Route("create_status_collection"), method: "POST", path: () => "/status-collections", params: () => ({}), body: () => ({ name: "Status", projectIds: [] }) },
+  list_status_collections: { scope: "projects:read", handler: v1Route("list_status_collections"), method: "GET", path: () => "/status-collections", params: () => ({}) },
+  update_status_collection: { scope: "projects:write", handler: v1Route("update_status_collection"), method: "PATCH", path: () => `/status-collections/${SAMPLE_STATUS_COLLECTION_ID}`, params: () => ({ id: SAMPLE_STATUS_COLLECTION_ID }), body: () => ({ name: "Updated status" }), owned: true },
+  delete_status_collection: { scope: "projects:write", handler: v1Route("delete_status_collection"), method: "DELETE", path: () => `/status-collections/${SAMPLE_STATUS_COLLECTION_ID}`, params: () => ({ id: SAMPLE_STATUS_COLLECTION_ID }), owned: true },
   get_analytics: { scope: "analytics:read", handler: analyticsRoute, method: "GET", path: proj("/analytics"), params: projParams, owned: true },
   get_resource_history: { scope: "resources:read", handler: usageHistoryRoute, method: "GET", path: (i) => `/servers/${i.serverId}/usage/history`, params: (i) => ({ serverId: i.serverId }), owned: true },
   get_project_resources: { scope: "resources:read", handler: projectResourcesRoute, method: "GET", path: proj("/resources"), params: projParams, owned: true },
   list_servers: { scope: "container:read", handler: listServersRoute, method: "GET", path: () => "/servers", params: () => ({}) },
+  get_instance_flags: { scope: "projects:read", handler: v1Route("get_instance_flags"), method: "GET", path: () => "/instance-flags", params: () => ({}) },
+  set_instance_flag: { scope: "projects:write", handler: v1Route("set_instance_flag"), method: "PUT", path: () => "/instance-flags", params: () => ({}), body: () => ({ key: "announcement", value: "" }) },
+  get_smtp_settings: { scope: "projects:read", handler: v1Route("get_smtp_settings"), method: "GET", path: () => "/smtp", params: () => ({}) },
+  save_smtp_settings: { scope: "projects:write", handler: v1Route("save_smtp_settings"), method: "PUT", path: () => "/smtp", params: () => ({}), body: () => ({ host: "smtp.example.com", port: 587, username: null, fromAddress: "noreply@example.com", secure: false }) },
   get_container_inventory: { scope: "container:read", handler: inventoryRoute, method: "GET", path: (i) => `/servers/${i.serverId}/inventory`, params: (i) => ({ serverId: i.serverId }), owned: true },
   get_activity: { scope: "activity:read", handler: activityRoute, method: "GET", path: () => "/activity", params: () => ({}) },
+  list_alert_rules: { scope: "alerts:read", handler: listAlertRulesRoute, method: "GET", path: proj("/alert-rules"), params: projParams, owned: true },
+  create_alert_rule: { scope: "alerts:write", handler: createAlertRuleRoute, method: "POST", path: proj("/alert-rules"), params: projParams, body: () => ({ name: "CPU", metric: "cpu", threshold: 80, holdSeconds: 0, resolveSeconds: 0 }), owned: true },
+  update_alert_rule: { scope: "alerts:write", handler: updateAlertRuleRoute, method: "PATCH", path: (i) => `/projects/${i.projectId}/alert-rules/${SAMPLE_RULE_ID}`, params: (i) => ({ projectId: i.projectId, ruleId: SAMPLE_RULE_ID }), body: () => ({ threshold: 90 }), owned: true },
+  delete_alert_rule: { scope: "alerts:write", handler: deleteAlertRuleRoute, method: "DELETE", path: (i) => `/projects/${i.projectId}/alert-rules/${SAMPLE_RULE_ID}`, params: (i) => ({ projectId: i.projectId, ruleId: SAMPLE_RULE_ID }), owned: true },
+  create_build_credentials: { scope: "deployments:write", handler: createBuildCredentialsRoute, method: "POST", path: proj("/build-credentials"), params: projParams, owned: true },
+  get_build_credentials: { scope: "deployments:read", handler: getBuildCredentialsRoute, method: "GET", path: proj("/build-credentials"), params: projParams, owned: true },
+  revoke_build_credentials: { scope: "deployments:write", handler: revokeBuildCredentialsRoute, method: "DELETE", path: proj("/build-credentials"), params: projParams, owned: true },
+  export_env_placeholders: { scope: "env:read", handler: exportEnvPlaceholdersRoute, method: "GET", path: proj("/env/export"), params: projParams, owned: true },
+  get_deploy_hook: { scope: "deployments:read", handler: getDeployHookRoute, method: "GET", path: proj("/hook/status"), params: projParams, owned: true },
+  get_deployment_metrics: { scope: "deployments:read", handler: deploymentMetricsRoute, method: "GET", path: (i) => `/deployments/${i.deploymentId}/metrics`, params: (i) => ({ deploymentId: i.deploymentId }), owned: true },
+  get_deployment_rollout: { scope: "deployments:read", handler: deploymentRolloutRoute, method: "GET", path: (i) => `/deployments/${i.deploymentId}/rollout`, params: (i) => ({ deploymentId: i.deploymentId }), owned: true },
+  get_project_usage: { scope: "resources:read", handler: projectUsageRoute, method: "GET", path: proj("/usage"), params: projParams, owned: true },
+  get_usage: { scope: "resources:read", handler: v1Route("get_usage"), method: "GET", path: () => "/usage", params: () => ({}), owned: false },
+  get_project_usage_recommendations: { scope: "resources:read", handler: projectUsageRecommendationsRoute, method: "GET", path: proj("/usage/recommendations"), params: projParams, owned: true },
+  get_project_resource_limits: { scope: "projects:read", handler: getResourceLimitsRoute, method: "GET", path: proj("/resource-limits"), params: projParams, owned: true },
+  set_project_resource_limits: { scope: "projects:write", handler: setResourceLimitsRoute, method: "PUT", path: proj("/resource-limits"), params: projParams, body: () => ({ cpuCores: 1.5, memoryLimitMb: 1024 }), owned: true },
+  get_resource_overview: { scope: "resources:read", handler: resourceOverviewRoute, method: "GET", path: () => "/resources/overview", params: () => ({}) },
+  get_service_status: { scope: "resources:read", handler: getServiceStatusRoute, method: "GET", path: proj("/status"), params: projParams, owned: true },
+  get_crash_event: { scope: "logs:read", handler: crashEventRoute, method: "GET", path: (i) => `/projects/${i.projectId}/crash-events/SAMPLE`, params: (i) => ({ projectId: i.projectId, groupId: "SAMPLE" }), owned: true },
+  list_crash_events: { scope: "logs:read", handler: listCrashEventsRoute, method: "GET", path: proj("/crash-events"), params: projParams, owned: true },
+  list_project_containers: { scope: "container:read", handler: listProjectContainersRoute, method: "GET", path: proj("/containers"), params: projParams, owned: true },
+  list_containers: { scope: "container:read", handler: listContainersRoute, method: "GET", path: proj("/compose-containers"), params: projParams, owned: true },
+  get_workload_health: { scope: "container:read", handler: workloadHealthRoute, method: "GET", path: (i) => `/projects/${i.projectId}/workloads/web/health`, params: (i) => ({ projectId: i.projectId, service: "web" }), owned: true },
+  get_workload_logs: { scope: "logs:read", handler: workloadLogsRoute, method: "GET", path: (i) => `/projects/${i.projectId}/workloads/web/logs`, params: (i) => ({ projectId: i.projectId, service: "web" }), owned: true },
+  import_score_project: { scope: "projects:write", handler: scoreImportRoute, method: "POST", path: () => "/projects/import-score", params: () => ({}), body: (i) => ({ scoreYaml: "score", serverId: i.serverId, repoUrl: "https://github.com/sam/app.git" }) },
+  list_env_sets: { scope: "env:read", handler: listEnvSetsRoute, method: "GET", path: () => "/env-sets", params: () => ({}) },
+  create_env_set: { scope: "env:write", handler: createEnvSetRoute, method: "POST", path: () => "/env-sets", params: () => ({}), body: () => ({ name: "Shared" }) },
+  update_env_set: { scope: "env:write", handler: updateEnvSetRoute, method: "PATCH", path: () => `/env-sets/${SAMPLE_SET_ID}`, params: () => ({ setId: SAMPLE_SET_ID }), body: () => ({ name: "Shared" }) },
+  delete_env_set: { scope: "env:write", handler: deleteEnvSetRoute, method: "DELETE", path: () => `/env-sets/${SAMPLE_SET_ID}`, params: () => ({ setId: SAMPLE_SET_ID }), body: () => ({ confirmName: "Shared" }) },
+  list_env_set_vars: { scope: "env:read", handler: listEnvSetVarsRoute, method: "GET", path: () => `/env-sets/${SAMPLE_SET_ID}/env`, params: () => ({ setId: SAMPLE_SET_ID }) },
+  set_env_set_var: { scope: "env:write", handler: setEnvSetVarRoute, method: "PUT", path: () => `/env-sets/${SAMPLE_SET_ID}/env/SAMPLE_KEY`, params: () => ({ setId: SAMPLE_SET_ID, key: "SAMPLE_KEY" }), body: () => ({ value: "x" }) },
+  delete_env_set_var: { scope: "env:write", handler: deleteEnvSetVarRoute, method: "DELETE", path: () => `/env-sets/${SAMPLE_SET_ID}/env/SAMPLE_KEY`, params: () => ({ setId: SAMPLE_SET_ID, key: "SAMPLE_KEY" }) },
+  list_github_installations: { scope: "projects:read", handler: listGithubInstallationsRoute, method: "GET", path: () => "/github/installations", params: () => ({}) },
+  list_github_installation_repos: { scope: "projects:read", handler: listGithubReposRoute, method: "GET", path: () => "/github/installations/123/repositories", params: () => ({ installationId: "123" }) },
+  list_github_branches: { scope: "projects:read", handler: listGithubBranchesRoute, method: "GET", path: () => "/github/installations/123/branches?repo=sam%2Fapp", params: () => ({ installationId: "123" }) },
+  list_jobs: { scope: "jobs:read", handler: listScheduledJobsRoute, method: "GET", path: proj("/jobs"), params: projParams, owned: true },
+  create_job: { scope: "jobs:write", handler: createScheduledJobRoute, method: "POST", path: proj("/jobs"), params: projParams, body: () => ({ name: "Scoped job", schedule: "0 * * * *", timeZone: "UTC", command: "true" }), owned: true },
+  update_job: { scope: "jobs:write", handler: updateScheduledJobRoute, method: "PATCH", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), body: () => ({ name: "Updated job" }), owned: true },
+  get_scheduled_job_logs: { scope: "jobs:read", handler: scheduledJobLogsRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/logs`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), owned: true },
+  list_job_runs: { scope: "jobs:read", handler: scheduledJobRunsRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), owned: true },
+  get_job_run: { scope: "jobs:read", handler: scheduledJobRunRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs/${SAMPLE_RUN_ID}`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID, runId: SAMPLE_RUN_ID }), owned: true },
+  get_job_run_logs: { scope: "jobs:read", handler: scheduledJobRunLogsRoute, method: "GET", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs/${SAMPLE_RUN_ID}/logs`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID, runId: SAMPLE_RUN_ID }), owned: true },
+  run_job: { scope: "jobs:write", handler: runScheduledJobRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/run`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), body: () => ({ confirmName: "Scoped job" }), owned: true },
+  cancel_scheduled_job: { scope: "jobs:write", handler: cancelScheduledJobRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/cancel`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID }), owned: true },
+  cancel_job_run: { scope: "jobs:write", handler: cancelScheduledJobRunRoute, method: "POST", path: (i) => `/projects/${i.projectId}/jobs/${SAMPLE_JOB_ID}/runs/${SAMPLE_RUN_ID}/cancel`, params: (i) => ({ projectId: i.projectId, jobId: SAMPLE_JOB_ID, runId: SAMPLE_RUN_ID }), owned: true },
+  list_notification_destinations: { scope: "notifications:read", handler: listNotificationDestinationsRoute, method: "GET", path: () => "/notification-destinations", params: () => ({}) },
+  create_notification_destination: { scope: "notifications:write", handler: createNotificationDestinationRoute, method: "POST", path: () => "/notification-destinations", params: () => ({}), body: () => ({ name: "Webhook", kind: "webhook", url: "https://example.com/hook" }) },
+  update_notification_destination: { scope: "notifications:write", handler: updateNotificationDestinationRoute, method: "PATCH", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }), body: () => ({ name: "Webhook" }) },
+  delete_notification_destination: { scope: "notifications:write", handler: deleteNotificationDestinationRoute, method: "DELETE", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }) },
+  test_notification_destination: { scope: "notifications:read", handler: testNotificationDestinationRoute, method: "POST", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}/test`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }) },
+  replay_destination_events: { scope: "notifications:read", handler: replayNotificationDestinationRoute, method: "POST", path: (i) => `/notification-destinations/${i.destinationId}/replay`, params: (i) => ({ destinationId: i.destinationId }), body: () => ({ limit: 5, since: "2026-11-05T12:00:00.000Z" }), owned: true },
+  list_project_notification_destinations: { scope: "notifications:read", handler: listProjectNotificationDestinationsRoute, method: "GET", path: proj("/notification-destinations"), params: projParams, owned: true },
+  set_project_notification_destination: { scope: "notifications:write", handler: setProjectNotificationDestinationRoute, method: "PUT", path: (i) => `/projects/${i.projectId}/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: (i) => ({ projectId: i.projectId, destinationId: SAMPLE_DESTINATION_ID }), body: () => ({ events: ["alerts"] }), owned: true },
+  remove_project_notification_destination: { scope: "notifications:write", handler: removeProjectNotificationDestinationRoute, method: "DELETE", path: (i) => `/projects/${i.projectId}/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: (i) => ({ projectId: i.projectId, destinationId: SAMPLE_DESTINATION_ID }), owned: true },
+  list_project_registry_credentials: { scope: "deployments:read", handler: listRegistryCredentialsRoute, method: "GET", path: proj("/registry-credentials"), params: projParams, owned: true },
+  set_project_registry_credential: { scope: "deployments:write", handler: setRegistryCredentialRoute, method: "PUT", path: (i) => `/projects/${i.projectId}/registry-credentials/ghcr.io`, params: (i) => ({ projectId: i.projectId, registry: "ghcr.io" }), body: () => ({ username: "robot", secret: "secret" }), owned: true },
+  delete_project_registry_credential: { scope: "deployments:write", handler: deleteRegistryCredentialRoute, method: "DELETE", path: (i) => `/projects/${i.projectId}/registry-credentials/ghcr.io`, params: (i) => ({ projectId: i.projectId, registry: "ghcr.io" }), owned: true },
+  list_security_findings: { scope: "projects:read", handler: listSecurityFindingsRoute, method: "GET", path: proj("/security"), params: projParams, owned: true },
+  scan_security_findings: { scope: "projects:write", handler: scanSecurityFindingsRoute, method: "POST", path: proj("/security/scan"), params: projParams, owned: true },
+  scan_project_image: { scope: "projects:write", handler: v1Route("scan_project_image"), method: "POST", path: proj("/image-scan"), params: projParams, body: () => ({ imageRef: "alpine:3.20" }), owned: true },
+  list_project_image_scans: { scope: "projects:read", handler: v1Route("list_project_image_scans"), method: "GET", path: proj("/image-scans"), params: projParams, owned: true },
 };
 
 const callSpec = (spec: Spec, ids: Ids, secret: string | null) =>
   run(spec.handler, req(`${spec.path(ids)}${spec.query?.(ids) ?? ""}`, { method: spec.method, secret, body: spec.body?.(ids) }), spec.params(ids));
 
 const FIRST = ["get_me", "list_projects", "get_project", "list_deployments", "deploy_branch", "redeploy", "cancel_deployment", "rollback_deployment", "get_logs", "list_domains", "get_server_usage"];
+const SSH_IDS = [
+  "cancel_job_run",
+  "cancel_scheduled_job",
+  "create_job",
+  "delete_job",
+  "diagnose_deployment",
+  "get_container_inventory",
+  "get_deployment_logs",
+  "get_deployment_volumes",
+  "get_job_run",
+  "get_job_run_logs",
+  "get_killed_container_logs",
+  "get_log_context",
+  "get_logs",
+  "get_project_container",
+  "get_project_health",
+  "get_project_resources",
+  "get_resource_history",
+  "get_resource_quota",
+  "get_scheduled_job_logs",
+  "get_server_usage",
+  "get_service_status",
+  "get_volumes",
+  "get_workload_health",
+  "get_workload_logs",
+  "list_containers",
+  "list_job_runs",
+  "list_project_containers",
+  "replace_job_steps",
+  "replay_notification_channel",
+  "run_job",
+  "scan_project_image",
+  "search_logs",
+  "test_notification_channel",
+  "update_deployment_resources",
+  "update_job",
+];
 
 describe("the endpoint list", () => {
-  it("names no endpoint that is not registered", () => {
+  it("names no endpoint that is not registered and covers new API routes", () => {
     // Later parity passes added many endpoints, each covered by its own test
     // file, so this older table need not enumerate all of them. It must not
     // name a stale id.
     const ids = new Set(ENDPOINTS.map((e) => e.id));
     expect(Object.keys(SPECS).filter((id) => !ids.has(id))).toEqual([]);
     expect(FIRST.every((id) => ids.has(id))).toBe(true);
+    const rawOnly = new Set(["get_prometheus_metrics", "deploy_project_archive"]);
+    expect(ENDPOINTS.filter((e) => rawOnly.has(e.id)).map((e) => e.id).sort()).toEqual(["deploy_project_archive", "get_prometheus_metrics"]);
+    for (const id of [
+      "list_project_templates", "create_project_from_template", "get_build_credentials", "create_build_credentials",
+      "revoke_build_credentials", "export_env_placeholders", "get_deploy_hook", "get_service_status",
+      "get_resource_overview", "get_project_usage", "get_usage", "get_project_usage_recommendations",
+      "get_project_resource_limits", "set_project_resource_limits", "list_crash_events", "get_crash_event",
+      "list_notification_destinations", "create_notification_destination", "replay_destination_events",
+      "list_project_registry_credentials", "set_project_registry_credential", "delete_project_registry_credential",
+    ]) {
+      expect(SPECS[id], id).toBeDefined();
+    }
   });
 
   it("declares in the table the scope each endpoint really needs", () => {
@@ -351,16 +544,11 @@ describe("the endpoint list", () => {
     }
   });
 
-  it("puts every SSH-using endpoint in the small bucket and every change in the write bucket", () => {
+  it("puts SSH-backed endpoints in the SSH bucket and non-SSH changes in the write bucket", () => {
     const byId = new Map(ENDPOINTS.map((e) => [e.id, e]));
-    for (const id of [
-      "get_logs",
-      "get_container_inventory",
-      "get_deployment_logs",
-      "get_resource_history",
-      "get_project_resources",
-      "get_server_usage",
-    ]) {
+    const sshEndpoints = ENDPOINTS.filter((e) => e.bucket === "ssh" && e.tag !== "Terminal" && e.tag !== "Files").map((e) => e.id);
+    expect(sshEndpoints.sort()).toEqual([...SSH_IDS].sort());
+    for (const id of SSH_IDS) {
       expect(byId.get(id)!.bucket, id).toBe("ssh");
     }
     for (const ep of ENDPOINTS.filter((e) => !e.readOnly && e.tag !== "Terminal" && e.tag !== "Files")) {
@@ -386,6 +574,7 @@ describe("authentication and scopes", () => {
     const before = await counts();
     const withoutByScope = new Map<Scope, string>();
     for (const [id, spec] of Object.entries(SPECS)) {
+      rateLimiter().clear();
       let without = withoutByScope.get(spec.scope);
       if (!without) {
         without = await token(ALL.filter((s) => s !== spec.scope));
@@ -422,7 +611,7 @@ describe("ownership", () => {
       expect(await errorOf(res), id).toMatchObject({ status: 404, code: "not_found" });
     }
     // Unknown ids look exactly the same.
-    const ghost: Ids = { projectId: "no-such-id", deploymentId: "no-such-id", serverId: "no-such-id", domainId: "no-such-id" };
+    const ghost: Ids = { projectId: "no-such-id", deploymentId: "no-such-id", serverId: "no-such-id", domainId: "no-such-id", destinationId: "no-such-id" };
     for (const [id, spec] of Object.entries(SPECS)) {
       if (!spec.owned || id === "create_project" || id === "add_domain") continue;
       rateLimiter().clear();
@@ -507,10 +696,18 @@ describe("create, change and delete a project", () => {
     expect(entries[0].meta).toMatchObject({ fields: "startCommand", via: "api" });
     expect(row?.buildLocation).toBe("container");
 
-    // Where builds run is not a setting: a token cannot send it, whatever the value.
-    for (const buildLocation of ["container", "central", "docker"]) {
-      expect((await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { buildLocation } }), { projectId })).status, buildLocation).toBe(400);
+    // Container is a supported native build location; unsupported values are rejected.
+    const buildLocation = await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { buildLocation: "container" } }), { projectId });
+    expect(buildLocation.status).toBe(200);
+    expect((await buildLocation.json()).project.buildLocation).toBe("container");
+    for (const unsupported of ["central", "docker"]) {
+      expect((await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { buildLocation: unsupported } }), { projectId })).status, unsupported).toBe(400);
     }
+
+    const runtimeChange = await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { runtime: "python" } }), { projectId });
+    expect(runtimeChange.status).toBe(200);
+    expect((await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get())).toMatchObject({ runtime: "python", rootDir: "web", autoDeploy: false, healthPath: "/custom" });
+    expect((await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { runtime: "node" } }), { projectId })).status).toBe(200);
 
     // A queued deployment pins the project's current port, so the seeded
     // deployment must be finished before the port itself can move.
@@ -525,25 +722,34 @@ describe("create, change and delete a project", () => {
     await ctx.db.update(schema.deployments).set({ state: "queued", startedAt: null, finishedAt: null }).where(eq(schema.deployments.id, deploymentId));
   });
 
-  it("does not take where builds run as a setting, and reports every project as built on the container", async () => {
+  it("accepts the container build location, rejects unsupported values, and reports the stored location", async () => {
     const t = await mint(["projects:write", "projects:read"]);
-    const before = await counts();
 
-    // Create with the field, whatever the value: 400, nothing is made.
-    for (const buildLocation of ["central", "container"]) {
-      const created = await run(createProjectRoute, req("/projects", { secret: t.secret, method: "POST", body: { serverId: myServerId, name: "Trusted", repoUrl: "https://github.com/sam/trusted.git", runtime: "node", port: 3976, buildLocation } }));
-      expect(created.status, buildLocation).toBe(400);
+    for (const unsupported of ["central", "docker"]) {
+      const created = await run(createProjectRoute, req("/projects", { secret: t.secret, method: "POST", body: { serverId: myServerId, name: `Unsupported ${unsupported}`, repoUrl: "https://github.com/sam/trusted.git", runtime: "node", port: 3976, buildLocation: unsupported } }));
+      expect(created.status, unsupported).toBe(400);
     }
     expect(await ctx.db.select().from(schema.projects).where(eq(schema.projects.name, "Trusted"))).toHaveLength(0);
 
-    // Update with the field: 400, the stored value does not move and nothing is audited as a change.
+    const created = await run(createProjectRoute, req("/projects", { secret: t.secret, method: "POST", body: { serverId: myServerId, name: "Trusted", repoUrl: "https://github.com/sam/trusted.git", runtime: "node", port: 3976, buildLocation: "container" } }));
+    expect(created.status).toBe(201);
+    const { project: trusted } = await created.json();
+    expect(trusted.buildLocation).toBe("container");
+    expect(await ctx.db.select().from(schema.projects).where(eq(schema.projects.name, "Trusted"))).toHaveLength(1);
+
+    const beforePatch = await counts();
+    // Unsupported updates fail without changing the saved location or auditing a change.
     const patched = await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { buildLocation: "central", healthPath: "/up" } }), { projectId });
     expect(patched.status).toBe(400);
     const row = await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get();
     expect(row).toMatchObject({ buildLocation: "container", healthPath: "/" });
-    expect(await counts()).toEqual(before);
+    expect(await counts()).toEqual(beforePatch);
 
-    // The field is still readable, and it is always container.
+    const supportedPatch = await run(updateProjectRoute, req(`/projects/${projectId}`, { secret: t.secret, method: "PATCH", body: { buildLocation: "container", healthPath: "/up" } }), { projectId });
+    expect(supportedPatch.status).toBe(200);
+    expect((await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get())).toMatchObject({ buildLocation: "container", healthPath: "/up" });
+
+    // The field is readable from the stored project configuration.
     const listed = await run(listProjectsRoute, req("/projects", { secret: t.secret }));
     const { projects } = await listed.json();
     expect(projects.length).toBeGreaterThan(0);
@@ -562,7 +768,7 @@ describe("create, change and delete a project", () => {
   it("refuses an empty change, a clashing or reserved port, and unknown or unsafe fields", async () => {
     const secret = await token();
     const patch = (body: unknown) => run(updateProjectRoute, req(`/projects/${projectId}`, { secret, method: "PATCH", body }), { projectId });
-    for (const body of [{}, { port: 22 }, { port: 25000 }, { buildCommand: "a\nb" }, { productionBranch: "--x" }, { healthPath: "nope" }, { name: "Renamed" }, { runtime: "python" }, { serverId: theirServerId }, { slug: "x" }, { port: "3000" }]) {
+    for (const body of [{}, { port: 22 }, { port: 25000 }, { buildCommand: "a\nb" }, { productionBranch: "--x" }, { healthPath: "nope" }, { name: "Renamed" }, { runtime: "cobol" }, { serverId: theirServerId }, { slug: "x" }, { port: "3000" }]) {
       expect((await patch(body)).status, JSON.stringify(body)).toBe(400);
     }
     const clash = await run(createProjectRoute, req("/projects", { secret, method: "POST", body: { serverId: myServerId, name: "Other port", repoUrl: "https://github.com/sam/o.git", runtime: "node", port: 3905 } }));

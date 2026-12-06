@@ -1,4 +1,5 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import * as tar from "tar";
@@ -12,7 +13,7 @@ describe("provider archive source", () => {
     try {
       mkdirSync(path.join(dir, "fixture", "root"), { recursive: true });
       writeFileSync(path.join(dir, "fixture", "root", "file"), "content");
-      await tar.c({ gzip: true, cwd: path.join(dir, "fixture"), file: path.join(dir, "a.tar.gz") }, ["root"]);
+      await tar.c({ gzip: true, cwd: path.join(dir, "fixture"), file: path.join(dir, "a.tar.gz"), fs: fsPromises }, ["root"]);
       const raw = gunzipSync(readFileSync(path.join(dir, "a.tar.gz")));
       const offset = raw.indexOf(Buffer.from("root/file"));
       expect(offset).toBeGreaterThanOrEqual(0);
@@ -32,7 +33,7 @@ describe("provider archive source", () => {
     try {
       mkdirSync(path.join(dir, "fixture", "repo-root"), { recursive: true });
       writeFileSync(path.join(dir, "fixture", "repo-root", "package.json"), '{"scripts":{"start":"node app.js"}}');
-      await tar.c({ gzip: true, cwd: path.join(dir, "fixture"), file: path.join(dir, "fixture.tar.gz") }, ["repo-root"]);
+      await tar.c({ gzip: true, cwd: path.join(dir, "fixture"), file: path.join(dir, "fixture.tar.gz"), fs: fsPromises }, ["repo-root"]);
       const sha = "a".repeat(40); let downloaded = false;
       const api = { branchCommit: async () => sha, downloadArchive: async (_repo: string, commit: string, destination: string) => { expect(commit).toBe(sha); downloaded = true; writeFileSync(destination, readFileSync(path.join(dir, "fixture.tar.gz"))); } };
       const request = { deploymentId: "d", runtime: { runtime: "node" as const, installCommand: null, buildCommand: null, startCommand: null, outputDir: null }, rootDir: ".", source: { cloneUrl: "https://example.com/a/b.git", branch: "main" }, env: {}, log: () => {} };

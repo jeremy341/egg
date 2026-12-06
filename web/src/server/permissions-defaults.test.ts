@@ -97,14 +97,20 @@ describe("a new token", () => {
     expect(readOnly.some((s) => (SHORT_LIVED_SCOPES as readonly string[]).includes(s))).toBe(false);
   });
 
-  it("treats exactly the terminal and file change scopes as container scopes, capped at 7 days", async () => {
-    expect([...SHORT_LIVED_SCOPES].sort()).toEqual(["files:write", "terminal:use"]);
+  it("treats terminal, file changes and saved-job execution as short-lived container scopes", async () => {
+    expect([...SHORT_LIVED_SCOPES].sort()).toEqual(["files:write", "jobs:write", "terminal:use"]);
     await expect(
       createApiToken(userId, { name: "long", scopes: ["terminal:use"], expiresInDays: 90 })
+    ).rejects.toThrow(/7 days/);
+    await expect(
+      createApiToken(userId, { name: "long jobs", scopes: ["jobs:write"], expiresInDays: 90 })
     ).rejects.toThrow(/7 days/);
     const { token } = await createApiToken(userId, { name: "short", scopes: ["files:write"] });
     const days = (new Date(token.expiresAt).getTime() - new Date(token.createdAt).getTime()) / 86_400_000;
     expect(days).toBe(7);
+    const { token: jobToken } = await createApiToken(userId, { name: "short jobs", scopes: ["jobs:write"] });
+    const jobDays = (new Date(jobToken.expiresAt).getTime() - new Date(jobToken.createdAt).getTime()) / 86_400_000;
+    expect(jobDays).toBe(7);
   });
 
   it("has no scope that reaches leftover removal or the container switches", () => {

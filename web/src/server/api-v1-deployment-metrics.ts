@@ -1,95 +1,69 @@
-import { asc, and, desc, eq, gte, lt, lte } from "drizzle-orm";
 import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { deploymentIdInput, endpoint, NOT_FOUND_NOTE, type Endpoint } from "@/server/api-v1-kit";
-import { requireView } from "@/server/api-v1-models";
-import { getDb, schema } from "@/server/db";
+import { deploymentServiceMetrics } from "@/server/queries";
 
-const windowHoursInput = z.coerce.number().int().min(1).max(168).default(24)
-  .describe("How many recent hours to include, 1 to 168. Default 24.");
-const bucketMinutesInput = z.coerce.number().int().min(5).max(1440).default(60)
-  .describe("How many minutes to group samples into, 5 to 1440. Default 60.");
+const hoursInput = z.coerce.number().int().min(1).max(168).default(24)
+  .describe("How many recent hours to include, from 1 to 168. Defaults to 24.");
 
-type MetricBucket = {
-  at: number;
-  cpuTotal: number;
-  cpuCount: number;
-  memoryTotal: number;
-  memoryCount: number;
-  restarts: number;
-};
+const metricPointSchema = z.object({
+  at: z.string().datetime().describe("Sample time in UTC, or the end of a condensed sample group."),
+  memMb: z.number().nullable().describe("Measured service memory in MB; condensed points use the mean of their samples."),
+  cpuPercent: z.number().nullable().describe("Estimated service CPU as a share of one core in percent; condensed points use the mean of their samples."),
+});
 
-export async function apiGetDeploymentMetrics(
-  p: Principal,
-  deploymentId: string,
-  input: { window: number; bucket: number },
-) {
+const deploymentMetricsSchema = z.object({
+  deploymentId: z.string(),
+  projectId: z.string(),
+  projectSlug: z.string(),
+  hours: z.number().int().min(1).max(168),
+  sampleCount: z.number().int().nonnegative().describe("Number of release-attributed source samples in the requested window."),
+  sampled: z.boolean().describe("True when the returned points condense multiple source samples."),
+  memPeakMb: z.number().nullable().describe("Highest measured service memory across all source samples in the requested window."),
+  cpuPeakPercent: z.number().nullable().describe("Highest estimated service CPU across all source samples in the requested window."),
+  points: z.array(metricPointSchema).describe("At most 300 chronological points. Old samples without verified release attribution are excluded."),
+}).meta({ id: "DeploymentMetrics" });
+
+const MAX_POINTS = 300;
+
+function mean(values: Array<number | null>): number | null {
+  const present = values.filter((value): value is number => value !== null);
+  return present.length ? present.reduce((sum, value) => sum + value, 0) / present.length : null;
+}
+
+export async function apiGetDeploymentMetrics(p: Principal, deploymentId: string, hours: number) {
   requireScope(p, "deployments:read");
-  const deployment = await requireView(p, deploymentId);
-  const now = Date.now();
-  const since = new Date(now - input.window * 60 * 60 * 1000);
-  const bucketMs = input.bucket * 60 * 1000;
-  const db = await getDb();
-
-  const previous = await db
-    .select({ at: schema.projectSamples.at, restarts: schema.projectSamples.restarts })
-    .from(schema.projectSamples)
-    .where(and(eq(schema.projectSamples.projectId, deployment.projectId), lt(schema.projectSamples.at, since)))
-    .orderBy(desc(schema.projectSamples.at))
-    .limit(1)
-    .get();
-  const samples = await db
-    .select({
-      at: schema.projectSamples.at,
-      cpuPercent: schema.projectSamples.cpuPercent,
-      memMb: schema.projectSamples.memMb,
-      restarts: schema.projectSamples.restarts,
-    })
-    .from(schema.projectSamples)
-    .where(
-      and(
-        eq(schema.projectSamples.projectId, deployment.projectId),
-        gte(schema.projectSamples.at, since),
-        lte(schema.projectSamples.at, new Date(now)),
-      ),
-    )
-    .orderBy(asc(schema.projectSamples.at));
-
-  const buckets = new Map<number, MetricBucket>();
-  let previousRestarts = previous?.restarts ?? null;
-  for (const sample of samples) {
-    const at = Math.floor(sample.at.getTime() / bucketMs) * bucketMs;
-    let current = buckets.get(at);
-    if (!current) {
-      current = { at, cpuTotal: 0, cpuCount: 0, memoryTotal: 0, memoryCount: 0, restarts: 0 };
-      buckets.set(at, current);
-    }
-
-    if (sample.cpuPercent !== null) {
-      current.cpuTotal += sample.cpuPercent;
-      current.cpuCount += 1;
-    }
-    if (sample.memMb !== null) {
-      current.memoryTotal += sample.memMb;
-      current.memoryCount += 1;
-    }
-    if (sample.restarts !== null) {
-      if (previousRestarts !== null) current.restarts += Math.max(0, sample.restarts - previousRestarts);
-      previousRestarts = sample.restarts;
-    }
-  }
+  const metrics = await deploymentServiceMetrics(p.userId, deploymentId, hours);
+  const sampled = metrics.points.length > MAX_POINTS;
+  const points = sampled
+    ? Array.from({ length: MAX_POINTS }, (_, index) => {
+        const start = Math.floor(index * metrics.points.length / MAX_POINTS);
+        const end = Math.floor((index + 1) * metrics.points.length / MAX_POINTS);
+        const group = metrics.points.slice(start, end);
+        return {
+          at: new Date(group[group.length - 1].at).toISOString(),
+          memMb: mean(group.map((point) => point.memMb)),
+          cpuPercent: mean(group.map((point) => point.cpuPercent)),
+        };
+      })
+    : metrics.points.map((point) => ({
+        at: new Date(point.at).toISOString(),
+        memMb: point.memMb,
+        cpuPercent: point.cpuPercent,
+      }));
 
   return {
-    deploymentId,
-    projectId: deployment.projectId,
-    window: input.window,
-    bucket: input.bucket,
-    samples: [...buckets.values()].map((value) => ({
-      at: new Date(value.at).toISOString(),
-      cpuPercent: value.cpuCount === 0 ? null : value.cpuTotal / value.cpuCount,
-      memoryMb: value.memoryCount === 0 ? null : value.memoryTotal / value.memoryCount,
-      restarts: value.restarts,
-    })),
+    metrics: {
+      deploymentId: metrics.deploymentId,
+      projectId: metrics.projectId,
+      projectSlug: metrics.projectSlug,
+      hours: metrics.hours,
+      sampleCount: metrics.sampleCount,
+      sampled,
+      memPeakMb: metrics.memPeakMb,
+      cpuPeakPercent: metrics.cpuPeakPercent,
+      points,
+    },
   };
 }
 
@@ -102,22 +76,11 @@ export const DEPLOYMENT_METRICS_ENDPOINTS: Endpoint[] = [
     bucket: "read",
     tag: "Deployments",
     summary: "Read deployment service metrics",
-    description: `Read bucketed CPU, memory and restart counts from the project's service samples. Samples are tracked per project, so they are not attributed to this individual release. ${NOT_FOUND_NOTE}`,
+    description: `Read up to 168 hours of service samples attributed to this deployment by a stable, valid Egg current-release link. Peaks cover all source samples; long histories return at most 300 condensed points. Samples collected before release attribution began, or when the remote release could not be verified, are excluded. This is one project service series, not separate per-pod or Compose service series. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId: deploymentIdInput },
-    query: { window: windowHoursInput, bucket: bucketMinutesInput },
-    response: z.object({
-      deploymentId: z.string(),
-      projectId: z.string(),
-      window: z.number().int(),
-      bucket: z.number().int(),
-      samples: z.array(z.object({
-        at: z.string().datetime(),
-        cpuPercent: z.number().nullable(),
-        memoryMb: z.number().nullable(),
-        restarts: z.number().int(),
-      })),
-    }),
+    query: { hours: hoursInput },
+    response: z.object({ metrics: deploymentMetricsSchema }),
     errors: [400, 404],
-    run: (p, i) => apiGetDeploymentMetrics(p, i.deploymentId, { window: i.window, bucket: i.bucket }),
+    run: (p, i) => apiGetDeploymentMetrics(p, i.deploymentId, i.hours),
   }),
 ];

@@ -3,7 +3,8 @@ import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { spawn } from "node:child_process";
 import { lstat, readdir, statfs } from "node:fs/promises";
 import { devNull } from "node:os";
-import { Transform } from "node:stream";
+import { Readable, Transform } from "node:stream";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline as pipelineStream } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
@@ -40,12 +41,15 @@ export type BuildRequest = {
   enableDownloadCache?: boolean;
 };
 
+export type BuildCommit = { sha: string; message: string; author: string };
+
 export type BuildResult = {
   archivePath: string;
   npmLockHash?: string | null;
   sha256: string;
   sizeBytes: number;
-  commit: { sha: string; message: string; author: string };
+  /** Null when the source archive has no Git commit. */
+  commit: { sha: string | null; message: string; author: string };
   spec: RuntimeSpec;
   files: ProjectFiles;
   /** Folder to delete when the deployment finishes. */
@@ -476,7 +480,7 @@ export async function cloneSource(
   log: LogFn,
   line: (l: string) => void,
   limits: Partial<CloneLimits> = {}
-): Promise<BuildResult["commit"]> {
+): Promise<BuildCommit> {
   if (req.source.provider !== "generic") assertCloneUrl(req.source.cloneUrl);
   if (req.source.provider === "generic" && req.source.token) throw new BuildError("Generic Git supports public repositories only.");
   assertGitRef(req.source.branch);
@@ -637,12 +641,14 @@ export async function packArchiveWithHash(
     },
   });
   let limitError: BuildError | null = null;
-  // The filter runs after an asynchronous stat, so `pack` is always assigned by the time it is used.
-  const pack: tar.Pack = tar.create({
+  // tar 8 hands back a web ReadableStream, so the pipeline reads it through Readable.fromWeb.
+  const pack = tar.create({
     gzip: true,
     cwd: root,
     portable: true,
     filter: (p, entry) => {
+      // Pending tar jobs can reach the filter after the pipeline has started aborting.
+      if (cap.destroyed) return false;
       const normalized = p.replace(/^\.\//, "").replace(/\\/g, "/");
       const parts = normalized.split("/");
       if (parts[0] === ".git") return false;
@@ -653,14 +659,14 @@ export async function packArchiveWithHash(
       entries++;
       if (entries > maxEntries) {
         limitError = new BuildError(`${what} contains more than ${maxEntries} source entries.`);
-        pack.destroy(limitError);
+        cap.destroy(limitError);
         return false;
       }
       if ("isFile" in entry && entry.isFile()) {
         unpackedBytes += entry.size;
         if (unpackedBytes > maxUnpackedBytes) {
           limitError = new BuildError(`${what} exceeds the ${maxUnpackedBytes} byte unpacked source limit.`);
-          pack.destroy(limitError);
+          cap.destroy(limitError);
           return false;
         }
       }
@@ -668,7 +674,7 @@ export async function packArchiveWithHash(
     },
   }, ["."]);
   try {
-    await pipelineStream(pack, cap, createWriteStream(archivePath, { flags: "wx", mode: 0o600 }));
+    await pipelineStream(Readable.fromWeb(pack as unknown as WebReadableStream), cap, createWriteStream(archivePath, { flags: "wx", mode: 0o600 }));
   } catch (error) {
     rmSync(archivePath, { force: true });
     if (limitError) throw limitError;

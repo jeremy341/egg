@@ -2,9 +2,19 @@ import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { prunePageviews } from "@/server/analytics";
 import { getDb, schema } from "@/server/db";
-import { serverDiscriminator, unitName } from "@/server/deploy/layout";
+import { ALERT_METRICS, type AlertMetric } from "@/server/db/schema";
+import { currentLink, projectDir, serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { serviceStatus } from "@/server/deploy/remote";
-import { openAlert, pruneAlertEvents, resolveAlert } from "@/server/notify";
+import {
+  announceRuleAlert,
+  isMuted,
+  openAlert,
+  pruneAlertEvents,
+  pruneNotificationDeliveries,
+  resolveAlert,
+  type DestinationSendDeps,
+  type Fetcher,
+} from "@/server/notify";
 import { withServerSession } from "@/server/servers";
 import { parseServiceStatus, type ServiceStatus } from "@/server/service-status";
 import { probeSession } from "@/server/ssh/probe";
@@ -13,7 +23,9 @@ import { withMaintenanceLease } from "@/server/maintenance-leases";
 import { purgeExpiredTrash } from "@/server/project-trash";
 import { runPostDeployChecks } from "@/server/deploy-regression-job";
 import { evaluateRules } from "@/server/alert-rules";
-import { captureFailedUnit } from "@/server/crash-reports";
+import { captureCrashFromStatus } from "@/server/service-status";
+import { evaluateJobFailureAlerts } from "@/server/monitor-job-alerts";
+import { durationText } from "@/lib/status";
 
 /**
  * Uptime checks and usage history, run by the worker on a timer.
@@ -167,6 +179,175 @@ export function resourceMessage(r: Reading, phase: "fire" | "resolve"): string {
     : `${name} on the server is back below ${r.limit}% (now ${r.percent}%).`;
 }
 
+// ------------------------------------------------------------- alert rules
+
+export type RuleEvaluationState = {
+  breachStartedAt: Date | null;
+  recoveredAt: Date | null;
+  firedAt: Date | null;
+};
+
+export type RuleDecision = {
+  state: RuleEvaluationState;
+  action: "none" | "fire" | "resolve";
+};
+
+/**
+ * Pure: the next state of an alert rule given the last one and whether the
+ * metric breached its threshold this check. A `null` breach means no reading:
+ * no evidence either way, so the state is left untouched and nothing is
+ * announced. The metric must stay over the threshold for holdMs of
+ * consecutive checks before the rule fires, and back under it for resolveMs
+ * before it resolves; a dip in either direction resets that clock. While
+ * firing, another breach is a no-op, so one incident notifies once.
+ */
+export function evaluateAlertRule(
+  prev: RuleEvaluationState,
+  breached: boolean | null,
+  at: Date,
+  holdMs: number,
+  resolveMs: number
+): RuleDecision {
+  if (breached === null) return { state: prev, action: "none" };
+  if (prev.firedAt) {
+    if (breached) {
+      return { state: { breachStartedAt: null, recoveredAt: null, firedAt: prev.firedAt }, action: "none" };
+    }
+    const start = prev.recoveredAt ?? at;
+    if (at.getTime() - start.getTime() >= resolveMs) {
+      return { state: { breachStartedAt: null, recoveredAt: null, firedAt: null }, action: "resolve" };
+    }
+    return { state: { breachStartedAt: null, recoveredAt: start, firedAt: prev.firedAt }, action: "none" };
+  }
+  if (breached) {
+    const start = prev.breachStartedAt ?? at;
+    if (at.getTime() - start.getTime() >= holdMs) {
+      return { state: { breachStartedAt: null, recoveredAt: null, firedAt: at }, action: "fire" };
+    }
+    return { state: { breachStartedAt: start, recoveredAt: null, firedAt: null }, action: "none" };
+  }
+  return { state: { breachStartedAt: null, recoveredAt: null, firedAt: null }, action: "none" };
+}
+
+const RULE_METRIC_LABEL: Record<AlertMetric, string> = {
+  cpu: "CPU load",
+  memory: "Memory usage",
+  disk: "Disk usage",
+  response_ms: "Response time",
+};
+
+function isCustomAlertMetric(metric: string): metric is AlertMetric {
+  return (ALERT_METRICS as readonly string[]).includes(metric);
+}
+
+const ruleValueText = (metric: AlertMetric, v: number) =>
+  metric === "response_ms" ? `${Math.round(v)} ms` : `${Math.floor(v)}%`;
+
+/**
+ * This check's value for a rule metric. cpu, memory and disk are the same
+ * whole-container shares the built-in resource alerts read; response_ms is how
+ * long the health path took to answer. Null when the probe could not read it.
+ */
+export function ruleMetricValue(
+  metric: AlertMetric,
+  usage: ResourceUsage,
+  status: ServiceStatus | null
+): number | null {
+  switch (metric) {
+    case "cpu":
+      return share(usage.cpuLoad, usage.cpus);
+    case "memory":
+      return share(usage.memUsedMb, usage.memTotalMb);
+    case "disk":
+      return share(usage.diskUsedMb, usage.diskTotalMb);
+    case "response_ms":
+      return status?.http?.ms ?? null;
+  }
+}
+
+function ruleMessage(
+  rule: { name: string; metric: AlertMetric; threshold: number },
+  phase: "fire" | "resolve",
+  value: number,
+  holdMs: number,
+  at: Date
+): string {
+  const label = RULE_METRIC_LABEL[rule.metric];
+  const threshold = ruleValueText(rule.metric, rule.threshold);
+  if (phase === "fire") {
+    const held = durationText(new Date(at.getTime() - holdMs), at);
+    return `${rule.name}: ${label} has been over ${threshold} for ${held} (now ${ruleValueText(rule.metric, value)}).`;
+  }
+  return `${rule.name}: ${label} is back under ${threshold} (now ${ruleValueText(rule.metric, value)}).`;
+}
+
+/**
+ * Evaluate one project's custom alert rules against this check's readings.
+ * The new state lands in the rule row before anything is announced, so a
+ * repeat check can never fire twice. Mute follows the project's alert mute:
+ * a muted fire is still recorded, and its recovery stays quiet too.
+ */
+export async function checkProjectAlertRules(
+  p: typeof schema.projects.$inferSelect,
+  usage: ResourceUsage,
+  status: ServiceStatus | null,
+  now: Date,
+  fetcher: Fetcher = fetch,
+  deps: DestinationSendDeps = {}
+) {
+  const db = await getDb();
+  const rules = await db.select().from(schema.alertRules).where(eq(schema.alertRules.projectId, p.id));
+  for (const rule of rules) {
+    if (!isCustomAlertMetric(rule.metric)) continue;
+    if (!rule.enabled) continue;
+    const alertRule = { name: rule.name, metric: rule.metric, threshold: rule.threshold };
+    const value = ruleMetricValue(rule.metric, usage, status);
+    const breached = value === null ? null : value >= rule.threshold;
+    const decision = evaluateAlertRule(
+      { breachStartedAt: rule.breachStartedAt, recoveredAt: rule.recoveredAt, firedAt: rule.firedAt },
+      breached,
+      now,
+      rule.holdSeconds * 1000,
+      rule.resolveSeconds * 1000
+    );
+    const next = decision.state;
+    const changed =
+      next.breachStartedAt !== rule.breachStartedAt ||
+      next.recoveredAt !== rule.recoveredAt ||
+      next.firedAt !== rule.firedAt;
+    if (!changed && decision.action === "none") continue;
+    await db
+      .update(schema.alertRules)
+      .set({
+        breachStartedAt: next.breachStartedAt,
+        recoveredAt: next.recoveredAt,
+        firedAt: next.firedAt,
+        ...(decision.action === "fire" ? { mutedFire: isMuted(p, now) } : {}),
+        updatedAt: now,
+      })
+      .where(eq(schema.alertRules.id, rule.id));
+    if (decision.action === "fire" && value !== null) {
+      await audit(p.userId, "alert_rule.fire", p.id, {
+        name: rule.name,
+        metric: rule.metric,
+        value: Math.round(value),
+      });
+      if (!isMuted(p, now)) {
+        await announceRuleAlert(p, alertRule, "fire", ruleMessage(alertRule, "fire", value, rule.holdSeconds * 1000, now), fetcher, deps);
+      }
+    } else if (decision.action === "resolve" && value !== null) {
+      await audit(p.userId, "alert_rule.resolve", p.id, {
+        name: rule.name,
+        metric: rule.metric,
+        value: Math.round(value),
+      });
+      if (!isMuted(p, now) && !rule.mutedFire) {
+        await announceRuleAlert(p, alertRule, "resolve", ruleMessage(alertRule, "resolve", value, 0, now), fetcher, deps);
+      }
+    }
+  }
+}
+
 export type Transition = {
   state: MonitorState;
   failures: number;
@@ -241,7 +422,13 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
     for (let i = 0; i < projects.length; i += 8) batches.push(projects.slice(i, i + 8));
     await monitorServers(batches, async (batch) => {
       const script = batch.map((p, i) => `printf '\\nEGG_STATUS_${i}\\n'\n` +
-        serviceStatus({ unit: unitName(p.slug, undefined, serverDiscriminator(server.id)), port: p.workloadKind === "worker" ? null : p.port, path: p.healthPath })).join("\n");
+        serviceStatus({
+          unit: unitName(p.slug, undefined, serverDiscriminator(server.id)),
+          port: p.workloadKind === "worker" ? null : p.port,
+          path: p.healthPath,
+          currentLink: currentLink(probe.home, p.slug),
+          releaseRoot: `${projectDir(probe.home, p.slug)}/releases`,
+        })).join("\n");
       const r = await s.script(script, { timeoutMs: 20_000 * batch.length, maxOutputBytes: 64 * 1024 * batch.length });
       if (r.code !== 0) return;
       const parts = r.stdout.split(/\nEGG_STATUS_(\d+)\n/);
@@ -250,34 +437,6 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
         if (p) results.set(p.id, parseServiceStatus(parts[i + 1], now));
       }
     }, onError, 2);
-    const currentReleases = projects.length
-      ? await db.select({ projectId: schema.deployments.projectId, releaseId: schema.deployments.releaseId })
-        .from(schema.deployments)
-        .where(and(
-          inArray(schema.deployments.projectId, projects.map((project) => project.id)),
-          eq(schema.deployments.env, "production"),
-          eq(schema.deployments.isCurrent, true),
-        ))
-      : [];
-    const releaseByProject = new Map(currentReleases.map((release) => [release.projectId, release.releaseId]));
-    for (const p of projects) {
-      const status = results.get(p.id);
-      const releaseId = releaseByProject.get(p.id);
-      if (status?.state !== "failed" || !releaseId) continue;
-      try {
-        await captureFailedUnit({
-          projectId: p.id,
-          releaseId,
-          unit: unitName(p.slug, undefined, serverDiscriminator(server.id)),
-          status,
-          session: s,
-          at: now,
-        });
-      } catch (err) {
-        // A journal read must not prevent the health sample or alert from being saved.
-        onError?.(err);
-      }
-    }
     return { probe, results };
   });
 
@@ -304,17 +463,35 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
   for (const p of projects) {
     await checkResources(p, usage, now);
     const status = results.get(p.id);
+    await checkProjectAlertRules(p, usage, status ?? null, now);
     if (!status) {
-      // Could not read it: that says nothing about the app, so its rules see no value.
       await evaluateRules(p.id, { cpuPercent: null, memMb: null, healthMs: null }, now);
       continue;
     }
-    // Every check is kept, failed ones too, so the error rate and restart count see crashes.
-    // A service that is not running still gets a row when its last exit was a crash, so the crash is kept.
+
+    let deploymentId: string | null = null;
+    if (status.releaseId) {
+      const matches = await db
+        .select({ id: schema.deployments.id })
+        .from(schema.deployments)
+        .where(and(
+          eq(schema.deployments.projectId, p.id),
+          eq(schema.deployments.releaseId, status.releaseId),
+          eq(schema.deployments.env, "production"),
+          eq(schema.deployments.isCurrent, true),
+        ))
+        .limit(2);
+      // Rollbacks can reuse a release UUID; attribute only one unambiguous current production row.
+      if (matches.length === 1) deploymentId = matches[0].id;
+    }
+
     const prev = await db
       .select({ at: schema.projectSamples.at, cpuNs: schema.projectSamples.cpuNs })
       .from(schema.projectSamples)
-      .where(eq(schema.projectSamples.projectId, p.id))
+      .where(and(
+        eq(schema.projectSamples.projectId, p.id),
+        deploymentId ? eq(schema.projectSamples.deploymentId, deploymentId) : isNull(schema.projectSamples.deploymentId),
+      ))
       .orderBy(desc(schema.projectSamples.at))
       .limit(1)
       .get();
@@ -325,19 +502,27 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
     };
     await db.insert(schema.projectSamples).values({
       projectId: p.id,
+      deploymentId,
       at: now,
       memMb: reading.memMb,
       cpuNs: status.cpuNs,
       cpuPercent: reading.cpuPercent,
       restarts: status.restarts,
-      exitCode: status.lastExit?.code ?? null,
-      exitReason: status.lastExit?.reason ?? null,
+      exitCode: status.lastExit?.code ?? status.exitCode,
+      exitReason: status.lastExit?.reason ?? (status.result === "success" ? null : status.result),
       healthMs: reading.healthMs,
       healthOk: isHealthy(status, null),
     });
     await evaluateRules(p.id, reading, now);
     if (status.result !== p.lastExitResult) {
       await db.update(schema.projects).set({ lastExitResult: status.result }).where(eq(schema.projects.id, p.id));
+    }
+    if (status.state === "failed" || status.lastExit !== null || status.exitSignal !== null) {
+      try {
+        await captureCrashFromStatus(p, status);
+      } catch (error) {
+        onError?.(error);
+      }
     }
     const next = nextMonitorState(
       { state: p.monitorState, failures: p.monitorFailures },
@@ -404,14 +589,20 @@ async function runOwnedMonitorPass(onError?: (err: unknown) => void, now?: Date)
   // beginning of a long monitoring pass to every later sample.
   await monitorServers(servers, (server) => checkServer(server, now ?? new Date(), onError), onError);
   const passFinishedAt = now ?? new Date();
+  try {
+    await evaluateJobFailureAlerts(passFinishedAt);
+  } catch (err) {
+    onError?.(err);
+  }
   const cutoff = new Date(passFinishedAt.getTime() - SAMPLE_KEEP_MS);
   await db.delete(schema.usageSamples).where(lt(schema.usageSamples.at, cutoff));
   await db.delete(schema.projectSamples).where(lt(schema.projectSamples.at, cutoff));
   await prunePageviews(passFinishedAt);
   await pruneAlertEvents(passFinishedAt);
-  // The cleanup job: trashed apps past their 30 days are removed for good.
+  // Retain main's regression checks and deleted-project cleanup alongside the new notification and job-alert pruning.
   await runPostDeployChecks(passFinishedAt);
   await purgeExpiredTrash(passFinishedAt);
+  await pruneNotificationDeliveries(passFinishedAt);
   const { reconcileClosedPreviews } = await import("@/server/github/pulls");
   await reconcileClosedPreviews();
 }

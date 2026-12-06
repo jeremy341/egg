@@ -17,6 +17,7 @@
 # that take large bodies get more. Each value matches a constant in the app; keep them equal:
 #   /api/builds/upload                  500 MiB  MAX_ARCHIVE_BYTES, web/src/server/deploy/build.ts
 #   /api/projects/<id>/files/write       50 MiB  UPLOAD_LIMIT, web/src/server/files-paths.ts
+#   /api/v1/projects/<id>/deploy-archive 64 MiB  MAX_DEPLOY_ARCHIVE_BYTES, web/src/server/builds/archives.ts
 #   /api/webhooks/github                  5 MiB  MAX_BODY_BYTES, web/src/app/api/webhooks/github/route.ts
 #   /api/security-reports                 5 MiB  REPORT_BODY_LIMIT (4.3 MB), web/src/server/security-reports.ts
 #   everything else                       1 MiB  JSON routes allow 256 KB, a server action 1 MB
@@ -55,6 +56,11 @@
 		max_size 50MiB
 	}
 
+	@deploys path_regexp ^/api/v1/projects/[^/]+/deploy-archive$
+	request_body @deploys {
+		max_size 64MiB
+	}
+
 	@github path /api/webhooks/github
 	request_body @github {
 		max_size 5MiB
@@ -69,6 +75,7 @@
 	@small {
 		not path /api/builds/upload /api/webhooks/github /api/security-reports
 		not path_regexp ^/api/projects/[^/]+/files/write$
+		not path_regexp ^/api/v1/projects/[^/]+/deploy-archive$
 	}
 	request_body @small {
 		max_size 1MiB

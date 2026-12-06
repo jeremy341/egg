@@ -32,7 +32,7 @@ describe("provider projects", () => {
   it("binds project to its source and starts with automatic deployment off", async () => {
     vi.spyOn(connections, "providerClientForUser").mockImplementation(async (userId, id, kind) => {
       expect(userId).toBe(owner); expect(id).toBe(connection); expect(kind).toBe("codeberg");
-      return { getRepository: async () => ({ id: 1, fullName: "a/b", cloneUrl: "https://codeberg.org/a/b.git", defaultBranch: "main", private: true, pushedAt: null }), branchCommit: async () => "a".repeat(40), downloadArchive: async () => {}, listRepositories: async () => ({ repositories: [], nextPage: null }), readTree: async () => ({ paths: [], truncated: false }), readFile: async () => "" };
+      return { getRepository: async () => ({ id: 1, fullName: "a/b", cloneUrl: "https://codeberg.org/a/b.git", defaultBranch: "main", private: true, pushedAt: null }), branchCommit: async () => "a".repeat(40), downloadArchive: async () => {}, listRepositories: async () => ({ repositories: [], nextPage: null }), readTree: async () => ({ paths: [], truncated: false }), readFile: async () => "", writeCommitStatus: async () => {} };
     });
     const project = await createProject(owner, { serverId: server, name: "provider-app", repoUrl: "https://codeberg.org/a/b.git", repoFullName: "a/b", sourceProvider: "codeberg", providerConnectionId: connection, runtime: "node", port: 3000, autoDeploy: true });
     expect(project).toMatchObject({ sourceProvider: "codeberg", providerConnectionId: connection, autoDeploy: false });

@@ -30,6 +30,7 @@ import {
   cpuQuotaPercent,
   describeBuildFailure,
   discardBuildScript,
+  dockerfileBuildStep,
   removeLeftoverBuildEnvScript,
   renderBuildEnv,
   runContainerBuild,
@@ -1312,6 +1313,36 @@ describe("a container build's release folder", () => {
     expect(fake.count("build")).toBe(0);
     expect(fake.count("discard")).toBe(1);
     expect(await lockHolder(serverId)).toBeNull();
+  });
+});
+
+describe("a Dockerfile build's arguments", () => {
+  it("forwards build arguments by name, with the values only in the build env file", async () => {
+    const fake = fakeSession(() => ({ code: 0 }));
+    const a = await input({
+      fake,
+      env: { GREETING: "hello", TOKEN: "shh-value", EMPTY: "" },
+      dockerSteps: [
+        dockerfileBuildStep({
+          image: "egg-demo:r1",
+          dockerfilePath: "Dockerfile",
+          targetStage: "builder",
+          buildArgNames: ["TOKEN"],
+        }),
+      ],
+    });
+    await runContainerBuild(a);
+    expect(fake.calls.map((c) => c.kind)).toEqual(["sweep", "unpack", "build"]);
+    const body = fake.calls[2].body;
+    // The build script echoes the command, then runs it; the cap injects its
+    // own --memory and --cpus right after "docker build".
+    expect(body).toContain("Building the image: docker build --memory=1024m --cpus=2 --target builder --build-arg TOKEN");
+    expect(body).toContain("--target builder --build-arg TOKEN -t");
+    // The value never rides the command the build script echoes into the log.
+    expect(body).not.toContain("shh-value");
+    expect(fake.writes[0]).toMatchObject({ path: `/root/.egg/demo/incoming/${a.releaseId}.buildenv`, mode: "600" });
+    // It rides the build env file, sourced and removed inside the build; empty values are skipped.
+    expect(fake.writes[0].content).toBe("export GREETING='hello'\nexport TOKEN='shh-value'\n");
   });
 });
 

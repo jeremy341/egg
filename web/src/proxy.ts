@@ -32,13 +32,17 @@ const PUBLIC = [
   /^\/api\/stats$/,
   // The homepage deployments feed: public rows of projects whose owners opted in, public repositories only.
   /^\/api\/public\/deployments$/,
-  // The public Nest status page and its data: whether Egg can reach Nest, nothing about any user.
+  // The public Nest status page and the public status-page JSON data (project
+  // pages render server-side; collections serve JSON): nothing about any user.
   /^\/nest-status$/,
-  /^\/api\/status\/nest$/,
+  /^\/api\/status\//,
   // The anonymous security report intake, this exact path only. The public /security form posts here and reads
   // one boolean from GET. The route checks origin, rate limits and size itself. The administrator inbox is under /api/admin.
   /^\/api\/security-reports$/,
   /^\/api\/v1\//,
+  // OAuth protocol routes are anonymous at the proxy; registration/token rate
+  // limits and the authorize route's consent/session checks run in the handlers.
+  /^\/api\/oauth\/(?:authorize|register|token|revoke)$/,
   /^\/api\/mcp$/,
 ];
 
@@ -112,17 +116,18 @@ export function proxy(req: NextRequest) {
 
 export const config = {
   // Next.js copies the body of every proxied request into memory, up to experimental.proxyClientMaxBodySize
-  // (next.config.ts, 1 MB), before any route runs. Four routes take bodies over that and are skipped here, so
+  // (next.config.ts, 1 MB), before any route runs. Five routes take bodies over that and are skipped here, so
   // they stream straight to their handler, which bounds them itself (src/ingress-limits.test.ts holds this list):
   //   - api/builds/upload : a release of up to 500 MB, checked with its own bearer credential.
   //   - api/webhooks/github : up to 5 MiB, public here anyway, so the proxy did nothing for it.
   //   - api/security-reports : up to about 4.3 MB, public here anyway (the exact path only).
   //   - api/projects/<id>/files/write : a file of up to 50 MB; the handler checks the session first.
+  //   - api/v1/projects/<id>/deploy-archive : an uploaded release archive of up to 64 MB, checked with its bearer token.
   // Each is also capped in deploy/Caddyfile. Do not add a route that takes a large body without skipping it here.
   // The static-asset exemption is for asset URLs only: an API path that merely ends
   // in an image extension (a tracker pixel, a junk id) still passes the proxy, so
   // the ingress limits and bans apply to it.
   matcher: [
-    "/((?!_next/static|_next/image|favicon\\.ico|api/builds/upload$|api/webhooks/github$|api/security-reports$|api/projects/[^/]+/files/write$|(?!api/).*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico|api/builds/upload$|api/webhooks/github$|api/security-reports$|api/projects/[^/]+/files/write$|api/v1/projects/[^/]+/deploy-archive$|(?!api/).*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

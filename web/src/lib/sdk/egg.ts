@@ -1,4 +1,4 @@
-﻿/**
+/**
  * A small client for the Egg API, in one file with no dependencies.
  * Copy this file into your own project, or import it from here.
  *
@@ -118,6 +118,231 @@ export type DeploymentDetail = Deployment & {
   port: number | null;
 };
 
+export type DeploymentRollout = {
+  deploymentId: string;
+  state: DeployState;
+  outcome: "running" | "live" | "failed" | "canceled";
+  phase: {
+    key: string;
+    label: string;
+    status: "done" | "current" | "failed" | "canceled" | "skipped" | "pending";
+    detail: string | null;
+  };
+  summary: string;
+  nextStep: string;
+  stages: {
+    key: string;
+    label: string;
+    status: "done" | "current" | "failed" | "canceled" | "skipped" | "pending";
+    at: string | null;
+    durationMs: number | null;
+    detail: string | null;
+  }[];
+  logContext: {
+    lines: { id: number; at: string; level: "info" | "warn" | "error"; message: string; truncated: boolean }[];
+    nextAfter: number;
+    hasEarlierLines: boolean;
+    maxLines: number;
+    maxCharsPerLine: number;
+  };
+  readinessNote: string;
+};
+
+export type DeploymentMetrics = {
+  deploymentId: string;
+  projectId: string;
+  projectSlug: string;
+  hours: number;
+  sampleCount: number;
+  sampled: boolean;
+  memPeakMb: number | null;
+  cpuPeakPercent: number | null;
+  points: { at: string; memMb: number | null; cpuPercent: number | null }[];
+};
+
+export type UsageWindow = "24h" | "7d" | "30d";
+
+export type ProjectResourceLimits = {
+  cpuCores: number | null;
+  memoryLimitMb: number | null;
+  updatedAt: string | null;
+};
+
+export type ProjectTemplate = {
+  slug: string;
+  name: string;
+  description: string;
+  repoUrl: string;
+  branch: string;
+  rootDir: string;
+  runtime: Runtime;
+  workloadKind: "web" | "worker";
+  installCommand: string;
+  buildCommand: string;
+  startCommand: string;
+  outputDir?: string;
+  port: number;
+  healthPath: string;
+  env: string[];
+};
+
+export type StatusCollection = {
+  id: string;
+  name: string;
+  published: boolean;
+  url: string | null;
+  projectIds: string[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type InstanceFlags = {
+  signups_enabled: string;
+  servers_enabled: string;
+  announcement: string;
+};
+
+export type InstanceFlagKey = keyof InstanceFlags;
+
+export type SmtpSettings = {
+  host: string;
+  port: number;
+  username: string | null;
+  fromAddress: string;
+  secure: boolean;
+  hasPassword: boolean;
+};
+
+export type SmtpSettingsInput = {
+  host: string;
+  port: number;
+  username: string | null;
+  password?: string;
+  fromAddress: string;
+  secure: boolean;
+};
+
+export type ImageScanSummary = {
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  unknown: number;
+};
+
+export type ProjectImageScan =
+  | { scanned: false; reason: "scanner_missing"; imageRef: string }
+  | {
+      scanned: true;
+      id: string;
+      projectId: string;
+      imageRef: string;
+      deploymentId: string | null;
+      scanner: "trivy";
+      scannedAt: string;
+      summary: ImageScanSummary;
+    };
+
+export type ProjectImageScanSummary = {
+  id: string;
+  imageRef: string;
+  deploymentId: string | null;
+  scanner: string;
+  scannedAt: string;
+  summary: ImageScanSummary;
+};
+
+export type ProjectUsageSummary = {
+  projectId: string;
+  projectSlug: string;
+  serverId: string;
+  window: UsageWindow;
+  windowHours: number;
+  dataCoverage: {
+    retentionLimitHours: number;
+    effectiveWindowHours: number;
+    projectHours: number;
+    serverHours: number;
+    combinedHours: number;
+    retentionLimited: boolean;
+    projectSampleCount: number;
+    serverSampleCount: number;
+  };
+  cpu: { mean: number | null; p95: number | null; sampleCount: number };
+  memory: { mean: number | null; p95: number | null; sampleCount: number; unit: "MB" };
+  restartCount: number | null;
+  restartCounterResets: number;
+  restartSampleCount: number;
+  server: {
+    cpu: { mean: number | null; p95: number | null; sampleCount: number; unit: "percent_of_host_capacity" };
+    memory: {
+      mean: number | null;
+      p95: number | null;
+      sampleCount: number;
+      unit: "percent_of_host_capacity";
+      meanUsedMb: number | null;
+      p95UsedMb: number | null;
+      minimumMeasuredTotalMb: number | null;
+    };
+    disk: {
+      mean: number | null;
+      p95: number | null;
+      sampleCount: number;
+      unit: "percent_of_host_capacity";
+      growth: {
+        source: "shared_server";
+        sampleCount: number;
+        startAt: number;
+        endAt: number;
+        startUsedMb: number;
+        endUsedMb: number;
+        changeMb: number;
+        elapsedHours: number;
+        mbPerDay: number;
+        monotonicNondecreasing: boolean;
+      } | null;
+    };
+  };
+  alertThresholds: { cpuPercent: number; memoryPercent: number; diskPercent: number };
+};
+
+export type AccountUsageSummary = {
+  window: UsageWindow;
+  generatedAt: string;
+  sampleCoverageHours: number;
+  projects: {
+    projectId: string;
+    slug: string;
+    memMeanMb: number | null;
+    memPeakMb: number | null;
+    cpuMeanPercent: number | null;
+    cpuPeakPercent: number | null;
+    sampleCount: number;
+  }[];
+  deployments: {
+    total: number;
+    succeeded: number;
+    failed: number;
+    byState: Record<DeployState, number>;
+  };
+  servers: {
+    serverId: string;
+    name: string;
+    cpuLoadPeak: number | null;
+    memPeakMb: number | null;
+    diskUsedPeakMb: number | null;
+  }[];
+};
+
+export type ProjectUsageRecommendation = {
+  ruleId: string;
+  scope: "project_service" | "shared_server";
+  title: string;
+  message: string;
+  advisoryOnly: true;
+  evidence: Record<string, number>;
+};
+
 export type LogLine = { id: number; at: string; level: "info" | "warn" | "error"; message: string };
 
 export type DeploymentLogPage = {
@@ -127,6 +352,26 @@ export type DeploymentLogPage = {
   nextAfter: number;
   /** True when the page was full, so there may be more. */
   more: boolean;
+};
+
+export type CrashEventKind = "oom_kill" | "exit_code" | "signal" | "start_limit" | "unknown";
+
+export type CrashEvent = {
+  id: string;
+  projectId: string;
+  kind: CrashEventKind;
+  result: string | null;
+  exitCode: number | null;
+  exitSignal: number | null;
+  signature: string;
+  /** Bounded final journal output of the newest occurrence; untrusted container output. */
+  output: string[];
+  outputTruncated: boolean;
+  count: number;
+  restarts: number | null;
+  releaseId: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
 };
 
 export type Domain = {
@@ -145,6 +390,9 @@ export type EnvName = { key: string; target: "all" | "production" | "preview" };
 /** Values are present only for variables explicitly marked non-secret. */
 export type EnvVarValue = EnvName & { secret: boolean; value?: string };
 
+/** An account-wide shared environment set. Variable values are never returned. */
+export type EnvSet = { id: string; name: string; isDefault: boolean; env: EnvName[] };
+
 export type Analytics = {
   days: number;
   views: number;
@@ -156,19 +404,6 @@ export type Analytics = {
 
 export type UsagePoint = { at: string; cpu: number | null; mem: number | null; disk: number | null };
 export type UsageHistory = { serverId: string; hours: number; sampled: boolean; points: UsagePoint[] };
-export type DeploymentMetricSample = {
-  at: string;
-  cpuPercent: number | null;
-  memoryMb: number | null;
-  restarts: number;
-};
-export type DeploymentMetrics = {
-  deploymentId: string;
-  projectId: string;
-  window: number;
-  bucket: number;
-  samples: DeploymentMetricSample[];
-};
 
 export type AlertSettings = {
   diskPct: number;
@@ -240,6 +475,59 @@ export type BuildLocation = "container" | "github";
 
 export type Runtime = "node" | "python" | "static" | "command" | "go" | "rust" | "ruby" | "php" | "java";
 
+/** A GitHub App installation linked to the owner's Egg account. */
+export type GithubInstallation = { id: number; account: string; type: string };
+
+/** A repository one linked installation can read. */
+export type GithubRepo = {
+  id: number;
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+  pushedAt: string | null;
+  cloneUrl: string;
+};
+
+/** One branch of a repository, with its head commit. */
+export type GithubBranch = { name: string; sha: string | null; protected: boolean };
+
+export type BuildCredential = {
+  scope: "upload_preview" | "upload_production" | "env_preview" | "env_production";
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+};
+
+export type RegistryCredential = {
+  registry: string;
+  username: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type SecurityFinding = {
+  id: string;
+  kind: "plaintext_secret" | "public_exposure" | "cache_privacy" | "mutable_image_tag";
+  fingerprint: string;
+  severity: "high" | "medium" | "low";
+  detail: string;
+  status: "open" | "resolved";
+  firstSeenAt: string;
+  lastSeenAt: string;
+};
+
+export type ScoreProjectImportInput = {
+  scoreYaml: string;
+  serverId: string;
+  repoUrl: string;
+  port?: number;
+  slug?: string;
+  productionBranch?: string;
+  rootDir?: string | null;
+  runtime?: Runtime;
+  composeFilePath?: string;
+};
+
 export type CreateProjectInput = {
   serverId: string;
   name: string;
@@ -248,6 +536,11 @@ export type CreateProjectInput = {
   port?: number;
   workloadKind?: "web" | "worker";
   deploymentMode?: "native" | "dockerfile" | "compose";
+  dockerfilePath?: string | null;
+  composeFilePath?: string | null;
+  composeService?: string | null;
+  containerPort?: number | null;
+  buildLocation?: BuildLocation;
   slug?: string;
   productionBranch?: string;
   rootDir?: string | null;
@@ -260,8 +553,14 @@ export type CreateProjectInput = {
 };
 
 export type UpdateProjectInput = Partial<
-  Omit<CreateProjectInput, "serverId" | "name" | "repoUrl" | "runtime" | "slug">
->;
+  Omit<CreateProjectInput, "serverId" | "name" | "repoUrl" | "slug">
+> & {
+  dockerfilePath?: string | null;
+  composeFilePath?: string | null;
+  composeService?: string | null;
+  containerPort?: number | null;
+  buildLocation?: BuildLocation;
+};
 
 export type EnvTarget = "all" | "production" | "preview";
 
@@ -284,6 +583,54 @@ export type NotificationSettings = {
   configured: boolean;
   kind: "discord" | "slack" | null;
   on: "all" | "failures" | null;
+};
+
+export type AlertMetric = "cpu" | "memory" | "disk" | "response_ms";
+export type AlertRule = {
+  id: string;
+  name: string;
+  metric: AlertMetric;
+  threshold: number;
+  holdSeconds: number;
+  resolveSeconds: number;
+  enabled: boolean;
+  firing: boolean;
+  breachSince: string | null;
+  recoveredSince: string | null;
+  firedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DestinationKind = "discord" | "slack" | "webhook";
+export type NotificationEvent = "alerts" | "deployments";
+export type NotificationDestination = {
+  id: string;
+  name: string;
+  kind: DestinationKind;
+  /** The hostname the destination points at. The URL itself is never returned. */
+  host: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type NotificationRoute = { destination: NotificationDestination; events: NotificationEvent[] };
+export type NotificationDelivery = {
+  id: string;
+  destinationId: string;
+  projectId: string | null;
+  event: string;
+  status: "pending" | "success" | "failed";
+  attempts: number;
+  lastErrorCode: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+export type DestinationReplaySummary = {
+  destinationId: string;
+  replayed: number;
+  skipped: number;
+  failures: Array<{ deliveryId: string; errorCode: string | null }>;
 };
 
 export type ProjectResources = {
@@ -347,6 +694,53 @@ export type ProjectHealthStatus = {
   checkedAt: string;
 };
 
+export type ProjectServiceStatus = {
+  state: "running" | "starting" | "failed" | "stopped" | "not_deployed" | "unknown";
+  detail: string | null;
+  uptimeSeconds: number | null;
+  memoryMb: number | null;
+  cpuSeconds: number | null;
+  restarts: number | null;
+  http: { code: number; ms: number | null } | null;
+  checkedAt: string;
+};
+
+export type ResourceOverview = {
+  hours: number;
+  servers: {
+    serverId: string;
+    latest: {
+      at: string;
+      cpuLoad: number | null;
+      cpus: number | null;
+      memUsedMb: number | null;
+      memTotalMb: number | null;
+      diskUsedMb: number | null;
+      diskTotalMb: number | null;
+    } | null;
+    projects: {
+      projectId: string;
+      slug: string;
+      name: string;
+      monitor: "unknown" | "up" | "down";
+      monitorSince: string | null;
+      sampledAt: string | null;
+      memNowMb: number | null;
+      memPeakMb: number | null;
+      cpuNowPercent: number | null;
+      cpuPeakPercent: number | null;
+      restarts: number | null;
+      currentDeployment: {
+        id: string;
+        state: DeployState;
+        branch: string;
+        sha: string | null;
+        createdAt: string;
+        finishedAt: string | null;
+      } | null;
+    }[];
+  }[];
+};
 type ServiceState = "running" | "starting" | "failed" | "stopped" | "unknown";
 
 export type Inventory = {
@@ -359,6 +753,7 @@ export type Inventory = {
     projectId: string;
     slug: string;
     name: string;
+    deploymentMode: "native" | "dockerfile" | "compose" | null;
     port: number | null;
     serviceState: ServiceState | null;
     folderKb: number | null;
@@ -375,6 +770,63 @@ export type Inventory = {
   }[];
   otherPorts: { port: number; addresses: string[]; process: string | null }[];
   conflicts: { projectId: string; slug: string; port: number; heldBy: string }[];
+};
+
+export type ComposeContainerInfo = {
+  name: string | null;
+  service: string;
+  state: "running" | "exited" | "restarting" | "paused" | "created" | "removing" | "dead" | "unknown";
+  health: "healthy" | "unhealthy" | "starting" | null;
+  exitCode: number | null;
+  ports: { publishedPort: number; targetPort: number; protocol: "tcp" | "udp" }[];
+};
+
+export type ComposeUnsupported = {
+  kind: "unsupported";
+  projectId: string;
+  service?: string;
+  reason:
+    | "not_compose"
+    | "not_managed"
+    | "not_deployed"
+    | "compose_file_missing"
+    | "docker_unavailable"
+    | "compose_unavailable"
+    | "inspection_limit";
+};
+
+export type ComposeContainersResult = ComposeUnsupported | {
+  kind: "compose";
+  projectId: string;
+  composeProject: string;
+  checkedAt: string;
+  containers: ComposeContainerInfo[];
+  truncated: boolean;
+};
+
+export type WorkloadHealthResult = ComposeUnsupported | {
+  kind: "egg";
+  projectId: string;
+  service: string;
+  state: "running" | "starting" | "failed" | "stopped" | "not_deployed" | "unknown";
+  health: "healthy" | "unhealthy" | "starting" | "unknown";
+  http: { code: number; ms: number | null } | null;
+  checkedAt: string;
+} | {
+  kind: "compose";
+  projectId: string;
+  service: string;
+  health: "healthy" | "unhealthy" | "starting" | "unknown";
+  checkedAt: string;
+  containers: ComposeContainerInfo[];
+};
+
+export type WorkloadLogsResult = ComposeUnsupported | {
+  kind: "egg" | "compose";
+  projectId: string;
+  service: string;
+  lines: string[];
+  truncated: boolean;
 };
 
 export type TerminalSession = {
@@ -422,6 +874,58 @@ export type FileContent = {
   content: string | null;
   liveRelease: boolean;
   writable: boolean;
+};
+
+/** A scheduled job: ordered commands that a systemd timer runs inside the project's current release. */
+export type Job = {
+  id: string;
+  name: string;
+  /** The schedule as stored: five cron fields (a nickname is saved expanded, so `@daily` becomes `0 0 * * *`). */
+  schedule: string;
+  /** The IANA time zone used by the schedule. */
+  timeZone: string;
+  /** The schedule in words, interpreted in timeZone. */
+  description: string;
+  /** Backward-compatible first command; multi-step clients should read steps. */
+  command: string;
+  /** Commands executed in order by one systemd service activation. */
+  steps: string[];
+  /** False when the job is paused: its timer is stopped on the container. */
+  enabled: boolean;
+  /** The next time it should run, or null when paused. */
+  nextRunAt: string | null;
+  /** A run that is still going after this many seconds is stopped. */
+  timeoutSeconds: number;
+};
+
+export type JobCommandInput =
+  | { command: string; steps?: never }
+  | { steps: string[]; command?: never };
+
+export type JobCommandPatch =
+  | { command: string; steps?: never }
+  | { steps: string[]; command?: never }
+  | { command?: never; steps?: never };
+
+/** How a job is doing, read from the container. Same order as the jobs of the list that returned it. */
+export type JobStatus = {
+  id: string;
+  state: "running" | "failed" | "ok" | "never" | "missing";
+  /** The exit code of the last failed run. */
+  exitCode: number | null;
+  lastEndedAt: string | null;
+  /** Whether the timer is armed on the container. */
+  armed: boolean;
+};
+
+export type JobRun = {
+  runId: string;
+  state: "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "unknown";
+  startedAt: string | null;
+  endedAt: string | null;
+  exitCode: number | null;
+  exitStatus: string | null;
+  refreshed: boolean;
 };
 
 // --------------------------------------------------------------------- client
@@ -556,9 +1060,53 @@ export class Egg {
     return this.request("GET", `/projects/${seg(projectId)}`);
   }
 
+  /** The public starter catalog. Needs `projects:read`. */
+  listProjectTemplates(): Promise<{ templates: ProjectTemplate[] }> {
+    return this.request("GET", "/templates");
+  }
+
+  /** Create a native project from a public starter without deploying it. Needs `projects:write`. */
+  createProjectFromTemplate(input: {
+    template: string;
+    serverId: string;
+    slug?: string;
+    name?: string;
+    port?: number;
+  }): Promise<{ project: Project }> {
+    return this.request("POST", "/projects/from-template", {}, input);
+  }
+
+  /** Production CPU and memory ceilings for a project. Previews keep the server ceilings. Needs `projects:read`. */
+  getProjectResourceLimits(projectId: string): Promise<{ limits: ProjectResourceLimits }> {
+    return this.request("GET", `/projects/${seg(projectId)}/resource-limits`);
+  }
+
+  /** Set or clear production CPU and memory ceilings. Omitted fields keep their current values; null clears one. Needs `projects:write`. */
+  setProjectResourceLimits(
+    projectId: string,
+    changes: { cpuCores?: number | null; memoryLimitMb?: number | null }
+  ): Promise<{ limits: ProjectResourceLimits }> {
+    return this.request("PUT", `/projects/${seg(projectId)}/resource-limits`, {}, changes);
+  }
+
   /** Create a project from a public repository on a server. Needs `projects:write`. */
   createProject(input: CreateProjectInput): Promise<{ project: Project }> {
     return this.request("POST", "/projects", {}, input);
+  }
+
+  /** Import a Score v1b1 workload as an Egg Compose project. Needs `projects:write`. */
+  importScoreProject(input: ScoreProjectImportInput): Promise<{
+    project: Project;
+    composeFilePath: string;
+    composeYaml: string;
+    imported: {
+      primaryService: string;
+      primaryPort: number | null;
+      listenPort: number | null;
+      environmentKeys: string[];
+    };
+  }> {
+    return this.request("POST", "/projects/import-score", {}, input);
   }
 
   /** Change only the settings you send. Needs `projects:write`. */
@@ -579,6 +1127,57 @@ export class Egg {
     return this.request("GET", `/projects/${seg(projectId)}/status-page`);
   }
 
+  /** List this account's collections of projects shown together on a public status page. Needs `projects:read`. */
+  listStatusCollections(): Promise<{ collections: StatusCollection[] }> {
+    return this.request("GET", "/status-collections");
+  }
+
+  /** Create an unpublished public status page collection. Needs `projects:write`. */
+  createStatusCollection(input: { name: string; projectIds?: string[] }): Promise<{ collection: StatusCollection }> {
+    return this.request("POST", "/status-collections", {}, input);
+  }
+
+  /** Rename, reorder or publish a status page collection. Needs `projects:write`. */
+  updateStatusCollection(
+    collectionId: string,
+    changes: { name?: string; projectIds?: string[]; published?: boolean }
+  ): Promise<{ collection: StatusCollection }> {
+    return this.request("PATCH", `/status-collections/${seg(collectionId)}`, {}, changes);
+  }
+
+  /** Delete a status page collection. Needs `projects:write`. */
+  deleteStatusCollection(collectionId: string): Promise<{ ok: true }> {
+    return this.request("DELETE", `/status-collections/${seg(collectionId)}`);
+  }
+
+  /** Read the project's configuration security findings. Needs `projects:read`. */
+  listSecurityFindings(projectId: string): Promise<{
+    projectId: string;
+    scannedAt: string | null;
+    findings: SecurityFinding[];
+  }> {
+    return this.request("GET", `/projects/${seg(projectId)}/security`);
+  }
+
+  /** Re-run the project's configuration security checks. Needs `projects:write`. */
+  scanSecurityFindings(projectId: string): Promise<{
+    projectId: string;
+    scannedAt: string | null;
+    findings: SecurityFinding[];
+  }> {
+    return this.request("POST", `/projects/${seg(projectId)}/security/scan`);
+  }
+
+  /** Run Trivy against an image for a project. Needs `projects:write`. */
+  scanProjectImage(projectId: string, input: { imageRef?: string; deploymentId?: string } = {}): Promise<ProjectImageScan> {
+    return this.request("POST", `/projects/${seg(projectId)}/image-scan`, {}, input);
+  }
+
+  /** The newest image scan summaries for a project, without private report JSON. Needs `projects:read`. */
+  listProjectImageScans(projectId: string): Promise<{ scans: ProjectImageScanSummary[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/image-scans`);
+  }
+
   // -------------------------------------------------------------- deployments
 
   /** Newest first, 1 to 100 (default 20). Needs `deployments:read`. */
@@ -591,15 +1190,32 @@ export class Egg {
     return this.request("GET", `/deployments/${seg(deploymentId)}`);
   }
 
-  /** Bucketed CPU, memory and restart counts from the project's service samples. Needs `deployments:read`. */
-  getDeploymentMetrics(
-    deploymentId: string,
-    options: { window?: number; bucket?: number } = {},
-  ): Promise<DeploymentMetrics> {
-    return this.request("GET", `/deployments/${seg(deploymentId)}/metrics`, {
-      window: options.window,
-      bucket: options.bucket,
-    });
+  /** Egg's workflow phase and next step for one deployment, with bounded untrusted log context. This is not Kubernetes readiness. Needs `deployments:read`. */
+  getDeploymentRollout(deploymentId: string): Promise<{ rollout: DeploymentRollout }> {
+    return this.request("GET", `/deployments/${seg(deploymentId)}/rollout/details`);
+  }
+
+  /** Release-attributed service metrics for 1 to 168 hours (default 24). Needs `deployments:read`. */
+  getDeploymentMetrics(deploymentId: string, options: { hours?: number } = {}): Promise<{ metrics: DeploymentMetrics }> {
+    return this.request("GET", `/deployments/${seg(deploymentId)}/metrics`, { hours: options.hours });
+  }
+
+  /** Measured service and shared-server usage for 24h, 7d or 30d (Egg retains up to 7d). Needs `resources:read`. */
+  getProjectUsage(projectId: string, options: { window?: UsageWindow } = {}): Promise<{ usage: ProjectUsageSummary }> {
+    return this.request("GET", `/projects/${seg(projectId)}/usage`, { window: options.window });
+  }
+
+  /** Account-wide project and server usage with deterministic deployment counts; resource samples are retained for up to 7d. Needs `resources:read`. */
+  getUsage(options: { window?: UsageWindow } = {}): Promise<{ usage: AccountUsageSummary }> {
+    return this.request("GET", "/usage", { window: options.window });
+  }
+
+  /** Deterministic advisory rules with their measured evidence; no settings are changed. Needs `resources:read`. */
+  getProjectUsageRecommendations(
+    projectId: string,
+    options: { window?: UsageWindow } = {}
+  ): Promise<{ projectId: string; window: UsageWindow; recommendations: ProjectUsageRecommendation[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/usage/recommendations`, { window: options.window });
   }
 
   /** Queue a deployment of a branch (default: the production branch). Needs `deployments:write`. */
@@ -649,6 +1265,16 @@ export class Egg {
     return this.request("GET", `/deployments/${seg(deploymentId)}/logs`, { after: options.after, limit: options.limit });
   }
 
+  /** The project's recorded service crashes, most recently seen first, grouped with an occurrence count. 1 to 100 (default 50). Needs `logs:read`. */
+  listCrashEvents(projectId: string, options: { limit?: number } = {}): Promise<{ projectId: string; crashEvents: CrashEvent[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/crash-events`, { limit: options.limit });
+  }
+
+  /** One crash group with its full bounded final-output snapshot. Needs `logs:read`. */
+  getCrashEvent(projectId: string, groupId: string): Promise<{ crashEvent: CrashEvent }> {
+    return this.request("GET", `/projects/${seg(projectId)}/crash-events/${seg(groupId)}`);
+  }
+
   /**
    * Every build log line of a deployment, page by page, until a page is not full.
    * To follow a build that is still running, call it again from the last line's
@@ -665,6 +1291,78 @@ export class Egg {
       if (!page.more || page.nextAfter === after) return;
       after = page.nextAfter;
     }
+  }
+
+  // ---------------------------------------------------------------------- jobs
+
+  /** Saved jobs and their current systemd state, including only the latest result. Needs `jobs:read`. */
+  listScheduledJobs(
+    projectId: string,
+    options: { status?: boolean } = {}
+  ): Promise<{ jobs: Job[]; status?: JobStatus[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/jobs`, { status: options.status ? true : undefined });
+  }
+
+  /** Add a saved scheduled job and install its systemd timer. Needs `jobs:write`. */
+  createScheduledJob(
+    projectId: string,
+    input: { name: string; schedule: string; timeZone?: string; enabled?: boolean } & JobCommandInput
+  ): Promise<{ job: Job }> {
+    return this.createJob(projectId, input);
+  }
+
+  /** Change a saved scheduled job. Needs `jobs:write`. */
+  updateScheduledJob(
+    projectId: string,
+    jobId: string,
+    changes: { name?: string; schedule?: string; timeZone?: string; enabled?: boolean } & JobCommandPatch
+  ): Promise<{ job: Job }> {
+    return this.updateJob(projectId, jobId, changes);
+  }
+
+  /** Up to 120 recent journal lines for the job service; this can span invocations. Needs `jobs:read`. */
+  getScheduledJobLogs(projectId: string, jobId: string, options: { runId?: string } = {}): Promise<{ projectId: string; jobId: string; runId: string | null; lines: string[] }> {
+    return this.request("GET", "/projects/" + seg(projectId) + "/jobs/" + seg(jobId) + "/logs", { runId: options.runId });
+  }
+
+  /** Starts the saved systemd oneshot command asynchronously and returns its real InvocationID when supported. Needs `jobs:write`. */
+  runScheduledJob(projectId: string, jobId: string): Promise<{ accepted: true; jobId: string; runId: string | null; alreadyRunning: boolean }> {
+    return this.request("POST", "/projects/" + seg(projectId) + "/jobs/" + seg(jobId) + "/run");
+  }
+
+  /** Disables future timer firings; a command already running continues. Needs `jobs:write`. */
+  cancelScheduledJob(
+    projectId: string,
+    jobId: string
+  ): Promise<{ job: Job; timerArmed: false; currentState: JobStatus["state"] }> {
+    return this.request("POST", "/projects/" + seg(projectId) + "/jobs/" + seg(jobId) + "/cancel");
+  }
+
+  /** Bounded history of real timer firings and manual starts. Needs `jobs:read`. */
+  listScheduledJobRuns(projectId: string, jobId: string): Promise<{
+    projectId: string;
+    jobId: string;
+    invocationIdsSupported: boolean | null;
+    journalMarkersInstalled: boolean | null;
+    refreshed: boolean;
+    runs: JobRun[];
+  }> {
+    return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs`);
+  }
+
+  /** Refresh one run from systemd and the retained journal when available. Needs `jobs:read`. */
+  getScheduledJobRun(projectId: string, jobId: string, runId: string): Promise<{ projectId: string; jobId: string; run: JobRun }> {
+    return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs/${seg(runId)}`);
+  }
+
+  /** Read at most 120 log lines for one exact invocation. Needs `jobs:read`. */
+  getScheduledJobRunLogs(projectId: string, jobId: string, runId: string): Promise<{ projectId: string; jobId: string; runId: string; lines: string[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs/${seg(runId)}/logs`);
+  }
+
+  /** Stop one exact active invocation without disabling its timer. Needs `jobs:write`. */
+  cancelScheduledJobRun(projectId: string, jobId: string, runId: string): Promise<{ run: JobRun }> {
+    return this.request("POST", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs/${seg(runId)}/cancel`);
   }
 
   // ------------------------------------------------------------------ domains
@@ -684,6 +1382,22 @@ export class Egg {
     return this.request("POST", "/domains", {}, input);
   }
 
+  /** Re-point a recorded domain at another project or port. Needs `domains:write`. */
+  updateDomain(
+    domainId: string,
+    input: { projectId?: string | null; port?: number },
+  ): Promise<{ domain: Domain; needsNestChange: boolean; instructions: DomainInstructions | null }> {
+    return this.request("PATCH", `/domains/${seg(domainId)}`, {}, input);
+  }
+
+  /** Update the recorded domain destination through the expanded API route. */
+  updateDomainSettings(
+    domainId: string,
+    input: { projectId?: string | null; port?: number },
+  ): Promise<{ domain: Domain; needsNestChange: boolean; instructions: DomainInstructions | null }> {
+    return this.request("PATCH", "/domains/" + seg(domainId) + "/settings", {}, input);
+  }
+
   /** Check the domain's DNS now. Needs `domains:write`. */
   verifyDomain(domainId: string): Promise<{ status: "valid" | "invalid" | "unknown"; reason: string | null; app: DomainAppCheck }> {
     return this.request("POST", `/domains/${seg(domainId)}/verify`);
@@ -696,6 +1410,52 @@ export class Egg {
 
   // ---------------------------------------------------------------- deploy hook
 
+  /** Whether the project's one deploy hook exists and when it was made. The URL is never returned. Needs `deployments:read`. */
+  getDeployHook(projectId: string): Promise<{ hook: { active: boolean; createdAt: string | null } }> {
+    return this.request("GET", "/projects/" + seg(projectId) + "/hook/status");
+  }
+
+  /** Scope and expiry metadata for the native GitHub build credentials. Token values are never read back. Needs `deployments:read`. */
+  getBuildCredentials(projectId: string): Promise<{ configured: boolean; credentials: BuildCredential[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/build-credentials`);
+  }
+
+  /** Replace the four native GitHub build credentials. Each returned token is shown once. Needs `deployments:write`. */
+  createBuildCredentials(projectId: string): Promise<{
+    previewUploadToken: string;
+    productionUploadToken: string;
+    previewEnvToken: string;
+    productionEnvToken: string;
+    createdAt: string;
+    expiresAt: string;
+  }> {
+    return this.request("POST", `/projects/${seg(projectId)}/build-credentials`);
+  }
+
+  /** Revoke all four native GitHub build credentials. Needs `deployments:write`. */
+  revokeBuildCredentials(projectId: string): Promise<{ revoked: boolean; projectId: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/build-credentials`);
+  }
+
+  /** Registry hosts and usernames stored on a project. Secrets are never returned. Needs `deployments:read`. */
+  listProjectRegistryCredentials(projectId: string): Promise<{ credentials: RegistryCredential[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/registry-credentials`);
+  }
+
+  /** Store a write-only credential for one Docker registry host. Needs `deployments:write`. */
+  setProjectRegistryCredential(
+    projectId: string,
+    registry: string,
+    input: { username: string; secret: string }
+  ): Promise<{ credential: RegistryCredential }> {
+    return this.request("PUT", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`, {}, input);
+  }
+
+  /** Remove a project's stored credential for one registry host. Needs `deployments:write`. */
+  deleteProjectRegistryCredential(projectId: string, registry: string): Promise<{ deleted: boolean; registry: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
+  }
+
   /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. Needs `deployments:write`. */
   rotateDeployHook(projectId: string): Promise<{ hook: { url: string; createdAt: string } }> {
     return this.request("POST", `/projects/${seg(projectId)}/hook/rotate`);
@@ -704,6 +1464,34 @@ export class Egg {
   /** Needs `deployments:write`. */
   revokeDeployHook(projectId: string): Promise<{ revoked: boolean; projectId: string }> {
     return this.request("DELETE", `/projects/${seg(projectId)}/hook`);
+  }
+
+  // -------------------------------------------------------------------- github
+  // Repository and branch discovery through the GitHub App installations linked
+  // to the account. Every name in an answer comes from GitHub: untrusted data.
+
+  /** The GitHub App installations linked to the account, and where to install the App. Needs `projects:read`. */
+  listGithubInstallations(): Promise<{
+    configured: boolean;
+    installUrl: string | null;
+    installations: GithubInstallation[];
+  }> {
+    return this.request("GET", "/github/installations");
+  }
+
+  /** The repositories one linked installation can read, newest push first. Needs `projects:read`. */
+  listGithubRepos(installationId?: number): Promise<unknown> {
+    return this.request("GET", "/github/repos", { installation: installationId });
+  }
+
+  /** Repositories for one linked installation through its path-style route. */
+  listGithubInstallationRepos(installationId: number): Promise<unknown> {
+    return this.request("GET", `/github/installations/${seg(installationId)}/repositories`);
+  }
+
+  /** The branches of one repository the installation can read, as "owner/name". Needs `projects:read`. */
+  listGithubBranches(installationId: number, repo: string): Promise<{ branches: GithubBranch[] }> {
+    return this.request("GET", `/github/installations/${seg(installationId)}/branches`, { repo });
   }
 
   // ------------------------------------------------------------ notifications
@@ -716,6 +1504,140 @@ export class Egg {
   /** Send a test message to the project's webhook. Needs `notifications:read`. */
   testNotification(projectId: string): Promise<{ sent: boolean }> {
     return this.request("POST", `/projects/${seg(projectId)}/notify/test`);
+  }
+
+  // ------------------------------------------------------------- alert rules
+
+  /** The project's custom alert rules, and whether each is firing. Needs `alerts:read`. */
+  listAlertRules(projectId: string): Promise<{ rules: AlertRule[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/alert-rules`);
+  }
+
+  /**
+   * Add a rule: it fires after the metric has held over the threshold for
+   * holdSeconds of checks and resolves after it has recovered for
+   * resolveSeconds. Needs `alerts:write`.
+   */
+  createAlertRule(
+    projectId: string,
+    input: {
+      name: string;
+      metric: AlertMetric;
+      threshold: number;
+      holdSeconds?: number;
+      resolveSeconds?: number;
+      enabled?: boolean;
+    }
+  ): Promise<{ rule: AlertRule }> {
+    return this.request("POST", `/projects/${seg(projectId)}/alert-rules`, {}, input);
+  }
+
+  /** Change only the rule fields you send. Needs `alerts:write`. */
+  updateAlertRule(
+    projectId: string,
+    ruleId: string,
+    changes: {
+      name?: string;
+      metric?: AlertMetric;
+      threshold?: number;
+      holdSeconds?: number;
+      resolveSeconds?: number;
+      enabled?: boolean;
+    }
+  ): Promise<{ rule: AlertRule }> {
+    return this.request("PATCH", `/projects/${seg(projectId)}/alert-rules/${seg(ruleId)}`, {}, changes);
+  }
+
+  /** Delete an alert rule and its breach state. Needs `alerts:write`. */
+  deleteAlertRule(projectId: string, ruleId: string): Promise<{ deleted: boolean; ruleId: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/alert-rules/${seg(ruleId)}`);
+  }
+
+  // ------------------------------------------------------ instance settings
+
+  /** Read instance-wide switches and the announcement. Needs `projects:read` and instance administrator access. */
+  getInstanceFlags(): Promise<{ flags: InstanceFlags }> {
+    return this.request("GET", "/instance-flags");
+  }
+
+  /** Change one allow-listed instance flag. Needs `projects:write` and instance administrator access. */
+  setInstanceFlag(key: InstanceFlagKey, value: string): Promise<{ flag: { key: InstanceFlagKey; value: string } }> {
+    return this.request("PUT", "/instance-flags", {}, { key, value });
+  }
+
+  /** Read the instance email delivery settings; the password itself is never returned. Needs `projects:read` and instance administrator access. */
+  getSmtpSettings(): Promise<{ settings: SmtpSettings | null }> {
+    return this.request("GET", "/smtp");
+  }
+
+  /** Save the instance email delivery settings. An omitted password keeps the saved one. Needs `projects:write` and instance administrator access. */
+  saveSmtpSettings(input: SmtpSettingsInput): Promise<{ settings: SmtpSettings }> {
+    return this.request("PUT", "/smtp", {}, input);
+  }
+
+  // ------------------------------------------------- notification destinations
+
+  /** The account's destinations, with the hosts they point at. URLs are never returned. Needs `notifications:read`. */
+  listNotificationDestinations(): Promise<{ destinations: NotificationDestination[] }> {
+    return this.request("GET", "/notification-destinations");
+  }
+
+  /** Add a place to send messages. The URL is write-only: it is stored sealed and never returned. Needs `notifications:write`. */
+  createNotificationDestination(input: {
+    name: string;
+    kind: DestinationKind;
+    url: string;
+    enabled?: boolean;
+  }): Promise<{ destination: NotificationDestination }> {
+    return this.request("POST", "/notification-destinations", {}, input);
+  }
+
+  /** Rename a destination, replace its URL (re-validated) or turn it on or off. Needs `notifications:write`. */
+  updateNotificationDestination(
+    destinationId: string,
+    changes: { name?: string; url?: string; enabled?: boolean }
+  ): Promise<{ destination: NotificationDestination }> {
+    return this.request("PATCH", `/notification-destinations/${seg(destinationId)}`, {}, changes);
+  }
+
+  /** Delete a destination and every route to it. Needs `notifications:write`. */
+  deleteNotificationDestination(destinationId: string): Promise<{ deleted: boolean; destinationId: string }> {
+    return this.request("DELETE", `/notification-destinations/${seg(destinationId)}`);
+  }
+
+  /** Send one test message. The returned delivery record says success or failed, with a short error code. Needs `notifications:read`. */
+  testNotificationDestination(destinationId: string): Promise<{ delivery: NotificationDelivery }> {
+    return this.request("POST", `/notification-destinations/${seg(destinationId)}/test`);
+  }
+
+  /** Replay recent failed deliveries to a destination. `since` is an ISO date and time. Needs `notifications:read`. */
+  replayNotificationDestination(
+    destinationId: string,
+    options: { limit?: number; since?: string } = {}
+  ): Promise<DestinationReplaySummary> {
+    return this.request("POST", `/notification-destinations/${seg(destinationId)}/replay`, {}, options);
+  }
+
+  /** Where a project sends, and which event groups each destination receives. Needs `notifications:read`. */
+  listProjectNotificationDestinations(projectId: string): Promise<{ routes: NotificationRoute[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/notification-destinations`);
+  }
+
+  /** Route a destination to a project, or replace the event groups it receives. Needs `notifications:write`. */
+  setProjectNotificationDestination(
+    projectId: string,
+    destinationId: string,
+    input: { events: NotificationEvent[] }
+  ): Promise<{ route: NotificationRoute }> {
+    return this.request("PUT", `/projects/${seg(projectId)}/notification-destinations/${seg(destinationId)}`, {}, input);
+  }
+
+  /** Stop sending a project's events to a destination; the destination itself is kept. Needs `notifications:write`. */
+  removeProjectNotificationDestination(
+    projectId: string,
+    destinationId: string
+  ): Promise<{ deleted: boolean; projectId: string; destinationId: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/notification-destinations/${seg(destinationId)}`);
   }
 
   // ---------------------------------------------------------------------- env
@@ -739,6 +1661,89 @@ export class Egg {
     return this.request("DELETE", `/projects/${seg(projectId)}/env/${seg(key)}`, { target: options.target });
   }
 
+  /**
+   * Every variable as `KEY=__PLACEHOLDER__`, for writing a local example file.
+   * Egg never returns real values. Needs `env:read`.
+   */
+  exportEnvPlaceholders(projectId: string): Promise<{ env: Array<EnvName & { value: "__PLACEHOLDER__" }> }> {
+    return this.request("GET", `/projects/${seg(projectId)}/env/export`);
+  }
+
+  // ------------------------------------------------------- shared environment sets
+
+  /** The account's sets and their variable names. Values are never returned. Needs `env:read`. */
+  listEnvSets(): Promise<{ envSets: EnvSet[] }> {
+    return this.request("GET", "/env-sets");
+  }
+
+  /** Create a named set. With `default`, it becomes the set every project draws from. Needs `env:write`. */
+  createEnvSet(input: { name: string; default?: boolean }): Promise<{ envSet: EnvSet }> {
+    return this.request("POST", "/env-sets", {}, input);
+  }
+
+  /** Rename a set, make it the default, or stop it being the default. Needs `env:write`. */
+  updateEnvSet(setId: string, changes: { name?: string; default?: boolean }): Promise<{ envSet: EnvSet }> {
+    return this.request("PATCH", `/env-sets/${seg(setId)}`, {}, changes);
+  }
+
+  /** Delete a set and every variable in it. Confirm with its exact name. Needs `env:write`. */
+  deleteEnvSet(setId: string, confirmName: string): Promise<{ deleted: boolean; setId: string }> {
+    return this.request("DELETE", `/env-sets/${seg(setId)}`, {}, { confirmName });
+  }
+
+  /** A set's variable names and targets. Values are never returned. Needs `env:read`. */
+  listEnvSetVars(setId: string): Promise<{ env: EnvName[] }> {
+    return this.request("GET", `/env-sets/${seg(setId)}/env`);
+  }
+
+  /** Set one write-only value in a shared set. Needs `env:write`. */
+  setEnvSetVar(setId: string, key: string, input: { value: string; target?: EnvTarget }): Promise<{ env: EnvName }> {
+    return this.request("PUT", `/env-sets/${seg(setId)}/env/${seg(key)}`, {}, input);
+  }
+
+  /** Remove a variable from one target or all targets. Needs `env:write`. */
+  deleteEnvSetVar(setId: string, key: string, options: { target?: EnvTarget } = {}): Promise<{ deleted: EnvName[] }> {
+    return this.request("DELETE", `/env-sets/${seg(setId)}/env/${seg(key)}`, { target: options.target });
+  }
+
+  // -------------------------------------------------------------------- jobs
+  // A scheduled job's ordered steps run through one systemd service on the
+  // container, inside the project's current release. Pause and resume are an
+  // update with `enabled` false or true: the timer is stopped or armed.
+
+  /**
+   * The project's jobs, oldest first. With `status: true` the answer also holds
+   * each job's live state (its last run and result), read from the container
+   * over SSH and aligned with `jobs` by position. Needs `jobs:read`.
+   */
+  listJobs(projectId: string, options: { status?: boolean } = {}): Promise<{ jobs: Job[]; status?: JobStatus[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/jobs`, { status: options.status ? true : undefined });
+  }
+
+  /**
+   * Add a job and arm its timer on the container. The schedule is five cron
+   * fields in the supplied IANA time zone (default UTC), or `@hourly`, `@daily`,
+   * `@weekly`, `@monthly`. Supply either `command` or 1 to 20 ordered `steps`.
+   * Fails with 409 when the project has never been deployed, already has five
+   * jobs, or the container's systemd cannot validate the requested time zone.
+   * Needs `jobs:write`.
+   */
+  createJob(
+    projectId: string,
+    input: { name: string; schedule: string; timeZone?: string; enabled?: boolean } & JobCommandInput
+  ): Promise<{ job: Job }> {
+    return this.request("POST", `/projects/${seg(projectId)}/jobs`, {}, input);
+  }
+
+  /** Change a job's name, schedule, time zone, command or steps, and enabled state. Needs `jobs:write`. */
+  updateJob(
+    projectId: string,
+    jobId: string,
+    changes: { name?: string; schedule?: string; timeZone?: string; enabled?: boolean } & JobCommandPatch
+  ): Promise<{ job: Job }> {
+    return this.request("PATCH", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`, {}, changes);
+  }
+
   // --------------------------------------------------------------- monitoring
 
   /** Page views over the last 1 to 90 days (default 30). Needs `analytics:read`. */
@@ -751,12 +1756,12 @@ export class Egg {
     return this.request("GET", `/servers/${seg(serverId)}/usage/history`, { hours: options.hours });
   }
 
-  /** Current CPU load, memory and disk use of a server, measured now. Needs `resources:read`. */
+  /** Current CPU load, memory and disk use of a server, measured now over SSH. May return 409, 502 or 504. Needs `resources:read`. */
   getServerUsage(serverId: string): Promise<{ usage: Usage }> {
     return this.request("GET", `/servers/${seg(serverId)}/usage`);
   }
 
-  /** Memory, CPU and restarts of one project's service over the last 1 to 168 hours (default 24). Needs `resources:read`. */
+  /** Recorded service memory and estimated CPU over the last 1 to 168 hours (default 24). Now values use the newest sample in that window; peaks cover the window. Needs `resources:read`. */
   getProjectResources(projectId: string, options: { hours?: number } = {}): Promise<{ resources: ProjectResources }> {
     return this.request("GET", `/projects/${seg(projectId)}/resources`, { hours: options.hours });
   }
@@ -764,6 +1769,24 @@ export class Egg {
   /** CPU and memory limits and latest project/server usage. Needs `resources:read`. */
   getResourceQuota(projectId: string): Promise<ResourceQuota> {
     return this.request("GET", `/projects/${seg(projectId)}/resources/quota`);
+  }
+
+  /**
+   * One project's production service, measured now: systemd state, uptime, memory, cumulative
+   * CPU time, restarts, and one health-path request. Opens an SSH session and may return 409, 502 or 504. Needs `resources:read`.
+   */
+  getServiceStatus(projectId: string): Promise<{ projectId: string; status: ProjectServiceStatus }> {
+    return this.request("GET", `/projects/${seg(projectId)}/status`);
+  }
+
+  /**
+   * Newest retained container and service samples for non-disconnected servers, with measured
+   * memory, estimated CPU, uptime state, and the production deployment Egg marks current. `hours`
+   * controls metric peaks; sample timestamps show freshness. Disconnected servers are omitted.
+   * No SSH session. Needs `resources:read`.
+   */
+  getResourceOverview(options: { hours?: number } = {}): Promise<ResourceOverview> {
+    return this.request("GET", "/resources/overview", { hours: options.hours });
   }
 
   /** What runs on a server: project services, leftovers and ports. Needs `container:read`. */
@@ -784,6 +1807,26 @@ export class Egg {
   /** Existing systemd and HTTP health-check status for a project. Needs `container:read`. */
   getProjectHealth(projectId: string): Promise<{ projectId: string; status: ProjectHealthStatus; cached: boolean }> {
     return this.request("GET", `/projects/${seg(projectId)}/health`);
+  }
+
+  /** List only this project's Compose-managed auxiliary containers. Needs `container:read`. */
+  listComposeContainers(projectId: string): Promise<ComposeContainersResult> {
+    return this.request("GET", `/projects/${seg(projectId)}/compose-containers`);
+  }
+
+  /** List this project's Compose-managed containers. Needs `container:read`. */
+  listContainers(projectId: string): Promise<ComposeContainersResult> {
+    return this.listComposeContainers(projectId);
+  }
+
+  /** Read the Egg primary service or one validated auxiliary Compose service. Needs `container:read`. */
+  getWorkloadHealth(projectId: string, service: string): Promise<WorkloadHealthResult> {
+    return this.request("GET", `/projects/${seg(projectId)}/workloads/${seg(service)}/health`);
+  }
+
+  /** Read bounded logs for the Egg primary service or one auxiliary Compose service. Needs `logs:read`. */
+  getWorkloadLogs(projectId: string, service: string, options: { lines?: number } = {}): Promise<WorkloadLogsResult> {
+    return this.request("GET", `/projects/${seg(projectId)}/workloads/${seg(service)}/logs`, { lines: options.lines });
   }
 
   /** Alert thresholds and the last 50 alert events. Needs `alerts:read`. */
@@ -913,9 +1956,6 @@ export class Egg {
   getDeploymentNextSteps(deploymentId: string): Promise<unknown> {
     return this.request("GET", `/deployments/${seg(deploymentId)}/next-steps`);
   }
-  listGithubRepos(): Promise<unknown> {
-    return this.request("GET", "/github/repos");
-  }
   getGithubStatus(): Promise<unknown> {
     return this.request("GET", "/github/status");
   }
@@ -950,17 +1990,8 @@ export class Egg {
   listDeployWebhookTokens(projectId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/hook`);
   }
-  listJobs(projectId: string): Promise<unknown> {
-    return this.request("GET", `/projects/${seg(projectId)}/jobs`);
-  }
   getJob(projectId: string, jobId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`);
-  }
-  createJob(projectId: string, input: unknown): Promise<unknown> {
-    return this.request("POST", `/projects/${seg(projectId)}/jobs`, {}, input);
-  }
-  updateJob(projectId: string, jobId: string, input: unknown): Promise<unknown> {
-    return this.request("PATCH", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`, {}, input);
   }
   runJob(projectId: string, jobId: string): Promise<unknown> {
     return this.request("POST", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/run`, {}, {});

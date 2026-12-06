@@ -47,12 +47,64 @@ export const apiTokens = sqliteTable(
     prefix: text("prefix").notNull(),
     hash: text("hash").notNull(),
     scopes: text("scopes").notNull(),
+    /** JSON array of project ids this token may touch. Empty array means every project of the owner. */
+    projectIds: text("project_ids").notNull().default("[]"),
     createdAt: ts("created_at").notNull(),
     lastUsedAt: ts("last_used_at"),
     expiresAt: ts("expires_at").notNull(),
     revokedAt: ts("revoked_at"),
   },
   (t) => [uniqueIndex("api_tokens_hash_idx").on(t.hash), index("api_tokens_user_idx").on(t.userId)]
+);
+
+/**
+ * OAuth clients that registered themselves with the authorization server
+ * (`server/auth/oauth-server.ts`) over RFC 7591 dynamic registration, so MCP
+ * clients can get a token without a person pasting one. Public clients only:
+ * no secret is stored, and every code exchange must prove PKCE.
+ */
+export const publicOAuthClients = sqliteTable("public_oauth_clients", {
+  /** Random, shown to the client once and used on every authorize call. */
+  id: text("id").primaryKey(),
+  /** Name to show on the consent screen. */
+  name: text("name").notNull(),
+  /** JSON array of the absolute redirect URIs this client may use. */
+  redirectUris: text("redirect_uris").notNull(),
+  createdAt: ts("created_at").notNull(),
+});
+
+/**
+ * One row per authorization request. It is the pending request while its owner
+ * looks at the consent screen (`/oauth/consent?request=<id>`), the
+ * authorization code after they approve, and spent after the token exchange.
+ * The id is 256 random bits: it doubles as the value the browser sees in the
+ * consent URL and, once issued, as the code the client exchanges.
+ */
+export const oauthCodes = sqliteTable(
+  "oauth_codes",
+  {
+    id: text("id").primaryKey(),
+    /** The owner whose consent screen this is. Nobody else may answer it. */
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => publicOAuthClients.id, { onDelete: "cascade" }),
+    /** JSON array of the scopes the client asked for. */
+    scopes: text("scopes").notNull(),
+    /** Exact registered URI the answer must go back to. */
+    redirectUri: text("redirect_uri").notNull(),
+    /** The client's opaque `state`, sent back unchanged with every answer. */
+    state: text("state"),
+    /** PKCE S256 challenge from the client; the verifier is never stored. */
+    codeChallenge: text("code_challenge").notNull(),
+    status: text("status", { enum: ["pending", "issued", "used"] }).notNull().default("pending"),
+    createdAt: ts("created_at").notNull(),
+    /** The same short life for the request and the code that comes out of it. */
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("oauth_codes_user_idx").on(t.userId), index("oauth_codes_client_idx").on(t.clientId)]
 );
 
 /** Session ids are stored hashed; the raw token only lives in the cookie. */
@@ -278,6 +330,24 @@ export const projects = sqliteTable(
     composeService: text("compose_service"),
     /** Port the container image listens on; used only in Docker modes. */
     containerPort: integer("container_port"),
+    /**
+     * Registry reference of a prebuilt image to run as-is; used only in "compose"
+     * mode, which then deploys this image directly instead of building from a
+     * repository. Null means the Compose file comes from a repository as usual.
+     */
+    prebuiltImage: text("prebuilt_image"),
+    /** Build stage to end the image at; used only in "dockerfile" mode. Null builds the last stage. */
+    dockerTargetStage: text("docker_target_stage"),
+    /**
+     * JSON object of Docker build-time arguments for "dockerfile" mode: each
+     * value sealed like an environment variable, keys stored in plain text so
+     * the UI can list them. Never returned by an API unsealed.
+     */
+    buildArgs: text("build_args"),
+    /** JSON array of glob path patterns a push must touch before an auto-deploy runs. Empty means every path. */
+    watchPathsInclude: text("watch_paths_include").notNull().default("[]"),
+    /** JSON array of glob path patterns that never count towards an auto-deploy, even when an include pattern matched. */
+    watchPathsExclude: text("watch_paths_exclude").notNull().default("[]"),
     installCommand: text("install_command"),
     buildCommand: text("build_command"),
     startCommand: text("start_command"),
@@ -563,7 +633,7 @@ export const deployments = sqliteTable(
     env: text("env", { enum: ["production", "preview"] }).notNull(),
     state: text("state", { enum: DEPLOY_STATES }).notNull().default("queued"),
     source: text("source", {
-      enum: ["manual", "webhook", "hook", "redeploy", "rollback"],
+      enum: ["manual", "webhook", "hook", "redeploy", "rollback", "archive"],
     }).notNull(),
     branch: text("branch").notNull(),
     commitSha: text("commit_sha"),
@@ -878,7 +948,12 @@ export const auditLog = sqliteTable("audit_log", {
   level: text("level", { enum: ["app", "organization", "instance"] }).notNull().default("app"),
   orgId: text("org_id"),
   at: ts("at").notNull(),
-}, (t) => [index("audit_log_action_at_idx").on(t.action, t.at), index("audit_log_at_idx").on(t.at), index("audit_log_org_idx").on(t.orgId, t.at)]);
+}, (t) => [
+  index("audit_log_action_at_idx").on(t.action, t.at),
+  // Retention pruning deletes by timestamp alone.
+  index("audit_log_at_idx").on(t.at),
+  index("audit_log_org_idx").on(t.orgId, t.at),
+]);
 
 /** Server load, memory and disk, sampled by the worker so the dashboard can show trends. */
 export const usageSamples = sqliteTable(
@@ -1079,6 +1154,8 @@ export const projectSamples = sqliteTable(
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
+    /** The production deployment whose generated current release link was stable during this probe. */
+    deploymentId: text("deployment_id").references(() => deployments.id, { onDelete: "set null" }),
     at: ts("at").notNull(),
     memMb: real("mem_mb"),
     /** Share of one CPU core used since the previous sample, in percent. */
@@ -1098,11 +1175,17 @@ export const projectSamples = sqliteTable(
     /** Whether the health path answered below a server error. Null when the service was not checked. */
     healthOk: integer("health_ok", { mode: "boolean" }),
   },
-  (t) => [index("project_samples_idx").on(t.projectId, t.at)]
+  (t) => [
+    index("project_samples_idx").on(t.projectId, t.at),
+    index("project_samples_deployment_at_idx").on(t.deploymentId, t.at),
+  ]
 );
 
 export const ALERT_RULE_METRICS = ["cpu_percent", "memory_mb", "latency_ms"] as const;
-export type AlertRuleMetric = (typeof ALERT_RULE_METRICS)[number];
+export const ALERT_METRICS = ["cpu", "memory", "disk", "response_ms"] as const;
+export const ALERT_RULE_STORAGE_METRICS = [...ALERT_RULE_METRICS, ...ALERT_METRICS] as const;
+export type AlertRuleMetric = (typeof ALERT_RULE_STORAGE_METRICS)[number];
+export type AlertMetric = (typeof ALERT_METRICS)[number];
 export const ALERT_RULE_STATUSES = ["ok", "over", "firing", "recovering", "no_data"] as const;
 export type AlertRuleStatus = (typeof ALERT_RULE_STATUSES)[number];
 
@@ -1117,7 +1200,9 @@ export const alertRules = sqliteTable(
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
-    metric: text("metric", { enum: ALERT_RULE_METRICS }).notNull(),
+    /** Present on the newer named-rule API; legacy rules use an empty name. */
+    name: text("name").notNull().default(""),
+    metric: text("metric", { enum: ALERT_RULE_STORAGE_METRICS }).notNull(),
     comparison: text("comparison", { enum: ["above", "below"] }).notNull(),
     threshold: real("threshold").notNull(),
     /** Minutes the metric must stay past the threshold before the rule fires. */
@@ -1128,6 +1213,14 @@ export const alertRules = sqliteTable(
     recoverSince: ts("recover_since"),
     lastValue: real("last_value"),
     evaluatedAt: ts("evaluated_at"),
+    /** Newer rule runner's hold and recovery windows, in seconds. */
+    holdSeconds: integer("hold_seconds").notNull().default(0),
+    resolveSeconds: integer("resolve_seconds").notNull().default(0),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    breachStartedAt: ts("breach_started_at"),
+    recoveredAt: ts("recovered_at"),
+    firedAt: ts("fired_at"),
+    mutedFire: integer("muted_fire", { mode: "boolean" }).notNull().default(false),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull(),
   },
@@ -1155,7 +1248,7 @@ export const projectTrash = sqliteTable(
   (t) => [index("project_trash_user_idx").on(t.userId), index("project_trash_purge_idx").on(t.purgeAt)]
 );
 
-export const ALERT_TYPES = ["down", "disk", "memory", "cpu", "deploy"] as const;
+export const ALERT_TYPES = ["down", "disk", "memory", "cpu", "deploy", "job"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
 /**
@@ -1178,6 +1271,106 @@ export const alertEvents = sqliteTable(
     muted: integer("muted", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("alert_events_project_idx").on(t.projectId, t.firedAt)]
+);
+
+/**
+ * Metrics a custom alert rule can watch. cpu, memory and disk are the same
+ * whole-container shares the built-in resource alerts use; response_ms is how
+ * long the health path took to answer. Egg has no per-project request
+ * counter, so there is no request-rate metric.
+ */
+/**
+ * A metric threshold the owner sets beyond the built-in per-project limits:
+ * the metric must stay over the threshold for `holdSeconds` of consecutive
+ * checks before the rule fires, and back under it for `resolveSeconds` before
+ * the rule resolves. The three timestamps are the rule's evaluation state, so
+ * a monitor pass that cannot run leaves the breach window intact.
+ */
+// --- notification destinations (destinations-anchor) ---
+
+export const DESTINATION_KINDS = ["discord", "slack", "webhook", "email"] as const;
+export type DestinationKind = (typeof DESTINATION_KINDS)[number];
+
+/** Groups of events a project can route to a destination. */
+export const NOTIFICATION_EVENTS = ["alerts", "deployments"] as const;
+export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
+
+/**
+ * One place notifications can go, defined once per account instead of per
+ * project: a Discord or Slack incoming webhook, or a generic https receiver.
+ * The target URL is sealed; `host` keeps only the display part.
+ */
+export const notificationDestinations = sqliteTable(
+  "notification_destinations",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    kind: text("kind", { enum: DESTINATION_KINDS }).notNull(),
+    /** Sealed JSON `{ url }`, opened only to deliver. */
+    targetEnc: text("target_enc").notNull(),
+    /** Host name of the target URL, shown in lists. */
+    host: text("host").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [index("notification_destinations_user_idx").on(t.userId)]
+);
+
+/** One project's decision to send a group of events to one destination. */
+export const projectNotificationRoutes = sqliteTable(
+  "project_notification_routes",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    destinationId: text("destination_id")
+      .notNull()
+      .references(() => notificationDestinations.id, { onDelete: "cascade" }),
+    /** JSON array of NOTIFICATION_EVENTS this project sends to the destination. */
+    events: text("events").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("project_notification_routes_idx").on(t.projectId, t.destinationId),
+    index("project_notification_routes_destination_idx").on(t.destinationId),
+  ]
+);
+
+/**
+ * One delivery of one event to one destination, the same ledger shape as
+ * `webhook_deliveries` but for destinations: short error codes only, no
+ * response bodies, kept for 30 days. The signed webhook ledger itself is
+ * untouched by this.
+ */
+export const notificationDeliveries = sqliteTable(
+  "notification_deliveries",
+  {
+    id: text("id").primaryKey(),
+    destinationId: text("destination_id")
+      .notNull()
+      .references(() => notificationDestinations.id, { onDelete: "cascade" }),
+    /** Null for a test message, which has no project behind it. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    event: text("event").notNull(),
+    status: text("status", { enum: ["pending", "success", "failed"] })
+      .notNull()
+      .default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    /** Short code only (for example http_500, dns_failed, blocked_address), never a response body. */
+    lastErrorCode: text("last_error_code"),
+    createdAt: ts("created_at").notNull(),
+    finishedAt: ts("finished_at"),
+  },
+  (t) => [
+    index("notification_deliveries_destination_idx").on(t.destinationId, t.createdAt),
+    index("notification_deliveries_project_idx").on(t.projectId, t.createdAt),
+  ]
 );
 
 // --- outbound webhooks (webhooks-anchor) ---
@@ -1340,8 +1533,10 @@ export const statusProbes = sqliteTable(
 
 /**
  * A command that runs on a schedule inside the project's current release, as a
- * systemd timer on the container. What the container knows (the last run, its
- * result) is read live and not stored here, so it can never be stale.
+ * systemd timer on the container. Its run history uses systemd's real
+ * InvocationID values and is synchronized from invocation-tagged journal
+ * records; unsynchronized records remain subject to the container's journal
+ * retention policy.
  */
 export const scheduledJobs = sqliteTable(
   "scheduled_jobs",
@@ -1351,14 +1546,45 @@ export const scheduledJobs = sqliteTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    /** Five-field cron expression, normalised. Times are UTC. */
+    /** Five-field cron expression, normalised and interpreted in timeZone. */
     schedule: text("schedule").notNull(),
+    /** First step for legacy clients; ordered steps are stored as JSON in steps. */
     command: text("command").notNull(),
+    steps: text("steps").notNull().default("[]"),
+    timeZone: text("time_zone").notNull().default("UTC"),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull(),
   },
   (t) => [index("scheduled_jobs_project_idx").on(t.projectId)]
+);
+
+/** One actual systemd activation of a scheduled job, including timer starts. */
+export const scheduledJobRuns = sqliteTable(
+  "scheduled_job_runs",
+  {
+    /** Stable database key derived from the job id and systemd InvocationID. */
+    id: text("id").primaryKey(),
+    jobId: text("job_id")
+      .notNull()
+      .references(() => scheduledJobs.id, { onDelete: "cascade" }),
+    invocationId: text("invocation_id").notNull(),
+    /** Null when the start marker was rotated before history could be synchronized. */
+    startedAt: ts("started_at"),
+    /** Null while running or when systemd did not provide a terminal marker. */
+    endedAt: ts("ended_at"),
+    state: text("state", { enum: ["running", "cancelling", "succeeded", "failed", "cancelled", "unknown"] }).notNull(),
+    exitCode: integer("exit_code"),
+    exitStatus: text("exit_status"),
+    /** Set only after systemd confirms that this exact active invocation was stopped. */
+    cancelRequestedAt: ts("cancel_requested_at"),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("scheduled_job_runs_invocation_idx").on(t.jobId, t.invocationId),
+    index("scheduled_job_runs_job_started_idx").on(t.jobId, t.startedAt),
+  ]
 );
 
 /** Completed backend deployment stages. Metadata contains only allowlisted measurements. */
@@ -1635,3 +1861,218 @@ export const graftGreenhouseNotes = sqliteTable(
   },
   (t) => [index("graft_greenhouse_notes_workspace_idx").on(t.workspaceId, t.createdAt)]
 );
+/**
+ * Docker registry credentials for pulling prebuilt images (the Compose image
+ * sources of a project). One credential per registry host per project. The
+ * secret is sealed for its own row exactly like project variables and is never
+ * returned; only the registry host, username and timestamps are visible.
+ */
+export const projectRegistryCredentials = sqliteTable(
+  "project_registry_credentials",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** The registry host, lowercased, with optional port: ghcr.io, registry.example.com:5000, docker.io. */
+    registry: text("registry").notNull(),
+    username: text("username").notNull(),
+    secretEnc: text("secret_enc").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("project_registry_credentials_project_registry_idx").on(t.projectId, t.registry)]
+);
+
+export type ProjectRegistryCredentialRow = typeof projectRegistryCredentials.$inferSelect;
+
+export const CONFIG_FINDING_KINDS = ["plaintext_secret", "public_exposure", "cache_privacy", "mutable_image_tag"] as const;
+export type ConfigFindingKind = (typeof CONFIG_FINDING_KINDS)[number];
+export const CONFIG_FINDING_SEVERITIES = ["high", "medium", "low"] as const;
+export type ConfigFindingSeverity = (typeof CONFIG_FINDING_SEVERITIES)[number];
+export const CONFIG_FINDING_STATUSES = ["open", "resolved"] as const;
+
+/**
+ * One configuration-security finding for a project, recomputed from the
+ * project's stored settings by config-security.ts. A scan diffs its findings
+ * against these rows: one that disappears is marked resolved and one that
+ * returns reopens, so `status` reflects what the owner saw and did. `detail`
+ * describes the finding in plain language and never contains the value that
+ * triggered it.
+ */
+export const configSecurityFindings = sqliteTable(
+  "config_security_findings",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: CONFIG_FINDING_KINDS }).notNull(),
+    /** Stable key for one finding within the project and kind, e.g. "startCommand:0"; scans diff on it. */
+    fingerprint: text("fingerprint").notNull(),
+    severity: text("severity", { enum: CONFIG_FINDING_SEVERITIES }).notNull(),
+    detail: text("detail").notNull(),
+    status: text("status", { enum: CONFIG_FINDING_STATUSES }).notNull().default("open"),
+    firstSeenAt: ts("first_seen_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull(),
+    resolvedAt: ts("resolved_at"),
+  },
+  (t) => [
+    uniqueIndex("config_findings_project_kind_fp_idx").on(t.projectId, t.kind, t.fingerprint),
+    index("config_findings_project_idx").on(t.projectId),
+  ]
+);
+
+export const CRASH_KINDS = ["oom_kill", "exit_code", "signal", "start_limit", "unknown"] as const;
+export type CrashKind = (typeof CRASH_KINDS)[number];
+
+/**
+ * A crash of a project's service, one row per distinct crash shape ("group").
+ * Captured when a status probe or a journal read finds the service failed: the
+ * bounded final journal output of the most recent occurrence, what systemd said
+ * about the failed activation (OOM kill, exit code, signal, start limit), the
+ * restart counter and the live release at the time. A recurring crash increments
+ * `count` instead of adding rows; the group key is a digest of the kind and the
+ * normalized final error line, so the same failure keeps landing on one row.
+ */
+export const crashEvents = sqliteTable(
+  "crash_events",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** Digest of the crash kind and its normalized final error line; stable across recurrences. */
+    groupKey: text("group_key").notNull(),
+    kind: text("kind", { enum: CRASH_KINDS }).notNull(),
+    /** systemd's Result for the failed activation, for example "oom-kill" or "start-limit-hit". Null when only the journal said. */
+    result: text("result"),
+    /** Exit status of the main process, when it exited. */
+    exitCode: integer("exit_code"),
+    /** Signal number that killed the main process, when it was killed. */
+    exitSignal: integer("exit_signal"),
+    /** The normalized final error line the group key was made from. */
+    signature: text("signature").notNull(),
+    /** Bounded final journal output of the most recent occurrence, oldest line first, joined with newlines. */
+    output: text("output").notNull().default(""),
+    outputTruncated: integer("output_truncated", { mode: "boolean" }).notNull().default(false),
+    /** systemd's restart counter when this occurrence was captured. */
+    restarts: integer("restarts"),
+    /** The release UUID that was live when this occurrence was captured, when known. */
+    releaseId: text("release_id"),
+    /** How many times this crash shape has been seen. */
+    count: integer("count").notNull().default(1),
+    firstSeenAt: ts("first_seen_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("crash_events_project_group_idx").on(t.projectId, t.groupKey),
+    index("crash_events_project_last_seen_idx").on(t.projectId, t.lastSeenAt),
+  ]
+);
+
+export type CrashEventRow = typeof crashEvents.$inferSelect;
+
+/**
+ * Per-project CPU and memory ceilings applied when the project's service runs,
+ * on both native (systemd) and container (Compose) deployments. Null fields
+ * mean no ceiling for that resource.
+ */
+export const projectResourceLimits = sqliteTable("project_resource_limits", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  /** CPU cores the service may use at most; fractional values allowed. Null means no limit. */
+  cpuCores: real("cpu_cores"),
+  /** Memory the service may use at most, in megabytes. Null means no limit. */
+  memoryLimitMb: integer("memory_limit_mb"),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+/**
+ * One image-scan report from the operator-provided scanner (Trivy when
+ * installed) for a project's deployed image. Only the severity summary is
+ * served by the API; the raw report is stored bounded for debugging.
+ */
+export const imageScanFindings = sqliteTable(
+  "image_scan_findings",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** Registry reference of the image that was scanned. */
+    imageRef: text("image_ref").notNull(),
+    deploymentId: text("deployment_id").references(() => deployments.id, { onDelete: "set null" }),
+    criticalCount: integer("critical_count").notNull().default(0),
+    highCount: integer("high_count").notNull().default(0),
+    mediumCount: integer("medium_count").notNull().default(0),
+    lowCount: integer("low_count").notNull().default(0),
+    unknownCount: integer("unknown_count").notNull().default(0),
+    /** Bounded scanner JSON report. Never served unfiltered. */
+    reportJson: text("report_json"),
+    scanner: text("scanner").notNull().default("trivy"),
+    scannedAt: ts("scanned_at").notNull(),
+  },
+  (t) => [index("image_scan_findings_project_idx").on(t.projectId, t.scannedAt)]
+);
+
+/** A named group of projects shown together on one public status page. */
+export const statusPageCollections = sqliteTable(
+  "status_page_collections",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Unguessable id in the public collection URL, like a project's statusKey. Null until the owner publishes the page. */
+    statusKey: text("status_key"),
+    name: text("name").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("status_page_collections_key_idx").on(t.statusKey).where(sql`${t.statusKey} is not null`),
+    index("status_page_collections_user_idx").on(t.userId),
+  ]
+);
+
+/** One project's membership in a status page collection, with display order. */
+export const statusPageCollectionMembers = sqliteTable(
+  "status_page_collection_members",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => statusPageCollections.id, { onDelete: "cascade" }),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    position: integer("position").notNull().default(0),
+  },
+  (t) => [
+    uniqueIndex("status_page_collection_members_idx").on(t.collectionId, t.projectId),
+    index("status_page_collection_members_project_idx").on(t.projectId),
+  ]
+);
+
+/** Instance-wide SMTP credentials used by "email" notification destinations. Single row with id "default". */
+export const smtpSettings = sqliteTable("smtp_settings", {
+  id: text("id").primaryKey(),
+  host: text("host").notNull(),
+  port: integer("port").notNull().default(587),
+  username: text("username"),
+  /** Sealed SMTP password, like environment variable values. */
+  passwordEnc: text("password_enc"),
+  fromAddress: text("from_address").notNull(),
+  secure: integer("secure", { mode: "boolean" }).notNull().default(true),
+  updatedAt: ts("updated_at").notNull(),
+});
+
+/** Instance-wide flags set by administrators, for example gating new signups or new server connections. */
+export const instanceFlags = sqliteTable("instance_flags", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+});

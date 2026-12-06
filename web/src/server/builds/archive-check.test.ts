@@ -50,6 +50,25 @@ describe("inspectArchive", () => {
     expect(info.entries).toBe(9);
   });
 
+  it("treats a manifest with a UTF-8 BOM the same as a cloned project", async () => {
+    const info = await check([
+      { name: "package.json", content: '\uFEFF{"engines":{"node":">=22"},"scripts":{"build":"x"}}' },
+    ]);
+    expect(info.files).toMatchObject({ hasPackageJson: true, nodeEngine: null, hasBuildScript: false });
+  });
+
+  it("reads manifest metadata through the 1 MiB boundary", async () => {
+    const manifest = '{"engines":{"node":">=22"}}'.padEnd(1024 * 1024, " ");
+    const withinLimit = await check([{ name: "package.json", content: manifest }]);
+    expect(withinLimit.unpackedBytes).toBe(1024 * 1024);
+    expect(withinLimit.files.nodeEngine).toBe(">=22");
+
+    const overLimit = await check([{ name: "package.json", content: manifest + " " }]);
+    expect(overLimit.unpackedBytes).toBe(1024 * 1024 + 1);
+    expect(overLimit.files).toMatchObject({ hasPackageJson: true, nodeEngine: null });
+    expect(others()).toEqual([]);
+  });
+
   it("has the documented limits", () => {
     expect(MAX_ENTRIES).toBe(200_000);
     expect(MAX_UNPACKED_BYTES).toBe(2 * 1024 * 1024 * 1024);
@@ -162,5 +181,13 @@ describe("inspectArchive", () => {
     await expect(inspectArchive(write(Buffer.from("not an archive at all")))).rejects.toThrow(/not a gzipped tar/);
     const good = rawTarGz([{ name: "a", content: "hello" }]);
     await expect(inspectArchive(write(good.subarray(0, 12)))).rejects.toBeInstanceOf(ArchiveError);
+  });
+
+  it("refuses a truncated gzip trailer after the complete tar entries", async () => {
+    const good = rawTarGz([{ name: "a", content: "hello" }]);
+    await expect(inspectArchive(write(good.subarray(0, -1)))).rejects.toThrow(
+      new ArchiveError("The archive could not be read. It may be damaged or not a .tar.gz.")
+    );
+    expect(others()).toEqual([]);
   });
 });

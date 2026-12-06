@@ -352,6 +352,32 @@ egg env names my-app
 egg status --json
 egg use my-app --org team --env production
 egg context show
+
+# Deploy a branch, then follow its build
+id=$(egg deploy my-app --branch feature/login --json | jq -r .deployment.id)
+egg logs "$id" --follow
+egg deployments rollout "$id"
+egg deployments metrics "$id" --hours 24
+
+# Deploy the current folder without a Git checkout
+egg up my-app                       # egg upload my-app is an alias
+
+# Create a Compose project and inspect its services
+egg projects create my-compose-app --server nest-user --repo https://github.com/acme/app.git --runtime node --mode compose --compose-file compose.yml --compose-service web --container-port 3000
+egg workloads list my-compose-app
+egg workloads health my-compose-app redis
+egg workloads logs my-compose-app redis --lines 80
+
+# Inspect jobs and create a multi-step scheduled job
+egg jobs list my-app --status
+egg jobs runs list my-app 2a3b4c5d-0000-4000-8000-0123456789ab
+egg jobs create my-app --name nightly-check --schedule "0 2 * * *" --time-zone Europe/Berlin --step "node scripts/check.mjs" --step "node scripts/report.mjs"
+
+# Replace one-time GitHub Actions credentials
+egg build credentials create my-app --confirm my-app
+
+# Check which servers are running low on disk
+egg status --json | jq '.servers[] | {host, disk: .usage.diskUsedMb}'
 ```
 ## From code
 
@@ -363,4 +389,6 @@ import { Egg } from "./egg";
 const egg = new Egg({ token: process.env.EGG_TOKEN!, baseUrl: process.env.EGG_URL! });
 // The Developer page names these NEST_TOKEN/NEST_URL; pass whichever your script uses.
 const { projects } = await egg.listProjects();
+const { usage } = await egg.getUsage({ window: "30d" });
+console.log(usage.sampleCoverageHours, usage.deployments.byState);
 ```

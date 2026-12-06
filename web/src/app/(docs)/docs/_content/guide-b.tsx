@@ -657,6 +657,34 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         </li>
       </List>
 
+      <H2 id="security-review" />
+      <P>
+        The configuration security review reads stored project settings. <C>GET /api/v1/projects/&#123;projectId&#125;/security</C>{" "}
+        returns current findings; <C>POST /api/v1/projects/&#123;projectId&#125;/security/scan</C> runs a scan now.
+        Project setting changes also refresh the findings.
+      </P>
+      <List>
+        <li>
+          It looks for credential-like values written directly into install, build or start commands. A finding
+          names the command and kind of value but does not repeat the value.
+        </li>
+        <li>
+          It reports public surfaces such as a public status page or homepage feed, and the download cache when it
+          may retain private packages.
+        </li>
+        <li>
+          It checks the configured prebuilt image reference for an untagged image or the mutable tags{" "}
+          <C>latest</C>, <C>main</C>, <C>master</C>, <C>dev</C> and <C>nightly</C>, case-insensitively. These produce a medium{" "}
+          <C>mutable_image_tag</C> finding unless the reference is pinned with <C>@sha256:</C>.
+        </li>
+      </List>
+      <Callout tone="note" title="What this scan does not inspect">
+        This review does not read saved environment variable values, inspect Compose file contents, or check whether
+        a service is exposed over HTTP. It checks the configured prebuilt image reference for mutable tags, but it
+        does not parse image declarations inside Compose YAML. It records findings from the settings it can see. It
+        does not change the project or block a deployment.
+      </Callout>
+
       {limits("security-limits", [
         ["Session", "30 days", "The cookie and the stored session both expire. Sign in again.", "server/auth/session.ts (SESSION_DAYS)"],
         ["Fresh sign-in", "5 minutes", "Older than that, turning on Terminal or File changes sends you to Hack Club again, and turning on password sign-in is refused until you sign in again.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
@@ -1583,6 +1611,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Servers per account", "5.", <C key="1">MAX_SERVERS_PER_USER, server/servers.ts</C>],
           ["Project name", "1 to 60 characters.", <C key="2">createProjectInput, server/projects.ts</C>],
           ["Project slug", "Lowercase letters, digits and hyphens, 1 to 40 characters, not starting or ending with a hyphen.", <C key="3">SLUG, server/deploy/layout.ts</C>],
+          ["Production project runtime ceilings", "CPU above 0 and up to 16 cores, with at most 2 decimal places; memory from 128 to 65,536 whole MB.", <C key="resource-limits">MIN_PROJECT_CPU_CORES, MAX_PROJECT_CPU_CORES, MAX_PROJECT_CPU_DECIMAL_PLACES, MIN_PROJECT_MEMORY_LIMIT_MB, MAX_PROJECT_MEMORY_LIMIT_MB, server/project-limits.ts</C>],
           ["Port", "1024 to 65535, and not 20000 to 29999, which previews use.", <C key="4">port, server/projects.ts</C>],
           ["Commands", "500 characters each, on one line.", <C key="5">command, server/projects.ts</C>],
           ["Root directory", "200 characters, relative, no ..", <C key="6">rootDir, server/projects.ts</C>],
@@ -1600,6 +1629,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Previews kept", "The 2 newest.", <C key="16">KEEP_PREVIEWS, server/deploy/layout.ts</C>],
           ["Preview ports", "20000 to 29999, one per preview.", <C key="17">PREVIEW_PORT_MIN, PREVIEW_PORT_MAX, server/projects.ts</C>],
           ["Environment variables", "100 per project, names up to 100 characters, values up to 10,000.", <C key="18">envInput, server/projects.ts</C>],
+          ["Private registry credentials", "10 per project.", <C key="18b">MAX_REGISTRY_CREDENTIALS, server/registry-credentials.ts</C>],
           ["Bulk cancel or delete of previews", "50 per request.", <C key="19">MAX_BULK, server/deployments-bulk.ts</C>],
         ]}
       />
@@ -1636,7 +1666,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Calls that open a session to your container", "10 a minute per token.", <C key="7">API_LIMITS.ssh</C>],
           ["Terminal input through the API", "300 a minute per token.", <C key="8">API_LIMITS.input</C>],
           ["Invalid tokens", "60 a minute per address. Counted only when TRUST_PROXY is on.", <C key="9">RATE_LIMITS.badToken, server/rate-limit.ts</C>],
-          ["Request body", "16 KB. A file write takes 4 MB, terminal input 64 KB, webhooks 4 KB and the MCP endpoint 64 KB.", <C key="10">DEFAULT_MAX_BODY_BYTES, server/api-v1-kit.ts</C>],
+          ["Request body", "16 KB. A file write takes 4 MB, terminal input 64 KB, account webhook management and ordinary deploy hooks 4 KB, and the MCP endpoint 64 KB.", <C key="10">DEFAULT_MAX_BODY_BYTES, server/api-v1-kit.ts</C>],
           ["File write through the API", "1 MB. A download is 2 MB.", <C key="11">server/api-v1-shell.ts</C>],
           ["List sizes", "Deployments 1 to 100, runtime log lines 1 to 1000, build log lines 1 to 1000, activity 1 to 100, analytics 1 to 90 days, resource history 1 to 168 hours.", <C key="12">query fields in server/api-v1*.ts</C>],
           ["Webhooks", "10 per account.", <C key="13">MAX_WEBHOOKS_PER_USER, server/webhooks.ts</C>],
@@ -1649,6 +1679,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         rows={[
           ["Uptime checks", "Every 5 minutes by default. Down after 2 failed checks in a row, which you can set from 1 to 10 per project.", <C key="1">MONITOR_INTERVAL_MS, server/jobs.ts</C>],
           ["Alert limits", "Disk, memory and CPU 1 to 100, default 90. Slow response 50 to 60000 ms.", <C key="2">server/notify.ts</C>],
+          ["Custom alert rules", "20 per project.", <C key="2b">MAX_ALERT_RULES_PER_PROJECT, server/notify.ts</C>],
+          ["Notification destinations", "20 per account; route to 10 per project.", <C key="2c">MAX_DESTINATIONS_PER_USER, MAX_ROUTES_PER_PROJECT, server/notify.ts</C>],
+          ["Destination delivery history", "30 days.", <C key="2d">DESTINATION_DELIVERY_KEEP_MS, server/notify.ts</C>],
           ["Resource history", "Sampled every 5 minutes, kept 7 days, shown for 24 hours or 7 days.", <C key="3">SAMPLE_KEEP_MS, server/monitor.ts</C>],
           ["Runtime logs", "Up to 300 lines shown, and 300 more each time you press Load older lines. A search or the Warnings and errors level reads up to 1000 lines for each read.", <C key="4">components/logs-view.tsx, lib/log-page.ts</C>],
           ["Alert history", "The newest 50 shown, kept 90 days.", <C key="5">ALERT_KEEP_MS, server/notify.ts</C>],
@@ -2600,20 +2633,30 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         ))}
         <li>
           <ExternalLink href={repoLink("docs/developers/cli.md")}>Egg command line</ExternalLink> (the script is{" "}
-          <ExternalLink href={repoLink("web/scripts/egg-cli.mjs")}>egg-cli.mjs</ExternalLink>) covers 153 commands
-          for projects, deployments, environments, jobs, services, domains, notifications, observability, GitHub,
-          organizations, context, and local Egg information. For example, run <C>egg whoami</C>,{" "}
+          <ExternalLink href={repoLink("web/scripts/egg-cli.mjs")}>egg-cli.mjs</ExternalLink>) covers projects,
+          deployments, environments, scheduled jobs, services, domains, notifications, observability, GitHub,
+          organizations, container inspection and local Egg tasks. For example, run <C>egg whoami</C>,{" "}
           <C>egg projects list</C>, <C>egg deploy create &lt;project&gt;</C>,{" "}
-          <C>egg deploy logs &lt;deployment-id&gt; --follow</C>, <C>egg env names &lt;project&gt;</C>,{" "}
-          <C>egg domains list</C>, or <C>egg status</C>. Remote commands read <C>EGG_TOKEN</C> and{" "}
-          <C>EGG_URL</C> from the environment and never print the token; offline context and information commands do
-          not use a token. Destructive commands require exact confirmation, and a mismatch exits 2. Exit codes are 0
-          for done, 1 for other failures, 2 for wrong use, 3 for authentication, 4 for not found, 6 for rate limits,
-          7 for server errors, and 8 for timeouts. The CLI still lacks alert metric rules, status-page management,
-          environment pull, several observability commands, Compose stack creation, and other operations listed in
-          its command reference.
+          <C>egg deployments rollout &lt;id&gt;</C>, <C>egg deploy logs &lt;deployment-id&gt; --follow</C>,{" "}
+          <C>egg env names &lt;project&gt;</C>, <C>egg env pull &lt;slug&gt; [--out &lt;file&gt;]</C>,{" "}
+          <C>egg env sets list</C>, <C>egg jobs runs list &lt;slug&gt; &lt;job-id&gt;</C>,{" "}
+          <C>egg build credentials show &lt;slug&gt;</C>, <C>egg services list</C>, <C>egg workloads list &lt;slug&gt;</C>,{" "}
+          or <C>egg status</C>. Remote commands read <C>EGG_TOKEN</C> and <C>EGG_URL</C> from the environment and never
+          print the token. Offline commands do not need a token. Destructive commands require exact confirmation,
+          and a mismatch exits 2.
         </li>
       </List>
+      <P>
+        <C>GET /api/v1/projects/&#123;projectId&#125;/env/export</C> needs <C>env:read</C> and returns variable
+        names and targets with <C>__PLACEHOLDER__</C> for every value. Egg never returns saved values.{" "}
+        <C>egg env pull recipe-bot --out recipe-bot.env.example</C> writes the names as placeholder lines; without
+        <C>--out</C>, the CLI writes <C>.env.example</C> in the current folder. It only overwrites an existing
+        file that starts with its <C># Variable names for</C> marker.
+      </P>
+      {code(
+        "Terminal",
+        "curl -H \"Authorization: Bearer $NEST_TOKEN\" https://your-egg/api/v1/projects/PROJECT_ID/env/export"
+      )}
       {steps("api-examples-steps", "Common calls", [
         {
           title: "Check the token",
@@ -2693,17 +2736,23 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         head={["For", "Address"]}
         rows={[
           ["API calls", <C key="1">https://your-egg/api/v1</C>],
-          ["The full reference", <C key="2">https://your-egg/api/v1/openapi.json</C>],
-          ["A short index for agents", <C key="3">https://your-egg/api/v1/agent-spec.json</C>],
+          ["OpenAPI reference", <C key="2">https://your-egg/api/v1/openapi.json</C>],
+          ["Agent specification", <C key="3">https://your-egg/api/v1/agent-spec.json</C>],
           ["AI agents", <C key="4">https://your-egg/api/mcp</C>],
           ["Agents with a small context window", <C key="5">https://your-egg/api/mcp/compact</C>],
+          ["Public docs index", <C key="6">https://your-egg/llms.txt</C>],
+          ["All public docs as Markdown", <C key="7">https://your-egg/llms-full.txt</C>],
+          ["Authenticated agent docs index", <C key="8">https://your-egg/api/docs/llms.txt</C>],
+          ["Authenticated page Markdown", <C key="9">https://your-egg/api/docs/&#123;slug&#125;/md</C>],
         ]}
       />
       <P>
-        Replace <C>your-egg</C> with the address of your Egg. Every address takes the same token in an{" "}
-        <C>Authorization: Bearer</C> header, and none of them reads cookies. The two description documents are public
-        and hold no data. You add <C>?toolsets=</C> or <C>?scope=</C> to either agent address to narrow the tools; the
-        client configuration is in the steps above.
+        Replace <C>your-egg</C> with the address of your Egg. API calls and MCP take an{" "}
+        <C>Authorization: Bearer</C> token and do not read cookies. The OpenAPI and agent-spec documents, public docs
+        index and full Markdown collection contain no account data. The Markdown export and its index under{" "}
+        <C>/api/docs</C> require a signed-in Egg session and do not accept an API token. The export returns a current
+        page with its links rewritten for Markdown readers. Add <C>?toolsets=</C> or <C>?scope=</C> to either agent
+        address to narrow the tools; the client configuration is in the steps above.
       </P>
 
       {limits("api-rates", [
@@ -2712,7 +2761,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         ["Calls that open a session to your container (build logs, resource history, project resources, the inventory, opening a terminal, files)", "10 a minute", "429.", "server/api-v1-kit.ts (API_LIMITS.ssh)"],
         ["Terminal input", "300 a minute", "429.", "server/api-v1-kit.ts (API_LIMITS.input)"],
         ["Invalid tokens", "60 a minute per address", "429 “Too many requests for unrecognised access tokens.”", "server/rate-limit.ts (RATE_LIMITS.badToken)"],
-        ["Request body", "16 KB (4 MB for a file write, 64 KB for terminal input and for MCP, 4 KB for webhooks)", "413 “The request body is too large.”", "server/api-v1-kit.ts (DEFAULT_MAX_BODY_BYTES), server/api-v1-shell.ts, app/api/mcp/route.ts, server/webhooks-http.ts"],
+        ["Request body", "16 KB (4 MB for a file write, 64 KB for terminal input and MCP, 4 KB for account webhook management and ordinary deploy hooks)", "413 “The request body is too large.”", "server/api-v1-kit.ts (DEFAULT_MAX_BODY_BYTES), server/api-v1-shell.ts, app/api/mcp/route.ts, server/webhooks-http.ts, app/api/hooks/deploy/[token]/route.ts"],
         ["File write and download", "1 MB and 2 MB", "413 “The API writes files of up to 1 MB. Upload larger files in the dashboard.”", "server/api-v1-shell.ts"],
         ["Active tokens", "25", "400 “You can have up to 25 active tokens. Revoke one first.”", "server/api-tokens.ts (MAX_TOKENS_PER_USER)"],
         ["Token life", "7, 30, 90 or 365 days; 7 with terminal or files:write", "400 naming the 7 day rule.", "server/api-tokens.ts (createTokenInput, SHORT_LIVED_MAX_DAYS)"],

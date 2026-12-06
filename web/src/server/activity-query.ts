@@ -49,11 +49,13 @@ type Lookups = {
   tokens: Map<string, string>;
   servers: Map<string, string>;
   keys: Map<string, string>;
+  envSets: Map<string, string>;
+  destinations: Map<string, string>;
 };
 
 async function loadLookups(userId: string): Promise<Lookups> {
   const db = await getDb();
-  const [projects, environmentSets, tokens, servers, keys] = await Promise.all([
+  const [projects, environmentSets, tokens, servers, keys, envSets, destinations] = await Promise.all([
     db
       .select({ id: schema.projects.id, slug: schema.projects.slug, name: schema.projects.name })
       .from(schema.projects)
@@ -74,6 +76,14 @@ async function loadLookups(userId: string): Promise<Lookups> {
       .select({ id: schema.sshKeys.id, name: schema.sshKeys.name })
       .from(schema.sshKeys)
       .where(eq(schema.sshKeys.userId, userId)),
+    db
+      .select({ id: schema.sharedEnvSets.id, name: schema.sharedEnvSets.name })
+      .from(schema.sharedEnvSets)
+      .where(eq(schema.sharedEnvSets.userId, userId)),
+    db
+      .select({ id: schema.notificationDestinations.id, name: schema.notificationDestinations.name })
+      .from(schema.notificationDestinations)
+      .where(eq(schema.notificationDestinations.userId, userId)),
   ]);
   return {
     projects: new Map(projects.map((p) => [p.id, { slug: p.slug, name: p.name }])),
@@ -81,6 +91,8 @@ async function loadLookups(userId: string): Promise<Lookups> {
     tokens: new Map(tokens.map((t) => [t.id, t.name])),
     servers: new Map(servers.map((s) => [s.id, s.name])),
     keys: new Map(keys.map((k) => [k.id, k.name])),
+    envSets: new Map(envSets.map((s) => [s.id, s.name])),
+    destinations: new Map(destinations.map((d) => [d.id, d.name])),
   };
 }
 
@@ -126,10 +138,17 @@ function resolveTarget(
     // name always resolves while the key exists.
     const key = lookups.keys.get(id);
     if (key) return { name: key, href: "/keys" };
+    // A set row resolves while the set exists; a deleted one falls back to the
+    // name the action recorded (fallbackTargetName).
+    const envSet = lookups.envSets.get(id);
+    if (envSet) return { name: envSet, href: null };
+    const destination = lookups.destinations.get(id);
+    if (destination) return { name: destination, href: null };
     // The row it pointed at is gone. Use the name the action recorded, else say so.
     if (meta) return { name: meta, href: null, gone: true };
     if (row.action.startsWith("token.")) return { name: "(deleted token)", href: null, gone: true };
     if (row.action.startsWith("container.")) return { name: "(removed server)", href: null, gone: true };
+    if (row.action.startsWith("destination.")) return { name: "(deleted notification destination)", href: null, gone: true };
     return { name: "(deleted project)", href: null, gone: true };
   }
   return meta ? { name: meta, href: null, gone: row.action === "project.delete" } : null;

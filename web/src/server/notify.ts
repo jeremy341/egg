@@ -1,11 +1,21 @@
-import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { audit } from "@/server/audit";
+import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { config } from "@/server/config";
 import { newId, open, seal } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
-import type { AlertType } from "@/server/db/schema";
-import { HttpError } from "@/server/http";
+import { getDb, schema, withLockRetry } from "@/server/db";
+import type { AlertMetric, AlertType, DestinationKind, NotificationEvent } from "@/server/db/schema";
+import { HttpError, notFound } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
+import { getSmtpSettings, sendMail as sendSmtpMail, SmtpSendError, type SmtpSettings } from "@/server/smtp";
+import {
+  parseWebhookUrl,
+  safePost,
+  WebhookSendError,
+  type Lookup,
+  type Transport,
+} from "@/server/webhook-net";
 import { durationText } from "@/lib/status";
 
 /**
@@ -121,6 +131,29 @@ async function post(url: string, kind: Kind, m: Message, fetcher: Fetcher) {
 
 const appLink = (path: string) => `${config().APP_URL.replace(/\/$/, "")}${path}`;
 
+type DeploymentMessageProject = Pick<typeof schema.projects.$inferSelect, "name" | "slug">;
+
+function deploymentNotificationMessage(
+  project: DeploymentMessageProject,
+  dep: typeof schema.deployments.$inferSelect
+): Message {
+  const where = dep.env === "production" ? "production" : "a preview";
+  const what = dep.commitMessage ? `"${dep.commitMessage.slice(0, 120)}"` : `${dep.source} deployment`;
+  const sha = dep.commitSha ? ` ${dep.commitSha.slice(0, 7)}` : "";
+  const took = durationText(dep.startedAt, dep.finishedAt);
+  return {
+    title:
+      dep.state === "ready"
+        ? `${project.name} is live in ${where}`
+        : `${project.name} failed to deploy to ${where}`,
+    detail:
+      dep.state === "ready"
+        ? `${dep.branch}${sha}: ${what} (${took})`
+        : `${dep.branch}${sha}: ${(dep.error ?? "The deployment failed.").slice(0, 200)}`,
+    link: appLink(`/projects/${project.slug}/deployments/${dep.id}`),
+  };
+}
+
 /** Send a test message so people can confirm the URL works before relying on it. */
 export async function sendTestNotification(
   userId: string,
@@ -144,7 +177,9 @@ export async function sendTestNotification(
 
 /**
  * Called when a deployment reaches a final state. Never throws: a broken
- * webhook must not affect a deployment.
+ * webhook must not affect a deployment. The legacy per-project webhook keeps
+ * its exact behaviour; routed notification destinations receive the same
+ * result independently of it.
  */
 export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fetcher = fetch) {
   try {
@@ -160,26 +195,13 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
       .from(schema.projects)
       .where(eq(schema.projects.id, dep.projectId))
       .get();
-    if (!project?.notifyUrlEnc) return;
-    if (project.notifyOn === "failures" && dep.state === "ready") return;
+    if (!project) return;
     if (!project.alertOnDeploy) return;
+    if (project.notifyOn === "failures" && dep.state === "ready") return;
+    const legacy = project.notifyUrlEnc !== null;
+    if (!legacy && (await routesFor(project.id, "deployments")).length === 0) return;
 
-    const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
-    const where = dep.env === "production" ? "production" : "a preview";
-    const what = dep.commitMessage ? `"${dep.commitMessage.slice(0, 120)}"` : `${dep.source} deployment`;
-    const sha = dep.commitSha ? ` ${dep.commitSha.slice(0, 7)}` : "";
-    const took = durationText(dep.startedAt, dep.finishedAt);
-    const message = {
-      title:
-        dep.state === "ready"
-          ? `${project.name} is live in ${where}`
-          : `${project.name} failed to deploy to ${where}`,
-      detail:
-        dep.state === "ready"
-          ? `${dep.branch}${sha}: ${what} (${took})`
-          : `${dep.branch}${sha}: ${(dep.error ?? "The deployment failed.").slice(0, 200)}`,
-      link: appLink(`/projects/${project.slug}/deployments/${dep.id}`),
-    };
+    const message = deploymentNotificationMessage(project, dep);
     const now = new Date();
     const muted = isMuted(project, now);
     await db.insert(schema.alertEvents).values({
@@ -191,7 +213,19 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
       muted,
     });
     if (muted) return;
-    await post(url, kind, message, fetcher);
+    if (project.notifyUrlEnc !== null) {
+      const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
+      await post(url, kind, message, fetcher);
+    }
+    await notifyDestinations(
+      project,
+      "deployments",
+      dep.state === "ready" ? "deployment.succeeded" : "deployment.failed",
+      message,
+      fetcher,
+      {},
+      { kind: "deployment", id: dep.id }
+    );
   } catch (err) {
     console.warn("notification failed", err instanceof Error ? err.message : err);
   }
@@ -505,10 +539,13 @@ type AlertProject = Pick<
   | "alertMutedForever"
 >;
 
-const RESOURCE_TITLE: Record<"disk" | "memory" | "cpu", [string, string]> = {
+const RESOURCE_TITLE: Record<"disk" | "memory" | "cpu" | "job", [string, string]> = {
   disk: ["disk usage is high", "disk usage is back to normal"],
   memory: ["memory usage is high", "memory usage is back to normal"],
   cpu: ["CPU load is high", "CPU load is back to normal"],
+  // Job alerts are completed events: they never go through a resolve phase,
+  // so both entries describe the same failure.
+  job: ["a scheduled job failed", "a scheduled job failed"],
 };
 
 function titleFor(
@@ -564,8 +601,9 @@ export async function openAlert(
 ) {
   const db = await getDb();
   const muted = isMuted(project, now);
+  const alertEventId = newId();
   await db.insert(schema.alertEvents).values({
-    id: newId(),
+    id: alertEventId,
     projectId: project.id,
     type,
     message: message.slice(0, 400),
@@ -573,7 +611,14 @@ export async function openAlert(
     muted,
   });
   const channel = type === "down" ? project.alertOnDown : project.alertOnResource;
-  if (channel && !muted) await deliver(project, type, "fire", message, fetcher);
+  if (channel && !muted) {
+    await deliver(project, type, "fire", message, fetcher);
+    await notifyDestinations(project, "alerts", `alert.${type}`, {
+      title: titleFor(project, type, "fire"),
+      detail: message,
+      link: appLink(`/projects/${project.slug}`),
+    }, fetcher, {}, { kind: "alert", id: alertEventId });
+  }
 }
 
 /**
@@ -594,10 +639,1033 @@ export async function resolveAlert(
     eq(schema.alertEvents.type, type),
     isNull(schema.alertEvents.resolvedAt)
   );
-  const rows = await db.select({ muted: schema.alertEvents.muted }).from(schema.alertEvents).where(where);
+  const rows = await db.select({ id: schema.alertEvents.id, muted: schema.alertEvents.muted }).from(schema.alertEvents).where(where);
   if (rows.length) await db.update(schema.alertEvents).set({ resolvedAt: now }).where(where);
   const channel = type === "down" ? project.alertOnRecovery : project.alertOnResource;
   if (channel && !isMuted(project, now) && !rows.some((r) => r.muted)) {
     await deliver(project, type, "resolve", message, fetcher);
+    await notifyDestinations(project, "alerts", `alert.${type}.resolved`, {
+      title: titleFor(project, type, "resolve"),
+      detail: message,
+      link: appLink(`/projects/${project.slug}`),
+    }, fetcher, {}, rows[0] ? { kind: "alert", id: rows[0].id } : undefined);
   }
+}
+
+// ------------------------------------------------------------ alert rules
+
+/** How many custom rules one project may have. */
+export const MAX_ALERT_RULES_PER_PROJECT = 20;
+
+const holdSecondsField = z
+  .number({ error: "Durations must be whole seconds from 0 to 86400." })
+  .int("Durations must be whole seconds.")
+  .min(0, "Durations cannot be negative.")
+  .max(86_400, "Durations cannot be longer than a day.");
+
+const ruleNameField = z
+  .string({ error: "Give the rule a name." })
+  .trim()
+  .min(1, "Give the rule a name.")
+  .max(60, "Names are at most 60 characters.");
+
+export const alertRuleInput = z.object({
+  name: ruleNameField,
+  metric: z.enum(schema.ALERT_METRICS),
+  /** Whole percents for cpu, memory and disk; 50 to 60000 ms for response_ms. */
+  threshold: z
+    .number({ error: "The threshold must be a whole number." })
+    .int("The threshold must be a whole number."),
+  /** How long the metric must stay over the threshold before the rule fires. */
+  holdSeconds: holdSecondsField.default(0),
+  /** How long it must stay back under before the rule resolves. */
+  resolveSeconds: holdSecondsField.default(0),
+  enabled: z.boolean().optional(),
+});
+
+export const alertRuleUpdateInput = z
+  .object({
+    name: ruleNameField.optional(),
+    metric: z.enum(schema.ALERT_METRICS).optional(),
+    threshold: z
+      .number({ error: "The threshold must be a whole number." })
+      .int("The threshold must be a whole number.")
+      .optional(),
+    holdSeconds: holdSecondsField.optional(),
+    resolveSeconds: holdSecondsField.optional(),
+    enabled: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "Send at least one field to change." });
+
+/** The bounds depend on the metric, so they are checked against the effective metric. */
+function checkThreshold(metric: AlertMetric, threshold: number) {
+  if (metric === "response_ms") {
+    if (threshold < 50 || threshold > 60_000) {
+      throw new HttpError(400, "A response time threshold must be 50 to 60000 ms.", "validation");
+    }
+    return;
+  }
+  if (threshold < 1 || threshold > 100) {
+    throw new HttpError(400, "A percent threshold must be a whole number from 1 to 100.", "validation");
+  }
+}
+
+type AlertRuleRow = typeof schema.alertRules.$inferSelect;
+type ApiAlertRuleRow = Omit<AlertRuleRow, "metric"> & { metric: AlertMetric };
+
+function isApiAlertRuleRow(row: AlertRuleRow): row is ApiAlertRuleRow {
+  return (schema.ALERT_METRICS as readonly string[]).includes(row.metric);
+}
+
+export type AlertRuleView = {
+  id: string;
+  name: string;
+  metric: AlertMetric;
+  threshold: number;
+  holdSeconds: number;
+  resolveSeconds: number;
+  enabled: boolean;
+  /** True while the rule is firing and has not resolved. */
+  firing: boolean;
+  /** When the current run of over-threshold checks began, if any. */
+  breachSince: string | null;
+  /** While firing: when the metric first went back under. */
+  recoveredSince: string | null;
+  firedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+function toRuleView(r: ApiAlertRuleRow): AlertRuleView {
+  return {
+    id: r.id,
+    name: r.name,
+    metric: r.metric,
+    threshold: r.threshold,
+    holdSeconds: r.holdSeconds,
+    resolveSeconds: r.resolveSeconds,
+    enabled: r.enabled,
+    firing: r.firedAt !== null,
+    breachSince: r.breachStartedAt ? r.breachStartedAt.toISOString() : null,
+    recoveredSince: r.recoveredAt ? r.recoveredAt.toISOString() : null,
+    firedAt: r.firedAt ? r.firedAt.toISOString() : null,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+async function ownedRule(userId: string, projectId: string, ruleId: string) {
+  const project = await getProjectForUser(userId, projectId);
+  const db = await getDb();
+  const row = await db
+    .select()
+    .from(schema.alertRules)
+    .where(and(eq(schema.alertRules.id, ruleId), eq(schema.alertRules.projectId, project.id)))
+    .get();
+  if (!row || !isApiAlertRuleRow(row)) throw notFound("Alert rule not found");
+  return { project, row };
+}
+
+export async function listAlertRules(userId: string, projectId: string): Promise<AlertRuleView[]> {
+  const project = await getProjectForUser(userId, projectId);
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(schema.alertRules)
+    .where(eq(schema.alertRules.projectId, project.id))
+    .orderBy(schema.alertRules.createdAt);
+  return rows.filter(isApiAlertRuleRow).map(toRuleView);
+}
+
+export async function createAlertRule(userId: string, projectId: string, raw: unknown): Promise<AlertRuleView> {
+  const input = alertRuleInput.parse(raw);
+  checkThreshold(input.metric, input.threshold);
+  const project = await getProjectForUser(userId, projectId);
+  const db = await getDb();
+  const id = newId();
+  const now = new Date();
+  await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      await assertCleanupAllowsWork(tx, userId, project.id);
+      const count = await tx
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.alertRules)
+        .where(eq(schema.alertRules.projectId, project.id))
+        .get();
+      if ((count?.n ?? 0) >= MAX_ALERT_RULES_PER_PROJECT) {
+        throw new HttpError(409, `A project can have up to ${MAX_ALERT_RULES_PER_PROJECT} alert rules. Delete one first.`, "limit");
+      }
+      await tx.insert(schema.alertRules).values({
+        id,
+        projectId: project.id,
+        name: input.name,
+        metric: input.metric,
+        threshold: input.threshold,
+        // The older minute-based rule fields are required by the shared table;
+        // these API rules use holdSeconds/resolveSeconds as their sole source.
+        comparison: "above",
+        durationMinutes: 0,
+        holdSeconds: input.holdSeconds,
+        resolveSeconds: input.resolveSeconds,
+        enabled: input.enabled ?? true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    })
+  );
+  await audit(userId, "alert_rule.create", project.id, { name: input.name, metric: input.metric });
+  return toRuleView((await ownedRule(userId, projectId, id)).row);
+}
+
+export async function updateAlertRule(
+  userId: string,
+  projectId: string,
+  ruleId: string,
+  raw: unknown
+): Promise<AlertRuleView> {
+  const input = alertRuleUpdateInput.parse(raw);
+  const { project, row } = await ownedRule(userId, projectId, ruleId);
+  const metric = input.metric ?? row.metric;
+  const threshold = input.threshold ?? row.threshold;
+  checkThreshold(metric, threshold);
+  const set: Partial<typeof schema.alertRules.$inferInsert> = { updatedAt: new Date() };
+  if (input.name !== undefined) set.name = input.name;
+  if (input.metric !== undefined) set.metric = input.metric;
+  if (input.threshold !== undefined) set.threshold = input.threshold;
+  if (input.holdSeconds !== undefined) set.holdSeconds = input.holdSeconds;
+  if (input.resolveSeconds !== undefined) set.resolveSeconds = input.resolveSeconds;
+  if (input.enabled !== undefined) set.enabled = input.enabled;
+  const db = await getDb();
+  await db
+    .update(schema.alertRules)
+    .set(set)
+    .where(and(eq(schema.alertRules.id, row.id), eq(schema.alertRules.projectId, project.id)));
+  await audit(userId, "alert_rule.update", project.id, {
+    name: input.name ?? row.name,
+    fields: Object.keys(input).join(", "),
+  });
+  return toRuleView((await ownedRule(userId, projectId, ruleId)).row);
+}
+
+export async function deleteAlertRule(userId: string, projectId: string, ruleId: string): Promise<void> {
+  const { project, row } = await ownedRule(userId, projectId, ruleId);
+  const db = await getDb();
+  await db
+    .delete(schema.alertRules)
+    .where(and(eq(schema.alertRules.id, row.id), eq(schema.alertRules.projectId, project.id)));
+  await audit(userId, "alert_rule.delete", project.id, { name: row.name });
+}
+
+// ------------------------------------------------------- destinations
+
+/** How many destinations one account may have. */
+export const MAX_DESTINATIONS_PER_USER = 20;
+/** How many destinations one project may send to. */
+export const MAX_ROUTES_PER_PROJECT = 10;
+/** How long destination delivery records are kept. */
+export const DESTINATION_DELIVERY_KEEP_MS = 30 * 86_400_000;
+/** A delivery still "pending" after this long was cut off (for example by a restart). */
+const DESTINATION_STALE_PENDING_MS = 10 * 60_000;
+
+const destinationContext = (id: string) => `destination:${id}`;
+
+export const destinationInput = z.object({
+  name: z
+    .string({ error: "Give the destination a name." })
+    .trim()
+    .min(1, "Give the destination a name.")
+    .max(60, "Names are at most 60 characters."),
+  kind: z.enum(schema.DESTINATION_KINDS),
+  url: z.string().trim().min(1, "The URL cannot be empty.").max(500),
+  enabled: z.boolean().optional(),
+}).superRefine((input, ctx) => {
+  if (input.kind === "email" && !mailtoRecipient(input.url)) {
+    ctx.addIssue({ code: "custom", path: ["url"], message: "Use a mailto: address with one email recipient." });
+  }
+});
+
+export const destinationUpdateInput = z
+  .object({
+    name: z.string().trim().min(1, "Give the destination a name.").max(60, "Names are at most 60 characters.").optional(),
+    url: z.string().trim().min(1, "The URL cannot be empty.").max(500).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "Send at least one field to change." });
+
+export const destinationRouteInput = z.object({
+  events: z
+    .array(z.enum(schema.NOTIFICATION_EVENTS))
+    .min(1, "Pick at least one event group.")
+    .max(schema.NOTIFICATION_EVENTS.length)
+    .transform((e) => [...new Set(e)]),
+});
+
+export type DestinationView = {
+  id: string;
+  name: string;
+  kind: DestinationKind;
+  host: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DestinationRouteView = { destination: DestinationView; events: NotificationEvent[] };
+/** The outcome of one delivery, as the ledger records it. */
+export type DestinationDeliveryView = {
+  id: string;
+  destinationId: string;
+  projectId: string | null;
+  event: string;
+  status: "pending" | "success" | "failed";
+  attempts: number;
+  lastErrorCode: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
+type DestinationRow = typeof schema.notificationDestinations.$inferSelect;
+type DeliverySource =
+  | { kind: "deployment" | "alert"; id: string }
+  | { kind: "alert-rule"; id: string; title: string; detail: string };
+
+/** Keep replay context in the existing ledger event field; transports receive the plain event name. */
+const DELIVERY_SOURCE_MARKER = "::egg-source::";
+
+function storeDeliverySource(event: string, source?: DeliverySource): string {
+  return source ? `${event}${DELIVERY_SOURCE_MARKER}${JSON.stringify(source)}` : event;
+}
+
+function readDeliverySource(value: string): { event: string; source?: DeliverySource } {
+  const marker = value.lastIndexOf(DELIVERY_SOURCE_MARKER);
+  if (marker < 0) return { event: value };
+  try {
+    const raw = JSON.parse(value.slice(marker + DELIVERY_SOURCE_MARKER.length)) as Partial<DeliverySource>;
+    if ((raw.kind === "deployment" || raw.kind === "alert") && typeof raw.id === "string" && raw.id.length > 0) {
+      return { event: value.slice(0, marker), source: { kind: raw.kind, id: raw.id } };
+    }
+    if (
+      raw.kind === "alert-rule" &&
+      typeof raw.id === "string" && raw.id.length > 0 &&
+      typeof raw.title === "string" && typeof raw.detail === "string"
+    ) {
+      return {
+        event: value.slice(0, marker),
+        source: { kind: raw.kind, id: raw.id, title: raw.title, detail: raw.detail },
+      };
+    }
+  } catch {
+    // Older or malformed event values remain readable as ordinary event names.
+  }
+  return { event: value };
+}
+
+function parseRouteEvents(raw: string): NotificationEvent[] {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    if (Array.isArray(v)) {
+      return v.filter((e): e is NotificationEvent => (schema.NOTIFICATION_EVENTS as readonly unknown[]).includes(e));
+    }
+  } catch {
+    // fall through
+  }
+  return [];
+}
+
+function hostOf(url: string): string {
+  if (url.slice(0, 7).toLowerCase() === "mailto:") {
+    return mailtoRecipient(url)?.split("@").at(-1)?.toLowerCase() ?? "";
+  }
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/** A mail destination is one explicit mailto recipient, with no headers or recipient list. */
+function mailtoRecipient(raw: string): string | null {
+  if (raw.slice(0, 7).toLowerCase() !== "mailto:") return null;
+  const recipient = raw.slice(7);
+  if (/[\r\n]/.test(recipient) || !z.string().email().max(254).safeParse(recipient).success) return null;
+  return recipient;
+}
+
+function toDestinationView(r: DestinationRow): DestinationView {
+  return {
+    id: r.id,
+    name: r.name,
+    kind: r.kind,
+    host: r.host,
+    enabled: r.enabled,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Validate the target URL for the destination's kind and return the form to
+ * store. Discord and Slack only accept their own incoming webhook addresses —
+ * a Discord destination holding a Slack URL would post Discord payloads where
+ * Slack cannot read them — and a generic webhook receiver must pass the
+ * outbound webhook SSRF rules. All refuse anything else with a 400.
+ */
+function validatedUrl(kind: DestinationKind, raw: string): string {
+  if (kind === "webhook") return parseWebhookUrl(raw).toString();
+  if (kind === "email") {
+    const recipient = mailtoRecipient(raw);
+    if (!recipient) throw new HttpError(400, "Use a mailto: address with one email recipient.", "validation");
+    return `mailto:${recipient}`;
+  }
+  const parsed = parseNotifyUrl(raw);
+  if (parsed.kind !== kind) {
+    throw new HttpError(
+      400,
+      kind === "discord" ? "Use a Discord incoming webhook URL." : "Use a Slack incoming webhook URL.",
+      "validation"
+    );
+  }
+  return parsed.url;
+}
+
+async function ownedDestination(userId: string, destinationId: string): Promise<DestinationRow> {
+  const db = await getDb();
+  const row = await db
+    .select()
+    .from(schema.notificationDestinations)
+    .where(
+      and(
+        eq(schema.notificationDestinations.id, destinationId),
+        eq(schema.notificationDestinations.userId, userId)
+      )
+    )
+    .get();
+  if (!row) throw notFound("Notification destination not found");
+  return row;
+}
+
+export async function listNotificationDestinations(userId: string): Promise<DestinationView[]> {
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(schema.notificationDestinations)
+    .where(eq(schema.notificationDestinations.userId, userId))
+    .orderBy(desc(schema.notificationDestinations.createdAt));
+  return rows.map(toDestinationView);
+}
+
+export async function createNotificationDestination(userId: string, raw: unknown): Promise<DestinationView> {
+  const input = destinationInput.parse(raw);
+  const url = validatedUrl(input.kind, input.url);
+  const db = await getDb();
+  const id = newId();
+  const now = new Date();
+  await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      await assertCleanupAllowsWork(tx, userId);
+      const count = await tx
+        .select({ n: sql<number>`count(*)` })
+        .from(schema.notificationDestinations)
+        .where(eq(schema.notificationDestinations.userId, userId))
+        .get();
+      if ((count?.n ?? 0) >= MAX_DESTINATIONS_PER_USER) {
+        throw new HttpError(409, `An account can have up to ${MAX_DESTINATIONS_PER_USER} destinations. Delete one first.`, "limit");
+      }
+      await tx.insert(schema.notificationDestinations).values({
+        id,
+        userId,
+        name: input.name,
+        kind: input.kind,
+        targetEnc: seal(JSON.stringify({ url }), destinationContext(id)),
+        host: hostOf(url),
+        enabled: input.enabled ?? true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    })
+  );
+  await audit(userId, "destination.create", id, { name: input.name, kind: input.kind, host: hostOf(url) });
+  return toDestinationView(await ownedDestination(userId, id));
+}
+
+export async function updateNotificationDestination(
+  userId: string,
+  destinationId: string,
+  raw: unknown
+): Promise<DestinationView> {
+  const input = destinationUpdateInput.parse(raw);
+  const row = await ownedDestination(userId, destinationId);
+  const db = await getDb();
+  const set: Partial<typeof schema.notificationDestinations.$inferInsert> = { updatedAt: new Date() };
+  let url: string | null = null;
+  if (input.url !== undefined) {
+    url = validatedUrl(row.kind, input.url);
+    set.targetEnc = seal(JSON.stringify({ url }), destinationContext(row.id));
+    set.host = hostOf(url);
+  }
+  if (input.name !== undefined) set.name = input.name;
+  if (input.enabled !== undefined) set.enabled = input.enabled;
+  await db
+    .update(schema.notificationDestinations)
+    .set(set)
+    .where(
+      and(
+        eq(schema.notificationDestinations.id, row.id),
+        eq(schema.notificationDestinations.userId, userId)
+      )
+    );
+  await audit(userId, "destination.update", row.id, { fields: Object.keys(input).join(", ") });
+  return toDestinationView(await ownedDestination(userId, row.id));
+}
+
+export async function deleteNotificationDestination(userId: string, destinationId: string): Promise<void> {
+  const row = await ownedDestination(userId, destinationId);
+  const db = await getDb();
+  await db
+    .delete(schema.notificationDestinations)
+    .where(
+      and(
+        eq(schema.notificationDestinations.id, row.id),
+        eq(schema.notificationDestinations.userId, userId)
+      )
+    );
+  await audit(userId, "destination.delete", row.id, { name: row.name });
+}
+
+/**
+ * Send one sample message so the owner can confirm the destination works. One
+ * attempt, no retries, plainly fake values.
+ */
+export async function sendTestDestination(
+  userId: string,
+  destinationId: string,
+  fetcher: Fetcher = fetch,
+  deps: DestinationSendDeps = {}
+): Promise<DestinationDeliveryView> {
+  const row = await ownedDestination(userId, destinationId);
+  const outcome = await deliverToDestination(
+    row,
+    { id: null, slug: null },
+    "destination.test",
+    {
+      title: "Test from Egg",
+      detail: "If you can read this, notifications will arrive here.",
+      link: appLink("/"),
+    },
+    fetcher,
+    deps
+  );
+  await audit(userId, "destination.test", row.id, { result: outcome.status, code: outcome.lastErrorCode });
+  return outcome;
+}
+
+// ------------------------------------------------------------------ routing
+
+export async function listProjectNotificationDestinations(
+  userId: string,
+  projectId: string
+): Promise<DestinationRouteView[]> {
+  const project = await getProjectForUser(userId, projectId);
+  const db = await getDb();
+  const rows = await db
+    .select({ route: schema.projectNotificationRoutes, destination: schema.notificationDestinations })
+    .from(schema.projectNotificationRoutes)
+    .innerJoin(
+      schema.notificationDestinations,
+      eq(schema.notificationDestinations.id, schema.projectNotificationRoutes.destinationId)
+    )
+    .where(eq(schema.projectNotificationRoutes.projectId, project.id))
+    .orderBy(desc(schema.projectNotificationRoutes.createdAt));
+  return rows.map((r) => ({
+    destination: toDestinationView(r.destination),
+    events: parseRouteEvents(r.route.events),
+  }));
+}
+
+/** Route one destination to a project, replacing the event groups it receives. */
+export async function setProjectNotificationDestination(
+  userId: string,
+  projectId: string,
+  destinationId: string,
+  raw: unknown
+): Promise<DestinationRouteView> {
+  const input = destinationRouteInput.parse(raw);
+  const project = await getProjectForUser(userId, projectId);
+  const destination = await ownedDestination(userId, destinationId);
+  const db = await getDb();
+  const existing = await db
+    .select({ id: schema.projectNotificationRoutes.id })
+    .from(schema.projectNotificationRoutes)
+    .where(
+      and(
+        eq(schema.projectNotificationRoutes.projectId, project.id),
+        eq(schema.projectNotificationRoutes.destinationId, destination.id)
+      )
+    )
+    .get();
+  if (!existing) {
+    await withLockRetry(() =>
+      db.transaction(async (tx) => {
+        await assertCleanupAllowsWork(tx, userId, project.id);
+        const count = await tx
+          .select({ n: sql<number>`count(*)` })
+          .from(schema.projectNotificationRoutes)
+          .where(eq(schema.projectNotificationRoutes.projectId, project.id))
+          .get();
+        if ((count?.n ?? 0) >= MAX_ROUTES_PER_PROJECT) {
+          throw new HttpError(409, `A project can send to up to ${MAX_ROUTES_PER_PROJECT} destinations. Remove one first.`, "limit");
+        }
+        await tx.insert(schema.projectNotificationRoutes).values({
+          id: newId(),
+          projectId: project.id,
+          destinationId: destination.id,
+          events: JSON.stringify(input.events),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      })
+    );
+  } else {
+    await db
+      .update(schema.projectNotificationRoutes)
+      .set({ events: JSON.stringify(input.events), updatedAt: new Date() })
+      .where(eq(schema.projectNotificationRoutes.id, existing.id));
+  }
+  await audit(userId, "destination.route", project.id, {
+    name: destination.name,
+    events: input.events.join(", "),
+  });
+  return { destination: toDestinationView(destination), events: input.events };
+}
+
+export async function removeProjectNotificationDestination(
+  userId: string,
+  projectId: string,
+  destinationId: string
+): Promise<void> {
+  const project = await getProjectForUser(userId, projectId);
+  await ownedDestination(userId, destinationId);
+  const db = await getDb();
+  const removed = await db
+    .delete(schema.projectNotificationRoutes)
+    .where(
+      and(
+        eq(schema.projectNotificationRoutes.projectId, project.id),
+        eq(schema.projectNotificationRoutes.destinationId, destinationId)
+      )
+    )
+    .returning({ id: schema.projectNotificationRoutes.id });
+  if (removed.length === 0) throw notFound("This project does not send to that destination.");
+  await audit(userId, "destination.unroute", project.id);
+}
+
+// ------------------------------------------------------------------ sending
+
+export type DestinationSendDeps = {
+  lookup?: Lookup;
+  transport?: Transport;
+  sendMail?: (settings: SmtpSettings, to: string, subject: string, text: string) => Promise<void>;
+};
+
+export const MAX_REPLAY_PER_CALL = 25;
+const MAX_REPLAY_LIMIT = 50;
+const REPLAY_SOURCE_MATCH_MS = 10 * 60_000;
+
+export type ReplayDestinationEventsOptions = {
+  limit?: number;
+  since?: string | Date;
+  fetcher?: Fetcher;
+  deps?: DestinationSendDeps;
+};
+
+export type DestinationReplaySummary = {
+  destinationId: string;
+  replayed: number;
+  skipped: number;
+  failures: Array<{ deliveryId: string; errorCode: string | null }>;
+};
+
+/** The enabled destinations a project routes this event group to. */
+async function routesFor(projectId: string, group: NotificationEvent): Promise<DestinationRow[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({ destination: schema.notificationDestinations, events: schema.projectNotificationRoutes.events })
+    .from(schema.projectNotificationRoutes)
+    .innerJoin(
+      schema.notificationDestinations,
+      eq(schema.notificationDestinations.id, schema.projectNotificationRoutes.destinationId)
+    )
+    .where(
+      and(
+        eq(schema.projectNotificationRoutes.projectId, projectId),
+        eq(schema.notificationDestinations.enabled, true)
+      )
+    );
+  return rows
+    .filter((r) => parseRouteEvents(r.events).includes(group))
+    .map((r) => r.destination);
+}
+
+/** The stored URL, opened only to deliver. Unreadable after an APP_SECRET rotation. */
+function destinationTarget(row: DestinationRow): string {
+  const parsed = JSON.parse(open(row.targetEnc, destinationContext(row.id))) as { url?: unknown };
+  if (typeof parsed.url !== "string" || parsed.url.length === 0) {
+    throw new Error("The destination target is unreadable.");
+  }
+  return parsed.url;
+}
+
+/**
+ * Deliver one message to one destination and record the outcome in the
+ * delivery ledger: one attempt, a short error code only, never a response
+ * body. Never throws.
+ */
+async function deliverToDestination(
+  row: DestinationRow,
+  project: { id: string | null; slug: string | null },
+  event: string,
+  m: Message,
+  fetcher: Fetcher,
+  deps: DestinationSendDeps,
+  source?: DeliverySource
+): Promise<DestinationDeliveryView> {
+  const db = await getDb();
+  const deliveryId = newId();
+  const createdAt = new Date();
+  const ledgerEvent = storeDeliverySource(event, source);
+  await db.insert(schema.notificationDeliveries).values({
+    id: deliveryId,
+    destinationId: row.id,
+    projectId: project.id,
+    event: ledgerEvent,
+    status: "pending",
+    attempts: 0,
+    createdAt,
+  });
+  let status: "success" | "failed" = "failed";
+  let lastError: string | null = null;
+  try {
+    const url = destinationTarget(row);
+    if (row.kind === "email") {
+      const recipient = mailtoRecipient(url);
+      if (!recipient) throw new Error("The email destination is unreadable.");
+      const settings = await getSmtpSettings();
+      if (!settings) throw new SmtpSendError("smtp_not_configured");
+      await (deps.sendMail ?? sendSmtpMail)(settings, recipient, m.title, `${m.title}\n${m.detail}\n${m.link}`);
+    } else if (row.kind === "webhook") {
+      // A generic receiver gets a small JSON body over the same SSRF-checked
+      // transport the signed webhooks use. It is unsigned; owners who need a
+      // signature use a webhook instead.
+      await safePost(
+        new URL(url),
+        {
+          "Content-Type": "application/json",
+          "User-Agent": "Egg-Destinations/1",
+          "X-Egg-Event": event,
+        },
+        JSON.stringify({
+          event,
+          project: project.id && project.slug ? { id: project.id, slug: project.slug } : null,
+          title: m.title,
+          detail: m.detail,
+          link: m.link,
+          time: createdAt.toISOString(),
+        }),
+        { lookup: deps.lookup, transport: deps.transport }
+      );
+    } else {
+      await post(url, row.kind, m, fetcher);
+    }
+    status = "success";
+  } catch (err) {
+    lastError = err instanceof WebhookSendError
+      ? err.code
+      : err instanceof SmtpSendError
+        ? err.code
+        : err instanceof HttpError
+          ? "notify_failed"
+          : "internal";
+    console.warn("destination delivery failed", err instanceof Error ? err.message : err);
+  }
+  const finishedAt = new Date();
+  await db
+    .update(schema.notificationDeliveries)
+    .set({ status, attempts: 1, lastErrorCode: lastError, finishedAt })
+    .where(eq(schema.notificationDeliveries.id, deliveryId));
+  return {
+    id: deliveryId,
+    destinationId: row.id,
+    projectId: project.id,
+    event: ledgerEvent,
+    status,
+    attempts: 1,
+    lastErrorCode: lastError,
+    createdAt: createdAt.toISOString(),
+    finishedAt: finishedAt.toISOString(),
+  };
+}
+
+/**
+ * Send one message to every destination the project routes this event group
+ * to, recording each outcome in the delivery ledger. Never throws: a broken
+ * destination must not affect the alert or the deployment.
+ */
+export async function notifyDestinations(
+  project: { id: string; slug: string },
+  group: NotificationEvent,
+  event: string,
+  m: Message,
+  fetcher: Fetcher = fetch,
+  deps: DestinationSendDeps = {},
+  source?: DeliverySource
+): Promise<void> {
+  try {
+    const targets = await routesFor(project.id, group);
+    if (targets.length === 0) return;
+    await Promise.all(targets.map((row) => deliverToDestination(row, project, event, m, fetcher, deps, source)));
+  } catch (err) {
+    console.warn("destination delivery failed", err instanceof Error ? err.message : err);
+  }
+}
+
+async function replayMessageForDelivery(
+  delivery: typeof schema.notificationDeliveries.$inferSelect
+): Promise<{ event: string; project: typeof schema.projects.$inferSelect; message: Message; source?: DeliverySource } | null> {
+  if (!delivery.projectId) return null;
+  const { event, source } = readDeliverySource(delivery.event);
+  const db = await getDb();
+  const project = await db.select().from(schema.projects).where(eq(schema.projects.id, delivery.projectId)).get();
+  if (!project) return null;
+
+  if (event === "alert.rule" || event === "alert.rule.resolved") {
+    if (!source || source.kind !== "alert-rule") return null;
+    const rule = await db
+      .select({ id: schema.alertRules.id })
+      .from(schema.alertRules)
+      .where(and(eq(schema.alertRules.id, source.id), eq(schema.alertRules.projectId, project.id)))
+      .get();
+    if (!rule) return null;
+    return {
+      event,
+      project,
+      message: { title: source.title, detail: source.detail, link: appLink(`/projects/${project.slug}`) },
+      source,
+    };
+  }
+
+  if (event === "deployment.succeeded" || event === "deployment.failed") {
+    const state = event === "deployment.succeeded" ? "ready" : "error";
+    let dep: typeof schema.deployments.$inferSelect | undefined;
+    if (source) {
+      if (source.kind !== "deployment") return null;
+      dep = await db
+        .select()
+        .from(schema.deployments)
+        .where(
+          and(
+            eq(schema.deployments.id, source.id),
+            eq(schema.deployments.projectId, project.id),
+            eq(schema.deployments.state, state)
+          )
+        )
+        .get();
+    } else {
+      const sourceCutoff = new Date(delivery.createdAt.getTime() - REPLAY_SOURCE_MATCH_MS);
+      const candidates = await db
+        .select()
+        .from(schema.deployments)
+        .where(
+          and(
+            eq(schema.deployments.projectId, project.id),
+            eq(schema.deployments.state, state),
+            gte(schema.deployments.finishedAt, sourceCutoff),
+            lte(schema.deployments.finishedAt, delivery.createdAt)
+          )
+        )
+        .orderBy(desc(schema.deployments.finishedAt))
+        .limit(10);
+      const eventRows = await db
+        .select({ message: schema.alertEvents.message })
+        .from(schema.alertEvents)
+        .where(
+          and(
+            eq(schema.alertEvents.projectId, project.id),
+            eq(schema.alertEvents.type, "deploy"),
+            gte(schema.alertEvents.firedAt, sourceCutoff),
+            lte(schema.alertEvents.firedAt, delivery.createdAt)
+          )
+        )
+        .orderBy(desc(schema.alertEvents.firedAt))
+        .limit(10);
+      dep = candidates.find((candidate) => {
+        const rendered = deploymentNotificationMessage(project, candidate);
+        const storedMessage = `${rendered.title}. ${rendered.detail}`.slice(0, 400);
+        return eventRows.some((eventRow) => eventRow.message === storedMessage);
+      });
+    }
+    if (!dep || !dep.finishedAt || dep.finishedAt.getTime() > delivery.createdAt.getTime()) return null;
+    return {
+      event,
+      project,
+      message: deploymentNotificationMessage(project, dep),
+      source: { kind: "deployment", id: dep.id },
+    };
+  }
+
+  const alertMatch = /^alert\.(down|disk|memory|cpu|job)(\.resolved)?$/.exec(event);
+  if (!alertMatch) return null;
+  const type = alertMatch[1] as Exclude<AlertKind, "deploy">;
+  const phase = alertMatch[2] ? "resolve" : "fire";
+  let alert: typeof schema.alertEvents.$inferSelect | undefined;
+  if (source) {
+    if (source.kind !== "alert") return null;
+    alert = await db
+      .select()
+      .from(schema.alertEvents)
+      .where(and(eq(schema.alertEvents.id, source.id), eq(schema.alertEvents.projectId, project.id)))
+      .get();
+    if (!alert || alert.type !== type) return null;
+  } else {
+    const sourceCutoff = new Date(delivery.createdAt.getTime() - REPLAY_SOURCE_MATCH_MS);
+    const timestamp = phase === "resolve" ? schema.alertEvents.resolvedAt : schema.alertEvents.firedAt;
+    alert = await db
+      .select()
+      .from(schema.alertEvents)
+      .where(
+        and(
+          eq(schema.alertEvents.projectId, project.id),
+          eq(schema.alertEvents.type, type),
+          gte(timestamp, sourceCutoff),
+          lte(timestamp, delivery.createdAt)
+        )
+      )
+      .orderBy(desc(timestamp))
+      .limit(1)
+      .get();
+  }
+  if (!alert) return null;
+  if (phase === "resolve" && (!alert.resolvedAt || alert.resolvedAt.getTime() > delivery.createdAt.getTime())) return null;
+  if (phase === "fire" && alert.firedAt.getTime() > delivery.createdAt.getTime()) return null;
+
+  const message: Message = type === "job"
+    ? {
+        title: `${project.name}: scheduled job failed`,
+        detail: alert.message,
+        link: appLink(`/projects/${project.slug}`),
+      }
+    : {
+        title: titleFor(project, type, phase),
+        detail: phase === "fire" ? alert.message : `Recovered. The alert began with: ${alert.message}`,
+        link: appLink(`/projects/${project.slug}`),
+      };
+  return { event, project, message, source: { kind: "alert", id: alert.id } };
+}
+
+/** Re-send recent failed routed events to one destination, with a bounded number of attempts. */
+export async function replayDestinationEvents(
+  userId: string,
+  destinationId: string,
+  options: ReplayDestinationEventsOptions = {}
+): Promise<DestinationReplaySummary> {
+  const row = await ownedDestination(userId, destinationId);
+  if (!row.enabled) throw new HttpError(409, "Enable this notification destination before replaying deliveries.", "conflict");
+
+  const requestedLimit = options.limit ?? 10;
+  const limit = Number.isFinite(requestedLimit)
+    ? Math.max(1, Math.min(MAX_REPLAY_LIMIT, Math.trunc(requestedLimit)))
+    : 10;
+  let since: Date | undefined;
+  if (options.since !== undefined) {
+    since = options.since instanceof Date ? options.since : new Date(options.since);
+    if (!Number.isFinite(since.getTime())) throw new HttpError(400, "since must be a valid ISO date.", "validation");
+  }
+
+  const db = await getDb();
+  const conditions = [
+    eq(schema.notificationDeliveries.destinationId, row.id),
+    eq(schema.notificationDeliveries.status, "failed"),
+  ];
+  if (since) conditions.push(gte(schema.notificationDeliveries.createdAt, since));
+  const deliveries = await db
+    .select()
+    .from(schema.notificationDeliveries)
+    .where(and(...conditions))
+    .orderBy(desc(schema.notificationDeliveries.createdAt), desc(schema.notificationDeliveries.id))
+    .limit(limit);
+
+  const summary: DestinationReplaySummary = { destinationId: row.id, replayed: 0, skipped: 0, failures: [] };
+  const fetcher = options.fetcher ?? fetch;
+  const deps = options.deps ?? {};
+  for (const delivery of deliveries) {
+    if (summary.replayed >= MAX_REPLAY_PER_CALL) break;
+    const original = await replayMessageForDelivery(delivery);
+    if (!original) {
+      summary.skipped++;
+      continue;
+    }
+    const outcome = await deliverToDestination(
+      row,
+      { id: original.project.id, slug: original.project.slug },
+      original.event,
+      { ...original.message, title: `Replay: ${original.message.title}` },
+      fetcher,
+      deps,
+      original.source
+    );
+    summary.replayed++;
+    if (outcome.status === "failed") {
+      summary.failures.push({ deliveryId: outcome.id, errorCode: outcome.lastErrorCode });
+    }
+  }
+  return summary;
+}
+
+/**
+ * Tell the project's destinations that a custom alert rule fired or recovered.
+ * Called from the monitor after it has decided the phase. Never throws.
+ */
+export async function announceRuleAlert(
+  project: { id: string; slug: string; name: string },
+  rule: { id?: string; name: string },
+  phase: "fire" | "resolve",
+  detail: string,
+  fetcher: Fetcher = fetch,
+  deps: DestinationSendDeps = {}
+): Promise<void> {
+  const message: Message = {
+    title: phase === "fire" ? `${project.name}: ${rule.name} fired` : `${project.name}: ${rule.name} recovered`,
+    detail,
+    link: appLink(`/projects/${project.slug}`),
+  };
+  await notifyDestinations(
+    project,
+    "alerts",
+    phase === "fire" ? "alert.rule" : "alert.rule.resolved",
+    message,
+    fetcher,
+    deps,
+    rule.id ? { kind: "alert-rule", id: rule.id, title: message.title, detail: message.detail } : undefined
+  );
+}
+
+/** Drop delivery records older than 30 days and close ones that were cut off. */
+export async function pruneNotificationDeliveries(now = new Date()): Promise<void> {
+  const db = await getDb();
+  await db
+    .delete(schema.notificationDeliveries)
+    .where(
+      lt(
+        schema.notificationDeliveries.createdAt,
+        new Date(now.getTime() - DESTINATION_DELIVERY_KEEP_MS)
+      )
+    );
+  await db
+    .update(schema.notificationDeliveries)
+    .set({ status: "failed", lastErrorCode: "interrupted", finishedAt: now })
+    .where(
+      and(
+        eq(schema.notificationDeliveries.status, "pending"),
+        lt(schema.notificationDeliveries.createdAt, new Date(now.getTime() - DESTINATION_STALE_PENDING_MS))
+      )
+    );
 }

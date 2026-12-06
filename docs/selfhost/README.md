@@ -373,7 +373,7 @@ You do not need the GitHub App to start. Without it you can:
 - Import a **public** repository by pasting its address (`https://github.com/owner/name`).
 - Deploy by pressing **Deploy**, with a deploy hook (`POST /api/hooks/deploy/<token>`), or from the command line (see "Other commands").
 
-You need the App for private repositories, the repository picker, deploying on every push, and pull request previews. Only repositories on `github.com` can be cloned. Another host is refused with "Repositories on HOST are not supported yet. Supported: github.com."
+The App handles private GitHub repositories, the repository picker, GitHub push deploys, and pull request previews. It only sees `github.com`. Egg can also use GitLab, Gitea, Forgejo, Codeberg, and public HTTPS Git sources through their provider or generic source settings. Configure push webhooks for those sources in the repository host, as described below.
 
 ### Create the App
 
@@ -415,6 +415,14 @@ GitHub sends each push to `<webhook URL>`, so GitHub must be able to open that a
 - **On a server.** Set the Webhook URL to your public `APP_URL`.
 
 GitHub does not resend a failed delivery by itself. After Egg is back, use the App's recent deliveries list to redeliver.
+
+## Push deploys from other Git hosts
+
+In each repository host, add a push webhook pointed at `<APP_URL>/api/hooks/push/<token>`. Use the project's existing deploy-hook token (`ndh_...`); you do not need another credential. Set `<APP_URL>` to Egg's public HTTPS address so the host can reach it.
+
+GitLab sends `X-Gitlab-Event: Push Hook` (Egg also accepts `push`). Gitea and Codeberg send `X-Gitea-Event: push`. Forgejo sends `X-Forgejo-Event: push`. A GitLab body must include `object_kind: "push"`. For a generic host, omit those provider headers and send JSON with `ref` and `after`; `commits`, `head_commit`, `pusher`, and `deleted` are optional. A push-webhook deployment of a generic project pins the pushed commit, so the built source is exactly what the webhook reported.
+
+Turn on auto-deploy in Egg. A push to the production branch deploys production; another branch creates a preview. Include and exclude watch paths still apply. If the host sends no changed-path list, Egg deploys anyway.
 
 ## Settings, one by one
 
@@ -621,6 +629,51 @@ A project can build on GitHub and send Egg the finished release. Egg makes the w
 
 Do not save the production values as repository secrets: a workflow edited on any branch could read them. **Test connection** in Egg cannot see GitHub secrets or environment settings, so check these by hand. Anyone who can edit workflows can run code with the preview credentials and whatever else the repository allows, so treat workflow editors as trusted operators. Roles in Egg do not isolate Nest accounts from them. The Egg address must be reachable from GitHub's runners, which means a public `APP_URL`. A public `APP_URL` also puts the sign-in form on the open internet, so it is not compatible with keeping sign-in private; if you need both, keep other traffic out with your own access control (GitHub's runners must still reach the site), or leave push builds off.
 
+## Project API operations
+
+### Deploy a local folder
+
+Run `egg up my-app` from the folder you want to send to an existing project. The folder does not need a Git remote. `egg upload my-app` is an alias.
+
+Egg skips paths matched by the project's `.eggignore`-style rules. It sends a gzipped tar archive as the raw `application/gzip` body to `POST /api/v1/projects/{projectId}/deploy-archive`. The body can be up to 64 MiB. The endpoint returns `201` with `{ "deploymentId": "..." }` and requires a bearer token with `projects:write`.
+
+Projects configured to build on GitHub Actions or to deploy a prebuilt Compose image return `409`; an oversized archive returns `413`. An archive records no commit SHA. It is source, so Egg keeps the project's install, build, and start commands. The CLI then follows the build log.
+
+### Set per-project resource limits
+
+Use `GET /api/v1/projects/{projectId}/resource-limits` to read limits and `PUT` on the same path to change them. Reads need `projects:read`; writes need `projects:write`. Set `cpuCores` to a value greater than 0 through 16 with at most two decimal places. Set `memoryLimitMb` to a whole megabyte value from 128 through 65536. Omitted fields keep their saved values; `null` clears a field, and setting both to `null` removes both ceilings.
+
+These ceilings apply only to production and tighten, never loosen, the host's runtime defaults. Previews keep the server's runtime ceilings, and rollbacks reapply the same project ceilings. For example, this sets a 1.5-core and 2048 MB ceiling:
+
+```json
+{ "cpuCores": 1.5, "memoryLimitMb": 2048 }
+```
+
+### Replay failed notifications
+
+`POST /api/v1/notification-destinations/{destinationId}/replay` re-sends recent failed deployment and alert deliveries. It needs a bearer token with `notifications:read`. The optional `limit` says how many failed deliveries to inspect (default 10, maximum 50); `since` filters by an ISO datetime. Egg attempts at most 25 messages per call, labels each message title with `Replay:`, and returns `{destinationId, replayed, skipped, failures}` even when delivery attempts fail. A disabled destination returns `409`.
+
+For example, inspect up to 20 failures since the start of December:
+
+```json
+{ "limit": 20, "since": "2026-12-01T00:00:00.000Z" }
+```
+
+### Use named environment references
+
+A value can use `${NAME}` to borrow another value in the same merged record of account-wide shared values and the project's values. The project wins when both define a name. Egg expands references recursively and without regard to order, up to 10 levels, once at deploy time before it writes the release's environment file. A cycle stops at the back-reference; missing or invalid names stay literal. Only `${NAME}` expands, so a bare `$NAME` in a password or shell snippet stays unchanged.
+
+For example, a shared value can supply the host used by a project value:
+
+```dotenv
+# Shared set
+API_HOST=api.example.com
+# Project value
+API_BASE=https://${API_HOST}/v1
+```
+
+Egg writes `API_BASE=https://api.example.com/v1` to the release environment file.
+
 ## Drain and clean up Egg-managed deployments
 
 Settings and Account offer **Clean up and delete account**. Project Settings offers the same operation for one project. Type the displayed name and review the final confirmation to schedule it. No cleanup is scheduled merely by opening the page.
@@ -651,6 +704,14 @@ Before account deletion finishes, save the manual-removal links shown in its con
 - **Terminal, File changes and Removing leftovers start off** for every server. Leave them off until you need them.
 - **Apps on a server you own** listen on `0.0.0.0` on their port. Block those ports in the firewall unless you want the app open on plain `http`.
 
+### Project configuration findings
+
+Egg flags a configured prebuilt Compose image tagged `latest`, `main`, `master`, `dev`, or `nightly`, without regard to case. An untagged image counts as `latest`; a digest reference does not trigger this finding. Pin a version tag or digest.
+
+```yaml
+image: example/app:latest
+```
+
 ### Private vulnerability inbox
 
 Set `SECURITY_REPORT_ADMIN_ID` to the exact Egg database user id of the administrator, then restart the app. The id is returned by `/api/me` while signed in and is also available in the local `users` table. Names and email addresses do not grant access. With this setting empty, the public form refuses submissions and the inbox denies access. The administrator opens `/security/reports`; public visitors submit from `/security#report`.
@@ -679,11 +740,12 @@ Caddy (`deploy/Caddyfile`) refuses an oversized body before the app sees it, and
 | --- | --- |
 | Every path not listed below | 1 MiB |
 | `/api/builds/upload` (a release sent from GitHub Actions) | 500 MiB |
+| `/api/v1/projects/<id>/deploy-archive` (gzipped source from `egg up`) | 64 MiB |
 | `/api/projects/<id>/files/write` (file uploads) | 50 MiB |
 | `/api/webhooks/github` | 5 MiB |
 | `/api/security-reports` | 5 MiB |
 
-Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit the two public paths, the webhook and the security reports.
+Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, and `/api/security-reports`.
 
 ### Variables and static sites: rotate old values
 
@@ -754,8 +816,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 | "Could not reach the Nest SSH host (...)" | Connection refused, host not found or reset. | Check `NEST_HOST` and `NEST_PORT` as they were when you added the server. |
 | "systemd is not available in this container, so Egg cannot keep your apps running or restart them." | The target has no running systemd. | Egg cannot deploy there. |
 | "SSH did not log in as root. Nest normally does; without root, installing the service files may fail." | A non-root user. | Use root, or make sure that user can write to `UNIT_DIR` and run `systemctl`. Not tested. |
-| "Repositories on HOST are not supported yet. Supported: github.com." | Only GitHub is supported. | Use a `github.com` repository. |
-| "Only plain https repository URLs are supported." | The address has a username, a password or is not https. | Use `https://github.com/owner/name`. |
+| "Only plain https repository URLs are supported." | The address has a username, a password or is not https. | Use the repository's HTTPS URL without credentials. |
 | "The GitHub App is not configured." | One of the five required GitHub values (App ID, private key, client id, client secret, webhook secret) is empty. | Set all five and restart. |
 | The webhook answers 503 `webhook not configured` | `GITHUB_WEBHOOK_SECRET` is empty. | Set it. |
 | The webhook answers 401 `bad signature` | The secret in GitHub and in Egg differ. | Make them the same. |

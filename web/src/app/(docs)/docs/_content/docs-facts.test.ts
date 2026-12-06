@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ANALYTICS_FEATURES, ANALYTICS_FEATURE_LABELS, parseAnalyticsDefaults } from "@/lib/analytics-defaults";
@@ -29,6 +30,25 @@ import { probeIssues, type NestProbe } from "@/server/ssh/probe";
 import { MAX_SERVERS_PER_USER } from "@/server/servers";
 import { JOB_TIMEOUT_SECONDS } from "@/server/deploy/jobs-remote";
 import { MAX_JOBS_PER_PROJECT } from "@/server/scheduled-jobs";
+import {
+  DESTINATION_DELIVERY_KEEP_MS,
+  MAX_ALERT_RULES_PER_PROJECT,
+  MAX_DESTINATIONS_PER_USER,
+  MAX_REPLAY_PER_CALL,
+  MAX_ROUTES_PER_PROJECT,
+} from "@/server/notify";
+import { MAX_REGISTRY_CREDENTIALS } from "@/server/registry-credentials";
+import { USAGE_RETENTION_HOURS, USAGE_WINDOWS } from "@/server/usage-advisor";
+import {
+  MAX_PROJECT_CPU_CORES,
+  MAX_PROJECT_CPU_DECIMAL_PLACES,
+  MAX_PROJECT_MEMORY_LIMIT_MB,
+  MIN_PROJECT_CPU_CORES,
+  MIN_PROJECT_MEMORY_LIMIT_MB,
+} from "@/server/project-limits";
+import { resolveEnvReferences } from "@/server/env-refs";
+import { normalizePushPayload } from "@/server/providers/push-webhook";
+import { POST as pushWebhookPost } from "@/app/api/hooks/push/[token]/route";
 import { WORKFLOW_PATH, WORKFLOW_SECRET_LIST, PRODUCTION_ENVIRONMENT } from "@/server/builds/workflow";
 import { MAX_ARCHIVE_BYTES } from "@/server/deploy/build";
 import { GETTING_STARTED_STEPS } from "./guide-c";
@@ -623,7 +643,7 @@ describe("Run Egg yourself and the self-hosting guide", () => {
     expect(guide).toContain("At least 2048 MB of free disk");
   });
 
-  it("says only github.com repositories can be cloned, with the message the code gives", () => {
+  it("keeps the GitHub-App clone rule strict and documents the other Git hosts", () => {
     let message = "";
     try {
       assertCloneUrl("https://gitlab.com/owner/name");
@@ -631,7 +651,8 @@ describe("Run Egg yourself and the self-hosting guide", () => {
       message = (err as Error).message;
     }
     expect(message).toBe("Repositories on gitlab.com are not supported yet. Supported: github.com.");
-    expect(guide).toContain(message.replace("gitlab.com", "HOST"));
+    expect(read("web/src/server/deploy/build.ts")).toContain('if (req.source.provider !== "generic") assertCloneUrl(req.source.cloneUrl);');
+    expect(guide).toContain("Egg can also use GitLab, Gitea, Forgejo, Codeberg, and public HTTPS Git sources through their provider or generic source settings");
   });
 
   it("gives the GitHub App settings the code and the manifest script use", () => {
@@ -754,5 +775,196 @@ describe("the self-hosting guide: request limits, GitHub Actions credentials and
     const runtime = read("web/src/server/deploy/runtime.ts");
     expect(runtime).toContain("Only GET and HEAD are answered.");
     expect(runtime).toContain("python3 -c ${shellQuote(STATIC_PYTHON_SCRIPT)} ${port}");
+  });
+});
+
+describe("new backend documentation facts", () => {
+  const limits = html("limits");
+  const projects = html("projects");
+  const notifications = html("notifications");
+  const monitoring = html("monitoring");
+
+  it("matches the private registry credential cap", () => {
+    expect(MAX_REGISTRY_CREDENTIALS).toBe(10);
+    expect(limits).toContain("10 per project.");
+    expect(projects).toContain("up to 10 registry credentials");
+  });
+
+  it("matches custom alert and notification destination caps", () => {
+    expect(MAX_ALERT_RULES_PER_PROJECT).toBe(20);
+    expect(MAX_DESTINATIONS_PER_USER).toBe(20);
+    expect(MAX_ROUTES_PER_PROJECT).toBe(10);
+    expect(limits).toContain("20 per project.");
+    expect(limits).toContain("20 per account; route to 10 per project.");
+    expect(monitoring).toContain("up to 20 custom alert rules");
+    expect(notifications).toContain("up to 20 destinations");
+    expect(notifications).toContain("up to 10");
+  });
+
+  it("matches destination delivery retention", () => {
+    expect(DESTINATION_DELIVERY_KEEP_MS).toBe(30 * 86_400_000);
+    expect(limits).toContain("Destination delivery history");
+    expect(notifications).toContain("keeps those records for 30 days");
+  });
+
+  it("matches the usage API windows and sample retention", () => {
+    expect(USAGE_WINDOWS).toEqual({ "24h": 24, "7d": 7 * 24, "30d": 30 * 24 });
+    expect(USAGE_RETENTION_HOURS).toBe(7 * 24);
+    expect(monitoring).toContain("24h");
+    expect(monitoring).toContain("7d");
+    expect(monitoring).toContain("30d");
+    expect(monitoring).toContain("Egg retains seven days of resource samples");
+    expect(monitoring).toContain("168 hours");
+    expect(monitoring).toContain("GET /api/v1/usage");
+    expect(monitoring).toContain("getUsage()");
+    expect(monitoring).toContain("cpuMeanPercent");
+    expect(monitoring).toContain("memPeakMb");
+    const usageSource = read("web/src/server/api-v1-account-usage.ts");
+    expect(usageSource).toContain('id: "get_usage"');
+    expect(usageSource).toContain('scope: "resources:read"');
+    expect(usageSource).toContain("sampleCoverageHours");
+  });
+});
+
+describe("new deployment and account documentation facts", () => {
+  const projects = html("projects");
+  const hooks = html("hooks");
+  const env = html("env");
+  const notifications = html("notifications");
+  const security = html("security");
+  const status = html("status-page");
+
+  it("documents the other Git push webhook headers, body cap and delivery guards", () => {
+    const sha = "a".repeat(40);
+    const payload = { ref: "refs/heads/main", after: sha, object_kind: "push" };
+    for (const [header, value, provider] of [
+      ["x-gitlab-event", "Push Hook", "gitlab"],
+      ["x-gitea-event", "push", "gitea"],
+      ["x-forgejo-event", "push", "forgejo"],
+    ] as const) {
+      expect(normalizePushPayload(new Headers({ [header]: value }), payload)).toMatchObject({
+        handled: true,
+        push: { provider, branch: "main", sha },
+      });
+    }
+    expect(normalizePushPayload(new Headers(), payload)).toMatchObject({
+      handled: true,
+      push: { provider: "generic", branch: "main", sha },
+    });
+    expect(normalizePushPayload(new Headers(), { ...payload, ref: "refs/tags/v1" }).handled).toBe(false);
+
+    const route = read("web/src/app/api/hooks/push/[token]/route.ts");
+    const pushSource = read("web/src/server/providers/push-webhook.ts");
+    const projectSource = read("web/src/server/projects.ts");
+    const projectSettings = read("web/src/components/project-settings.tsx");
+    expect(route).toContain("const MAX_BODY_BYTES = 1024 * 1024;");
+    expect(route).toContain("return ok(result, 202)");
+    expect(pushSource).toContain('const TOKEN_PREFIX = "ndh_"');
+    expect(pushSource).toContain("claimDelivery(eventHash)");
+    expect(pushSource).toContain("watchPathsOf(project)");
+    expect(pushSource).toContain('inArray(schema.deployments.state, ["queued", "building", "deploying"])');
+    expect(pushSource).toContain("if (!project.autoDeploy) return { handled: true, deployments: [] }");
+    expect(projectSettings).toContain("disabled={!githubPush}");
+    expect(projectSource).toContain('autoDeploy: isImage || prebuilt || sourceProvider !== "github" || input.adopted ? false : input.autoDeploy');
+    for (const phrase of ["X-Gitlab-Event", "X-Gitea-Event", "X-Forgejo-Event", "1 MiB", "Duplicate", "watch paths"]) {
+      expect(hooks, phrase).toContain(phrase);
+    }
+    expect(hooks).toContain("/api/hooks/push/");
+    expect(hooks).toContain("reported commit");
+    expect(hooks).toContain("only for GitHub-connected");
+    expect(hooks).toContain("202");
+    expect(hooks).toContain("queues no deployment");
+
+    const pipeline = read("web/src/server/deploy/pipeline.ts");
+    expect(pipeline).toContain('const sha = dep.source === "redeploy" || dep.source === "webhook" ? dep.commitSha : null;');
+    expect(pipeline).toContain('token: null, provider: "generic", sha');
+  });
+
+  it("rejects a push webhook request body larger than 1 MiB", async () => {
+    const request = new NextRequest("http://localhost/api/hooks/push/ndh_test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "x".repeat(1024 * 1024 + 1),
+    });
+    const response = await pushWebhookPost(request, { params: Promise.resolve({ token: "ndh_test" }) });
+    expect(response.status).toBe(413);
+    expect(hooks).toContain("1 MiB");
+  });
+
+  it("matches project resource limit bounds, production enforcement and SDK methods", () => {
+    expect(MIN_PROJECT_CPU_CORES).toBe(0);
+    expect(MAX_PROJECT_CPU_CORES).toBe(16);
+    expect(MAX_PROJECT_CPU_DECIMAL_PLACES).toBe(2);
+    expect(MIN_PROJECT_MEMORY_LIMIT_MB).toBe(128);
+    expect(MAX_PROJECT_MEMORY_LIMIT_MB).toBe(65_536);
+    for (const phrase of [
+      "greater than 0",
+      "16 cores",
+      "two decimal places",
+      "128 through 65,536 MB",
+      "Previews keep the server ceilings",
+      "getProjectResourceLimits(projectId)",
+      "setProjectResourceLimits(projectId, changes)",
+    ]) {
+      expect(projects, phrase).toContain(phrase);
+    }
+    const pipeline = read("web/src/server/deploy/pipeline.ts");
+    expect(pipeline).toContain('const projectLimits = dep.env === "production"');
+    expect(pipeline).toContain("Math.min(");
+    expect(pipeline).toContain("projectLimits.memoryLimitMb");
+    expect(pipeline).toContain("Rollbacks are production deploys");
+    const remote = read("web/src/server/deploy/remote.ts");
+    expect(remote).toContain("CPUQuota=");
+    expect(remote).toContain("MemoryMax=");
+    const sdk = read("web/src/lib/sdk/egg.ts");
+    expect(sdk).toContain("getProjectResourceLimits(projectId");
+    expect(sdk).toContain("setProjectResourceLimits(");
+    expect(html("limits")).toContain("Production project runtime ceilings");
+  });
+
+  it("documents named environment references and the resolver depth", () => {
+    const chain: Record<string, string> = {};
+    for (let i = 0; i <= 11; i++) chain[`VAR${i}`] = i === 11 ? "resolved" : `\${VAR${i + 1}}`;
+    expect(resolveEnvReferences({ BASE: "https://example.test", API: "${BASE}/api" }).API).toBe("https://example.test/api");
+    expect(resolveEnvReferences(chain).VAR0).toBe("${VAR11}");
+    for (const phrase of ["${NAME}", "same deployment", "chains", "cycle", "10 steps"]) {
+      expect(env, phrase).toContain(phrase);
+    }
+  });
+
+  it("matches replayed destination deliveries and the API contract", () => {
+    expect(MAX_REPLAY_PER_CALL).toBe(25);
+    const destinationApi = read("web/src/server/api-v1-notification-destinations.ts");
+    expect(destinationApi).toContain('id: "replay_destination_events"');
+    expect(destinationApi).toContain('path: "/notification-destinations/{destinationId}/replay"');
+    expect(destinationApi).toContain('scope: "notifications:read"');
+    expect(destinationApi).toContain('At most ${MAX_REPLAY_PER_CALL} messages are attempted per call.');
+    for (const phrase of ["/notification-destinations/{destinationId}/replay", "Replay:", "up to 25", "replayed", "skipped", "failures"]) {
+      expect(notifications, phrase).toContain(phrase);
+    }
+  });
+
+  it("matches mutable image tag findings and public status collections", () => {
+    const securitySource = read("web/src/server/config-security.ts");
+    expect(securitySource).toContain('const MUTABLE_IMAGE_TAGS = new Set(["latest", "main", "master", "dev", "nightly"]);');
+    expect(securitySource).toContain('prebuiltImage.includes("@sha256:")');
+    expect(securitySource).toContain('kind: "mutable_image_tag"');
+    expect(securitySource).toContain('severity: "medium"');
+    expect(projects).toContain("mutable_image_tag");
+    expect(security).toContain("mutable_image_tag");
+
+    const page = read("web/src/app/status/collections/[key]/page.tsx");
+    const data = read("web/src/server/status-collections.ts");
+    const jsonRoute = read("web/src/app/api/status/collections/[key]/route.ts");
+    const proxy = read("web/src/proxy.ts");
+    expect(page).toContain("member.monitorState");
+    expect(page).toContain("member.lastDeployAge");
+    expect(data).toContain('eq(schema.deployments.env, "production")');
+    expect(data).toContain('eq(schema.deployments.state, "ready")');
+    expect(jsonRoute).toContain("getPublicCollection(key)");
+    expect(proxy).toContain("/^\\/api\\/status\\//");
+    expect(status).toContain("/status/collections/");
+    expect(status).toContain("/api/status/collections/");
+    expect(status).toContain("last successful production deploy");
   });
 });

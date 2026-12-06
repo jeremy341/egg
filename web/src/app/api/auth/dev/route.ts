@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import {
   SESSION_COOKIE,
   createSession,
@@ -11,6 +12,8 @@ import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { readTextLimited } from "@/server/body-limit";
 import { localCredential } from "@/server/auth/local-credential";
 import { verifyLocalPassword } from "@/server/auth/local-password";
+import { getDb, schema } from "@/server/db";
+import { assertSignupsEnabled } from "@/server/instance-flags";
 
 /**
  * Local development only. Signs in as a made-up user so the app can be used
@@ -32,8 +35,15 @@ export const POST = handle(async (req: NextRequest) => {
   }
   const raw = String(form.get("name") ?? "").trim() || "dev";
   const name = raw.slice(0, 40);
+  const identity = `dev:${name.toLowerCase()}`;
+  const db = await getDb();
+  const existing = await db.select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.hackClubId, identity))
+    .get();
+  if (!existing) await assertSignupsEnabled();
   const user = await upsertUser({
-    id: `dev:${name.toLowerCase()}`,
+    id: identity,
     name,
     email: null,
     slackId: null,

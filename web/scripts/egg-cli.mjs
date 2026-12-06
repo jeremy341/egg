@@ -18,6 +18,12 @@ import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
 
 import { GROUPS } from "./egg-cli-groups/index.mjs";
+import {
+  LEGACY_COMMANDS,
+  LEGACY_OPTION_TYPES,
+  parseCli as parseLegacyCli,
+  run as runLegacyCli,
+} from "./egg-cli-legacy.mjs";
 
 const FINAL_STATES = new Set(["ready", "error", "canceled"]);
 const POLL_MS = 2000;
@@ -245,8 +251,19 @@ const BASE_COMMANDS = [
 ];
 
 // Command groups are merged in from web/scripts/egg-cli-groups. Base entries come first.
-export const COMMANDS = [...BASE_COMMANDS, ...GROUPS.flatMap((group) => group.commands)];
-const OPTION_TYPES = Object.assign({}, BASE_OPTION_TYPES, ...GROUPS.map((group) => group.optionTypes));
+// The local CLI still has a few commands that main has not migrated into those groups.
+const PRIMARY_COMMANDS = [...BASE_COMMANDS, ...GROUPS.flatMap((group) => group.commands)];
+const PRIMARY_COMMAND_NAMES = new Set(PRIMARY_COMMANDS.map(({ name }) => name));
+const LEGACY_ONLY_COMMAND_NAMES = new Set(Object.keys(LEGACY_COMMANDS).filter((name) => !PRIMARY_COMMAND_NAMES.has(name)));
+const LEGACY_ONLY_COMMANDS = [...LEGACY_ONLY_COMMAND_NAMES].map((name) => ({
+  name,
+  args: LEGACY_COMMANDS[name].args,
+  options: LEGACY_COMMANDS[name].options,
+  description: "Compatibility command carried forward from the local CLI.",
+  runner: "legacy",
+}));
+export const COMMANDS = [...PRIMARY_COMMANDS, ...LEGACY_ONLY_COMMANDS];
+const OPTION_TYPES = Object.assign({}, BASE_OPTION_TYPES, ...GROUPS.map((group) => group.optionTypes), LEGACY_OPTION_TYPES);
 const LOCAL_COMMANDS = new Set(COMMANDS.filter((command) => command.local).map((command) => command.name));
 const optionKey = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 const fail = (message) => ({ ok: false, message });
@@ -302,6 +319,9 @@ function parseDuration(value) {
 
 /** Parse arguments according to COMMANDS, which is also the source for help output. */
 export function parseCli(argv) {
+  const legacy = parseLegacyCli(argv);
+  if (legacy.ok && LEGACY_ONLY_COMMAND_NAMES.has(legacy.command)) return { ...legacy, legacy: true };
+
   const flags = { json: false, showSecrets: false, help: false, wait: false, follow: false, dev: false };
   const words = [];
   let optionsEnded = false;
@@ -1302,7 +1322,7 @@ export async function run(argv, deps = {}) {
   const token = (parsed.ok ? parsed.flags.token : undefined) ?? env.EGG_TOKEN ?? "";
   const selectedToken = String(token).trim();
   const secrets = [selectedToken, String(env.EGG_TOKEN ?? "").trim()];
-  if (parsed.ok && parsed.command === "env set") secrets.push(parsed.args[2]);
+  if (parsed.ok && (parsed.command === "env set" || parsed.command === "env sets set")) secrets.push(parsed.args.at(-1));
   const hide = (text) => secrets.filter(Boolean).reduce((result, secret) => result.split(secret).join("[hidden]"), clean(text));
   const out = (text) => void stdout.write(hide(text));
   const err = (text) => void stderr.write(hide(text.endsWith("\n") ? text : `${text}\n`));
@@ -1331,6 +1351,14 @@ export async function run(argv, deps = {}) {
   if (parsed.command === "help") {
     out(USAGE);
     return 0;
+  }
+  if (parsed.legacy) {
+    const legacyEnv = { ...env };
+    if (parsed.flags.token !== undefined) legacyEnv.EGG_TOKEN = parsed.flags.token;
+    if (parsed.flags.url !== undefined) legacyEnv.EGG_URL = parsed.flags.url;
+    const legacyStdout = { isTTY, write: (text) => stdout.write(hide(text)) };
+    const legacyStderr = { isTTY, write: (text) => stderr.write(hide(text)) };
+    return runLegacyCli(argv, { ...full, env: legacyEnv, stdout: legacyStdout, stderr: legacyStderr });
   }
 
   // Commands marked offline: true run without a token or server, and get no client.
