@@ -6,7 +6,7 @@ import { emailCodeSigninEnabled } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, notFound, readJson } from "@/server/http";
 import { LOGIN_ERRORS } from "@/lib/login-errors";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 
 const input = z.object({ email: z.string().max(320) });
 
@@ -20,8 +20,12 @@ export const POST = handle(async (req: NextRequest) => {
   const email = normalizeEmail(body.email);
   const digest = sha256Hex(email);
   const ip = clientIp(req.headers);
-  enforceRateLimit("signIn", ip ?? `email-code-request:${digest}`);
-  enforceRateLimit("signIn", `email-code-request-email:${digest}`);
+  const requestKey = ip ?? `email-code-request:${digest}`;
+  const emailKey = `email-code-request-email:${digest}`;
+  enforceRateLimit("signIn", requestKey);
+  await enforcePersistentRateLimit("signIn", requestKey);
+  enforceRateLimit("signIn", emailKey);
+  await enforcePersistentRateLimit("signIn", emailKey);
   await issueEmailCode(email);
   return NextResponse.json({ ok: true, message: EMAIL_CODE_REQUEST_ANSWER });
 });

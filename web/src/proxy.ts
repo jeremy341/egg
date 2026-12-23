@@ -18,6 +18,8 @@ const PUBLIC = [
   /^\/login$/,
   /^\/login\/link$/,
   /^\/api\/health$/,
+  // Prometheus metrics use their own bearer token in the route, not a browser session.
+  /^\/api\/metrics$/,
   /^\/api\/auth\//,
   /^\/api\/webhooks\//,
   /^\/api\/hooks\//,

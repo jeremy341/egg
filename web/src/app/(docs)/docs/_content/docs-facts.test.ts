@@ -523,7 +523,7 @@ describe("Run Egg yourself and the self-hosting guide", () => {
     expect(page).toContain("5 minutes");
     expect(page).toContain("at least 12 characters");
     expect(guide).toContain("at least 12 characters and at most 256 bytes");
-    expect(guide).toContain("A sign-in lasts 30 days.");
+    expect(guide).toContain("By default a sign-in lasts 30 days.");
     expect(guide).toContain("5 minutes");
   });
 
@@ -548,10 +548,13 @@ describe("Run Egg yourself and the self-hosting guide", () => {
 
   it("describes how the confirmation behaves with and without Hack Club, as the routes do", () => {
     const reauth = read("web/src/app/api/auth/reauth/route.ts");
-    // Without Hack Club, local mode and the development sign-in skip the prompt; otherwise it is "not_configured".
-    expect(reauth).toMatch(/if \(!hackClubConfigured\(\)\) \{[\s\S]*localModeEnabled\(\)[\s\S]*markFreshAuth/);
+    // The local owner confirms with the local password; only development sign-in skips the prompt.
+    expect(reauth).toContain('if (id.startsWith("local:")) return toPassword();');
+    expect(reauth).toContain("DEV_LOGIN");
+    expect(reauth).not.toContain("localModeEnabled()");
     expect(reauth).toContain("reauth=not_configured");
-    // With Hack Club set up, the callback only accepts the same Hack Club account, so the local owner gets "mismatch".
+    expect(guide).toContain("| Hack Club not set up, `LOCAL_MODE=1` | Egg asks for the local password on the confirmation page. |");
+    // The callback still accepts only the same Hack Club account during provider confirmation.
     expect(read("web/src/app/api/auth/callback/route.ts")).toContain('back("mismatch", "/account")');
     expect(guide).toContain("?reauth=not_configured");
     expect(guide).toContain("?reauth=mismatch");
@@ -999,5 +1002,13 @@ describe("self-hosted database backup and restore instructions", () => {
     expect(production).toContain("BACKUP_RCLONE_REMOTE");
     expect(guide).toContain("BACKUP_SCHEDULE_HOURS");
     expect(guide).toContain("BACKUP_KEEP");
+  });
+});
+
+describe("self-hosted rate-limit durability", () => {
+  it("documents that selected sign-in limits are shared and survive restarts", () => {
+    const production = read("docs/selfhost/PRODUCTION.md");
+    expect(production).toContain("those limits survive restarts and apply across app processes.");
+    expect(production).toContain("Other rate limits remain in memory and clear on restart.");
   });
 });

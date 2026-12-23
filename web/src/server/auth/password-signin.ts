@@ -207,8 +207,8 @@ export async function revokeAllSessions(userId: string): Promise<number> {
 }
 
 let dummyHash: Promise<string> | null = null;
-/** A real hash nobody can match, so an unknown account costs the same time as a known one. */
-function decoyHash(): Promise<string> {
+/** A real hash nobody can match, so an unavailable credential costs the same time as a known one. */
+export function decoyPasswordHash(): Promise<string> {
   return (dummyHash ??= hashLocalPassword(randomBytes(18).toString("base64url")));
 }
 
@@ -234,7 +234,7 @@ export async function authenticatePasswordAccount(
           .where(sql`lower(${schema.users.email}) = ${email}`)
           .limit(3);
   if (candidates.length === 0) {
-    const decoy = await decoyHash();
+    const decoy = await decoyPasswordHash();
     await credentialAccepts({ passwordHash: decoy, recoveryKeyHash: decoy }, proof);
     return null;
   }

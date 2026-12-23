@@ -7,7 +7,7 @@ import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { handle } from "@/server/http";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { redeemLoginLinkDetailed } from "@/server/login-links";
 
 const INVALID_LINK = "login_link_invalid";
@@ -37,8 +37,13 @@ export const POST = handle(async (req: NextRequest) => {
   const token = req.nextUrl.searchParams.get("token") ?? "";
   const digest = sha256Hex(token);
   const ip = clientIp(req.headers);
-  if (ip) enforceRateLimit("signIn", ip);
-  enforceRateLimit("signIn", `login-link:${digest}`);
+  if (ip) {
+    enforceRateLimit("signIn", ip);
+    await enforcePersistentRateLimit("signIn", ip);
+  }
+  const linkKey = `login-link:${digest}`;
+  enforceRateLimit("signIn", linkKey);
+  await enforcePersistentRateLimit("signIn", linkKey);
 
   const redeemed = await redeemLoginLinkDetailed(token);
   if (!redeemed) return invalidLinkResponse();

@@ -7,6 +7,7 @@ import { resetConfigForTests } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { schema } from "@/server/db";
 import { authed } from "@/server/http";
+import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
 import { POST } from "@/app/api/admin/users/[id]/login-link/route";
 
@@ -31,6 +32,8 @@ beforeEach(async () => {
   vi.stubEnv("APP_URL", "https://egg.example.test");
   vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "");
   resetConfigForTests();
+  rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   await ctx.db.delete(schema.loginLinks);
   await ctx.db.delete(schema.auditLog);
   await ctx.db.delete(schema.instanceAdmins);

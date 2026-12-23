@@ -143,9 +143,8 @@ export class SlidingWindowLimiter {
 }
 
 /**
- * The limits for the container features (per user, per minute) and for the
- * unauthenticated front doors (per client address, per minute): `signIn` for the
- * sign-in routes and `badToken` for access tokens that do not check out.
+ * Limits for container features and unauthenticated front doors, plus hourly
+ * per-account ceilings for password sign-in attempts.
  */
 export const RATE_LIMITS = {
   terminalInput: { limit: 300, windowMs: 60_000, what: "terminal input" },
@@ -165,6 +164,8 @@ export const RATE_LIMITS = {
   // Resolving, reopening, ignoring or assigning error groups: database writes only, per signed-in user, per minute.
   errorTriage: { limit: 60, windowMs: 60_000, what: "error group changes" },
   signIn: { limit: 20, windowMs: 60_000, what: "sign-in attempts" },
+  // Distributed password guesses still need a shared account ceiling when requests come from many addresses.
+  passwordEmailSlow: { limit: 60, windowMs: 60 * 60_000, what: "password sign-in for this account" },
   badToken: { limit: 60, windowMs: 60_000, what: "unrecognised access tokens" },
   // Every request one personal access token makes to the public API and MCP, whatever its bucket. Per token, on top
   // of the per-user buckets in api-v1-kit.ts.
@@ -189,6 +190,8 @@ export const RATE_LIMITS = {
   ingress: { limit: 600, windowMs: 60_000, what: "requests" },
   // The public JSON data routes (/api/stats, /api/public/*, /api/status/*), per client address, on top of `ingress`.
   ingressJson: { limit: 60, windowMs: 60_000, what: "public data requests" },
+  // Prometheus scrapes are frequent but predictable; allow 120 per minute per client address.
+  ingressMetrics: { limit: 120, windowMs: 60_000, what: "metrics scrapes" },
   // The GitHub webhook, per client address. Checked only after the webhook's own cheap refusals. GitHub sends bursts
   // from a few addresses, so this is set well above a normal delivery rate.
   ingressWebhook: { limit: 600, windowMs: 60_000, what: "webhook deliveries" },
@@ -217,13 +220,8 @@ export const INGRESS_BAN = {
 const KEY = Symbol.for("egg.rate-limiter");
 
 /**
- * One limiter PER PROCESS, shared by separately bundled route modules and the proxy.
- *
- * INVARIANT: there is no shared store, and Egg's supported self-hosted topology runs exactly ONE app container.
- * Every limit here is therefore counted once per process. N replicas multiply every limit by N and thin out the
- * bans by the same factor (refusals are spread over N independent tables), so a multi-replica deployment is not a
- * supported way to run this app. Do not "fix" that by adding a shared store: the in-process design is deliberate,
- * the same as the terminal sessions, and a network store would change every limit's behaviour on restart and outage.
+ * One fast in-process limiter, shared by separately bundled route modules and the proxy. The auth and administrator
+ * routes also apply a database-backed fixed-window check after this first gate; other limits remain process-local.
  */
 export function rateLimiter(): SlidingWindowLimiter {
   const g = globalThis as unknown as Record<symbol, SlidingWindowLimiter | undefined>;
@@ -248,7 +246,7 @@ export function pickClientIp(
   return last || headers.get("x-real-ip")?.trim() || null;
 }
 
-export type IngressBucket = "all" | "json" | "webhook";
+export type IngressBucket = "all" | "json" | "metrics" | "webhook";
 
 export type Admission =
   | { refused: false }
@@ -334,6 +332,7 @@ export function admitRequest(
 
   const rules: [string, { limit: number; windowMs: number }][] = [["all", RATE_LIMITS.ingress]];
   if (options.bucket === "json") rules.push(["json", RATE_LIMITS.ingressJson]);
+  if (options.bucket === "metrics") rules.push(["metrics", RATE_LIMITS.ingressMetrics]);
   for (const [name, rule] of rules) {
     const r = limiter.check(`ingress-${name}:${identity}`, rule.limit, rule.windowMs);
     if (r.allowed) continue;

@@ -1,4 +1,7 @@
+import { and, eq, lt, or, sql } from "drizzle-orm";
 import { trustProxyEnabled } from "@/server/config";
+import { sha256Hex } from "@/server/crypto";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
 import {
   RATE_LIMITS,
@@ -9,6 +12,16 @@ import {
   type IngressBucket,
   type RateBucket,
 } from "@/server/rate-limit-core";
+
+const PERSISTENT_BUCKETS = [
+  "signIn",
+  "passwordEmailSlow",
+  "adminGrant",
+] as const satisfies readonly RateBucket[];
+export type PersistentRateBucket = (typeof PERSISTENT_BUCKETS)[number];
+
+let lastPersistentCleanupAt = Number.NEGATIVE_INFINITY;
+let persistentFailureLogged = false;
 
 /**
  * The limiter itself lives in rate-limit-core.ts (no imports, so the proxy can use it). It is re-exported here so
@@ -62,6 +75,68 @@ export function enforceRateLimit(bucket: RateBucket, userId: string): void {
   const result = rateLimiter().check(`${bucket}:${userId}`, limit, windowMs);
   if (result.allowed) return;
   throw tooMany(what, result.retryAfterSeconds);
+}
+
+/**
+ * Count a security-sensitive request in a fixed-window database counter shared by app processes.
+ * Routes keep the synchronous in-memory check as their first gate and await this second check.
+ * If persistence is unavailable, the in-memory result remains authoritative for that request.
+ */
+export async function enforcePersistentRateLimit(bucket: PersistentRateBucket, key: string): Promise<void> {
+  const { limit, windowMs, what } = RATE_LIMITS[bucket];
+  const now = Date.now();
+  const windowStart = Math.floor(now / windowMs) * windowMs;
+  let count: number | undefined;
+
+  try {
+    const db = await getDb();
+    if (now - lastPersistentCleanupAt >= 60_000) {
+      lastPersistentCleanupAt = now;
+      const expiredWindows = PERSISTENT_BUCKETS.map((expiredBucket) =>
+        and(
+          eq(schema.rateLimitHits.bucket, expiredBucket),
+          lt(schema.rateLimitHits.windowStart, now - RATE_LIMITS[expiredBucket].windowMs * 2)
+        )
+      );
+      try {
+        const expired = or(...expiredWindows);
+        if (expired) await db.delete(schema.rateLimitHits).where(expired);
+      } catch {
+        logPersistentRateLimitFailure();
+      }
+    }
+
+    const keyHash = sha256Hex(key);
+    const rows = await withLockRetry(() =>
+      db
+        .insert(schema.rateLimitHits)
+        .values({ bucket, keyHash, windowStart, count: 1 })
+        .onConflictDoUpdate({
+          target: [schema.rateLimitHits.bucket, schema.rateLimitHits.keyHash, schema.rateLimitHits.windowStart],
+          set: { count: sql`${schema.rateLimitHits.count} + 1` },
+        })
+        .returning({ count: schema.rateLimitHits.count })
+    );
+    count = rows[0]?.count;
+  } catch {
+    logPersistentRateLimitFailure();
+    return;
+  }
+
+  if (typeof count !== "number") {
+    logPersistentRateLimitFailure();
+    return;
+  }
+  if (count > limit) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((windowStart + windowMs - now) / 1000));
+    throw tooMany(what, retryAfterSeconds);
+  }
+}
+
+function logPersistentRateLimitFailure() {
+  if (persistentFailureLogged) return;
+  persistentFailureLogged = true;
+  console.error("Persistent rate-limit storage failed; using the in-memory result.");
 }
 
 /**

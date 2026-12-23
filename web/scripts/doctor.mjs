@@ -18,9 +18,11 @@ import {
   checkPort,
   checkProxy,
   checkLocalMode,
+  checkMetricsToken,
   checkOidc,
   checkPlainHttp,
   checkSetupToken,
+  checkSessionPolicy,
   checkSignIn,
   checkSignupMode,
   checkWebhookUrls,
@@ -85,6 +87,7 @@ export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform 
   const dir = dataDirFromDatabaseUrl(merged.DATABASE_URL, webDir);
   const hook = String(merged.BACKUP_REMOTE_HOOK ?? "").trim();
   const hookPath = hook ? (path.isAbsolute(hook) ? hook : path.resolve(path.dirname(webDir), hook)) : null;
+  const metricsTokenCheck = checkMetricsToken({ env: merged });
 
   const results = [
     checkNode({ version: nodeVersion, range: enginesNode(webDir) }),
@@ -98,7 +101,9 @@ export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform 
     checkSignupMode({ env: merged }),
     checkPlainHttp({ env: merged }),
     checkSetupToken({ env: merged }),
+    ...checkSessionPolicy({ env: merged }),
     checkProxy({ env: merged }),
+    ...(metricsTokenCheck ? [metricsTokenCheck] : []),
     checkOs({ platform }),
     checkDatabaseUrl({ url: merged.DATABASE_URL }),
     ...checkBackupSettings({ env: merged, hookIsExecutable: hookPath && probes.executable ? probes.executable(hookPath) : undefined }),

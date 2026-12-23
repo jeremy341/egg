@@ -140,6 +140,18 @@ const schema = z
     LOCAL_MODE_ALLOW_REMOTE: bool,
     /** Believe X-Forwarded-For and X-Real-IP for client addresses. See trustProxyEnabled. */
     TRUST_PROXY: bool,
+    /** Optional bearer token for the self-hosted Prometheus endpoint. Empty means the endpoint is disabled. */
+    METRICS_TOKEN: z.preprocess(
+      blankIsUnset,
+      z.string().trim().min(24, "METRICS_TOKEN must be at least 24 characters").optional()
+    ),
+
+    /** Maximum absolute lifetime of a browser sign-in. Existing sessions keep their saved expiry. */
+    SESSION_MAX_DAYS: z.preprocess(blankIsUnset, z.coerce.number().int().min(1).max(90).default(30)),
+    /** Optional idle timeout for browser sign-ins. Unset means no idle expiry. */
+    SESSION_IDLE_HOURS: z.preprocess(blankIsUnset, z.coerce.number().int().min(1).max(2160).optional()),
+    /** Optional cap on active browser sign-ins per account. Unset means unlimited. */
+    SESSION_MAX_PER_USER: z.preprocess(blankIsUnset, z.coerce.number().int().min(1).max(100).optional()),
 
     GITHUB_APP_ID: z.string().optional(),
     GITHUB_APP_SLUG: z.string().optional(),

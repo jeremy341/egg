@@ -34,6 +34,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   await ctx.db.delete(schema.localAuthCredentials);
   await ctx.db.delete(schema.sessions);
 });
@@ -201,27 +202,44 @@ describe("local sign-in", () => {
 });
 
 describe("confirming again in local mode", () => {
-  async function confirm() {
-    const user = await upsertUser({ id: "local:owner", name: "Owner", email: null, slackId: null });
+  async function confirm(hackClubId = "local:owner") {
+    const user = await upsertUser({ id: hackClubId, name: "Owner", email: null, slackId: null });
     const { token } = await createSession(user.id);
+    const app = process.env.APP_URL ?? "http://localhost:3000";
     const res = await reauth(
-      new NextRequest("http://localhost:3000/api/auth/reauth?next=/projects", {
+      new NextRequest(`${app}/api/auth/reauth?next=/projects`, {
         headers: { cookie: `${SESSION_COOKIE}=${token}` },
       })
     );
     return { res, token };
   }
 
-  it("skips Hack Club and returns to the page in a production build", async () => {
-    env({ NODE_ENV: "production", LOCAL_MODE: "1" });
+  it("requires the local password even when LOCAL_MODE allows remote access", async () => {
+    env({ NODE_ENV: "production", LOCAL_MODE: "1", LOCAL_MODE_ALLOW_REMOTE: "1", APP_URL: "https://egg.example.com" });
     const { res, token } = await confirm();
-    expect(res.headers.get("location")).toBe("http://localhost:3000/projects");
-    expect(await isFreshAuth(token)).toBe(true);
+    const location = new URL(res.headers.get("location")!);
+    expect(location.origin).toBe("https://egg.example.com");
+    expect(location.pathname).toBe("/account/confirm");
+    expect(location.searchParams.get("next")).toBe("/projects");
+    expect(await isFreshAuth(token)).toBe(false);
   });
 
-  it("still reports that confirmation is not set up when local mode is off", async () => {
+  it("routes an existing local owner through password confirmation if local mode is later disabled", async () => {
     env({ NODE_ENV: "production", LOCAL_MODE: undefined, DEV_LOGIN: "0" });
     const { res } = await confirm();
-    expect(res.headers.get("location")).toContain("reauth=not_configured");
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/account/confirm");
+  });
+
+  it("keeps the development sign-in confirmation skip outside production", async () => {
+    env({
+      NODE_ENV: "development",
+      LOCAL_MODE: undefined,
+      DEV_LOGIN: "1",
+      HACKCLUB_CLIENT_ID: undefined,
+      HACKCLUB_CLIENT_SECRET: undefined,
+    });
+    const { res, token } = await confirm("dev:reauth");
+    expect(res.headers.get("location")).toBe("http://localhost:3000/projects");
+    expect(await isFreshAuth(token)).toBe(true);
   });
 });

@@ -8,7 +8,7 @@ import { emailCodeSigninEnabled } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, notFound, readJson } from "@/server/http";
 import { LOGIN_ERRORS } from "@/lib/login-errors";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { emitSecurityEvent } from "@/server/security-events";
 
@@ -32,8 +32,12 @@ export const POST = handle(async (req: NextRequest) => {
   const email = normalizeEmail(body.email);
   const digest = sha256Hex(email);
   const ip = clientIp(req.headers);
-  enforceRateLimit("signIn", ip ?? `email-code-verify:${digest}`);
-  enforceRateLimit("signIn", `email-code-verify-email:${digest}`);
+  const requestKey = ip ?? `email-code-verify:${digest}`;
+  const emailKey = `email-code-verify-email:${digest}`;
+  enforceRateLimit("signIn", requestKey);
+  await enforcePersistentRateLimit("signIn", requestKey);
+  enforceRateLimit("signIn", emailKey);
+  await enforcePersistentRateLimit("signIn", emailKey);
 
   let userId: string;
   try {

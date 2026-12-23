@@ -7,12 +7,13 @@ import { oauthCookieOptions, oauthStateCookieName } from "@/server/auth/oauth-co
 import { safeNextPath } from "@/server/auth/redirect";
 import { sha256Hex } from "@/server/crypto";
 import { throttleSignIn } from "@/server/auth/throttle";
-import { config, emailCodeSigninEnabled, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
+import { config, emailCodeSigninEnabled, hackClubConfigured, oidcConfigured } from "@/server/config";
 
 /**
  * Confirm the sign-in again, to unlock the terminal and file changes. Only a signed-in
  * session can start this. Each account confirms the way it signs in:
  * - a password account (`pw:`) types its password on /account/confirm;
+ * - the local owner (`local:`) types the local password on /account/confirm;
  * - an account that signs in with an emailed code (`em:`) types its password, if it has one, or
  *   confirms with a new code sent to its address on the same page;
  * - an OpenID Connect account (`oidc:`) signs in again at the provider;
@@ -43,6 +44,7 @@ export async function GET(req: NextRequest) {
 
   const id = user.hackClubId;
   if (id.startsWith("pw:")) return toPassword();
+  if (id.startsWith("local:")) return toPassword();
 
   if (id.startsWith("em:")) {
     // The confirmation page offers the code (when email sign-in is set up here) and the password (when one is on).
@@ -64,9 +66,8 @@ export async function GET(req: NextRequest) {
   }
 
   if (!hackClubConfigured()) {
-    // The development sign-in and local mode already skip Hack Club, so the confirmation
-    // is skipped the same way. Only local mode does this in a production build.
-    if (localModeEnabled() || (config().DEV_LOGIN && process.env.NODE_ENV !== "production")) {
+    // Development sign-in has no outside provider to confirm, so it remains skipped outside production.
+    if (config().DEV_LOGIN && process.env.NODE_ENV !== "production") {
       await markFreshAuth(token);
       return NextResponse.redirect(new URL(next, home), 303);
     }

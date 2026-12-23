@@ -34,6 +34,7 @@ beforeEach(async () => {
   vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   sent = [];
   setMailSenderForTests(async (message) => {
     sent.push(message);

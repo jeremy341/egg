@@ -206,6 +206,30 @@ export function checkEnvFile({ exists, env }) {
   return result(name, true, "blocker", ".env.local found, APP_SECRET is set");
 }
 
+/** Session settings are optional, but a value that is set must stay within the app's config range. */
+export function checkSessionPolicy({ env = {} }) {
+  return [
+    { name: "SESSION_MAX_DAYS", min: 1, max: 90, unset: "uses the 30 day default" },
+    { name: "SESSION_IDLE_HOURS", min: 1, max: 2160, unset: "has no idle timeout" },
+    { name: "SESSION_MAX_PER_USER", min: 1, max: 100, unset: "allows unlimited sessions" },
+  ].map(({ name, min, max, unset }) => {
+    const raw = env?.[name];
+    const value = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+    if (!value) return result(name, true, "blocker", `Unset; ${unset}`);
+    const parsed = Number(value);
+    if (Number.isInteger(parsed) && parsed >= min && parsed <= max) {
+      return result(name, true, "blocker", `${parsed} is within ${min} to ${max}`);
+    }
+    return result(
+      name,
+      false,
+      "blocker",
+      `${name} must be an integer from ${min} to ${max}`,
+      `Set ${name} to an integer from ${min} to ${max}, or leave it blank.`,
+    );
+  });
+}
+
 // ----------------------------------------------------------------------- port
 
 /**
@@ -488,6 +512,19 @@ export function checkBackupSettings({ env, hookIsExecutable }) {
       : result("Remote backup hook", true, "warning", "Configured"));
   }
   return checks;
+}
+
+/** METRICS_TOKEN is optional; config.ts refuses it when set below 24 characters. */
+export function checkMetricsToken({ env }) {
+  const token = String(env?.METRICS_TOKEN ?? "").trim();
+  if (!token || token.length >= 24) return null;
+  return result(
+    "Metrics token",
+    false,
+    "warning",
+    `METRICS_TOKEN is ${token.length} characters (needs at least 24)`,
+    "Use at least 24 characters for METRICS_TOKEN, or leave it blank to disable /api/metrics."
+  );
 }
 
 function isNonPublicWebhookHost(hostname) {

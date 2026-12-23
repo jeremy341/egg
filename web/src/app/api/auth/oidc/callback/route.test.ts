@@ -44,6 +44,7 @@ beforeEach(async () => {
   vi.stubEnv("SIGNUP_MODE", "");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   vi.mocked(completeOidcLogin).mockReset();
   await ctx.db.delete(schema.signupInvites);
   await ctx.db.delete(schema.auditLog);

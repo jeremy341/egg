@@ -9,7 +9,7 @@ function env(vars: Record<string, string | undefined>) {
   resetConfigForTests();
 }
 
-beforeEach(() => env({ LOCAL_MODE: undefined, LOCAL_MODE_ALLOW_REMOTE: undefined, LOCAL_MODE_SECRET: "test-local-mode-secret-test-local-mode-secret" }));
+beforeEach(() => env({ LOCAL_MODE: undefined, LOCAL_MODE_ALLOW_REMOTE: undefined, LOCAL_MODE_SECRET: "test-local-mode-secret-test-local-mode-secret", METRICS_TOKEN: undefined }));
 afterEach(() => {
   vi.unstubAllEnvs();
   resetConfigForTests();
@@ -144,6 +144,17 @@ describe("webhook configuration", () => {
   });
 });
 
+describe("metrics configuration", () => {
+  it("treats a blank token as disabled and requires at least 24 characters when set", () => {
+    env({ METRICS_TOKEN: "   " });
+    expect(config().METRICS_TOKEN).toBeUndefined();
+    env({ METRICS_TOKEN: "x".repeat(23) });
+    expect(() => config()).toThrow(/METRICS_TOKEN.*24 characters/);
+    env({ METRICS_TOKEN: "x".repeat(24) });
+    expect(config().METRICS_TOKEN).toBe("x".repeat(24));
+  });
+});
+
 describe("email code sign-in flag", () => {
   it("is off unless EMAIL_CODE_SIGNIN is 1 or true", () => {
     env({ EMAIL_CODE_SIGNIN: undefined });
@@ -200,5 +211,40 @@ describe("backup configuration", () => {
     expect(() => config()).toThrow(/BACKUP_KEEP/);
     env({ BACKUP_KEEP: "14", BACKUP_DIR: "./a'b" });
     expect(() => config()).toThrow(/BACKUP_DIR/);
+  });
+});
+
+describe("session policy configuration", () => {
+  it("keeps the 30 day default and treats blank optional settings as unset", () => {
+    env({ SESSION_MAX_DAYS: "", SESSION_IDLE_HOURS: "   ", SESSION_MAX_PER_USER: "" });
+    expect(config()).toMatchObject({
+      SESSION_MAX_DAYS: 30,
+      SESSION_IDLE_HOURS: undefined,
+      SESSION_MAX_PER_USER: undefined,
+    });
+  });
+
+  it("accepts the configured range boundaries", () => {
+    env({ SESSION_MAX_DAYS: "90", SESSION_IDLE_HOURS: "1", SESSION_MAX_PER_USER: "100" });
+    expect(config()).toMatchObject({
+      SESSION_MAX_DAYS: 90,
+      SESSION_IDLE_HOURS: 1,
+      SESSION_MAX_PER_USER: 100,
+    });
+  });
+
+  it.each([
+    ["SESSION_MAX_DAYS", "0"],
+    ["SESSION_MAX_DAYS", "91"],
+    ["SESSION_MAX_DAYS", "1.5"],
+    ["SESSION_IDLE_HOURS", "0"],
+    ["SESSION_IDLE_HOURS", "2161"],
+    ["SESSION_IDLE_HOURS", "1.5"],
+    ["SESSION_MAX_PER_USER", "0"],
+    ["SESSION_MAX_PER_USER", "101"],
+    ["SESSION_MAX_PER_USER", "2.5"],
+  ])("rejects %s=%s", (name, value) => {
+    env({ [name]: value });
+    expect(() => config()).toThrow(new RegExp(name));
   });
 });

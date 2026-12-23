@@ -55,6 +55,10 @@ Commands below run from the repository root, next to `compose.yaml`, unless a st
 - **Check.** Restart the stack. The login page shows the sign-in method you chose. The doctor (step 13) does not print the `No way to sign in is set up` warning.
 - **If you skip it.** Hack Club sign-in lets anyone with a Hack Club account who can reach the site create an account. There is no allow list ([self-hosting guide](README.md#more-than-one-person)). Turning on local mode next to Hack Club sign-in gives two kinds of account, and the local owner cannot turn on Terminal or File changes ([TROUBLESHOOTING](TROUBLESHOOTING.md#3-local-mode-mixed-with-hack-club)).
 
+### Session policy
+
+By default, sign-ins last 30 days. Set `SESSION_MAX_DAYS` to an integer from 1 to 90 to change the absolute lifetime for new sessions; blank keeps the default. Optionally set `SESSION_IDLE_HOURS` from 1 to 2160 to expire unused sessions, and `SESSION_MAX_PER_USER` from 1 to 100 to trim the oldest sessions when an account signs in on too many browsers. Blank optional values leave idle expiry off and the session count unlimited. Restart Egg to apply these settings; `pnpm run doctor` blocks invalid values.
+
 ### 6. Claim the instance
 
 - **Set.** Nothing new. Start Egg. While the instance has no administrator, the server log prints a setup token and the address `<APP_URL>/setup`. Find the token with `docker compose logs app`. If you set `SETUP_TOKEN` (16 characters or more), that value is the token instead.
@@ -125,13 +129,35 @@ These limits come from the existing self-hosting docs.
 - **Docker steps.** The Docker Compose steps were not run end to end for the guide ([self-hosting guide](README.md#setup-b-on-your-own-server)).
 - **Native runtime profiles.** Profiles that use systemd services are not yet verified end to end on a real Nest container ([self-hosting guide](README.md#what-a-deploy-target-needs)).
 - **Your own server.** An app listens on a plain `http` port. Egg does not install a web server, a certificate or a firewall rule. Put your own proxy in front and block the app port ([self-hosting guide](README.md#what-is-nest-specific)).
-- **Rate limits.** The limits are kept in memory, so a restart clears them. Stock Caddy cannot rate-limit. Set request limits at your firewall or provider for `/api/webhooks/github`, `/api/hooks/push/<token>` and `/api/security-reports` ([self-hosting guide](README.md#limits-and-request-handling), `deploy/Caddyfile`).
+- **Rate limits.** Password sign-in, email-code, login-link, setup-claim, OIDC callback, signup-invite, password-change, and admin login-link requests use shared database counters, so those limits survive restarts and apply across app processes. If the database check fails, the in-memory gate still applies. Other rate limits remain in memory and clear on restart. Stock Caddy cannot rate-limit. Set request limits at your firewall or provider for `/api/webhooks/github`, `/api/hooks/push/<token>` and `/api/security-reports` ([self-hosting guide](README.md#limits-and-request-handling), `deploy/Caddyfile`).
 - **Email and password sign-in.** An existing account can turn on email and password sign-in only with Hack Club, because the fresh sign-in needs it. Password accounts (`PASSWORD_ACCOUNTS=1`) are a separate option ([self-hosting guide](README.md#password-sign-in-needs-hack-club)).
 - **Who can use the instance.** Anyone who signs in can connect their own servers. Your Egg machine then clones and packs their repositories ([self-hosting guide](README.md#security-notes)).
 - **Content policy.** The `script-src` rule still allows inline scripts. A per-request nonce is not in place yet ([self-hosting guide](README.md#limits-and-request-handling)).
 - **Failed webhooks.** GitHub does not resend a failed delivery by itself. Redeliver from the App's recent deliveries list ([TROUBLESHOOTING](TROUBLESHOOTING.md#9-webhook-delivery-failures)).
 - **Backups.** Backups hold only Egg's database. Releases and `shared/` folders on deploy targets are outside the backup ([self-hosting guide](README.md#backups)).
 - **Restore.** There is no automatic restore check and no restore script (step 11).
+
+### Metrics
+
+Set `METRICS_TOKEN` in `.env` to a random value of at least 24 characters, then run `docker compose up -d` to apply it. Leave it blank to keep `/api/metrics` disabled. The endpoint accepts only `Authorization: Bearer <token>`; it does not accept a query-string token. It is rate limited to 120 requests per minute per client address (when `TRUST_PROXY=1` is correctly set behind Caddy).
+
+Add this scrape job to Prometheus and put only the token value in the credentials file:
+
+```yaml
+scrape_configs:
+  - job_name: egg
+    metrics_path: /api/metrics
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["egg.example.com"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/egg-metrics-token
+```
+
+The endpoint exposes `egg_users_total`, `egg_servers_total{status}`, `egg_projects_total`, `egg_deployments_total{status}`, `egg_deployments_queued_oldest_age_seconds`, `egg_worker_last_heartbeat_age_seconds`, `egg_sessions_active`, `egg_database_size_bytes`, and `egg_scrape_errors_total`. The worker age is derived from the newest renewal timestamp among running deployment job leases and is omitted when no deployment job is running. The database size metric is omitted if SQLite cannot report its page counts. There is no stored last-monitor-pass timestamp or persistent failed-sign-in audit count to export.
+
+Metrics contain aggregate counts and status labels only. They do not include user ids, email addresses, server hostnames, project names, paths, or the bearer token.
 
 ### Audit exports for compliance records
 
@@ -140,6 +166,10 @@ An instance administrator can download the audit log as CSV or NDJSON and filter
 ### Instance health
 
 From `/admin`, an instance administrator can review the running instance's sign-in, sign-up, URL and proxy, worker, migration and mail checks. The report never shows secret values; claim an unclaimed instance at `/setup`. It does not probe OIDC discovery.
+
+### Your data
+
+Each signed-in user can download a versioned JSON copy from Account after a fresh sign-in. It includes their Egg profile and records, but omits secret values, keys, credential hashes and full notification URLs. Account deletion removes the user's Egg records; apps already running on their Nest server keep running without Egg managing them.
 
 ## Related
 

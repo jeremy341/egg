@@ -51,6 +51,7 @@ describe("kinds", () => {
     expect(kindOf("container.orphan_remove")).toBe("servers");
     expect(kindOf("token.create")).toBe("access");
     expect(kindOf("account.session_revoke")).toBe("access");
+    expect(kindOf("account.session_trimmed")).toBe("access");
     expect(kindOf("host.set_password")).toBe("access");
     expect(kindOf("backup.run")).toBe("access");
     expect(kindOf("backup.failed")).toBe("access");
@@ -258,6 +259,12 @@ describe("the meta formatter", () => {
       ["Changed", "name, expiry"],
       ["New name", "ci"],
       ["Expires in", "30 days"],
+    ]);
+  });
+
+  it("labels the count of sessions removed by the account cap", () => {
+    expect(formatMeta("account.session_trimmed", { count: 2 }).fields).toEqual([
+      { label: "Sessions removed", value: "2", mono: false },
     ]);
   });
 

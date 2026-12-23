@@ -117,6 +117,8 @@ export const sessions = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     expiresAt: ts("expires_at").notNull(),
     createdAt: ts("created_at").notNull(),
+    /** Null on sessions created before activity tracking; use createdAt for those rows. */
+    lastUsedAt: ts("last_used_at"),
     userAgent: text("user_agent"),
     /** When this session last signed in with Hack Club. Sensitive switches need this to be recent. */
     freshAuthAt: ts("fresh_auth_at"),
@@ -2132,6 +2134,18 @@ export const loginLinks = sqliteTable(
     uniqueIndex("login_links_token_hash_unique").on(t.tokenHash),
     index("login_links_user_created_idx").on(t.userId, t.createdAt),
   ]
+);
+
+/** Fixed-window counters for authentication and administration limits shared across app processes. */
+export const rateLimitHits = sqliteTable(
+  "rate_limit_hits",
+  {
+    bucket: text("bucket").notNull(),
+    keyHash: text("key_hash").notNull(),
+    windowStart: integer("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.bucket, t.keyHash, t.windowStart] })]
 );
 
 /** One-time links that let an administrator admit a single account in invite-only signup mode. */

@@ -16,6 +16,7 @@ export type SessionItem = {
   handle: string;
   label: string;
   started: string;
+  lastUsed: string;
   expires: string;
   current: boolean;
   freshlyAuthenticated: boolean;
@@ -26,6 +27,7 @@ export function AccountView({ name, sessions }: { name: string; sessions: Sessio
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -53,6 +55,39 @@ export function AccountView({ name, sessions }: { name: string; sessions: Sessio
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not sign the others out");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function downloadData() {
+    setBusy("export");
+    setExportError(null);
+    try {
+      const response = await fetch("/api/account/export", {
+        headers: { accept: "application/json" },
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        const body: unknown = await response.json().catch(() => null);
+        const message = body !== null && typeof body === "object" && "error" in body
+          ? (body.error as { message?: unknown } | null)?.message
+          : null;
+        throw new Error(typeof message === "string" ? message : "Could not download your data");
+      }
+
+      const blob = await response.blob();
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = "egg-account-data.json";
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1_000);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "Could not download your data");
     } finally {
       setBusy(null);
     }
@@ -89,7 +124,9 @@ export function AccountView({ name, sessions }: { name: string; sessions: Sessio
                   {s.current ? <Badge variant="outline">This browser</Badge> : null}
                   {s.freshlyAuthenticated ? <Badge variant="outline">Fresh sign-in</Badge> : null}
                 </p>
-                <p className="text-label text-muted-foreground">Signed in {s.started} · Expires {s.expires}</p>
+                <p className="text-label text-muted-foreground">
+                  Signed in {s.started} · Last used {s.lastUsed} · Expires {s.expires}
+                </p>
               </div>
               {s.current ? null : (
                 <Button
@@ -133,6 +170,34 @@ export function AccountView({ name, sessions }: { name: string; sessions: Sessio
             {error}
           </Alert>
         ) : null}
+      </Card>
+
+      <Card
+        id="account-export-heading"
+        title="Your data"
+        description="Download a JSON copy of your Egg account records. Secret values, key material and hashes are left out; notification destinations are masked."
+        footer={
+          <>
+            {exportError ? (
+              <p role="alert" className="min-w-0 text-label text-foreground">
+                {exportError}
+              </p>
+            ) : null}
+            <Button
+              variant="outline"
+              disabled={busy !== null}
+              loading={busy === "export"}
+              onClick={() => void downloadData()}
+              className="ml-auto"
+            >
+              {busy === "export" ? "Preparing download…" : "Download my data"}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-label text-muted-foreground">
+          Egg asks you to confirm your sign-in again if it was more than five minutes ago.
+        </p>
       </Card>
 
       <Card

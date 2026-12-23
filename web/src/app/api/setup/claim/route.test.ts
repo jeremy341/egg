@@ -36,6 +36,7 @@ beforeEach(async () => {
   vi.stubEnv("SETUP_TOKEN", "");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   currentCookie = "";
   await ctx.db.delete(schema.auditLog);
   await ctx.db.delete(schema.instanceAdmins);

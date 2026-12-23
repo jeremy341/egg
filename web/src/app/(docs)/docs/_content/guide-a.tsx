@@ -339,7 +339,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
             <>
               Open the log in page and press <B>Continue with Hack Club</B>. Approve the sign-in at Hack Club and
               you land on Projects, where a new account sees “Connect your Nest container first” with a{" "}
-              <B>Connect a server</B> button. The sign-in lasts 30 days, so the handshake with Hack Club has to
+              <B>Connect a server</B> button. By default, the sign-in lasts 30 days, so the handshake with Hack Club has to
               finish within 10 minutes in one browser.
             </>
           ),

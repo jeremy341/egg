@@ -64,6 +64,7 @@ describe("account sessions API", () => {
     expect(otherItem).toMatchObject({ browser: "Firefox on Linux", freshlyAuthenticated: false });
     expect(currentItem.handle).toMatch(/^[a-f0-9]{24}$/);
     expect(Date.parse(String(currentItem.createdAt))).not.toBeNaN();
+    expect(Date.parse(String(currentItem.lastUsedAt))).not.toBeNaN();
     expect(currentItem).toHaveProperty("expiresAt", current.expiresAt.toISOString());
 
     const stored = await ctx.db.select({ id: schema.sessions.id }).from(schema.sessions).where(eq(schema.sessions.userId, user.id));

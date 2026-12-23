@@ -10,6 +10,7 @@ export const GET = handle(async (req) => {
     sessions: sessions.map((session) => ({
       handle: session.handle,
       createdAt: session.createdAt.toISOString(),
+      lastUsedAt: session.lastUsedAt.toISOString(),
       expiresAt: session.expiresAt.toISOString(),
       browser: browserLabel(session.userAgent),
       current: session.current,

@@ -6,7 +6,7 @@ import { hashLocalPassword, localPasswordProblem, verifyLocalPassword } from "@/
 import { localModeEnabled } from "@/server/config";
 import { revokeOtherSessions } from "@/server/account";
 import { authed, handle, HttpError, readJson } from "@/server/http";
-import { enforceRateLimit } from "@/server/rate-limit";
+import { enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { emitSecurityEvent } from "@/server/security-events";
 
 const input = z.object({
@@ -21,7 +21,9 @@ export const POST = handle(async (req: NextRequest) => {
   if (!localModeEnabled() || user.hackClubId !== "local:owner") {
     throw new HttpError(404, "Not found", "not_found");
   }
-  enforceRateLimit("signIn", `local-password-change:${user.id}`);
+  const rateKey = `local-password-change:${user.id}`;
+  enforceRateLimit("signIn", rateKey);
+  await enforcePersistentRateLimit("signIn", rateKey);
   const body = await readJson(req, input);
   const current = await localCredential();
   if (!current || !(await verifyLocalPassword(body.currentPassword, current.passwordHash))) {

@@ -33,7 +33,7 @@ export const SUMMARIES: Record<string, string> = {
   analytics: "Cookie-free page views for your site, counted by a small script you paste in, with opt-in referrers, campaigns, visitor countries, speed, events and returning visitors.",
   container: "Three switches that decide whether Egg may open a terminal, change files or remove leftovers on your container, and the pages that use them.",
   activity: "A newest-first log of what you changed and what the uptime monitor saw, with search, filters and a CSV export.",
-  account: "Your Hack Club sign-in, the Settings page, signed-in browsers, container permissions and how to delete your account.",
+  account: "Your Hack Club sign-in, the Settings page, signed-in browsers, how to download your data and delete your account.",
   security: "Where Egg keeps your SSH key and secrets, where builds run, who can see what and how configuration review reports risk.",
   selfhost: "Run your own copy of Egg on your computer or a server, with what it needs and what builds cost that machine.",
   limits: "Every number Egg enforces, grouped by what it limits.",

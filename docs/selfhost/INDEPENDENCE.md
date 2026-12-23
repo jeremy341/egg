@@ -194,7 +194,7 @@ How each account confirms:
 | Email code account (`em:`) | You get a new code at your address on the confirmation page. If it also has a password, you can type the password instead. |
 | OpenID Connect account (`oidc:`) | Egg sends you to your provider to sign in again. The provider must report a sign-in from the last 5 minutes. |
 | Hack Club account | Egg sends you to Hack Club to sign in again, as the same account. |
-| Local owner | Local mode does not ask again. It marks the session as freshly signed in. |
+| Local owner | You type the local password again on the confirmation page. |
 
 If an account's own method is not set up on the instance, Egg uses the account's password if it has one. Otherwise Egg returns to Account and does not turn the change on.
 

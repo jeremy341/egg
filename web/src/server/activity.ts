@@ -423,6 +423,7 @@ const ACTION_FIELD_LABELS: Record<string, Record<string, string>> = {
   "token.create": { name: "Token name" },
   "token.update": { name: "New name", scopes: "New scopes" },
   "account.sessions_revoke_all": { count: "Browsers signed out" },
+  "account.session_trimmed": { count: "Sessions removed" },
   "key.create": { repo: "Repository" },
   "key.rotate": { removedRemote: "Removed from GitHub" },
 };

@@ -1425,6 +1425,7 @@
     "get_deploy_hook",
     "get_deployment_rollout",
     "get_instance_flags",
+    "get_instance_status",
     "get_logs",
     "get_notification_channel",
     "get_notifications",

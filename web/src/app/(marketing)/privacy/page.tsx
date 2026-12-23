@@ -65,7 +65,7 @@ export default function PrivacyPage() {
                 With Hack Club sign-in, Egg stores the Hack Club account identifier, name, email address, and Slack
                 identifier if supplied by Hack Club. Egg does not receive your Hack Club password. Local sign-in for a
                 self-hosted instance creates a local owner record without an email. Sign-in sessions store a hash of
-                the session token, its dates, and a browser user-agent string; the raw session token stays in an
+                the session token, its creation, expiry and last-used times, and a browser user-agent string; the raw session token stays in an
                 HTTP-only cookie. API access tokens are stored as hashes with their names, scopes, expiry, and
                 last-used time.
               </Term>
@@ -268,7 +268,8 @@ export default function PrivacyPage() {
                 exception records captured by a prior version may remain until their normal expiry or backup expiry.
               </Term>
               <Term name="Other stored records">
-                Sessions last 30 days and expired session rows are removed opportunistically at sign-in. Access-token
+                By default, sessions last 30 days; an operator can set another absolute lifetime or an idle timeout.
+                Expired session rows are removed opportunistically at sign-in. Access-token
                 records remain until removed with the token or account, including metadata for expired or revoked
                 tokens. Build logs, deployment history, activity/audit entries, project configuration, and GitHub
                 replay-prevention digests (one-way hashes of signed GitHub event bodies) do not have a general

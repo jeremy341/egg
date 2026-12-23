@@ -23,6 +23,7 @@ beforeEach(async () => {
   vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   await ctx.db.delete(schema.signupInvites);
   await ctx.db.delete(schema.auditLog);
   await ctx.db.delete(schema.instanceAdmins);

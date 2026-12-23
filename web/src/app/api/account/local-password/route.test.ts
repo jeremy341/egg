@@ -36,6 +36,7 @@ beforeEach(async () => {
   vi.stubEnv("APP_URL", "http://localhost:3000");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   currentCookie = "";
   await ctx.db.delete(schema.localAuthCredentials);
   await ctx.db.delete(schema.sessions);

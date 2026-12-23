@@ -24,11 +24,12 @@ function EmailCodeConfirm({ email, next }: { email: string; next: string }) {
   );
 }
 
-/** Type the account's password again before a sensitive step such as the terminal or file changes. */
+/** Type the account or local owner's password again before a sensitive step. */
 export default async function ConfirmPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
   const user = await requireUser();
   const { next, error } = await searchParams;
   const message = error && Object.hasOwn(MESSAGES, error) ? MESSAGES[error] : error ? "Could not confirm." : null;
+  const localOwner = user.hackClubId.startsWith("local:");
   const emailAccount = user.hackClubId.startsWith("em:");
   // An email-code account without a password confirms only by code; one with a password is offered both.
   const byCode = emailAccount && Boolean(user.email) && (await emailCodeAvailable());
@@ -39,12 +40,12 @@ export default async function ConfirmPage({ searchParams }: { searchParams: Prom
       <PageHeader title="Confirm it is you" description="This step needs a sign-in from the last few minutes." />
       {byCode ? <EmailCodeConfirm email={user.email ?? ""} next={safeNextPath(next)} /> : null}
       {withPassword ? (
-      <Card id="confirm-heading" title="Enter your password">
+      <Card id="confirm-heading" title={localOwner ? "Enter your local password" : "Enter your password"}>
         <form action="/api/auth/confirm-password" method="post" className="space-y-3">
           <input type="hidden" name="next" value={safeNextPath(next)} />
           {message ? <p role="alert" className="text-[13px] text-destructive">{message}</p> : null}
           <div>
-            <label htmlFor="confirm-password" className="mb-1.5 block text-[13px] text-muted-foreground">Password</label>
+            <label htmlFor="confirm-password" className="mb-1.5 block text-[13px] text-muted-foreground">{localOwner ? "Local password" : "Password"}</label>
             <Input id="confirm-password" name="password" type="password" autoComplete="current-password" required maxLength={256} />
           </div>
           <Button type="submit">Confirm</Button>

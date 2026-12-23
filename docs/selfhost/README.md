@@ -208,13 +208,13 @@ How Egg gets the fresh sign-in depends on the settings:
 | --- | --- |
 | Your account is a password account | Egg shows a page that asks for your password again. |
 | Your account came from an OpenID Connect provider | Egg sends you to the provider to sign in again, and asks it for a login from the last 5 minutes. It must be the same provider account. If the provider cannot be reached, Egg returns to Account with `?reauth=provider_unreachable`. |
-| Hack Club set up | Egg sends you to Hack Club to sign in again. It must be the same Hack Club account. |
-| Hack Club not set up, `LOCAL_MODE=1` | Local mode has no re-prompt at all: there is no second password entry to confirm with. Egg marks the session freshly signed in and returns straight to the switch. |
+| Hack Club set up | Egg sends you to Hack Club to sign in again. It must be the same Hack Club account. If a different one signs in, Egg returns to Account with `?reauth=mismatch`. |
+| Hack Club not set up, `LOCAL_MODE=1` | Egg asks for the local password on the confirmation page. |
 | Hack Club not set up, `DEV_LOGIN=1` outside production | The same: no prompt. |
 | Hack Club not set up, nothing else | Egg returns to Account with `?reauth=not_configured` in the address. The page shows no message, and the switch stays off. |
-| **Both** Hack Club and local mode set up | The local owner is sent to Hack Club, and Hack Club cannot confirm the local owner. Egg returns to Account with `?reauth=mismatch`. The page shows no message, and the switch stays off. |
+| **Both** Hack Club and local mode set up | Egg refuses to start. Local mode cannot be combined with Hack Club credentials. |
 
-The last row matters. If you run local mode, do not also set the Hack Club values. With both set, anyone with a Hack Club account who can open your site gets their own account, so the instance has open sign-up; they are a different account from the local owner, with no projects or servers of its own, and the local owner loses the ability to turn on Terminal and File changes. The older advice to use both side by side is not safe. A public `APP_URL` has the same effect on the sign-in form: anyone who can open the address can reach it. A password protects the account, not the form. Keep `APP_URL` local or put the site behind your own access control if sign-in must stay private.
+The last row matters. `LOCAL_MODE` is for one owner, so leave the Hack Club credentials empty. Egg refuses to start if both are set. A public `APP_URL` makes the sign-in form reachable to anyone who can open the address. Add your own access control, and keep `APP_URL` local or put the site behind a proxy or VPN you control.
 
 ### Password sign-in needs Hack Club
 
@@ -244,7 +244,7 @@ So **without Hack Club, email and password sign-in cannot be turned on.** The on
 
 Egg asks for the scopes `openid`, `profile` and `email`. A new app starts as `community_untrusted`, so people see a warning banner while they approve it. See [backend-setup.md](../backend-setup.md). Whether your account may create such an app is a Hack Club rule, not Egg's.
 
-A sign-in lasts 30 days. The handshake with Hack Club must finish within 10 minutes in one browser.
+By default a sign-in lasts 30 days. The handshake with Hack Club must finish within 10 minutes in one browser.
 
 ## Permission switches are off by default
 
@@ -431,7 +431,7 @@ Turn on auto-deploy in Egg. A push to the production branch deploys production; 
 
 ## Settings, one by one
 
-Most names in the tables below are read in `web/src/server/config.ts`, which validates them when Egg starts. Three are exceptions: `SECURITY_REPORT_ADMIN_ID` is read straight from the environment by the administrator and report-inbox code (for example `web/src/server/admin-identity.ts`), and `APP_HOST` and `EGG_DATA_DIR` are read by Compose and Caddy, not by Egg. Put them in `web/.env.local` (setup A) or in `.env` next to `compose.yaml` (setup B). A value for an on or off setting must be exactly `0`, `1`, `true` or `false`, in lower case. An empty value is rejected.
+Most names in the tables below are read in `web/src/server/config.ts`, which validates them when Egg starts. Three are exceptions: `SECURITY_REPORT_ADMIN_ID` is read straight from the environment by the administrator and report-inbox code (for example `web/src/server/admin-identity.ts`), and `APP_HOST` and `EGG_DATA_DIR` are read by Compose and Caddy, not by Egg. Put them in `web/.env.local` (setup A) or in `.env` next to `compose.yaml` (setup B). A value for an on or off setting must be exactly `0`, `1`, `true` or `false`, in lower case. Optional settings can be left blank; a blank value uses the documented default or disables that option.
 
 ### Core
 
@@ -464,6 +464,10 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `EMAIL_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters. When set, signs the mail webhook requests with HMAC-SHA256. Blank means unset. | You want the mail receiver to verify requests. |
 | `SECURITY_EVENT_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters, that signs security event requests with HMAC-SHA256. Use a different value from `EMAIL_WEBHOOK_SECRET`: whoever receives events learns this secret and must not be able to sign mail requests. Blank means unset. | You want the event receiver to verify requests. |
 | `SECURITY_EVENT_WEBHOOK_URL` | none | An https endpoint for best-effort security event JSON POSTs. It is signed with `SECURITY_EVENT_WEBHOOK_SECRET` when set; otherwise requests are unsigned and `pnpm run doctor` warns. Delivery times out after 5 seconds and never delays sign-in or account changes. | You want security events sent to your own monitoring service. |
+| `METRICS_TOKEN` | none | Optional bearer token of at least 24 characters for `GET /api/metrics`. Leave it blank to disable the endpoint. Prometheus sends it in the `Authorization` header; never put it in a URL. | You scrape this Egg instance with Prometheus. |
+| `SESSION_MAX_DAYS` | `30` | Absolute lifetime of a sign-in, from 1 to 90 days. Blank keeps the 30 day default; changing it affects new sessions. | You want a different maximum sign-in lifetime. |
+| `SESSION_IDLE_HOURS` | empty | Optional idle expiry from 1 to 2160 hours. Blank means no idle timeout. A browser session is touched at most once every five minutes. | You want unused sessions to expire automatically. |
+| `SESSION_MAX_PER_USER` | empty | Optional limit from 1 to 100 active browser sessions per account. Blank means unlimited; a new sign-in removes the oldest sessions when it reaches the limit. | You want to limit how many browsers can stay signed in. |
 
 Security events cover successful and failed sign-ins, account registration and password changes, administrator grants and removals, first instance claim, revoking all sessions, and sign-up invitation creation. They include an event id, type and time, plus a user id when the account is known. Failed sign-ins omit the user id. The payload does not contain email addresses, submitted passwords or email codes, tokens, or secret values.
 

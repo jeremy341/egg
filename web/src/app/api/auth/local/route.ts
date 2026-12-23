@@ -10,7 +10,7 @@ import { provisionUser } from "@/server/auth/provision-user";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { config, localModeEnabled } from "@/server/config";
 import { HttpError, handle } from "@/server/http";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { readTextLimited } from "@/server/body-limit";
 import { matchesLocalSecret } from "@/server/auth/local-secret";
 import { createLocalCredential, localCredential, replaceLocalCredential } from "@/server/auth/local-credential";
@@ -46,7 +46,9 @@ export const POST = handle(async (req: NextRequest) => {
   const ip = clientIp(req.headers);
   // Route handlers do not expose the socket address. With no trusted proxy,
   // use a shared bucket so requests still face a bounded scrypt workload.
-  enforceRateLimit("signIn", ip ?? "local-mode:unknown-client");
+  const rateKey = ip ?? "local-mode:unknown-client";
+  enforceRateLimit("signIn", rateKey);
+  await enforcePersistentRateLimit("signIn", rateKey);
   const form = new URLSearchParams(await readTextLimited(req, 2048));
   const flow = form.get("flow") ?? "login";
   const current = await localCredential();

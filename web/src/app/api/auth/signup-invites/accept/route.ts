@@ -4,7 +4,7 @@ import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { handle } from "@/server/http";
 import { isSignupInviteValid, SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 
 const INVITE_COOKIE_SECONDS = 15 * 60;
 
@@ -12,8 +12,13 @@ export const GET = handle(async (req: NextRequest) => {
   const token = req.nextUrl.searchParams.get("token");
   const ip = clientIp(req.headers);
   const tokenKey = `signup-invite:${sha256Hex(token ?? "")}`;
-  enforceRateLimit("signIn", ip ?? tokenKey);
-  if (ip) enforceRateLimit("signIn", tokenKey);
+  const requestKey = ip ?? tokenKey;
+  enforceRateLimit("signIn", requestKey);
+  await enforcePersistentRateLimit("signIn", requestKey);
+  if (ip) {
+    enforceRateLimit("signIn", tokenKey);
+    await enforcePersistentRateLimit("signIn", tokenKey);
+  }
   if (!(await isSignupInviteValid(token))) {
     const errorUrl = new URL("/login", config().APP_URL);
     errorUrl.searchParams.set("error", "signup_invite_invalid");

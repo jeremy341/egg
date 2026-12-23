@@ -17,6 +17,7 @@ import { config } from "@/server/config";
 import { safeEqual, sha256Hex } from "@/server/crypto";
 import { emitSecurityEvent } from "@/server/security-events";
 import { HttpError } from "@/server/http";
+import { clientIp, enforcePersistentRateLimit } from "@/server/rate-limit";
 
 function clearCookies(res: NextResponse) {
   const name = oauthStateCookieName();
@@ -37,6 +38,17 @@ function back(error: string, to = "/login") {
 export async function GET(req: NextRequest) {
   const throttled = throttleSignIn(req);
   if (throttled) return throttled;
+  const rateKey = clientIp(req.headers);
+  if (rateKey) {
+    try {
+      await enforcePersistentRateLimit("signIn", rateKey);
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err;
+      const url = new URL("/login", config().APP_URL);
+      url.searchParams.set("error", "rate_limited");
+      return NextResponse.redirect(url, { status: 303, headers: err.headers });
+    }
+  }
 
   const params = req.nextUrl.searchParams;
   if (params.get("error")) return back("denied");

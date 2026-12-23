@@ -9,6 +9,7 @@ import {
   checkDataFolder,
   checkEnvFile,
   checkLocalMode,
+  checkMetricsToken,
   checkNode,
   checkOidc,
   checkOs,
@@ -17,6 +18,7 @@ import {
   checkPort,
   checkProxy,
   checkSetupToken,
+  checkSessionPolicy,
   checkSignIn,
   checkSignupMode,
   checkWebhookUrls,
@@ -179,6 +181,44 @@ describe(".env.local and APP_SECRET", () => {
   it("never prints the secret", () => {
     const secret = "S".repeat(40);
     expect(JSON.stringify(checkEnvFile({ exists: true, env: { APP_SECRET: secret } }))).not.toContain(secret);
+  });
+});
+
+describe("metrics token", () => {
+  it("warns only when a configured METRICS_TOKEN is shorter than 24 characters", () => {
+    expect(checkMetricsToken({ env: {} })).toBeNull();
+    expect(checkMetricsToken({ env: { METRICS_TOKEN: "m".repeat(24) } })).toBeNull();
+    const warning = checkMetricsToken({ env: { METRICS_TOKEN: "m".repeat(23) } });
+    expect(warning).toMatchObject({ ok: false, severity: "warning", name: "Metrics token" });
+    expect(warning?.message).toContain("23 characters");
+    expect(JSON.stringify(warning)).not.toContain("m".repeat(23));
+  });
+});
+
+describe("session policy settings", () => {
+  it("accepts unset and in-range values without warnings", () => {
+    const results = checkSessionPolicy({
+      env: { SESSION_MAX_DAYS: " ", SESSION_IDLE_HOURS: "1", SESSION_MAX_PER_USER: "100" },
+    });
+    expect(results).toHaveLength(3);
+    expect(results.every((check) => check.ok)).toBe(true);
+    expect(results.some((check) => check.severity === "warning")).toBe(false);
+  });
+
+  it.each([
+    ["SESSION_MAX_DAYS", "0"],
+    ["SESSION_MAX_DAYS", "91"],
+    ["SESSION_MAX_DAYS", "1.5"],
+    ["SESSION_IDLE_HOURS", "0"],
+    ["SESSION_IDLE_HOURS", "2161"],
+    ["SESSION_IDLE_HOURS", "1.5"],
+    ["SESSION_MAX_PER_USER", "0"],
+    ["SESSION_MAX_PER_USER", "101"],
+    ["SESSION_MAX_PER_USER", "2.5"],
+  ])("blocks invalid %s=%s", (name, value) => {
+    const results = checkSessionPolicy({ env: { [name]: value } });
+    const check = results.find((result) => result.name === name);
+    expect(check).toMatchObject({ ok: false, severity: "blocker" });
   });
 });
 

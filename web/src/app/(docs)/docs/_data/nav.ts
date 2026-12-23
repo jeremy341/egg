@@ -308,6 +308,7 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "account-settings", title: "The Settings page" },
           { id: "account-signin", title: "Signing in and out" },
           { id: "account-sessions", title: "Where you are signed in" },
+          { id: "account-export", title: "Download your data" },
           { id: "account-delete", title: "Deleting your account" },
         ],
       },

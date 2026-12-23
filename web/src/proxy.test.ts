@@ -52,6 +52,7 @@ describe("pages that stay public", () => {
     "/api/oauth/token",
     "/api/oauth/revoke",
     "/api/mcp",
+    "/api/metrics",
     "/api/builds/upload",
     "/api/builds/env",
   ])("lets a signed-out visitor through to %s", (path) => {

@@ -94,6 +94,7 @@ describe("audit labels", () => {
       "host.revoke_admin": "Removed instance administration from the host",
       "host.set_password": "Set a password from the host",
       "host.revoke_sessions": "Revoked sessions from the host",
+      "account.session_trimmed": "Removed older sign-in sessions to meet the per-account limit",
     });
   });
 

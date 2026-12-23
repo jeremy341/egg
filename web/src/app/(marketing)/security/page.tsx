@@ -226,7 +226,7 @@ export default function SecurityPage() {
               <li>
                 A session is a random value in a cookie that scripts on the page cannot read, that is sent only over
                 https in production, and that browsers hold back from most requests another site starts. Egg stores only
-                a hash of it. A session lasts 30 days, and each new sign-in ends the session it replaces.
+                a hash of it. By default, a session lasts 30 days, and each new sign-in ends the session it replaces.
               </li>
               <li>
                 Account lists every browser you are signed in on. You can sign one out, or sign out every browser except

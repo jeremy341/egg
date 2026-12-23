@@ -112,6 +112,7 @@ const CLIENT_CALLS: Record<string, Call$> = {
   revoke_deploy_hook: (n) => n.revokeDeployHook("P"),
   get_notifications: (n) => n.getNotifications("P"),
   get_instance_flags: (n) => n.getInstanceFlags(),
+  get_instance_status: (n) => n.getInstanceStatus(),
   set_instance_flag: (n) => n.setInstanceFlag("announcement", "Maintenance window"),
   get_smtp_settings: (n) => n.getSmtpSettings(),
   save_smtp_settings: (n) => n.saveSmtpSettings({ host: "smtp.example.com", port: 587, username: null, fromAddress: "noreply@example.com", secure: false }),

@@ -10,7 +10,7 @@ import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError, handle } from "@/server/http";
 import { readTextLimited } from "@/server/body-limit";
 import { assertSignupsEnabled } from "@/server/instance-flags";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { emitSecurityEvent } from "@/server/security-events";
 
@@ -43,7 +43,9 @@ export const POST = handle(async (req: NextRequest) => {
   const password = form.get("password") ?? "";
   const ip = clientIp(req.headers);
   try {
-    enforceRateLimit("signIn", ip ?? sha256Hex(email));
+    const rateKey = ip ?? sha256Hex(email);
+    enforceRateLimit("signIn", rateKey);
+    await enforcePersistentRateLimit("signIn", rateKey);
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
     return back("rate_limited", err.headers);

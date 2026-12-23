@@ -196,6 +196,15 @@ export type StatusCollection = {
   updatedAt: string;
 };
 
+/** One line of the instance health report. */
+export type InstanceStatusCheck = {
+  id: string;
+  title: string;
+  status: "ok" | "warn" | "fail";
+  detail: string;
+  fix?: string;
+};
+
 export type InstanceFlags = {
   signups_enabled: string;
   servers_enabled: string;
@@ -1558,6 +1567,11 @@ export class Egg {
   /** Read instance-wide switches and the announcement. Needs `projects:read` and instance administrator access. */
   getInstanceFlags(): Promise<{ flags: InstanceFlags }> {
     return this.request("GET", "/instance-flags");
+  }
+
+  /** Read the instance health checks (sign-in, signups, URL, worker, migrations, mail, backups). Secret values are never returned. Needs `projects:read` and instance administrator access. */
+  getInstanceStatus(): Promise<{ checks: InstanceStatusCheck[] }> {
+    return this.request("GET", "/instance-status");
   }
 
   /** Change one allow-listed instance flag. Needs `projects:write` and instance administrator access. */

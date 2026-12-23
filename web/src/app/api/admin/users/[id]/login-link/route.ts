@@ -5,7 +5,7 @@ import { isInstanceAdmin } from "@/server/admin-identity";
 import { SESSION_COOKIE, isFreshAuth } from "@/server/auth/session";
 import { config } from "@/server/config";
 import { HttpError, authed, handle, ok, readJson } from "@/server/http";
-import { enforceRateLimit } from "@/server/rate-limit";
+import { enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -15,6 +15,7 @@ const input = z.object({ minutes: z.number().int().min(1).max(1440).optional() }
 export const POST = handle(async (req: NextRequest, { params }: Ctx) => {
   const actor = await authed();
   enforceRateLimit("adminGrant", actor.id);
+  await enforcePersistentRateLimit("adminGrant", actor.id);
   if (!(await isInstanceAdmin(actor.id))) {
     throw new HttpError(403, "Only an instance administrator can create sign-in links.", "forbidden");
   }

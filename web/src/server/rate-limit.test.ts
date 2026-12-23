@@ -79,12 +79,15 @@ describe("enforceRateLimit", () => {
     expect(RATE_LIMITS.sshCall).toMatchObject({ limit: 10, windowMs: 60_000 });
     expect(RATE_LIMITS.repoDetect).toMatchObject({ limit: 10, windowMs: 60_000 });
     expect(RATE_LIMITS.notifyTest).toMatchObject({ limit: 5, windowMs: 60_000 });
+    expect(RATE_LIMITS.passwordEmailSlow).toMatchObject({ limit: 60, windowMs: 60 * 60_000 });
     expect(RATE_LIMITS.bulkSsh).toMatchObject({ limit: 20, windowMs: 60_000 });
     expect(RATE_LIMITS.serviceRestart).toMatchObject({ limit: 6, windowMs: 60_000 });
     expect(RATE_LIMITS.buildUpload).toMatchObject({ limit: 20, windowMs: 60 * 60_000 });
     expect(RATE_LIMITS.buildEnv).toMatchObject({ limit: 30, windowMs: 60 * 60_000 });
     for (const [name, r] of Object.entries(RATE_LIMITS)) {
-      if (name !== "buildUpload" && name !== "buildEnv") expect(r.windowMs, name).toBe(60_000);
+      if (!(["buildUpload", "buildEnv", "passwordEmailSlow"] as string[]).includes(name)) {
+        expect(r.windowMs, name).toBe(60_000);
+      }
     }
   });
 

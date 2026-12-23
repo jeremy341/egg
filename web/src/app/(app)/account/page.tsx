@@ -139,6 +139,7 @@ export default async function AccountPage() {
             handle: s.handle,
             label: browserLabel(s.userAgent),
             started: timeAgo(s.createdAt),
+            lastUsed: timeAgo(s.lastUsedAt),
             expires: sessionExpiry(s.expiresAt),
             current: s.current,
             freshlyAuthenticated: s.freshlyAuthenticated,

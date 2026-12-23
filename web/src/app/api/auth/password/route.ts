@@ -5,7 +5,7 @@ import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle } from "@/server/http";
 import { readTextLimited } from "@/server/body-limit";
-import { clientIp, enforceRateLimit, rateLimiter } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit, rateLimiter, RATE_LIMITS } from "@/server/rate-limit";
 import { emitSecurityEvent } from "@/server/security-events";
 
 function back(code: string, headers?: Record<string, string>) {
@@ -16,10 +16,12 @@ function back(code: string, headers?: Record<string, string>) {
 }
 
 /** The shared, slow ceiling on password attempts for one account, whichever address they come from. */
-const PASSWORD_ATTEMPTS = { limit: 60, windowMs: 60 * 60_000 };
-
 function enforcePasswordCeiling(digest: string) {
-  const result = rateLimiter().check(`password-email-slow:${digest}`, PASSWORD_ATTEMPTS.limit, PASSWORD_ATTEMPTS.windowMs);
+  const result = rateLimiter().check(
+    `password-email-slow:${digest}`,
+    RATE_LIMITS.passwordEmailSlow.limit,
+    RATE_LIMITS.passwordEmailSlow.windowMs
+  );
   if (result.allowed) return;
   const seconds = result.retryAfterSeconds;
   throw new HttpError(
@@ -47,9 +49,14 @@ export const POST = handle(async (req: NextRequest) => {
     // the first bucket by email instead. The second slows guessing against one
     // account, but is keyed by address and email together so guessing cannot
     // lock the account from another address; the slow ceiling is the shared cap.
-    enforceRateLimit("signIn", ip ?? digest);
-    enforceRateLimit("signIn", `password-email:${address}:${digest}`);
+    const addressKey = ip ?? digest;
+    const emailKey = `password-email:${address}:${digest}`;
+    enforceRateLimit("signIn", addressKey);
+    await enforcePersistentRateLimit("signIn", addressKey);
+    enforceRateLimit("signIn", emailKey);
+    await enforcePersistentRateLimit("signIn", emailKey);
     enforcePasswordCeiling(digest);
+    await enforcePersistentRateLimit("passwordEmailSlow", digest);
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
     return back("rate_limited", err.headers);

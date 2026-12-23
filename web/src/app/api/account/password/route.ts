@@ -17,7 +17,7 @@ import {
   signInEnvironment,
 } from "@/server/auth/password-signin";
 import { authed, handle, HttpError, readJson } from "@/server/http";
-import { enforceRateLimit } from "@/server/rate-limit";
+import { enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { emitSecurityEvent } from "@/server/security-events";
 
 const secret = z.string().max(256);
@@ -73,7 +73,9 @@ export const POST = handle(async (req: NextRequest) => {
   const user = await authed();
   // The local-mode owner always has a password; that account is managed on its own card.
   if (user.hackClubId.startsWith("local:")) throw new HttpError(404, "Not found", "not_found");
-  enforceRateLimit("signIn", `password-account:${user.id}`);
+  const rateKey = `password-account:${user.id}`;
+  enforceRateLimit("signIn", rateKey);
+  await enforcePersistentRateLimit("signIn", rateKey);
   const body = await readJson(req, input);
   const current = await passwordCredential(user.id);
 
