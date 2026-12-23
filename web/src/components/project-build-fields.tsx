@@ -160,7 +160,7 @@ export function ProjectBuildFields({
         )}
         <p id="ps-clone-help" role="status" className="mt-1.5 text-label text-muted-foreground">
           {copied
-            ? `Copied from ${copied}. Review the fields below, then press Save. Nothing is saved yet.`
+            ? `Copied from ${copied}. Review the build and run settings, then press Save. Nothing is saved yet.`
             : "Copies the runtime, install, build and start commands, output and root directory, and health path. Variables, secrets, hooks, notifications, the port and the repository are not copied."}
         </p>
       </div>

@@ -30,6 +30,8 @@ export type DetectParams = {
 
 type Loaded = { key: string; read: RepoRead | null };
 
+const DETECT_TIMEOUT_MS = 20_000;
+
 /** The repo, branch and root a detection is for. Null disables the lookup. */
 export function useRepoDetection(params: DetectParams | null) {
   const key = params
@@ -40,7 +42,13 @@ export function useRepoDetection(params: DetectParams | null) {
   useEffect(() => {
     if (!params || !key) return;
     const ctl = new AbortController();
+    let giveUp: number | undefined;
     const timer = window.setTimeout(() => {
+      // Deploy waits for this lookup, so it must never wait for ever.
+      giveUp = window.setTimeout(() => {
+        ctl.abort();
+        setLoaded({ key, read: null });
+      }, DETECT_TIMEOUT_MS);
       const q = new URLSearchParams({
         repo: params.repo,
         branch: params.branch,
@@ -58,11 +66,14 @@ export function useRepoDetection(params: DetectParams | null) {
           const isAbort =
             typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
           if (!isAbort) setLoaded({ key, read: null });
+        } finally {
+          window.clearTimeout(giveUp);
         }
       })();
     }, 500);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(giveUp);
       ctl.abort();
     };
     // The key stands for every field of params.
@@ -87,78 +98,48 @@ export const PM_NAMES: Record<PackageManager, string> = {
 
 const FRAMEWORK_NAMES = { next: "Next.js", vite: "Vite", nuxt: "Nuxt", astro: "Astro" } as const;
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
-      <dt className="w-32 shrink-0 text-label text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
-  );
-}
-
-const Mono = ({ children }: { children: React.ReactNode }) => (
-  <code className="font-mono text-[13px] break-all">{children}</code>
-);
-
 /**
- * "We found": what the repository looks like and the settings it suggests.
- * Nothing is applied until the user presses the button; the fields it fills
- * stay editable.
+ * "We found": one plain sentence about the repository. The settings it suggests are already in use; the button
+ * only appears after the person has changed one of them, to put back what was found.
  */
 export function DetectedSummary({
   detection: d,
+  applied,
   onUse,
   onPickRoot,
 }: {
   detection: RepoDetection;
+  /** Whether the settings in use are the detected ones. */
+  applied: boolean;
   onUse: () => void;
   onPickRoot: (dir: string) => void;
 }) {
-  const canUse = d.runtime !== null;
   return (
     <section aria-labelledby="found-heading" className="mt-5 rounded-md bg-[var(--ds-gray-100)] px-3 py-3">
       <h2 id="found-heading" className="text-label font-medium">
         We found
       </h2>
 
-      {d.language === null ? (
-        <p className="mt-2 text-muted-foreground">
-          Nothing here tells us what this project is. Choose a preset below.
+      {d.runtime === null ? (
+        <p className="mt-1">
+          {d.language === null
+            ? "Nothing here tells us what this project is."
+            : "Egg cannot set this project up by itself."}{" "}
+          Choose the app type under Advanced.
         </p>
       ) : (
-        <dl className="mt-2 grid gap-1.5">
-          {d.packageManager ? (
-            <Row label="Package manager">
-              {PM_NAMES[d.packageManager]}
-              {d.packageManagerSupported ? null : " (not built by Egg yet)"}
-            </Row>
-          ) : null}
-          <Row label="Runtime">
-            {d.runtime ? runtimeLabel(d.runtime) : "Not supported yet"}
-            {d.framework ? ` (${FRAMEWORK_NAMES[d.framework]})` : null}
-          </Row>
-          {d.commands.install ? (
-            <Row label="Install">
-              <Mono>{d.commands.install}</Mono>
-            </Row>
-          ) : null}
-          {d.commands.build ? (
-            <Row label="Build">
-              <Mono>{d.commands.build}</Mono>
-            </Row>
-          ) : null}
-          {d.commands.start ? (
-            <Row label="Start">
-              <Mono>{d.commands.start}</Mono>
-            </Row>
-          ) : null}
-          {d.outputDir ? (
-            <Row label="Output folder">
-              <Mono>{d.outputDir}</Mono>
-            </Row>
-          ) : null}
-        </dl>
+        <p className="mt-1">
+          {d.runtime === "static" ? "A static site" : `A ${runtimeLabel(d.runtime)} app`}
+          {d.framework ? ` made with ${FRAMEWORK_NAMES[d.framework]}` : null}
+          {d.packageManager ? `, using ${PM_NAMES[d.packageManager]} to install libraries` : null}.
+          {d.packageManager && !d.packageManagerSupported ? " Egg does not build with that tool yet." : null}
+        </p>
       )}
+      {d.runtime !== null && applied ? (
+        <p className="mt-1 text-label text-muted-foreground">
+          Egg filled in the settings for you. You can change them under Advanced.
+        </p>
+      ) : null}
 
       {d.notes.length > 0 ? (
         <ul className="mt-2 grid gap-1 text-label text-muted-foreground">
@@ -170,7 +151,7 @@ export function DetectedSummary({
 
       {d.candidateRoots.length > 0 ? (
         <div className="mt-3">
-          <p className="text-label text-muted-foreground">Apps in this repository</p>
+          <p className="text-label text-muted-foreground">This repository holds several apps. Pick the one to deploy:</p>
           <ul className="mt-1.5 flex flex-wrap gap-2">
             {d.candidateRoots.map((dir) => (
               <li key={dir}>
@@ -184,13 +165,13 @@ export function DetectedSummary({
         </div>
       ) : null}
 
-      {canUse ? (
+      {d.runtime !== null && !applied ? (
         <div className="mt-3">
           <Button type="button" variant="outline" onClick={onUse}>
             Use these settings
           </Button>
           <p className="mt-1.5 text-label text-muted-foreground">
-            Fills the fields below. You can change any of them before you deploy.
+            You changed some settings, so Egg left them alone. This puts back what it found.
           </p>
         </div>
       ) : null}
@@ -230,8 +211,9 @@ export function EnvValueFields({
     <fieldset className="mt-5 min-w-0">
       <legend className="text-label font-medium">Environment variables</legend>
       <p id="env-values-note" className="mt-1 text-label text-muted-foreground">
-        These names came from the example env file in your repository, or from what your bot framework is known to
-        read. Values are entered once and never shown again. Leave a field empty to skip that name.
+        Your app asks for these, such as passwords or API keys. Egg found the names in your repository&apos;s example
+        file, or knows that your bot library reads them. Values are entered once and never shown again. Not sure about
+        one? Leave it empty and add it later in the project settings.
       </p>
       <div className="mt-3 grid gap-3">
         {env.map((e) => {

@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { PixelAvatar } from "@/components/ui/pixel-avatar";
+import { AdvancedSection } from "@/components/ui/advanced-section";
 import type { ProjectView } from "@/server/queries";
 import { cn } from "@/lib/utils";
 import { CleanupCard } from "@/components/cleanup-card";
@@ -38,47 +39,117 @@ import { serverAddress } from "@/lib/site";
 
 type EnvVar = { id: string; key: string; target: "all" | "production" | "preview" };
 
-/** The cards inside the Automation "Advanced" disclosure. The settings nav links to their headings. */
-const AUTOMATION_ADVANCED_IDS = ["alerts-heading", "status-page-heading", "homepage-feed-heading"];
-
 /** One heading for a group of cards. */
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function Section({ id, title, description, children }: { id: string; title: string; description?: string; children: ReactNode }) {
   return (
     <section aria-labelledby={id} className="space-y-6">
-      <h2 id={id} className="border-b pb-2 text-sm font-medium">
-        {title}
-      </h2>
+      <div className="border-b pb-2">
+        <h2 id={id} className="text-sm font-medium">
+          {title}
+        </h2>
+        {description ? <p className="mt-1 text-label text-muted-foreground">{description}</p> : null}
+      </div>
       {children}
     </section>
   );
 }
 
-/** A native disclosure for the rarely used options of a section. */
-function Advanced({
-  label = "Advanced",
-  open,
-  onOpenChange,
-  className,
-  children,
-}: {
-  label?: string;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  className?: string;
-  children: ReactNode;
-}) {
+/** A short disclosure for help text. Settings belong in SettingsGroup. */
+function Help({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <details
-      className={cn("disclosure", className)}
-      open={open}
-      onToggle={onOpenChange ? (e) => onOpenChange(e.currentTarget.open) : undefined}
-    >
+    <details className={cn("disclosure", className)}>
       <summary className="touch-target -mx-1 w-fit items-center gap-1.5 rounded-sm px-1 py-1.5 text-label font-medium max-sm:min-h-10">
         <CaretRightIcon aria-hidden="true" className="disclosure-caret size-4" />
         {label}
       </summary>
       <div className="mt-3">{children}</div>
     </details>
+  );
+}
+
+function openGroup(root: HTMLElement | null) {
+  const details = root?.querySelector("details");
+  if (details) details.open = true;
+}
+
+/**
+ * A folded group of settings most people never change. It opens itself when a
+ * link points at something inside it, when `problem` is set, or when a card
+ * inside it shows a new error.
+ */
+function SettingsGroup({
+  title,
+  summary,
+  problem = false,
+  className,
+  children,
+}: {
+  title: string;
+  summary: string;
+  problem?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Latched, so fixing a mistake does not fold the field away while it is being typed in.
+  const [hadProblem, setHadProblem] = useState(problem);
+  if (problem && !hadProblem) setHadProblem(true);
+
+  // forceOpen cannot reopen a group the person folded again, so open it directly.
+  useEffect(() => {
+    if (problem) openGroup(rootRef.current);
+  }, [problem]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const seen = new WeakSet<Element>();
+    const openForNewErrors = () => {
+      // Some cards show a load error as an error-toned Alert with no role.
+      for (const alert of root.querySelectorAll('[role="alert"], [data-slot="alert"][data-tone="error"]')) {
+        if (seen.has(alert)) continue;
+        seen.add(alert);
+        openGroup(root);
+      }
+    };
+    const openForHash = () => {
+      const target = document.getElementById(window.location.hash.slice(1));
+      if (!target || !root.contains(target)) return;
+      openGroup(root);
+      target.scrollIntoView();
+    };
+    openForNewErrors();
+    openForHash();
+    const observer = new MutationObserver(openForNewErrors);
+    observer.observe(root, { childList: true, subtree: true });
+    window.addEventListener("hashchange", openForHash);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("hashchange", openForHash);
+    };
+  }, []);
+
+  return (
+    <div ref={rootRef} className={className}>
+      <AdvancedSection title={title} summary={summary} forceOpen={hadProblem}>
+        {children}
+      </AdvancedSection>
+    </div>
+  );
+}
+
+/** A named set of fields inside a settings group. */
+function FieldGroup({ id, title, summary, children }: { id: string; title: string; summary: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-labelledby={id} className="grid gap-4 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <h3 id={id} className="font-medium">
+          {title}
+        </h3>
+        <p className="text-label text-muted-foreground">{summary}</p>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -255,17 +326,6 @@ export function ProjectSettings({
 
   const canDelete = confirm === project.slug;
 
-  // ---- automation: open the Advanced group when a link points at a card inside it
-  const [autoOpen, setAutoOpen] = useState(false);
-  useEffect(() => {
-    const reveal = () => {
-      if (AUTOMATION_ADVANCED_IDS.includes(window.location.hash.slice(1))) setAutoOpen(true);
-    };
-    reveal();
-    window.addEventListener("hashchange", reveal);
-    return () => window.removeEventListener("hashchange", reveal);
-  }, []);
-
   return (
     <div className="motion-enter w-full max-w-[936px]">
       <PageHeader
@@ -281,7 +341,7 @@ export function ProjectSettings({
           <Card
             id="run-heading"
             title="Build and Run"
-            description="How this project starts on your Nest container."
+            description="Choose what gets deployed. The build and run settings are filled in for you."
             docsHref="/docs/projects#projects-settings"
             docsTopic="project settings"
             footer={
@@ -294,7 +354,10 @@ export function ProjectSettings({
                   )}
                 >
                   <Swap value={saveMsg?.text ?? "idle"}>
-                    {saveMsg?.text ?? "Changes apply to the next deployment."}
+                    {saveMsg?.text ??
+                      (containerError
+                        ? "Fix the container setting under Build and run settings to save."
+                        : "Changes apply to the next deployment.")}
                   </Swap>
                 </p>
                 <Button type="submit" form="run-form" loading={saving} disabled={!build || Boolean(containerError)}>
@@ -304,10 +367,30 @@ export function ProjectSettings({
             }
           >
             <form id="run-form" onSubmit={save} className="grid gap-4 sm:grid-cols-2">
-              <HostingOptions prefix="ps" workloadKind={project.workloadKind} workloadLocked deploymentMode={form.deploymentMode} capabilities={capabilities} onWorkloadChange={() => {}} onModeChange={(value) => setForm({ ...form, deploymentMode: value })} />
-              {capabilityError && <Alert role="alert" tone="error" className="sm:col-span-2" action={<Button type="button" variant="outline" size="sm" onClick={() => { setCapabilityError(null); setCapabilityAttempt((attempt) => attempt + 1); }}>Try again</Button>}>Could not load target capabilities: {capabilityError} Container modes remain unavailable until the check succeeds.</Alert>}
-              <ContainerDeploymentFields prefix="ps" mode={form.deploymentMode} workloadKind={project.workloadKind} value={container} onChange={setContainer} />
-              {containerError && <p role="alert" className="text-label text-destructive sm:col-span-2">{containerError}</p>}
+              {project.workloadKind === "web" && (
+                <div className="sm:col-span-2">
+                  <p className="mb-1.5 text-label text-muted-foreground">Web address</p>
+                  {project.domains.length > 0 ? (
+                    <ul className="space-y-1">
+                      {project.domains.map((domain) => (
+                        <li key={domain} className="break-all">
+                          <a href={`https://${domain}`} target="_blank" rel="noreferrer" className="link">
+                            {domain}
+                            <span className="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>No domain yet.</p>
+                  )}
+                  <p className="mt-1 text-label text-muted-foreground">
+                    <Link href="/domains" className="link">
+                      Manage domains
+                    </Link>
+                  </p>
+                </div>
+              )}
               <div>
                 <Label htmlFor="ps-branch">Production branch</Label>
                 <Input
@@ -317,53 +400,6 @@ export function ProjectSettings({
                   className="font-mono"
                 />
               </div>
-              <div>
-                <Label htmlFor="ps-port">{project.workloadKind === "worker" ? "Listen port (optional)" : "Port"}</Label>
-                <Input
-                  id="ps-port"
-                  inputMode="numeric"
-                  value={form.port}
-                  onChange={(e) => setForm({ ...form, port: e.target.value })}
-                  className="font-mono"
-                />
-                {project.workloadKind === "worker" && <p className="text-label text-muted-foreground">Fill this only if the bot must receive webhooks over HTTP. A domain can point at it once it is set. Leave it empty to keep the worker closed.</p>}
-              </div>
-              <div className="sm:col-span-2">
-                <Label htmlFor="ps-start">Start command</Label>
-                <Input
-                  id="ps-start"
-                  value={form.startCommand}
-                  placeholder={runtimeHint(build?.runtime ?? project.runtime)}
-                  onChange={(e) => setForm({ ...form, startCommand: e.target.value })}
-                  className="font-mono"
-                  aria-describedby="ps-start-help"
-                />
-                <StartCommandHelp runtime={build?.runtime ?? project.runtime} id="ps-start-help" />
-              </div>
-              <ProjectBuildFields
-                projectId={project.id}
-                workloadKind={project.workloadKind}
-                build={build}
-                onLoad={setBuild}
-                onChange={setBuild}
-                onCopy={(s) => {
-                  if (project.workloadKind === "worker" && s.runtime === "static") {
-                    setSaveMsg({ ok: false, text: "Static sites require a separate web project. These settings were not copied." });
-                    return;
-                  }
-                  setBuild(toBuildForm(s));
-                  setForm((f) => ({ ...f, startCommand: s.startCommand ?? "", healthPath: s.healthPath }));
-                }}
-              />
-              {project.workloadKind === "web" && <div>
-                <Label htmlFor="ps-health">Health check path</Label>
-                <Input
-                  id="ps-health"
-                  value={form.healthPath}
-                  onChange={(e) => setForm({ ...form, healthPath: e.target.value })}
-                  className="font-mono"
-                />
-              </div>}
               <label className="touch-target inline-flex min-h-10 items-center gap-2 self-end sm:min-h-9">
                 <input
                   type="checkbox"
@@ -373,7 +409,72 @@ export function ProjectSettings({
                 />
                 Deploy automatically on push
               </label>
-              {!githubPush && <p className="text-label text-muted-foreground sm:col-span-2">Use manual deployments or the Deploy Hook below. Automatic push deployment needs a verified provider webhook.</p>}
+              {!githubPush && <p className="text-label text-muted-foreground sm:col-span-2">Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook.</p>}
+
+              <SettingsGroup
+                title="Build and run settings"
+                summary="Workload, runtime, commands, port and health check. Most projects never change these."
+                problem={containerError !== null || capabilityError !== null || saveMsg?.ok === false}
+                className="sm:col-span-2"
+              >
+                <div className="space-y-6">
+                  <FieldGroup id="ps-run-group" title="How it runs" summary="Where the app runs, how it starts and how Egg checks it.">
+                    <HostingOptions prefix="ps" workloadKind={project.workloadKind} workloadLocked deploymentMode={form.deploymentMode} capabilities={capabilities} onWorkloadChange={() => {}} onModeChange={(value) => setForm({ ...form, deploymentMode: value })} />
+                    {capabilityError && <Alert role="alert" tone="error" className="sm:col-span-2" action={<Button type="button" variant="outline" size="sm" onClick={() => { setCapabilityError(null); setCapabilityAttempt((attempt) => attempt + 1); }}>Try again</Button>}>Could not load target capabilities: {capabilityError} Container modes remain unavailable until the check succeeds.</Alert>}
+                    <ContainerDeploymentFields prefix="ps" mode={form.deploymentMode} workloadKind={project.workloadKind} value={container} onChange={setContainer} />
+                    {containerError && <p role="alert" className="text-label text-destructive sm:col-span-2">{containerError}</p>}
+                    <div>
+                      <Label htmlFor="ps-port">{project.workloadKind === "worker" ? "Listen port (optional)" : "Port"}</Label>
+                      <Input
+                        id="ps-port"
+                        inputMode="numeric"
+                        value={form.port}
+                        onChange={(e) => setForm({ ...form, port: e.target.value })}
+                        className="font-mono"
+                      />
+                      {project.workloadKind === "worker" && <p className="text-label text-muted-foreground">Fill this only if the bot must receive webhooks over HTTP. A domain can point at it once it is set. Leave it empty to keep the worker closed.</p>}
+                    </div>
+                    {project.workloadKind === "web" && <div>
+                      <Label htmlFor="ps-health">Health check path</Label>
+                      <Input
+                        id="ps-health"
+                        value={form.healthPath}
+                        onChange={(e) => setForm({ ...form, healthPath: e.target.value })}
+                        className="font-mono"
+                      />
+                    </div>}
+                    <div className="sm:col-span-2">
+                      <Label htmlFor="ps-start">Start command</Label>
+                      <Input
+                        id="ps-start"
+                        value={form.startCommand}
+                        placeholder={runtimeHint(build?.runtime ?? project.runtime)}
+                        onChange={(e) => setForm({ ...form, startCommand: e.target.value })}
+                        className="font-mono"
+                        aria-describedby="ps-start-help"
+                      />
+                      <StartCommandHelp runtime={build?.runtime ?? project.runtime} id="ps-start-help" />
+                    </div>
+                  </FieldGroup>
+                  <FieldGroup id="ps-build-group" title="How it builds" summary="The commands that turn your code into a running app. Change them if a build fails.">
+                    <ProjectBuildFields
+                      projectId={project.id}
+                      workloadKind={project.workloadKind}
+                      build={build}
+                      onLoad={setBuild}
+                      onChange={setBuild}
+                      onCopy={(s) => {
+                        if (project.workloadKind === "worker" && s.runtime === "static") {
+                          setSaveMsg({ ok: false, text: "Static sites require a separate web project. These settings were not copied." });
+                          return;
+                        }
+                        setBuild(toBuildForm(s));
+                        setForm((f) => ({ ...f, startCommand: s.startCommand ?? "", healthPath: s.healthPath }));
+                      }}
+                    />
+                  </FieldGroup>
+                </div>
+              </SettingsGroup>
             </form>
           </Card>
 
@@ -441,9 +542,9 @@ export function ProjectSettings({
               </Alert>
             ) : null}
 
-            <Advanced label="How variables work" className="mt-4">
+            <Help label="How variables work" className="mt-4">
               <EnvHelp />
-            </Advanced>
+            </Help>
 
             <EnvImportButton
               projectId={project.id}
@@ -490,36 +591,58 @@ export function ProjectSettings({
           </Section>
 
           <Section id="section-automation" title="Automation">
-            <DeployHookCard project={project} />
-
-            <ScheduledJobsCard projectId={project.id} />
-
-            <NotificationsCard project={project} />
-
-            <StatisticsCard projectId={project.id} />
-
-            <Advanced open={autoOpen} onOpenChange={setAutoOpen}>
+            <SettingsGroup
+              title="Deploy hook and scheduled jobs"
+              summary="Start deployments from another tool, or run commands on a timer."
+            >
               <div className="space-y-6">
+                <DeployHookCard project={project} />
+                <ScheduledJobsCard projectId={project.id} />
+              </div>
+            </SettingsGroup>
+
+            <SettingsGroup
+              title="Notifications and alerts"
+              summary="Chat messages, what counts as a problem, and which statistics to show."
+            >
+              <div className="space-y-6">
+                <NotificationsCard project={project} />
+                <StatisticsCard projectId={project.id} />
                 <AlertsCard project={project} />
                 <AlertRulesCard project={project} />
+              </div>
+            </SettingsGroup>
+
+            <SettingsGroup
+              title="Public pages"
+              summary="A status page and a listing on the Egg homepage. Both are off until you turn them on."
+            >
+              <div className="space-y-6">
                 <StatusPageCard project={project} />
                 <HomepageFeedCard project={project} />
               </div>
-            </Advanced>
+            </SettingsGroup>
           </Section>
 
           <Section id="section-access" title="Access and reliability">
             <AccessProtectionCard projectId={project.id} />
             <SecurityChecksCard projectId={project.id} />
-            <ScorePreviewCard projectId={project.id} />
-            <DbBackupCard projectId={project.id} />
+            <SettingsGroup
+              title="Backups and config file"
+              summary="Back up your database, and check what a score.yaml file declares."
+            >
+              <div className="space-y-6">
+                <DbBackupCard projectId={project.id} />
+                <ScorePreviewCard projectId={project.id} />
+              </div>
+            </SettingsGroup>
           </Section>
 
           <Section id="members-heading" title="Members">
             <ProjectMembersCard projectId={project.id} />
           </Section>
 
-          <Section id="section-danger" title="Danger zone">
+          <Section id="section-danger" title="Danger zone" description="These remove things. Read what each one does before you confirm.">
           <CleanupCard name={project.slug} projectId={project.id} />
 
           <Card

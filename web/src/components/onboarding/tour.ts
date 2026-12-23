@@ -1,5 +1,6 @@
 import type { Driver } from "driver.js";
 import type { TourLink, TourSide } from "@/lib/onboarding";
+import { foldsAround, openFolds, summaryOf } from "@/lib/onboarding-folds";
 
 /**
  * A thin wrapper around Driver.js, loaded only when a tour first shows a step. The library draws
@@ -51,10 +52,12 @@ let current: { spec: StepSpec; handlers: StepHandlers } | null = null;
 let returnTo: HTMLElement | null = null;
 let token = 0;
 let listening = false;
+/** What a `<details>` opening or closing means for the step on screen. */
+let onFold: (() => void) | null = null;
 
 const LIVE_REGION = "egg-tour-live";
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], summary, button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function loadLibrary(): Promise<DriverModule> {
   if (!driverModule) {
@@ -109,7 +112,8 @@ function targetOf(anchor: string | undefined): HTMLElement | null {
 }
 
 /** True when the element is on screen and not hidden. */
-function isShown(el: Element): boolean {
+function isShown(el: HTMLElement): boolean {
+  if (foldsAround<HTMLElement>(el).length > 0) return false;
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== "hidden";
 }
@@ -197,16 +201,24 @@ function onEscape(e: KeyboardEvent) {
   current.handlers.leave();
 }
 
+/** `toggle` does not bubble, so it is caught on the way down. */
+function onToggle() {
+  onFold?.();
+}
+
 function listen() {
   if (listening) return;
   // Driver ignores Escape while a text field has focus, which is exactly where a step that asks
   // for an action puts focus. A tour has to be closable from the keyboard wherever focus is.
   document.addEventListener("keydown", onEscape, true);
+  document.addEventListener("toggle", onToggle, true);
   listening = true;
 }
 
 function unlisten() {
   document.removeEventListener("keydown", onEscape, true);
+  document.removeEventListener("toggle", onToggle, true);
+  onFold = null;
   listening = false;
 }
 
@@ -227,6 +239,8 @@ export async function showStep(spec: StepSpec, handlers: StepHandlers): Promise<
   if (mine !== token) return false;
 
   const target = targetOf(spec.anchor);
+  // A setting folded away in a closed section is opened, so the step can point at it.
+  if (target) openFolds(target);
   if (spec.anchor && (!target || !isShown(target))) return false;
 
   if (!instance && !returnTo) {
@@ -262,8 +276,9 @@ export async function showStep(spec: StepSpec, handlers: StepHandlers): Promise<
 
   const step = spec;
   const allowed = step.allow ? Array.from(document.querySelectorAll<Element>(step.allow)) : undefined;
-  instance.highlight({
-    element: target ?? undefined,
+  let pointedAt = target;
+  const draw = (element: HTMLElement | null, moveFocus: boolean) => instance?.highlight({
+    element: element ?? undefined,
     allowedElements: allowed && allowed.length > 0 ? allowed : undefined,
     popover: {
       title: escapeHtml(step.title),
@@ -286,6 +301,8 @@ export async function showStep(spec: StepSpec, handlers: StepHandlers): Promise<
       if (mine !== token) return;
       const wrapper = document.querySelector<HTMLElement>(".driver-popover.egg-tour");
       if (el instanceof HTMLElement && wrapper) clearOfDockedPopover(el, wrapper, reduce);
+      // Redrawn for a section the person opened or closed: their focus stays where they put it.
+      if (!moveFocus) return;
       if (step.kind === "do") {
         // The person has to act on the target, so focus goes there and the instruction is announced.
         const focus = el instanceof HTMLElement ? focusTargetOf(el) : null;
@@ -298,7 +315,22 @@ export async function showStep(spec: StepSpec, handlers: StepHandlers): Promise<
       }
     },
   });
+  draw(target, true);
   listen();
+  onFold = () => {
+    const now = targetOf(spec.anchor);
+    if (mine !== token || !now) return;
+    // The person closed the section around the target: point at its summary until it is open again.
+    const outermost = foldsAround<HTMLElement>(now).at(-1);
+    const next = outermost ? summaryOf<HTMLElement>(outermost) : now;
+    if (next === pointedAt) {
+      // Something opened inside the target and changed its size.
+      instance?.refresh();
+      return;
+    }
+    pointedAt = next;
+    draw(next, false);
+  };
   return true;
 }
 
