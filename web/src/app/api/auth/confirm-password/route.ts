@@ -17,11 +17,7 @@ function again(next: string, error: string, headers?: Record<string, string>) {
   return NextResponse.redirect(url, { status: 303, headers });
 }
 
-/**
- * Confirm a sign-in with the account's password or the local owner's password when
- * there is no outside provider to ask, or that provider is not set up here.
- * Only the signed-in person's own password counts, and wrong guesses are slowed per account.
- */
+/** Password confirmations are rate-limited per account to slow guessing. */
 export const POST = handle(async (req: NextRequest) => {
   const form = new URLSearchParams(await readTextLimited(req, 2048));
   const next = safeNextPath(form.get("next"));

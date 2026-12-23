@@ -37,12 +37,7 @@ function passwordCeiling(digest: string) {
   );
 }
 
-/**
- * Reset a lost password with the recovery key. A good reset sets the new
- * password, issues a new recovery key (shown once, in this response) and ends
- * every session; nobody is signed in by it. Every failure about the account
- * or the key is the same 403, whether or not the account exists.
- */
+/** Account and recovery-key failures share one 403 to prevent account discovery. */
 export const POST = handle(async (req: NextRequest) => {
   const body = await readJson(req, input);
   const email = normalizeEmail(body.email);

@@ -7,11 +7,7 @@ type Ctx = { params: Promise<{ token: string }> };
 /** The body is { "branch": "..." } at most; this route is public, so it reads no more than this. */
 const MAX_BODY_BYTES = 4 * 1024;
 
-/**
- * Deploy hook. Public by design: the secret in the URL is the credential, so
- * there is no cookie and no Origin check. An optional JSON body may name a
- * branch: { "branch": "feature-x" }.
- */
+/** The URL token authenticates this public, cookie-free endpoint. */
 export const POST = handle<Ctx>(
   async (req, { params }) => {
     const { token } = await params;

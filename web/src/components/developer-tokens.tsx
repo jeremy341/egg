@@ -81,13 +81,14 @@ export function DeveloperTokens({ scopes, aside }: { scopes: ScopeOption[]; asid
 
   useEffect(() => {
     let cancelled = false;
-    api<{ tokens: TokenSummary[] }>("/api/tokens")
-      .then((res) => {
-        if (!cancelled) setTokens(res.tokens);
-      })
-      .catch((e) => {
-        if (!cancelled) setLoadError(errorText(e, "Could not load your tokens."));
-      });
+    void (async () => {
+      try {
+        const response = await api<{ tokens: TokenSummary[] }>("/api/tokens");
+        if (!cancelled) setTokens(response.tokens);
+      } catch (error) {
+        if (!cancelled) setLoadError(errorText(error, "Could not load your tokens."));
+      }
+    })();
     return () => {
       cancelled = true;
     };

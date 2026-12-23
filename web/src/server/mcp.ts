@@ -33,14 +33,7 @@ export async function authenticateMcp(req: Request): Promise<Principal> {
   }
 }
 
-/**
- * A small MCP server over plain HTTP (JSON-RPC 2.0, one JSON response per
- * request). No SSE, no sessions. Every tool is one endpoint of the public API,
- * runs the same service function and the same scope check, and nothing else is
- * reachable: no leftover removal, permission switches, account, session or token
- * management. The terminal and file tools exist but need their own scope, the
- * owner's per-server switch, and a token that lives 7 days at most.
- */
+/** Stateless HTTP JSON-RPC wrapper; no SSE or sessions. Tools reuse API scope checks, and terminal/files also need an owner switch and a 7-day token. */
 
 const LATEST = "2025-06-18";
 const SUPPORTED = [LATEST, "2025-03-26", "2024-11-05"];

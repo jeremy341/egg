@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/components/api";
+import { api, apiErrorCode } from "@/components/api";
 import { Card, Label } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -12,8 +12,8 @@ type Admin = { userId: string; name: string | null; email: string | null };
 type Listing = { configured: Admin | null; granted: (Admin & { grantedAt: string })[] };
 
 const REAUTH_HREF = `/api/auth/reauth?next=${encodeURIComponent("/admin#administrators-heading")}`;
+const listingErrorMessage = (error: unknown) => (error instanceof Error ? error.message : "Could not load administrators.");
 
-/** Who administers this instance. Only an administrator sees this card, and each change needs a fresh sign-in. */
 export function AdminAdministrators() {
   const [listing, setListing] = useState<Listing | null>(null);
   const [email, setEmail] = useState("");
@@ -21,32 +21,33 @@ export function AdminAdministrators() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const fetchListing = useCallback(() => api<Listing>("/api/admin/admins"), []);
+
   const load = useCallback(async () => {
     try {
-      setListing(await api<Listing>("/api/admin/admins"));
+      setListing(await fetchListing());
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load administrators.");
+      setError(listingErrorMessage(err));
     }
-  }, []);
+  }, [fetchListing]);
 
-  // The first load ignores a response that arrives after the card has unmounted.
   useEffect(() => {
     let alive = true;
-    api<Listing>("/api/admin/admins")
-      .then((data) => {
-        if (alive) setListing(data);
+    fetchListing()
+      .then((nextListing) => {
+        if (alive) setListing(nextListing);
       })
       .catch((err: unknown) => {
-        if (alive) setError(err instanceof Error ? err.message : "Could not load administrators.");
+        if (alive) setError(listingErrorMessage(err));
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [fetchListing]);
 
   /** A change needs a fresh Hack Club sign-in. Send the person there and bring them back to this card. */
   function needsSignIn(err: unknown): boolean {
-    if (err instanceof Error && (err as Error & { code?: string }).code === "reauth_required") {
+    if (apiErrorCode(err) === "reauth_required") {
       window.location.assign(REAUTH_HREF);
       return true;
     }

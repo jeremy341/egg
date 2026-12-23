@@ -8,11 +8,7 @@ import {
 import { authed, handle, HttpError, ok } from "@/server/http";
 import { listDeploymentsPage } from "@/server/projects";
 
-/**
- * Query: `project`, `limit` (default 25, at most 100), `cursor` (the
- * `nextCursor` of the page before), and the filters `status`, `env`, `range`
- * and `q`. Answers `{ deployments, nextCursor }`; `nextCursor` is null on the last page.
- */
+/** Supports project, cursor, status, environment, date-range and text filters. */
 export const GET = handle(async (req) => {
   const user = await authed();
   const params = req.nextUrl.searchParams;

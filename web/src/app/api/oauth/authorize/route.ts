@@ -29,11 +29,7 @@ const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 /** Keep client-supplied state small enough to echo back safely. */
 const MAX_STATE_LENGTH = 512;
 
-/**
- * An authorization failure that can be reported to the client. Redirect URIs
- * are only carried once they have been checked against the registered list, so
- * an attacker cannot use an error response to turn this into an open redirect.
- */
+/** Only validated redirect URIs may receive errors, preventing open redirects. */
 class OAuthFailure extends Error {
   constructor(
     readonly code: string,
@@ -62,12 +58,7 @@ function fail(ctx: RequestContext, code: string): never {
   throw new OAuthFailure(code, ctx.redirectUri, ctx.state);
 }
 
-/**
- * Validate an authorization request once and use the same rules for the GET
- * that shows consent and the POST that creates the grant. The hidden fields on
- * the form are never trusted on their own: every value is checked again here,
- * including the redirect URI against the client's registered list.
- */
+/** GET and POST share validation; POST rechecks hidden fields before granting access. */
 async function validateRequest(read: Reader, ctx: RequestContext): Promise<AuthorizeRequest> {
   const clientId = read("client_id");
   if (!clientId) fail(ctx, "invalid_request");
@@ -197,11 +188,7 @@ async function publicAuthorizePost(body: string) {
   }
 }
 
-/**
- * Authorization endpoint. Signed-out visitors are sent to sign in with a safe
- * return path; signed-in visitors are sent to the consent screen. Errors that
- * carry a registered redirect URI go back to the client as OAuth error params.
- */
+/** GET /authorize begins sign-in or consent and reports errors only to registered redirect URIs. */
 export async function GET(req: NextRequest) {
   // State (session, clock) decides the response, so this route is never prerendered.
   await connection();
@@ -221,11 +208,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/**
- * Consent decision. The form POSTs the same fields the GET validated; approval
- * creates a single-use authorization code and redirects with `code` and
- * `state`. Denial returns `error=access_denied` to the client instead.
- */
+/** POST /authorize creates a one-time code on approval or returns access_denied. */
 export const POST = handle(async (req: NextRequest) => {
   const publicBody = await readCappedText(req.clone(), 32 * 1024);
   const publicForm = new URLSearchParams(publicBody);

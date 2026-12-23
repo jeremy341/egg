@@ -34,23 +34,45 @@ export function ProviderConnections({ provider, onPick }: {
 
   useEffect(() => {
     let live = true;
-    api<{ connections: Connection[] }>("/api/providers/connections").then(({ connections: all }) => {
-      if (!live) return;
-      const list = all.filter((c) => c.provider === provider);
-      setConnections(list);
-      setLoading(list.length > 0);
-      setConnectionId(list[0]?.id ?? "");
-    }).catch((e: Error) => { if (live) setError(e.message); });
+    async function loadConnections() {
+      try {
+        const { connections } = await api<{ connections: Connection[] }>(
+          "/api/providers/connections",
+        );
+        if (!live) return;
+        const providerConnections = connections.filter((connection) => connection.provider === provider);
+        setConnections(providerConnections);
+        setLoading(providerConnections.length > 0);
+        setConnectionId(providerConnections[0]?.id ?? "");
+      } catch (error) {
+        if (live) {
+          setError(error instanceof Error ? error.message : "Could not load connections.");
+        }
+      }
+    }
+    void loadConnections();
     return () => { live = false; };
   }, [provider, retry]);
 
   useEffect(() => {
     if (!connectionId) return;
     let live = true;
-    api<{ repositories: ProviderRepository[] }>(`/api/providers/${provider}/repositories?connectionId=${encodeURIComponent(connectionId)}`)
-      .then(({ repositories: list }) => { if (live) setRepositories(list); })
-      .catch((e: Error) => { if (live) { setRepositories(null); setError(e.message); } })
-      .finally(() => { if (live) setLoading(false); });
+    async function loadRepositories() {
+      try {
+        const { repositories: providerRepositories } = await api<{
+          repositories: ProviderRepository[];
+        }>(`/api/providers/${provider}/repositories?connectionId=${encodeURIComponent(connectionId)}`);
+        if (live) setRepositories(providerRepositories);
+      } catch (error) {
+        if (live) {
+          setRepositories(null);
+          setError(error instanceof Error ? error.message : "Could not load repositories.");
+        }
+      } finally {
+        if (live) setLoading(false);
+      }
+    }
+    void loadRepositories();
     return () => { live = false; };
   }, [provider, connectionId, retry]);
 

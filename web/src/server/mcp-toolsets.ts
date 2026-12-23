@@ -2,20 +2,7 @@ import type { Principal } from "@/server/api-tokens";
 import { HttpError } from "@/server/http";
 import type { Endpoint } from "@/server/api-v1";
 
-/**
- * Which MCP tools a connection sees. Three things narrow the list, and none of
- * them can widen it:
- *
- * - the token's own scopes (a tool the token cannot run is not listed, and a call
- *   to it is refused as unknown);
- * - `?toolsets=a,b` picks groups of tools; `core` is always included, and leaving
- *   the parameter out means every group;
- * - `?scope=read` keeps only tools that change nothing, and `?scope=deploy` adds
- *   deployment changes to those and nothing else.
- *
- * The server checks all of this again on every call, so a client that ignores the
- * list still gets nothing it could not get from its token.
- */
+/** Query parameters and token scopes narrow the tool list; every call rechecks both. */
 
 export const TOOLSETS = [
   "core",

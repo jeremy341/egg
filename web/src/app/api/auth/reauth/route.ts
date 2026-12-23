@@ -9,19 +9,7 @@ import { sha256Hex } from "@/server/crypto";
 import { throttleSignIn } from "@/server/auth/throttle";
 import { config, emailCodeSigninEnabled, hackClubConfigured, oidcConfigured } from "@/server/config";
 
-/**
- * Confirm the sign-in again, to unlock the terminal and file changes. Only a signed-in
- * session can start this. Each account confirms the way it signs in:
- * - a password account (`pw:`) types its password on /account/confirm;
- * - the local owner (`local:`) types the local password on /account/confirm;
- * - an account that signs in with an emailed code (`em:`) types its password, if it has one, or
- *   confirms with a new code sent to its address on the same page;
- * - an OpenID Connect account (`oidc:`) signs in again at the provider;
- * - a Hack Club account signs in again at Hack Club.
- * When the account's own method is not set up on this installation but it has a
- * password, the password confirms instead. The callbacks check that the same account
- * signed in before marking the session as freshly confirmed.
- */
+/** Reauthentication callbacks must confirm the same account before refreshing the session. */
 export async function GET(req: NextRequest) {
   await connection();
   const throttled = throttleSignIn(req);

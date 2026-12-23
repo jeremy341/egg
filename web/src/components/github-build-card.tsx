@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/components/api";
 import { BuildLocationChoice } from "@/components/build-location-choice";
+import { readBuildCredentials, type CredentialInfo } from "@/components/github-credentials";
 import {
   CredentialsStep,
   FirstBuildStep,
@@ -28,17 +29,11 @@ import type { BuildLocation } from "@/server/db/schema";
 import type { ProjectView } from "@/server/queries";
 import { cn } from "@/lib/utils";
 
-type CredentialInfo = { configured: boolean; credentials: { scope: string; createdAt: string; expiresAt: string; expired: boolean }[] };
-
 const SAVED_NOTE: Record<BuildLocation, string> = {
   github: "Builds run on GitHub Actions.",
   container: "Builds run on your Nest container.",
 };
 
-/**
- * "Where builds run": the saved choice, and for GitHub Actions the guided setup. The choice changes only when the
- * person presses Save.
- */
 export function GithubBuildCard({ project }: { project: ProjectView }) {
   const router = useRouter();
   const [saved, setSaved] = useState<BuildLocation>(project.buildLocation);
@@ -128,6 +123,7 @@ function GithubSetup({
   const [info, setInfo] = useState<WorkflowInfo | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
   const [creds, setCreds] = useState<CredentialInfo | null>(null);
+  const [credentialLoadError, setCredentialLoadError] = useState<string | null>(null);
   const [credsLoaded, setCredsLoaded] = useState(false);
   const [made, setMade] = useState<Made | null>(null);
   const [makeBusy, setMakeBusy] = useState(false);
@@ -140,20 +136,33 @@ function GithubSetup({
   const focusAfter = useRef<StepId | null>(null);
 
   const fetchWorkflow = useCallback(() => api<WorkflowInfo>(`/api/projects/${projectId}/github-workflow`), [projectId]);
-  const showWorkflow = useCallback((next: WorkflowInfo | null, err?: unknown) => {
-    setInfo(next);
-    setInfoError(next ? null : errorMessage(err, "Could not make the workflow. Try again."));
+  const showWorkflow = useCallback((workflow: WorkflowInfo | null, err?: unknown) => {
+    setInfo(workflow);
+    setInfoError(workflow ? null : errorMessage(err, "Could not make the workflow. Try again."));
   }, []);
 
   useEffect(() => {
     let live = true;
-    fetchWorkflow()
-      .then((next) => live && showWorkflow(next))
-      .catch((err) => live && showWorkflow(null, err));
-    api<CredentialInfo>(`/api/projects/${projectId}/build-credentials`)
-      .then((c) => live && setCreds(c))
-      .catch(() => live && setCreds(null))
-      .finally(() => live && setCredsLoaded(true));
+    void (async () => {
+      try {
+        const workflow = await fetchWorkflow();
+        if (live) showWorkflow(workflow);
+      } catch (error) {
+        if (live) showWorkflow(null, error);
+      }
+    })();
+    void (async () => {
+      const result = await readBuildCredentials(projectId);
+      if (!live) return;
+      if (result.status === "ready") {
+        setCreds(result.credentials);
+        setCredentialLoadError(null);
+      } else {
+        setCreds(null);
+        setCredentialLoadError(result.message);
+      }
+      setCredsLoaded(true);
+    })();
     return () => {
       live = false;
     };
@@ -189,6 +198,7 @@ function GithubSetup({
     try {
       const m = await api<Made>(`/api/projects/${projectId}/build-credentials`, { method: "POST" });
       setMade(m);
+      setCredentialLoadError(null);
       setSecretsAck(false);
       setCreds({
         configured: true,
@@ -221,21 +231,28 @@ function GithubSetup({
     build: null,
   };
 
-  const loadWorkflow = () => fetchWorkflow().then((next) => showWorkflow(next)).catch((err) => showWorkflow(null, err));
+  async function loadWorkflow() {
+    try {
+      showWorkflow(await fetchWorkflow());
+    } catch (error) {
+      showWorkflow(null, error);
+    }
+  }
 
   const bodies: Record<StepId, React.ReactNode> = {
     credentials: (
       <CredentialsStep
         busy={makeBusy}
         error={makeError}
+        loadError={credentialLoadError}
         days={info?.limits.credentialDays}
         status={credStatus}
-        replacing={Boolean(creds?.configured)}
+        replacing={Boolean(creds?.configured) || credentialLoadError !== null}
         onMake={() => void make().catch(() => {})}
         confirmSlot={
           <ConfirmDialog
             title="Make new credentials?"
-            description="The old ones stop working at once. Replace all four secrets on GitHub with the new values, or the workflow will fail."
+            description="Any old credentials stop working at once. Replace all four GitHub secrets with the new values, or the workflow will fail."
             confirmLabel="Make new credentials"
             pendingLabel="Making…"
             onConfirm={make}

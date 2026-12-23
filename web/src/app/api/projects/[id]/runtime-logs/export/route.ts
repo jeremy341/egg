@@ -7,12 +7,7 @@ import { getReadableProject } from "@/server/projects";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * Download the logs as text or NDJSON. The logs page's filters apply (`range`,
- * `level`, `q`). `format` is `txt` (default) or `ndjson`. At most 10,000 lines;
- * `X-Logs-Truncated: true` says older lines were left out. The search text is
- * used for the read only and is not stored.
- */
+/** Exports are capped at 10,000 lines; search text is not stored. */
 export const GET = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

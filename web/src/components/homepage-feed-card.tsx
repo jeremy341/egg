@@ -8,11 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { ProjectView } from "@/server/queries";
 
-/**
- * Opt in to listing this project's deployments on the public Egg homepage. Off by default and
- * separate from the status page. The server enforces the rules (owner only, public GitHub
- * repository); the text here says what becomes public, matched to server/public-feed.ts.
- */
+// Keep this disclosure aligned with the public feed rules.
 export function HomepageFeedCard({ project }: { project: ProjectView }) {
   const router = useRouter();
   const [on, setOn] = useState(project.homepageFeed);
@@ -39,7 +35,7 @@ export function HomepageFeedCard({ project }: { project: ProjectView }) {
     <Card
       id="homepage-feed-heading"
       title="Show on Egg Homepage"
-      description="Lists this project's latest deployments on the public Egg homepage, so visitors can see real pushes. Off unless you turn it on. It is separate from the public status page."
+      description="Shows this project's latest deployments on the public Egg homepage. Off by default, separate from the public status page."
     >
       <p className={on ? undefined : "text-muted-foreground"}>
         {on ? "Shown on the Egg homepage." : "Not shown."}

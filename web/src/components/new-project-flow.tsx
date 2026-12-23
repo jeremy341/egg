@@ -113,25 +113,28 @@ function useConflictCheck(args: {
 
   useEffect(() => {
     if (!key) return;
+    const conflictKey = key;
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      api<{ conflicts: Conflict[] }>("/api/projects/conflicts", {
-        body: { serverId, slug, port, repoFullName },
-      })
-        .then((r) => {
-          if (!cancelled) setLoaded({ key, result: { status: "ok", conflicts: r.conflicts } });
-        })
-        .catch((e) => {
-          if (!cancelled) {
-            setLoaded({
-              key,
-              result: {
-                status: "error",
-                message: e instanceof Error ? e.message : "Could not check this container.",
-              },
-            });
-          }
+    async function checkConflicts() {
+      try {
+        const { conflicts } = await api<{ conflicts: Conflict[] }>("/api/projects/conflicts", {
+          body: { serverId, slug, port, repoFullName },
         });
+        if (!cancelled) setLoaded({ key: conflictKey, result: { status: "ok", conflicts } });
+      } catch (error) {
+        if (!cancelled) {
+          setLoaded({
+            key: conflictKey,
+            result: {
+              status: "error",
+              message: error instanceof Error ? error.message : "Could not check this container.",
+            },
+          });
+        }
+      }
+    }
+    const timer = window.setTimeout(() => {
+      void checkConflicts();
     }, 600);
     return () => {
       cancelled = true;
@@ -189,9 +192,23 @@ export function Configure({
   useEffect(() => {
     if (!serverId) return;
     let live = true;
-    api<TargetCapabilities>(`/api/servers/${serverId}/capabilities`).then((capabilities) => {
-      if (live) setCapabilityState({ serverId, capabilities, error: null });
-    }).catch((e: Error) => { if (live) setCapabilityState({ serverId, capabilities: null, error: e.message }); });
+    async function loadCapabilities() {
+      try {
+        const capabilities = await api<TargetCapabilities>(
+          `/api/servers/${serverId}/capabilities`,
+        );
+        if (live) setCapabilityState({ serverId, capabilities, error: null });
+      } catch (error) {
+        if (live) {
+          setCapabilityState({
+            serverId,
+            capabilities: null,
+            error: error instanceof Error ? error.message : "Could not load target capabilities.",
+          });
+        }
+      }
+    }
+    void loadCapabilities();
     return () => { live = false; };
   }, [serverId]);
   const capabilities = capabilityState?.serverId === serverId ? capabilityState.capabilities : null;
@@ -646,13 +663,19 @@ function GithubRepos({
 
   useEffect(() => {
     let cancelled = false;
-    api<{ repos: Repo[] }>(`/api/github/repos?installation=${installationId}`)
-      .then((r) => {
-        if (!cancelled) setRepos(r.repos);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Could not load repositories");
-      });
+    async function loadRepositories() {
+      try {
+        const { repos: loadedRepositories } = await api<{ repos: Repo[] }>(
+          `/api/github/repos?installation=${installationId}`,
+        );
+        if (!cancelled) setRepos(loadedRepositories);
+      } catch (error) {
+        if (!cancelled) {
+          setError(error instanceof Error ? error.message : "Could not load repositories");
+        }
+      }
+    }
+    void loadRepositories();
     return () => {
       cancelled = true;
     };

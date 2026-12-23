@@ -114,7 +114,6 @@ function Mono({ children, className }: { children: React.ReactNode; className?: 
   return <span className={cn("font-mono text-[13px] break-all", className)}>{children}</span>;
 }
 
-/** Disk use, and how much of it is Egg's own folders. */
 function Overview({ inventory }: { inventory: Inventory }) {
   const { disk } = inventory;
   const ratio = disk ? Math.min(disk.usedMb / disk.totalMb, 1) : 0;
@@ -144,7 +143,6 @@ function Overview({ inventory }: { inventory: Inventory }) {
       <div className="px-4 pt-3 pb-4">
         {disk ? (
           <>
-            {/* The same meter as the usage card on the Projects page: amber from 80%. */}
             <PixelMeter
               ratio={ratio}
               label="Disk used"
@@ -345,11 +343,7 @@ function OtherPortRow({ p }: { p: OtherPort }) {
 type BuildMemory = { memoryMb: number; minMb: number; maxMb: number; defaultMb: number };
 type BuildCpu = { cpuCores: number; minCpus: number; maxCpus: number; defaultCpus: number; step: number };
 
-/**
- * The memory limit of a build on one server's container. It is read and saved
- * on its own, so it works even while the container itself cannot be reached.
- * The page keys it by server, so choosing another server starts it fresh.
- */
+// Load build limits separately so they remain editable while inventory is unavailable.
 function BuildMemoryField({ serverId }: { serverId: string }) {
   const [setting, setSetting] = useState<BuildMemory | null>(null);
   const [value, setValue] = useState("");
@@ -361,17 +355,18 @@ function BuildMemoryField({ serverId }: { serverId: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ buildMemory: BuildMemory; buildCpu: BuildCpu }>(`/api/servers/${serverId}/build-memory`)
-      .then((res) => {
+    void (async () => {
+      try {
+        const settings = await api<{ buildMemory: BuildMemory; buildCpu: BuildCpu }>(`/api/servers/${serverId}/build-memory`);
         if (cancelled) return;
-        setSetting(res.buildMemory);
-        setValue(String(res.buildMemory.memoryMb));
-        setCpuSetting(res.buildCpu);
-        setCpuValue(String(res.buildCpu.cpuCores));
-      })
-      .catch((err: unknown) => {
+        setSetting(settings.buildMemory);
+        setValue(String(settings.buildMemory.memoryMb));
+        setCpuSetting(settings.buildCpu);
+        setCpuValue(String(settings.buildCpu.cpuCores));
+      } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not read the build memory.");
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -669,11 +664,6 @@ function Body({
   );
 }
 
-/**
- * The /container page: reads the container over SSH when it opens, and again
- * on request. The read takes a few seconds, so it shows a skeleton first and a
- * retry button if the container cannot be reached.
- */
 export function ContainerView({ servers }: { servers: ContainerServer[] }) {
   const [serverId, setServerId] = useState(servers[0]?.id ?? "");
   const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -683,20 +673,21 @@ export function ContainerView({ servers }: { servers: ContainerServer[] }) {
   useEffect(() => {
     if (!serverId) return;
     let cancelled = false;
-    api<{ inventory: Inventory }>(`/api/servers/${serverId}/inventory`)
-      .then((res) => {
-        if (!cancelled) setLoad({ status: "ready", inventory: res.inventory });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setLoad({
-          status: "error",
-          message: err instanceof Error ? err.message : "Could not read the container.",
-        });
-      })
-      .finally(() => {
+    void (async () => {
+      try {
+        const { inventory } = await api<{ inventory: Inventory }>(`/api/servers/${serverId}/inventory`);
+        if (!cancelled) setLoad({ status: "ready", inventory });
+      } catch (err) {
+        if (!cancelled) {
+          setLoad({
+            status: "error",
+            message: err instanceof Error ? err.message : "Could not read the container.",
+          });
+        }
+      } finally {
         if (!cancelled) setRefreshing(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };

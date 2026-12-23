@@ -1,16 +1,4 @@
-/**
- * A small client for the Egg API, in one file with no dependencies.
- * Copy this file into your own project, or import it from here.
- *
- *   const nest = new Egg({ token: process.env.NEST_TOKEN!, baseUrl: "https://your-egg" });
- *   const { projects } = await nest.listProjects();
- *
- * It runs on Node 20+ and in the browser, using the global `fetch`. Pass your
- * own `fetch` to test it with a fake. Every failure is a `EggError` with a
- * `status`, a `code` and a `message`; the token is never put in an error.
- *
- * Which token permission each method needs is written on the method.
- */
+/** Dependency-free Egg API client for Node 20+ and browsers. Failures are EggError and never include the token; methods list required scopes. */
 
 // ------------------------------------------------------------------ transport
 
@@ -966,9 +954,14 @@ function retryAfter(res: FetchResponse): number | null {
 function errorFrom(res: FetchResponse, text: string): EggError {
   const wait = retryAfter(res);
   try {
-    const e = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
-    if (e && typeof e.message === "string") {
-      return new EggError(res.status, typeof e.code === "string" ? e.code : "http_error", e.message, wait);
+    const apiError = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
+    if (apiError && typeof apiError.message === "string") {
+      return new EggError(
+        res.status,
+        typeof apiError.code === "string" ? apiError.code : "http_error",
+        apiError.message,
+        wait,
+      );
     }
   } catch {
     // Not JSON: fall through to the generic message.
@@ -989,8 +982,8 @@ export class Egg {
     if (!options.baseUrl || !options.baseUrl.trim()) {
       throw new EggError(0, "missing_base_url", "Pass the address of your Egg, such as https://deploy.example.com.");
     }
-    const global = (globalThis as { fetch?: FetchLike }).fetch;
-    const chosen = options.fetch ?? (typeof global === "function" ? global.bind(globalThis) : undefined);
+    const globalFetch = (globalThis as { fetch?: FetchLike }).fetch;
+    const chosen = options.fetch ?? (typeof globalFetch === "function" ? globalFetch.bind(globalThis) : undefined);
     if (!chosen) {
       throw new EggError(0, "no_fetch", "No fetch is available here. Pass one as the fetch option.");
     }

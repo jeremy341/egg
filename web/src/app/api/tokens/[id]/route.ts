@@ -6,12 +6,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/**
- * Rename a token, change its scopes or its expiry. Send any of `name`,
- * `scopes` and `expiresInDays` (7, 30, 90 or 365, counted from now). Someone
- * else's or an unknown token is a 404; a revoked one is a 409. Returns the
- * updated summary, never the secret.
- */
+/** Token secrets are never returned by update or delete responses. */
 export const PATCH = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

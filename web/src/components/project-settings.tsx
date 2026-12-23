@@ -117,7 +117,24 @@ export function ProjectSettings({
   const githubPush = project.repoUrl.startsWith("https://github.com/") && project.repo !== null;
   useEffect(() => {
     let live = true;
-    api<TargetCapabilities>(`/api/servers/${project.serverId}/capabilities`).then((value) => { if (live) { setCapabilities(value); setCapabilityError(null); } }).catch((error) => { if (live) setCapabilityError(error instanceof Error ? error.message : "Could not load target capabilities."); });
+    async function loadCapabilities() {
+      try {
+        const capabilities = await api<TargetCapabilities>(
+          `/api/servers/${project.serverId}/capabilities`,
+        );
+        if (live) {
+          setCapabilities(capabilities);
+          setCapabilityError(null);
+        }
+      } catch (error) {
+        if (live) {
+          setCapabilityError(
+            error instanceof Error ? error.message : "Could not load target capabilities.",
+          );
+        }
+      }
+    }
+    void loadCapabilities();
     return () => { live = false; };
   }, [project.serverId, capabilityAttempt]);
 

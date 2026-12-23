@@ -6,19 +6,8 @@ import { queryActivity } from "@/server/activity-query";
 import { endpoint, type Endpoint } from "@/server/api-v1-kit";
 import { getDb, schema } from "@/server/db";
 
-/**
- * Record which access token made a change.
- *
- * The services (create project, set an env var, add a domain, ...) already
- * write their own audit entry, with the names the Activity page knows how to
- * show. Writing a second entry would show every API change twice. So this runs
- * the service, then adds `via: "api"` and the token's id to the entry that
- * service just wrote for this user and action. If the service threw, nothing
- * is tagged. A secret is never put in the entry: the token id is not the secret.
- *
- * A change made in a browser by the same person at the very same moment, with
- * the same action name, could be tagged by mistake. That mislabels who did it;
- * it cannot hide a change.
+/** Tag the service-created audit entry without duplicating Activity events.
+ * A concurrent browser change with the same user and action could be mislabeled, but not hidden.
  */
 export async function tagAudit<T>(
   p: Principal,

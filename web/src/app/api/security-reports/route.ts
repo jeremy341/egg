@@ -6,8 +6,8 @@ import {
   REPORT_BODY_LIMIT,
   reportAdminId,
 } from "@/server/security-reports";
-import { clientIp, enforceIngress, rateLimiter } from "@/server/rate-limit";
-import { keyedDigestHex, randomToken } from "@/server/crypto";
+import { enforceIngress, rateLimiter } from "@/server/rate-limit";
+import { keyedDigestHex } from "@/server/crypto";
 import { getCurrentUser } from "@/server/auth/current";
 import { assertAccountCanWrite } from "@/server/account-standing";
 
@@ -19,12 +19,7 @@ export const PER_REPORTER_LIMIT = 3;
 export const GLOBAL_REPORTER_LIMIT = 600;
 export const GLOBAL_REPORTER_KEY = "security-reports:global";
 
-/**
- * Reports need a signed-in Hack Club account, which stops anonymous spam. The
- * account is used only for this in-memory rate limit, keyed by a digest, and is
- * never saved with the report. The "submit without my identity" option removes
- * the name and reply address the form would otherwise keep.
- */
+/** Rate limits use an account digest only; opting out removes the name and reply address. */
 function reporterBucket(userId: string): string {
   return `security-reports:reporter:${keyedDigestHex("report-reporter-user", userId)}`;
 }

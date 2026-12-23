@@ -6,11 +6,7 @@ import { UPLOAD_LIMIT, checkProjectWrite, writeProjectFile } from "@/server/file
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * Write a file. The request body is the file's bytes (a text edit and an
- * upload are the same thing); `path` and `overwrite` are in the query.
- * Without `overwrite=1` an existing file is left alone and the answer is 409.
- */
+/** Existing files require `overwrite=1`; otherwise the route returns 409. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   enforceIngress(req.headers, "all");
   const user = await authed();

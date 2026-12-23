@@ -5,27 +5,12 @@ import { frameOutput, rpcError, rpcResult, RPC, runEndpoint, type McpOutcome, ty
 import { operationFlags } from "@/server/api-v1-flags";
 import { endpointVisible, FULL_VIEW, viewAllows, type McpView } from "@/server/mcp-toolsets";
 
-/**
- * The compact MCP server: three tools instead of one per operation, for clients
- * whose context is small. An agent searches for an operation, reads its schema,
- * then calls it. The same token, scopes, view and checks apply as on /api/mcp;
- * nothing here reaches an operation the full server would not.
- *
- *   search_api      find operations by keyword (only ones the token can run)
- *   describe_operation  the schema of one operation (the same as its tool on /api/mcp)
- *   call_api        run one operation; a destructive one needs confirm = its own id
- *
- * Every tool result is capped at COMPACT_OUTPUT_LIMIT characters, and the cap is
- * applied before the untrusted-data frame, so the closing marker always survives.
- */
+/** Compact MCP exposes search, describe and call with `/api/mcp` scope checks and confirmations; results are capped after framing. */
 
 export const COMPACT_OUTPUT_LIMIT = 24_000;
 const TRUNCATED_NOTE = "\n[Output cut at 24,000 characters. Ask for less: a smaller limit, or a narrower call.]";
 
-/**
- * Frame and cap one tool result. The payload is shortened until its frame fits, so the untrusted
- * markers stay whole. The note sits outside the frame and is counted in the limit.
- */
+/** Cap after framing so untrusted-data markers stay whole; the truncation note counts toward the limit. */
 export function capOutput(untrusted: boolean, payload: string, limit = COMPACT_OUTPUT_LIMIT): string {
   const whole = frameOutput(untrusted, payload);
   if (whole.length <= limit) return whole;

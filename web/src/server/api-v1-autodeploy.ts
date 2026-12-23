@@ -4,13 +4,6 @@ import { tagAudit } from "@/server/api-v1-audit";
 import { endpoint, NOT_FOUND_NOTE, projectIdInput, type Endpoint } from "@/server/api-v1-kit";
 import { getProjectForUser, updateProject } from "@/server/projects";
 
-/**
- * The auto-deploy switch for agents: read it, turn it on, turn it off. The
- * switch is the project's existing `autoDeploy` field, so these calls change
- * exactly what the dashboard's settings form changes and take effect on the
- * next push. None of them starts or cancels a deployment.
- */
-
 const autoDeploySchema = z.object({
   projectId: z.string(),
   autoDeploy: z.boolean().describe("True when a push to the watched branch deploys the project automatically."),
@@ -35,12 +28,7 @@ export async function apiGetAutoDeployStatus(p: Principal, projectId: string) {
   };
 }
 
-/**
- * Flip the existing project field through the same service the dashboard uses,
- * so its checks (a push source must be configured before enabling) and its
- * audit entry are the same too. The token that made the change is tagged on
- * that entry.
- */
+/** Use the dashboard service so source validation and audit behavior stay consistent. */
 async function setAutoDeploy(p: Principal, projectId: string, autoDeploy: boolean) {
   requireScope(p, "projects:write");
   // Ownership first: someone else's project is a 404 whatever was sent.
@@ -70,7 +58,7 @@ export const AUTODEPLOY_ENDPOINTS: Endpoint[] = [
     bucket: "read",
     tag: "Projects",
     summary: "Read the auto-deploy switch",
-    description: `Read whether pushes deploy this project automatically, which repository is watched and which branch triggers a deploy. This only reports the project's setting: it does not check the provider connection or start a deployment. ${NOT_FOUND_NOTE}`,
+    description: `Read whether pushes auto-deploy this project, its watched repository and branch. This reports settings only; it does not check the provider connection or start a deployment. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId },
     response: autoDeploySchema,
     errors: [400, 404],
@@ -84,7 +72,7 @@ export const AUTODEPLOY_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Projects",
     summary: "Turn on auto-deploy",
-    description: `Make pushes to the project's production branch deploy it automatically, the same setting the dashboard's Auto deploy switch uses. It does not deploy anything now. Needs projects:write and a configured push source: returns 400 for an image app or a project without a GitHub link or provider webhook. Calling it when auto-deploy is already on changes nothing. ${NOT_FOUND_NOTE}`,
+    description: `Deploy pushes to the production branch automatically, using the dashboard's Auto deploy setting. Requires projects:write and a GitHub link or provider webhook; returns 400 for image projects or a missing source. Does not queue a deployment, and repeating while enabled is a no-op. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId },
     response: changedSchema,
     errors: [400, 404],
@@ -98,7 +86,7 @@ export const AUTODEPLOY_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Projects",
     summary: "Turn off auto-deploy",
-    description: `Stop pushes from deploying this project automatically; manual deploys and deploy hooks keep working. A deployment already running is not canceled. Needs projects:write and takes effect on the next push. Calling it when auto-deploy is already off changes nothing. ${NOT_FOUND_NOTE}`,
+    description: `Stop automatic deploys on pushes; manual deploys and hooks still work. Does not cancel a running deployment. Requires projects:write and takes effect on the next push; repeating while off is a no-op. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId },
     response: changedSchema,
     errors: [400, 404],

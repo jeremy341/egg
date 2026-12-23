@@ -6,11 +6,7 @@ import { handle, HttpError } from "@/server/http";
 
 type Ctx = { params: Promise<Record<string, string | string[] | undefined>> };
 
-/**
- * The Prometheus exporter answers in text exposition format, not JSON, so it
- * gets its own route instead of the shared v1Route. Same auth, rate limit and
- * error handling; same no-store cache rule as every authenticated response.
- */
+/** Prometheus text output bypasses the shared JSON response helper. */
 export const GET = handle<Ctx>(
   async (req: NextRequest) => {
     const ep = endpointById("get_prometheus_metrics");

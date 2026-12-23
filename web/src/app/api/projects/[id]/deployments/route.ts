@@ -5,11 +5,7 @@ import { deploymentPage } from "@/server/queries";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * One page of a project's deployments as the list shows them, newest first.
- * Query: `cursor`, `limit` (default 25, at most 100), `status`, `env`, `range`, `q`.
- * Answers `{ deployments, nextCursor }`. 404 unless the project is yours.
- */
+/** Supports the deployment list filters and returns a `nextCursor` for pagination. */
 export const GET = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

@@ -49,11 +49,7 @@ const input = z.discriminatedUnion("action", [
 const NO_EMAIL =
   "Your account does not share an email address, so a password cannot be used to sign in.";
 
-/**
- * Turning on a second way to sign in (and its recovery key) needs a Hack Club
- * sign-in in the last few minutes, the same rule the permission switches use.
- * A stolen or old session cannot add a password that would outlive its revocation.
- */
+/** Enabling password sign-in requires a recent Hack Club sign-in. */
 async function requireFreshSignIn(req: NextRequest, userId: string) {
   if (!(await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), userId))) {
     throw new HttpError(
@@ -64,11 +60,7 @@ async function requireFreshSignIn(req: NextRequest, userId: string) {
   }
 }
 
-/**
- * Turn password sign-in on or off for the signed-in person, and change the
- * password. It is off until the person turns it on. Neither the password nor
- * the recovery key is stored or logged: only salted scrypt hashes.
- */
+/** Passwords and recovery keys are stored only as salted scrypt hashes. */
 export const POST = handle(async (req: NextRequest) => {
   const user = await authed();
   // The local-mode owner always has a password; that account is managed on its own card.

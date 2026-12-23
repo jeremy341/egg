@@ -13,16 +13,7 @@ import {
   replaceEnvVars,
 } from "@/server/projects";
 
-/**
- * Environment variables for agents. The four endpoints below cover the batch
- * tool names from Orchard: list names, merge a few, replace the whole set and
- * delete by name. All of them go through the same services the dashboard uses,
- * so the storage, limits and audit entries stay identical.
- *
- * The batch operations keep supplied values out of their successful responses
- * and errors. `get_env_vars` is the explicit read path and returns a value only
- * for a variable that was separately marked non-secret.
- */
+/** Batch operations reuse project services; values stay write-only unless explicitly marked non-secret. */
 
 const projectId = projectIdInput;
 const confirmName = z.string().min(1).max(100).describe("The exact project name to confirm this action.");

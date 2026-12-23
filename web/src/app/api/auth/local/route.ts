@@ -29,11 +29,7 @@ function signInError(c: ReturnType<typeof config>, code: string) {
   return NextResponse.redirect(url, 303);
 }
 
-/**
- * Self-hosted sign-in with a separate local secret. Host is client-controlled
- * and is not an authentication boundary, so possession of the setup-generated
- * secret is required even when the server is reachable over the network.
- */
+/** The host is client-controlled, so network access still requires the setup secret. */
 export const POST = handle(async (req: NextRequest) => {
   if (!localModeEnabled()) throw new HttpError(404, "Not found", "not_found");
   const db = await getDb();

@@ -506,20 +506,20 @@ function RecoveryPanel({
     }
   }, []);
 
-  // The first load runs from here without setting state first (loading starts true for an administrator).
+  // Start loaded to avoid a brief loading state before the first read.
   useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;
-    api<RecoveryInspection>("/api/admin/recovery")
-      .then((result) => {
+    void (async () => {
+      try {
+        const result = await api<RecoveryInspection>("/api/admin/recovery");
         if (!cancelled) setInspection(result);
-      })
-      .catch((requestError) => {
+      } catch (requestError) {
         if (!cancelled) setError(errorMessage(requestError));
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoading(false);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };

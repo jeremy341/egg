@@ -49,12 +49,17 @@ export function useRepoDetection(params: DetectParams | null) {
       if (params.installationId) q.set("installation", String(params.installationId));
       if (params.sourceProvider) q.set("sourceProvider", params.sourceProvider);
       if (params.providerConnectionId) q.set("providerConnectionId", params.providerConnectionId);
-      fetch(`/api/repos/detect?${q}`, { signal: ctl.signal })
-        .then((r) => (r.ok ? (r.json() as Promise<RepoRead>) : null))
-        .then((read) => setLoaded({ key, read }))
-        .catch((e) => {
-          if ((e as Error).name !== "AbortError") setLoaded({ key, read: null });
-        });
+      void (async () => {
+        try {
+          const response = await fetch(`/api/repos/detect?${q}`, { signal: ctl.signal });
+          const read = response.ok ? ((await response.json()) as RepoRead) : null;
+          setLoaded({ key, read });
+        } catch (error) {
+          const isAbort =
+            typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+          if (!isAbort) setLoaded({ key, read: null });
+        }
+      })();
     }, 500);
     return () => {
       window.clearTimeout(timer);

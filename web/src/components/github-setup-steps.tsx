@@ -56,7 +56,7 @@ export const STEP_TITLES: Record<StepId, string> = {
   build: "Run the first build",
 };
 
-/** The names Egg's workflow reads. Used until the workflow endpoint answers; the endpoint's list wins. */
+/** Used before the workflow endpoint provides its secret list. */
 const FALLBACK_SECRETS: Secret[] = [
   { name: "EGG_UPLOAD_PRODUCTION_TOKEN", credential: "productionUploadToken", store: "environment", purpose: "sends the production release" },
   { name: "EGG_ENV_PRODUCTION_TOKEN", credential: "productionEnvToken", store: "environment", purpose: "reads production variables" },
@@ -64,12 +64,10 @@ const FALLBACK_SECRETS: Secret[] = [
   { name: "EGG_ENV_PREVIEW_TOKEN", credential: "previewEnvToken", store: "repository", purpose: "reads preview variables" },
 ];
 
-/** The step to open: the first one that is not finished. The last step is never finished. */
 export function firstUnfinished(done: Record<StepId, boolean>): StepId {
   return STEP_IDS.find((id) => !done[id]) ?? "build";
 }
 
-/** What to tell the person for each failure code of the publish endpoint. `manual` means: show the copy and download route. */
 export function publishAdvice(failure: PublishFailure): { text: string; manual: boolean } {
   switch (failure.code) {
     case "permission_missing":
@@ -94,7 +92,6 @@ const message = (err: unknown, fallback: string) => (err instanceof Error && err
 
 /* ------------------------------------------------------------------ progress and the step frame */
 
-/** "Step 2 of 5" and a row of five segments. The words carry the state; the segments only repeat it. */
 export function SetupProgress({ current, done }: { current: StepId | null; done: Record<StepId, boolean> }) {
   if (!current) return <p className="text-label text-muted-foreground">Checking your setup…</p>;
   const index = STEP_IDS.indexOf(current);
@@ -119,10 +116,7 @@ export function SetupProgress({ current, done }: { current: StepId | null; done:
   );
 }
 
-/**
- * One step of the list. The header is a real button. A finished step collapses to this one line with a check.
- * The body stays mounted when closed (hidden), so what a step knows is not lost when another one opens.
- */
+// Keep closed step bodies mounted so their state survives switching steps.
 export function SetupStep({
   id,
   number,
@@ -189,6 +183,7 @@ export function SetupStep({
 export function CredentialsStep({
   busy,
   error,
+  loadError,
   days,
   status,
   replacing,
@@ -197,11 +192,12 @@ export function CredentialsStep({
 }: {
   busy: boolean;
   error: string | null;
+  loadError: string | null;
   days: number | undefined;
   status: string | null;
   replacing: boolean;
   onMake: () => void;
-  /** The "make new ones" control with its confirm dialog, for a project that already has credentials. */
+  /** The confirmation shown when replacing credentials or when their current state is unknown. */
   confirmSlot: React.ReactNode;
 }) {
   return (
@@ -214,6 +210,11 @@ export function CredentialsStep({
         <p role="status" className="text-label">
           {status}
         </p>
+      ) : null}
+      {loadError ? (
+        <Alert tone="error" role="alert">
+          {loadError}
+        </Alert>
       ) : null}
       {error ? (
         <Alert tone="error" role="alert">
@@ -233,11 +234,7 @@ export function CredentialsStep({
 
 /* ------------------------------------------------------------------ step 2: secrets */
 
-/**
- * Where each secret goes. The production pair lives in an Environment so GitHub can limit it to the production
- * branch; a repository secret is readable by a workflow on any branch. When the values were just made they are
- * shown here, next to where they are pasted.
- */
+/** Keep production secrets in an Environment so GitHub can limit them to selected branches. */
 export function SecretsStep({
   branch,
   secrets,
@@ -317,7 +314,6 @@ export function SecretsStep({
 
 /* ------------------------------------------------------------------ step 3: the workflow file */
 
-/** Egg's GitHub App cannot write to the repository. Says what is missing and who can fix it. */
 export function PermissionNotice() {
   return (
     <Alert tone="warning" role="alert">
@@ -360,7 +356,7 @@ export function PublishOutcome({ result }: { result: PublishResult }) {
   );
 }
 
-/** Copy and download the file, with its path. The way to add it when Egg cannot, and always there as a fallback. */
+// Keep copy and download available when Egg cannot write to the repository.
 export function ManualWorkflow({
   info,
   branch,
@@ -445,7 +441,6 @@ export function WorkflowStep({
   error: string | null;
   branch: string;
   onReload: () => void;
-  /** Called when the file is on the repository: at once for "already", otherwise when the person says so. */
   onDone: () => void;
   done: boolean;
 }) {

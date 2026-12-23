@@ -4,11 +4,7 @@ import { enforceRateLimit } from "@/server/rate-limit";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * Read what is on the container and set it against the signed-in user's
- * projects. Read-only. Unreachable containers come back as a plain 502/504
- * message, never as a stack trace.
- */
+/** Container failures return plain 502/504 messages without stack traces. */
 export const GET = handle<Ctx>(async (_req, { params }) => {
   const user = await authed();
   // The inventory probe runs a long script over SSH, so it shares the slow-call bucket with the other container reads.

@@ -11,15 +11,7 @@ import { HttpError } from "@/server/http";
 import { clientIp, rateLimiter } from "@/server/rate-limit";
 import { exchangeCode, exchangeRefreshToken } from "@/server/oauth";
 
-/**
- * RFC 6749 token endpoint for the authorization-code + PKCE flow.
- *
- * Unlike the dashboard API, this is a protocol endpoint: every failure is an
- * OAuth error object (`{"error":"invalid_grant","error_description":"..."}`),
- * not the app's `{"error":{"code":...}}` shape. It has no cookie identity and
- * no same-origin guard, so a native client or a browser-based MCP client can
- * call it directly with the credentials it was given at registration.
- */
+/** RFC 6749 endpoint: failures use OAuth errors, not the dashboard API shape. */
 
 const MAX_BODY_BYTES = 16 * 1024;
 const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };

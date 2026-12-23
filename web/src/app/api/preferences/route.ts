@@ -13,11 +13,7 @@ export const GET = handle(async () => {
   return res;
 });
 
-/**
- * Save part of the preferences. Same-origin is checked by handle(); the body
- * is capped because nothing here needs more than a few hundred bytes. The
- * response sets egg_prefs too, so a new device gets the look before paint.
- */
+/** The response updates `egg_prefs` so the saved look applies before paint. */
 export const PATCH = handle(async (req) => {
   const user = await authed();
   let body: unknown;

@@ -20,7 +20,6 @@ import { errorText, formatDate } from "@/lib/developer";
 import { cn } from "@/lib/utils";
 import type { KeySummary } from "@/server/ssh-keys";
 
-/** A server as GET /api/servers lists it: the public part of its row. */
 type ServerKey = {
   id: string;
   nestUsername: string;
@@ -30,15 +29,12 @@ type ServerKey = {
   status: string;
 };
 
-/** A project as GET /api/projects lists it. Only the fields the page needs. */
 type ProjectEntry = { id: string; name: string; slug: string | null };
 
 type ProjectKeyKind = "github_deploy" | "git_key";
 
-/** Which key the create dialog makes: one of your own, or one for a project. */
 type CreateTarget = { scope: "personal" } | { scope: "project"; projectId: string; projectName: string };
 
-/** A project and its keys, rebuilt from the flat /api/keys list. */
 type ProjectGroup = { projectId: string; name: string; slug: string | null; keys: KeySummary[] };
 
 /** The key a create or rotate answered with. The private half is in state only, never stored. */
@@ -52,7 +48,6 @@ const KIND_LABEL: Record<KeySummary["kind"], string> = {
   personal: "Personal key",
 };
 
-/** What revoking means for each kind. Only a deploy key touches GitHub. */
 const REVOKE_NOTE: Record<KeySummary["kind"], string> = {
   github_deploy:
     "Egg removes the key from GitHub first, then revokes it here. If GitHub cannot be reached, nothing changes and the key stays active.",
@@ -81,14 +76,9 @@ const SERVERS_ID = "keys-servers-heading";
 const PROJECTS_ID = "keys-projects-heading";
 const PERSONAL_ID = "keys-personal-heading";
 
-/** The frame every area sits in: one card, a heading and note, then its rows. */
 const CARD = "overflow-hidden rounded-lg bg-card shadow-border-small";
 
-/**
- * One project, with its keys. Built from both lists: every project of the
- * account shows up so it can get its first key, and a key whose project has
- * since vanished would still be listed, so it stays revocable.
- */
+// Keep empty projects available for first-key setup and orphaned keys revocable.
 function buildGroups(projects: ProjectEntry[] | null, keys: KeySummary[]): ProjectGroup[] {
   const byProject = new Map<string, KeySummary[]>();
   for (const k of keys) {
@@ -114,7 +104,6 @@ function buildGroups(projects: ProjectEntry[] | null, keys: KeySummary[]): Proje
   return [...groups.values()];
 }
 
-/** Active keys first; revoked ones are listed apart so they read as past. */
 function splitByRevoked(keys: KeySummary[]) {
   return {
     active: keys.filter((k) => k.revokedAt === null),
@@ -122,13 +111,7 @@ function splitByRevoked(keys: KeySummary[]) {
   };
 }
 
-/**
- * The Keys page's working part. Three cards: the server keys Egg made for
- * each Nest account (read-only), the project keys (deploy and git keys), and
- * your personal keys. Both lists load in the browser, so they can show a
- * skeleton and a retry. A private key exists only in the create dialog's
- * state, where it is shown once; it never comes back from the list.
- */
+/** Private key material stays in the create dialog and is shown once. */
 export function KeysManager() {
   const [keys, setKeys] = useState<KeySummary[] | null>(null);
   const [keysError, setKeysError] = useState<string | null>(null);
@@ -144,13 +127,14 @@ export function KeysManager() {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ keys: KeySummary[] }>("/api/keys")
-      .then((res) => {
-        if (!cancelled) setKeys(res.keys);
-      })
-      .catch((e) => {
-        if (!cancelled) setKeysError(errorText(e, "Could not load your keys."));
-      });
+    void (async () => {
+      try {
+        const response = await api<{ keys: KeySummary[] }>("/api/keys");
+        if (!cancelled) setKeys(response.keys);
+      } catch (error) {
+        if (!cancelled) setKeysError(errorText(error, "Could not load your keys."));
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -158,13 +142,14 @@ export function KeysManager() {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ servers: ServerKey[] }>("/api/servers")
-      .then((res) => {
-        if (!cancelled) setServers(res.servers);
-      })
-      .catch((e) => {
-        if (!cancelled) setServersError(errorText(e, "Could not load your servers."));
-      });
+    void (async () => {
+      try {
+        const response = await api<{ servers: ServerKey[] }>("/api/servers");
+        if (!cancelled) setServers(response.servers);
+      } catch (error) {
+        if (!cancelled) setServersError(errorText(error, "Could not load your servers."));
+      }
+    })();
     return () => {
       cancelled = true;
     };
@@ -172,19 +157,20 @@ export function KeysManager() {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ projects: ProjectEntry[] }>("/api/projects")
-      .then((res) => {
-        if (!cancelled) setProjects(res.projects.map(({ id, name, slug }) => ({ id, name, slug })));
-      })
-      .catch((e) => {
-        if (!cancelled) setProjectsError(errorText(e, "Could not load your projects."));
-      });
+    void (async () => {
+      try {
+        const response = await api<{ projects: ProjectEntry[] }>("/api/projects");
+        if (!cancelled) setProjects(response.projects.map(({ id, name, slug }) => ({ id, name, slug })));
+      } catch (error) {
+        if (!cancelled) setProjectsError(errorText(error, "Could not load your projects."));
+      }
+    })();
     return () => {
       cancelled = true;
     };
   }, [projectsAttempt]);
 
-  /** Re-reads the key list after a change. A failed read keeps the list on screen and shows the error. */
+  // Keep the existing list visible if a refresh fails.
   async function reloadKeys() {
     try {
       const res = await api<{ keys: KeySummary[] }>("/api/keys");
@@ -223,12 +209,12 @@ export function KeysManager() {
     setProjectsAttempt((n) => n + 1);
   }
 
-  /** Focus after React has committed the change that removed the control we were on. */
+  // Focus the section after its action removes the current control.
   function focusHeading(id: string) {
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   }
 
-  /** Throws on failure, so the confirm dialog stays open and shows the message. */
+  // Let failures reach ConfirmDialog so it stays open and reports them.
   async function rotateServer(server: ServerKey) {
     await api<{ server: ServerKey }>(`/api/servers/${encodeURIComponent(server.id)}/rotate-key`, {
       method: "POST",
@@ -237,7 +223,6 @@ export function KeysManager() {
     await reloadServers();
   }
 
-  /** Throws on failure, so the confirm dialog stays open and shows the message. */
   async function revoke(k: KeySummary) {
     await api(`/api/keys/${encodeURIComponent(k.id)}`, { method: "DELETE" });
     toast.success("Key revoked", k.name);
@@ -245,7 +230,6 @@ export function KeysManager() {
     focusHeading(k.kind === "personal" ? PERSONAL_ID : PROJECTS_ID);
   }
 
-  /** Throws on failure. A deploy key is replaced on GitHub too; if the old one could not be removed, say so. */
   async function replace(k: KeySummary) {
     if (!k.projectId) return;
     const res = await api<RotateKeyResponse>(`/api/projects/${encodeURIComponent(k.projectId)}/keys/rotate`, {
@@ -513,7 +497,6 @@ export function KeysManager() {
   );
 }
 
-/** One card per area: a heading and a short note, an optional action, then its rows. */
 function KeyCard({
   id,
   title,
@@ -554,7 +537,6 @@ function RowsSkeleton({ label }: { label: string }) {
   );
 }
 
-/** One server's key: which account it is for, its status, the fingerprint, and the two actions. */
 function ServerRow({ server, onRotate }: { server: ServerKey; onRotate: (s: ServerKey) => Promise<void> }) {
   const name = `${server.nestUsername}@${server.host}`;
   const connected = server.status === "connected";
@@ -600,7 +582,6 @@ function ServerRow({ server, onRotate }: { server: ServerKey; onRotate: (s: Serv
   );
 }
 
-/** One key. Active keys carry their actions; revoked keys are only described, in a quiet view. */
 function KeyItem({
   k,
   personal = false,
@@ -678,7 +659,6 @@ function KeyItem({
   );
 }
 
-/** Revoked keys, folded away the way the token list folds them. */
 function RevokedFold({ count, children }: { count: number; children: React.ReactNode }) {
   return (
     <details className="disclosure border-t">
@@ -692,11 +672,7 @@ function RevokedFold({ count, children }: { count: number; children: React.React
   );
 }
 
-/**
- * The create flow for a personal key or a project key, in one dialog. It stays
- * open after creating so the one-time key can be copied. Rotating a deploy key
- * is not here; that is the Replace key action on its row.
- */
+// Keep the dialog open until the one-time private key has been copied.
 function KeyCreateDialog({
   open,
   onOpenChange,
@@ -766,7 +742,6 @@ function KeyCreateDialog({
         setSecret({ key: res.key, privateKey: res.privateKey });
         await onCreated(res.key);
       } else {
-        // Only a git key takes a name; a deploy key is named after its project.
         const body = kind === "git_key" && trimmed ? { kind, name: trimmed } : { kind };
         const res = await api<{ key: KeySummary; privateKey: string | null }>(
           `/api/projects/${encodeURIComponent(project.projectId)}/keys`,
@@ -894,11 +869,7 @@ function KeyCreateDialog({
   );
 }
 
-/**
- * The one-time view of a new key. A private key comes with the public key and
- * the shown-once warning. A GitHub deploy key has no private half: it is on
- * GitHub already, so only the public key is shown.
- */
+// GitHub deploy keys have no private half; personal and git keys must be copied once.
 function OneTimeKey({ secret, onDone }: { secret: Secret; onDone: () => void }) {
   const headingId = useId();
   const noteId = useId();
@@ -962,7 +933,7 @@ function OneTimeKey({ secret, onDone }: { secret: Secret; onDone: () => void }) 
   );
 }
 
-/** A key shown read-only with its own copy button. Selected on focus so a manual copy works too. */
+// Select on focus so keyboard users can copy the value manually.
 function ReadOnlyKey({
   id,
   label,

@@ -1,7 +1,3 @@
-/**
- * Small fetch wrapper for the browser. Throws an Error with the server's own
- * message, so forms can show it as is.
- */
 export async function api<T = unknown>(
   url: string,
   init: { method?: string; body?: unknown } = {}
@@ -19,4 +15,9 @@ export async function api<T = unknown>(
     });
   }
   return data as T;
+}
+
+export function apiErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !("code" in error)) return undefined;
+  return typeof error.code === "string" ? error.code : undefined;
 }

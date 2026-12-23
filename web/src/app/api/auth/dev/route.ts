@@ -14,11 +14,7 @@ import { localCredential } from "@/server/auth/local-credential";
 import { verifyLocalPassword } from "@/server/auth/local-password";
 import { emitSecurityEvent } from "@/server/security-events";
 
-/**
- * Local development only. Signs in as a made-up user so the app can be used
- * without registering a Hack Club Auth app. Disabled in production no matter
- * what the environment says.
- */
+/** Development-only sign-in; this route stays disabled in production. */
 export const POST = handle(async (req: NextRequest) => {
   if (process.env.NODE_ENV === "production" || !config().DEV_LOGIN) {
     throw new HttpError(404, "Not found", "not_found");

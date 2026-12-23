@@ -18,11 +18,7 @@ export const PATCH = handle<Ctx>(async (req, { params }) => {
   return ok({ project: projectResponse(await updateProject(user.id, id, body)) });
 });
 
-/**
- * ?remote=1 also stops the service and deletes the releases on Nest first, and
- * ?data=1 deletes the project's shared data folder too. Without them only the
- * records are removed and the app keeps running.
- */
+/** `remote=1` removes the service and releases; `data=1` also removes shared data. */
 export const DELETE = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

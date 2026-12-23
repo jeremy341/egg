@@ -32,11 +32,7 @@ function enforcePasswordCeiling(digest: string) {
   );
 }
 
-/**
- * Sign in with the optional password. An unknown email, an account with no
- * password turned on and a wrong password all end the same way, after the same
- * work, so the page never says whether an account exists.
- */
+/** Password sign-in uses the same response and work for unknown accounts and wrong passwords. */
 export const POST = handle(async (req: NextRequest) => {
   const form = new URLSearchParams(await readTextLimited(req, 2048));
   const email = normalizeEmail(form.get("email"));

@@ -8,11 +8,7 @@ import { authed, handle, ok } from "@/server/http";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * Make the four build credentials for GitHub builds (upload and variables, each for preview and for production),
- * replacing any earlier set. The tokens are returned once and only their hashes are stored. The production pair
- * belongs in a GitHub Environment secret, the preview pair in repository secrets.
- */
+/** Build credentials are returned once; only their hashes are stored. */
 export const POST = handle<Ctx>(async (_req, { params }) => {
   const user = await authed();
   const { id } = await params;

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: unknown; href: string }) => createElement("a", { href }, children as never) }));
 import {
   CheckList,
+  CredentialsStep,
   FirstBuildStep,
   ManualWorkflow,
   PermissionNotice,
@@ -46,6 +47,28 @@ describe("the progress header", () => {
 
   it("says it is checking before the credentials are read", () => {
     expect(render(createElement(SetupProgress, { current: null, done: none }))).toContain("Checking your setup");
+  });
+});
+
+describe("checking the build credentials", () => {
+  it("shows a read error and keeps the replacement confirmation", () => {
+    const out = render(
+      createElement(CredentialsStep, {
+        busy: false,
+        error: null,
+        loadError: "Could not check build credentials.",
+        days: undefined,
+        status: null,
+        replacing: true,
+        onMake: () => undefined,
+        confirmSlot: createElement("button", { type: "button" }, "Make new credentials"),
+      })
+    );
+
+    expect(out).toContain('role="alert"');
+    expect(out).toContain("Could not check build credentials.");
+    expect(out).toContain("Make new credentials");
+    expect(out).not.toContain(">Make credentials</button>");
   });
 });
 

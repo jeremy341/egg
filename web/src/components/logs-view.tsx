@@ -440,10 +440,8 @@ export function LogsView({
       )}
       {level === "problems" ? (
         <p className="text-label text-muted-foreground">
-          Warnings and errors are found from what each line says: a level such as [ERROR] or
-          level=warn, words like error, failed, fatal and warning, error names like TypeError:,
-          and the lines of a stack trace under an error. Counts of zero, like “0 errors”, do not
-          count.
+          Matches level tags ([ERROR], level=warn), words (error, failed, fatal, warning), error
+          names such as TypeError, and stack traces. “0 errors” is ignored.
         </p>
       ) : null}
     </div>

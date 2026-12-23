@@ -78,13 +78,19 @@ export function ProjectBuildFields({
 
   useEffect(() => {
     let live = true;
-    api<{ current: CloneSettings; sources: Source[] }>(`/api/projects/${projectId}/clone`)
-      .then((r) => {
+    async function loadSources() {
+      try {
+        const result = await api<{ current: CloneSettings; sources: Source[] }>(
+          `/api/projects/${projectId}/clone`,
+        );
         if (!live) return;
-        setSources(r.sources);
-        onLoad(toBuildForm(r.current));
-      })
-      .catch(() => live && setLoadError(true));
+        setSources(result.sources);
+        onLoad(toBuildForm(result.current));
+      } catch {
+        if (live) setLoadError(true);
+      }
+    }
+    void loadSources();
     return () => {
       live = false;
     };
@@ -247,20 +253,25 @@ function RootHelp({ projectId, rootDir }: { projectId: string; rootDir: string }
     if (!sub) return;
     const ctl = new AbortController();
     const timer = window.setTimeout(() => {
-      fetch(`/api/projects/${projectId}/detect?root=${encodeURIComponent(rootDir.trim())}`, {
-        signal: ctl.signal,
-      })
-        .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
-        .then(({ ok, j }) =>
+      async function loadDetection() {
+        try {
+          const response = await fetch(
+            `/api/projects/${projectId}/detect?root=${encodeURIComponent(rootDir.trim())}`,
+            { signal: ctl.signal },
+          );
+          const payload = await response.json();
           setState({
             for: rootDir,
-            detection: ok ? (j.detection as RootDetection) : null,
-            failed: !ok,
-          })
-        )
-        .catch((e) => {
-          if ((e as Error).name !== "AbortError") setState({ for: rootDir, detection: null, failed: true });
-        });
+            detection: response.ok ? (payload.detection as RootDetection) : null,
+            failed: !response.ok,
+          });
+        } catch (error) {
+          if (!(error instanceof Error && error.name === "AbortError")) {
+            setState({ for: rootDir, detection: null, failed: true });
+          }
+        }
+      }
+      void loadDetection();
     }, 600);
     return () => {
       window.clearTimeout(timer);
