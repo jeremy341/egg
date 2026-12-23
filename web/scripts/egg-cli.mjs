@@ -245,6 +245,25 @@ const BASE_COMMANDS = [
   { name: "domains validate", args: ["domain"], description: "Check DNS and certificate status for a domain.", runner: "domainsValidate" },
   { name: "notify channels list", args: ["project"], description: "Show the project's configured notification channel.", runner: "notifyList" },
   { name: "notify channels test", args: ["project"], description: "Send a test notification to the project channel.", runner: "notifyTest" },
+  {
+    name: "projects import-score",
+    args: ["score file"],
+    required: ["server", "repo"],
+    options: ["server", "repo", "branch", "port", "slug", "root-dir"],
+    description: "Create a project from a Score v1b1 file. Commit the Compose file it prints before deploying.",
+    runner: "projectsImportScore",
+  },
+  { name: "projects security", args: ["project"], description: "Show a project's open configuration security findings.", runner: "projectsSecurity" },
+  { name: "projects security scan", args: ["project"], description: "Re-run a project's configuration security checks.", runner: "projectsSecurityScan" },
+  { name: "projects usage", args: ["project"], options: ["window"], description: "Show a project's measured usage for 24h, 7d or 30d.", runner: "projectsUsage" },
+  {
+    name: "projects recommendations",
+    args: ["project"],
+    options: ["window"],
+    description: "Show advisory right-sizing recommendations with their measured evidence. Nothing is changed.",
+    runner: "projectsRecommendations",
+  },
+  { name: "usage", args: [], options: ["window"], description: "Show account-wide project and server usage for 24h, 7d or 30d.", runner: "accountUsage" },
   { name: "status", args: [], description: "Show CPU, memory and disk use of your servers.", runner: "status" },
   { name: "start", args: [], options: ["dev"], description: "Set up and start Egg on this computer.", local: true },
   { name: "doctor", args: [], description: "Check whether this computer can run Egg.", local: true },
@@ -691,6 +710,46 @@ async function printLogs(nest, id, after, emit) {
   return last;
 }
 
+const USAGE_WINDOWS = new Set(["24h", "7d", "30d"]);
+
+function usageWindow(flags) {
+  if (flags.window === undefined) return undefined;
+  if (!USAGE_WINDOWS.has(flags.window)) throw new UsageError("--window must be 24h, 7d or 30d.");
+  return flags.window;
+}
+
+/** A measured figure, or "no data" when the window has no samples for it. */
+const figure = (value, unit = "") => (value === null || value === undefined ? "no data" : `${value}${unit}`);
+
+function securityFindingsText(data) {
+  const scanned = data.scannedAt ? `Last scan ${clean(data.scannedAt)}` : "Never scanned";
+  if (data.findings.length === 0) return `No open configuration findings. ${scanned}.\n`;
+  const rows = data.findings.map((finding) => [finding.severity, finding.kind, clean(finding.detail)]);
+  return `${scanned}\n${table(["SEVERITY", "KIND", "DETAIL"], rows)}`;
+}
+
+function projectUsageText(usage) {
+  const coverage = usage.dataCoverage;
+  return [
+    `Window    ${usage.window} (${coverage.effectiveWindowHours}h of data${coverage.retentionLimited ? ", limited by retention" : ""})`,
+    `CPU       mean ${figure(usage.cpu.mean, "%")}, p95 ${figure(usage.cpu.p95, "%")} (${usage.cpu.sampleCount} samples)`,
+    `Memory    mean ${figure(usage.memory.mean, " MB")}, p95 ${figure(usage.memory.p95, " MB")}`,
+    `Restarts  ${figure(usage.restartCount)}`,
+    "",
+  ].join("\n");
+}
+
+function accountUsageText(usage) {
+  const head = [
+    `Window       ${usage.window} (${usage.sampleCoverageHours}h of samples)`,
+    `Deployments  ${usage.deployments.total} total, ${usage.deployments.succeeded} succeeded, ${usage.deployments.failed} failed`,
+    "",
+  ].join("\n");
+  if (usage.projects.length === 0) return `${head}No projects have samples in this window.\n`;
+  const rows = usage.projects.map((p) => [clean(p.slug), figure(p.memPeakMb), figure(p.cpuPeakPercent), p.sampleCount]);
+  return `${head}${table(["SLUG", "MEM PEAK MB", "CPU PEAK %", "SAMPLES"], rows)}`;
+}
+
 const BASE_COMMAND_RUNNERS = {
   async whoami(nest, _args, flags, out, deps) {
     const me = await nest.me();
@@ -703,6 +762,65 @@ const BASE_COMMAND_RUNNERS = {
       `Projects  ${data.counts.projects}`,
       "",
     ].join("\n"));
+  },
+
+  async projectsImportScore(nest, [file], flags, out, deps) {
+    let scoreYaml;
+    try {
+      scoreYaml = readFileSync(file, "utf8");
+    } catch {
+      throw new UsageError(`Could not read Score file "${clean(file)}".`);
+    }
+    const data = await nest.importScoreProject({
+      scoreYaml,
+      serverId: flags.server,
+      repoUrl: repositoryUrl(flags.repo),
+      ...(flags.port !== undefined ? { port: numberOption(flags, "port") } : {}),
+      ...(flags.slug ? { slug: flags.slug } : {}),
+      ...(flags.branch ? { productionBranch: flags.branch } : {}),
+      ...(flags.rootDir !== undefined ? { rootDir: flags.rootDir } : {}),
+    });
+    return printData(data, flags, deps, out, (visible) => {
+      const { imported } = visible;
+      const service = imported.primaryPort === null
+        ? `${clean(imported.primaryService)} (background worker)`
+        : `${clean(imported.primaryService)} on container port ${imported.primaryPort}`;
+      const keys = imported.environmentKeys.length > 0 ? imported.environmentKeys.map(clean).join(", ") : "none";
+      return [
+        `Imported project ${clean(visible.project.slug)} (${clean(visible.project.id)}).`,
+        `Primary service ${service}.`,
+        `Variables ${keys}. Values are not shown; set them with egg env set.`,
+        `Commit ${clean(visible.composeFilePath)} to the repository before deploying.`,
+        "",
+      ].join("\n");
+    });
+  },
+
+  async projectsSecurity(nest, [slug], flags, out, deps) {
+    const data = await nest.listSecurityFindings(await projectId(nest, slug));
+    return printData(data, flags, deps, out, securityFindingsText);
+  },
+
+  async projectsSecurityScan(nest, [slug], flags, out, deps) {
+    const data = await nest.scanSecurityFindings(await projectId(nest, slug));
+    return printData(data, flags, deps, out, securityFindingsText);
+  },
+
+  async projectsUsage(nest, [slug], flags, out, deps) {
+    const data = await nest.getProjectUsage(await projectId(nest, slug), { window: usageWindow(flags) });
+    return printData(data, flags, deps, out, (visible) => projectUsageText(visible.usage));
+  },
+
+  async projectsRecommendations(nest, [slug], flags, out, deps) {
+    const data = await nest.getProjectUsageRecommendations(await projectId(nest, slug), { window: usageWindow(flags) });
+    return printData(data, flags, deps, out, (visible) => (visible.recommendations.length === 0
+      ? `No recommendations for the ${visible.window} window.\n`
+      : visible.recommendations.map((r) => `- ${clean(r.title)}: ${clean(r.message)}\n`).join("") + "These are advisory only; nothing was changed.\n"));
+  },
+
+  async accountUsage(nest, _args, flags, out, deps) {
+    const data = await nest.getUsage({ window: usageWindow(flags) });
+    return printData(data, flags, deps, out, (visible) => accountUsageText(visible.usage));
   },
 
   async projectsList(nest, _args, flags, out, deps) {

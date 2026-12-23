@@ -4,14 +4,8 @@ import { detectRepo, READ_FILES, type RepoDetection } from "@/server/repo-detect
 import { readBytesLimited } from "@/server/body-limit";
 import { HttpError } from "@/server/http";
 
-/**
- * Read a repository's file tree from GitHub and run detection on it.
- *
- * One call lists every path (git trees API), then only the handful of files in
- * READ_FILES are downloaded. Environment example files are downloaded so their
- * names can be listed; their values are discarded inside detectRepo and never
- * leave this module. Committed .env files are never downloaded.
- */
+/** Read the GitHub tree and only the files needed for detection. Environment examples contribute names
+ * only; committed `.env` files are never downloaded. */
 
 type FetchLike = typeof fetch;
 const API = "https://api.github.com";

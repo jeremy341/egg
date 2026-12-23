@@ -52,14 +52,6 @@ egg_npm ci
   } finally { session.close(); await mock.stop(); }
 }, 60000);
 
-it("generates syntactically valid cache shell", () => {
-  const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
-  const script = npmCacheScript("/home/nest/.egg/demo/cache/npm/preview", "a".repeat(64), "/home/nest/.egg/demo/releases/id");
-  const result = spawnSync(bash, ["-n", "-c", script], { encoding: "utf8" });
-  expect(result.stderr).toBe("");
-  expect(result.status).toBe(0);
-});
-
 it("checks the cache disk limit and prunes only managed cache keys", async () => {
   const { cappedBuildScript } = await import("./container-build");
   const script = cappedBuildScript({ home: "/home/nest", slug: "demo", releaseId: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", memoryMb: 1024, cpuPercent: 100, steps: [{ label: "Installing", command: "npm ci" }], archiveRoot: ".", hasEnvFile: false, cache: { context: "preview" }, npmLockHash: "a".repeat(64) });

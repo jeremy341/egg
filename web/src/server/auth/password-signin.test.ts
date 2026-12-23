@@ -11,6 +11,7 @@ import {
 
 const env = (over: Partial<SignInEnvironment> = {}): SignInEnvironment => ({
   hackClubConfigured: true,
+  oidcConfigured: false,
   devLogin: false,
   production: false,
   localMode: false,
@@ -39,6 +40,20 @@ describe("lockout rule: another way to sign in", () => {
 
   it("never lets the local-mode owner turn it off", () => {
     expect(hasOtherSignIn({ hackClubId: "local:owner" }, env({ devLogin: true }))).toBe(false);
+  });
+
+  it("never lets an email-and-password account turn it off, whatever else is set up", () => {
+    const everything = env({ hackClubConfigured: true, oidcConfigured: true, devLogin: true });
+    expect(hasOtherSignIn({ hackClubId: "pw:0b8f6c1e-1111-4222-8333-444455556666" }, env())).toBe(false);
+    expect(hasOtherSignIn({ hackClubId: "pw:0b8f6c1e-1111-4222-8333-444455556666" }, everything)).toBe(false);
+  });
+
+  it("lets an OpenID Connect account turn it off only while the provider is set up", () => {
+    const oidc = { hackClubId: "oidc:0123456789ab:sub-1" };
+    expect(hasOtherSignIn(oidc, env({ oidcConfigured: true }))).toBe(true);
+    expect(hasOtherSignIn(oidc, env({ oidcConfigured: false }))).toBe(false);
+    // Hack Club being set up does not help an OpenID Connect account.
+    expect(hasOtherSignIn(oidc, env({ oidcConfigured: false, hackClubConfigured: true }))).toBe(false);
   });
 });
 

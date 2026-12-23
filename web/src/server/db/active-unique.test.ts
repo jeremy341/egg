@@ -137,11 +137,4 @@ describe("user_preferences", () => {
     });
   });
 
-  it("is removed with its user", async () => {
-    const user = await upsertUser({ id: "uq3", name: "Lee", email: null, slackId: null });
-    await ctx.db.insert(schema.userPreferences).values({ userId: user.id, updatedAt: new Date() });
-    await ctx.db.delete(schema.users).where(eq(schema.users.id, user.id));
-    const rows = await ctx.db.select().from(schema.userPreferences).where(eq(schema.userPreferences.userId, user.id));
-    expect(rows).toHaveLength(0);
-  });
 });

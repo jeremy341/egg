@@ -13,6 +13,9 @@ export async function generateMetadata({ params }: Props) {
 }
 
 /** JavaScript errors grouped by likely cause, with triage. Opens from the project's analytics. */
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function ProjectErrorsPage({ params }: Props) {
   const { slug } = await params;
   const user = await requireUser();

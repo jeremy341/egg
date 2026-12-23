@@ -11,12 +11,7 @@ import {
   revokeInstanceAdmin,
 } from "@/server/instance-admins";
 
-/**
- * Account administration: find a user, see their standing and history, ban or lift a ban, and change
- * administrators. Every function checks administration on the server, whatever the page shows. Every ban,
- * unban and administrator change writes an audit row. Bans and lifts write it in the same transaction as the
- * status change, so the log cannot miss one.
- */
+/** Admin mutations recheck authorization server-side and audit status changes in the same transaction. */
 
 export const USER_ACTIONS = ["admin.ban", "admin.unban", "admin.grant", "admin.revoke"] as const;
 const reasonInput = z.object({
@@ -129,17 +124,14 @@ export async function userDetailForAdmin(actorId: string, userId: string) {
 function reasonFromMeta(meta: string | null): string | null {
   if (!meta) return null;
   try {
-    const value = (JSON.parse(meta) as Record<string, unknown>).reason;
-    return typeof value === "string" ? value : null;
+    const reason = (JSON.parse(meta) as Record<string, unknown>).reason;
+    return typeof reason === "string" ? reason : null;
   } catch {
     return null;
   }
 }
 
-/**
- * Ban an account with a reason. The account keeps working for 15 days, then its writes are refused. An
- * administrator cannot be banned, and nobody can ban their own account.
- */
+/** Bans have a 15-day grace period; administrators and the acting account cannot be banned. */
 export async function banUser(actorId: string, userId: string, raw: unknown, freshSignIn: boolean) {
   await requireAdmin(actorId, freshSignIn);
   const { reason } = reasonInput.parse(raw);

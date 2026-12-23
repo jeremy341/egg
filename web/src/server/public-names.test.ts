@@ -62,9 +62,12 @@ afterAll(async () => {
 const publicFeed = () => buildPublicFeed({ visibility: async () => "public" });
 
 describe("the public name on the homepage feed", () => {
-  it("is Someone until the person sets a display name", async () => {
+  it("does not expose the Hack Club name until a display name is set", async () => {
     const [row] = await publicFeed();
-    expect(row?.by).toBe("Someone");
+    const text = JSON.stringify(row);
+    expect(text).not.toContain(HC_NAME);
+    expect(text).not.toContain("Samantha");
+    expect(text).not.toContain(EMAIL);
   });
 
   it("is the display name once one is set and the switch is on", async () => {
@@ -73,11 +76,14 @@ describe("the public name on the homepage feed", () => {
     expect(row?.by).toBe("Sam");
   });
 
-  it("is Someone when the switch is off, even with a display name", async () => {
+  it("hides the display name when the public-name switch is off", async () => {
     await updatePreferences(userId, { showNamePublic: false });
     expect((await getPreferences(userId)).showNamePublic).toBe(false);
     const [row] = await publicFeed();
-    expect(row?.by).toBe("Someone");
+    const text = JSON.stringify(row);
+    expect(text).not.toContain("Sam");
+    expect(text).not.toContain(HC_NAME);
+    expect(text).not.toContain(EMAIL);
   });
 
   it("never contains the Hack Club name or the email, in any switch position", async () => {
@@ -98,16 +104,18 @@ describe("the public name on a status page", () => {
     expect(status?.owner).toBe("Sam");
   });
 
-  it("shows Someone when the switch is off", async () => {
+  it("hides the display name when the switch is off", async () => {
     await updatePreferences(userId, { showNamePublic: false });
     const status = await publicStatus(statusKey);
-    expect(status?.owner).toBe("Someone");
+    const text = JSON.stringify(status);
+    expect(text).not.toContain("Sam");
+    expect(text).not.toContain(HC_NAME);
+    expect(text).not.toContain(EMAIL);
   });
 
-  it("shows Someone when no display name is set, and never the Hack Club name", async () => {
+  it("does not expose the Hack Club name when no display name is set", async () => {
     await updatePreferences(userId, { showNamePublic: true, displayName: null });
     const status = await publicStatus(statusKey);
-    expect(status?.owner).toBe("Someone");
     const text = JSON.stringify(status);
     expect(text).not.toContain(HC_NAME);
     expect(text).not.toContain(EMAIL);

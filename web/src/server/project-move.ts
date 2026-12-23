@@ -7,13 +7,7 @@ import { HttpError, notFound } from "@/server/http";
 import { orgRoleAtLeast, orgRoleOf } from "@/server/organizations";
 import { assertProjectAccess, projectAccess, type ProjectAccess } from "@/server/permissions";
 
-/**
- * Moving a project into or out of an organization changes who can reach it.
- * The move is two steps: `previewProjectMove` says what would change, and
- * `confirmProjectMove` applies it only if the preview is still the same. The
- * preview carries a digest; confirm recomputes and refuses on any difference,
- * so a stale screen cannot confirm a different change.
- */
+/** Moving changes access, so confirmation recomputes the preview digest and refuses stale plans. */
 
 export type LevelName = "admin" | "edit" | "view" | "none";
 

@@ -1,0 +1,223 @@
+/*
+ * The homepage's floating pill (floating-nav.tsx) and the top bar around it, for the homepage only.
+ * Colours come from the --eg-* tokens that home.css puts on <body> while the homepage is showing, so the
+ * pill follows the light and dark themes: an ink pill with light text, a light pill with ink text in dark.
+ * Radii are the app's scale (xl 12px for the pill, lg 8px for the controls). Only transform and opacity move.
+ */
+
+/* ---- the top bar: it scrolls away on the homepage and the pill takes over (see site-header.tsx) ---- */
+body:has(.egg-home) header nav[aria-label="Main"] a,
+body:has(.egg-sec) header nav[aria-label="Main"] a {
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--eg-ink-soft);
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+body:has(.egg-home) header nav[aria-label="Main"] a:hover,
+body:has(.egg-sec) header nav[aria-label="Main"] a:hover {
+  background: var(--eg-tint);
+  color: var(--eg-ink);
+}
+
+
+/* The security page's wrapper (.egg-sec) holds its own copy of these tokens, but the bar and the pill sit outside
+   it, so the same values are set on <body> here while that page shows. They match home.css. */
+body:has(.egg-sec) {
+  --eg-ink: #1f1f1f;
+  --eg-ink-soft: #535253;
+  --eg-surface: #fefefe;
+  --eg-tint: #eef0f5;
+  --eg-rule: #e3e3e3;
+}
+:root.dark body:has(.egg-sec) {
+  --eg-ink: var(--foreground);
+  --eg-ink-soft: var(--muted-foreground);
+  --eg-surface: var(--background);
+  --eg-tint: color-mix(in oklab, #5173c5 15%, var(--background));
+  --eg-rule: var(--border);
+}
+
+/* ---- the pill ------------------------------------------------------------------------------------ */
+.fn-wrap {
+  position: fixed;
+  inset-inline: 0;
+  top: 12px;
+  z-index: calc(var(--z-header, 50) + 1);
+  display: flex;
+  justify-content: center;
+  padding-inline: 12px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-140%);
+  visibility: hidden;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out,
+    visibility 0s 320ms;
+}
+.fn-wrap[data-shown] {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out,
+    visibility 0s;
+}
+.fn-pill {
+  position: relative;
+  display: flex;
+  width: 100%;
+  max-width: 920px;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--eg-ink, #1f1f1f) 94%, transparent);
+  color: var(--eg-surface, #fefefe);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--eg-surface, #fefefe) 14%, transparent),
+    0 18px 40px -18px rgb(0 0 0 / 0.5);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+.fn-brand {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: 8px;
+}
+.fn-word {
+  font-size: 20px;
+  line-height: 1;
+  font-weight: 600;
+}
+.fn-rule {
+  width: 1px;
+  height: 24px;
+  margin-inline: 4px;
+  background: color-mix(in srgb, var(--eg-surface, #fefefe) 28%, transparent);
+}
+.fn-links {
+  display: none;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.fn-link,
+.fn-sheet-link {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--eg-surface, #fefefe) 78%, transparent);
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+.fn-link:hover,
+.fn-sheet-link:hover {
+  background: color-mix(in srgb, var(--eg-surface, #fefefe) 12%, transparent);
+  color: var(--eg-surface, #fefefe);
+}
+.fn-link[aria-current],
+.fn-sheet-link[aria-current] {
+  background: color-mix(in srgb, var(--eg-surface, #fefefe) 18%, transparent);
+  color: var(--eg-surface, #fefefe);
+}
+.fn-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.fn-cta {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  padding-inline: 16px;
+  border-radius: 8px;
+  background: var(--eg-surface, #fefefe);
+  color: var(--eg-ink, #1f1f1f);
+  font-size: 15px;
+  font-weight: 550;
+  transition: transform 140ms ease-out, opacity 140ms ease-out;
+}
+.fn-cta:hover {
+  opacity: 0.9;
+}
+.fn-cta:active {
+  transform: scale(0.97);
+}
+.fn-menu {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 8px;
+  color: inherit;
+}
+.fn-menu:hover {
+  background: color-mix(in srgb, var(--eg-surface, #fefefe) 14%, transparent);
+}
+.fn-sheet {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  border-radius: 12px;
+  background: var(--eg-ink, #1f1f1f);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--eg-surface, #fefefe) 14%, transparent),
+    0 18px 40px -18px rgb(0 0 0 / 0.5);
+}
+.fn-sheet-link {
+  display: flex;
+  min-height: 44px;
+  padding-inline: 16px;
+}
+.fn-pill :focus-visible {
+  outline: 2px solid var(--eg-surface, #fefefe);
+  outline-offset: 2px;
+}
+
+@media (min-width: 1024px) {
+  .fn-links {
+    display: flex;
+  }
+  .fn-menu {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fn-wrap,
+  .fn-wrap[data-shown],
+  .fn-cta {
+    transition: none;
+  }
+}
+:root[data-motion="reduce"] .fn-wrap,
+:root[data-motion="reduce"] .fn-wrap[data-shown],
+:root[data-motion="reduce"] .fn-cta {
+  transition: none;
+}
+
+/* On the homepage the bar scrolls away, so it keeps the hero's colour and one hairline at every moment it is seen. */
+body:has(.egg-home) header[class],
+body:has(.egg-sec) header[class] {
+  background-color: var(--eg-surface);
+  box-shadow: 0 1px 0 var(--eg-rule);
+}

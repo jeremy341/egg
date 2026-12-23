@@ -147,11 +147,7 @@ os.close(d)`;
   if (r.code !== 0) throw new Error("Could not safely write the staged service configuration.");
 }
 
-/**
- * The most the import will copy, in MB. The cutover copies the whole preview release, installed dependencies
- * included, so a release this large would also not copy inside the time allowed. It matches the most a deploy
- * unpacks (MAX_SOURCE_UNPACKED_BYTES in deploy/build.ts). A larger release is refused before anything is copied.
- */
+/** Use the deploy unpacked-size limit and refuse oversized preview releases before copying. */
 export const IMPORT_MAX_COPY_MB = 2048;
 /** The copy is stopped on the container after this long, a little before the SSH command limit, so no copy runs on unseen. */
 const COPY_SSH_TIMEOUT_MS = 120_000;
@@ -211,7 +207,7 @@ if [ -L "$dst" ]; then rm -f -- "$dst"; elif [ -e "$dst" ]; then rm -rf -- "$dst
 export async function confirmImport(userId: string, projectId: string, planId: string, raw: unknown, token: string | undefined,
   connect: (server: ServerRow) => Promise<NestSession> = server => connectToServer(server, { adoptionExecutor: true })): Promise<void> {
   z.object({ confirm: z.literal(true) }).strict().parse(raw);
-  if ((await userForSessionToken(token))?.id !== userId || !(await isFreshAuth(token, Date.now(), userId))) throw new HttpError(403, "Confirm a fresh Hack Club sign-in before cutover.", "reauth_required");
+  if ((await userForSessionToken(token))?.id !== userId || !(await isFreshAuth(token, Date.now(), userId))) throw new HttpError(403, "Confirm your sign-in before cutover.", "reauth_required");
   const project = await getProjectForUser(userId, projectId);
   if (project.runtime === "python") throw fail("Python virtual environments cannot safely be copied; use a supported Node, static or command project.");
   const server = await getServerForUser(userId, project.serverId);
@@ -293,7 +289,7 @@ ${boundedImportCopy(src, dst, base, IMPORT_MAX_COPY_MB * 1024 * 1024, MIN_FREE_D
       const removed = await session.script(removePartialCopyScript(base, dst), { timeoutMs: 120_000 }).catch(() => null);
       if (removed?.code === 0) staged = false;
       throw removed?.code === 0
-        ? fail("The preview release could not be copied (it may have taken too long), so the import was stopped. The partial copy was removed and your original service was not touched. Try again, or make the app smaller.")
+        ? fail("Could not copy the preview release (it may have timed out). The partial copy was removed; your service is untouched. Retry or reduce the app size.")
         : new Error("Could not copy the preview release, and the partial copy could not be confirmed removed; the guard remains in place.");
     }
     await writeExclusive(session, envFileOf(found.home, project.slug, release), renderEnvFile(env), false);

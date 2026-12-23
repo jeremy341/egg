@@ -1,11 +1,7 @@
 import type { Client, ClientChannel } from "ssh2";
 import { isValidSlug } from "@/server/deploy/layout";
 
-/**
- * Interactive shell on an SSH connection. This file only knows about the
- * channel: who may open one, for how long and what is logged is decided in
- * server/terminal.ts.
- */
+/** SSH shell channel plumbing; session ownership, limits, and logging live in `terminal.ts`. */
 
 export type ShellCloseReason = "exit" | "connection-lost" | "error";
 
@@ -34,11 +30,7 @@ const SHELL_OPEN_TIMEOUT_MS = 15_000;
 // Same shapes deploy/layout.ts produces: <home>/.egg/<slug>.
 const SAFE_DIR = /^\/[A-Za-z0-9._/-]+$/;
 
-/**
- * Accepts only a project folder as deploy/layout.ts builds it: absolute, plain
- * characters (so nothing can break out of the quoting below), no "." or ".."
- * segments, and ending in /.egg/<valid slug>.
- */
+/** Accept only Egg project paths so shell quoting cannot escape the expected `/.egg/<slug>` folder. */
 export function assertShellDir(dir: string): string {
   if (!SAFE_DIR.test(dir) || dir.includes("//")) {
     throw new Error("Invalid project folder");

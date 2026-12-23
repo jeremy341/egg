@@ -9,6 +9,7 @@ import { assertDeletable, assertProjectIdle, getProjectAtLevel, type ProjectRow 
 import { moveProjectToTrash, trashProject } from "@/server/project-trash";
 import { removeProjectFromServer } from "@/server/runtime-info";
 import { getServerForUser } from "@/server/servers";
+import { serverAddress } from "@/lib/site";
 
 /** Long enough for one remote removal. A crash leaves the row to expire into the cleanup recovery path. */
 const RESERVATION_LEASE_MS = 10 * 60_000;
@@ -23,13 +24,8 @@ export type ProjectDeleteDeps = {
   removeRemote?: (userId: string, projectId: string, opts: { deleteData: boolean }) => Promise<void>;
 };
 
-/**
- * Delete a project, optionally removing its service and releases from the Nest server first.
- *
- * With `remote`, a cleanup row is written before anything touches the server. Every path that
- * starts work checks that row, so no deployment can be queued between the check and the removal.
- * If the removal fails, the row is deleted again and the project records stay.
- */
+/** Optionally clean remote resources before deleting a project; the cleanup row blocks new deploys
+ * until removal succeeds, and is rolled back on failure. */
 export async function deleteProject(
   userId: string,
   projectId: string,
@@ -112,7 +108,7 @@ async function reserveProject(userId: string, project: ProjectRow): Promise<Rese
           serverId: project.serverId,
           projectName: project.name,
           projectSlug: project.slug,
-          serverLabel: `${server.nestUsername}.hackclub.app`,
+          serverLabel: serverAddress(server),
           state: "running",
           attempts: 1,
           step: "deleting",

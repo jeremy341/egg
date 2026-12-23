@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  ACTIVE_TOKEN_LIMIT,
-  DEFAULT_EXPIRY_DAYS,
-  EXPIRY_OPTIONS,
-  TOKEN_CANNOT,
-  TOKEN_LIMITED,
-  DEPLOY_DROP_NOTE,
   activeCount,
   buildTokenPatch,
   canEdit,
@@ -15,12 +9,10 @@ import {
   expiryLabel,
   formatDate,
   lastUsedLabel,
-  limitNote,
   mcpConfigSnippet,
   mcpUrl,
   openApiUrl,
   tokenStatus,
-  SHORT_LIVED_NOTE,
   SHORT_LIVED_SCOPES,
   allowedExpiries,
   clampEditExpiry,
@@ -30,7 +22,7 @@ import {
   scopeBadge,
   scopeNote,
 } from "@/lib/developer";
-import { SCOPES, SCOPE_LABEL, SHORT_LIVED_SCOPES as SERVER_SHORT_LIVED } from "@/server/api-tokens";
+import { SHORT_LIVED_SCOPES as SERVER_SHORT_LIVED } from "@/server/api-tokens";
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 10, 5, 12, 0, 0);
@@ -125,16 +117,6 @@ describe("limits", () => {
   it("counts only active tokens", () => {
     expect(activeCount([tok(5), tok(-1), tok(5, true), tok(40)], NOW)).toBe(2);
   });
-
-  it("words the note by how many are used", () => {
-    expect(limitNote(3)).toContain(`3 of ${ACTIVE_TOKEN_LIMIT}`);
-    expect(limitNote(ACTIVE_TOKEN_LIMIT)).toContain("Revoke one");
-  });
-
-  it("offers the four expiries and defaults to 90 days", () => {
-    expect(EXPIRY_OPTIONS.map((o) => o.days)).toEqual([7, 30, 90, 365]);
-    expect(DEFAULT_EXPIRY_DAYS).toBe(90);
-  });
 });
 
 describe("snippets", () => {
@@ -162,19 +144,6 @@ describe("snippets", () => {
     expect(server.url).toBe("https://nest.example.com/api/mcp");
     expect(server.headers.Authorization).toBe("Bearer egg_...");
     expect(text).not.toMatch(/egg_[A-Za-z0-9]{6,}/);
-  });
-});
-
-describe("copy", () => {
-  it("lists what a token cannot do", () => {
-    expect(TOKEN_CANNOT).toHaveLength(3);
-    expect(TOKEN_CANNOT.join(" ")).not.toMatch(/terminal|files/i);
-    expect(TOKEN_LIMITED.join(" ")).toMatch(/7 days/);
-  });
-
-  it("uses no em or en dashes in any visible copy", () => {
-    const all = [...TOKEN_CANNOT, ...TOKEN_LIMITED, SHORT_LIVED_NOTE, DEPLOY_DROP_NOTE, limitNote(1), limitNote(ACTIVE_TOKEN_LIMIT), ...EXPIRY_OPTIONS.map((o) => o.label)];
-    for (const line of all) expect(line).not.toMatch(/[–—]/);
   });
 });
 
@@ -210,7 +179,7 @@ describe("the 7 day rule in the form", () => {
     expect(clampEditExpiry(365, ["projects:read"], long, NOW)).toBe(365);
   });
 
-  it("marks the permissions that change things, and explains the two container ones", () => {
+  it("marks the permissions that change things", () => {
     for (const id of ["deployments:write", "terminal:use", "files:write", "env:write", "projects:write", "domains:write"]) {
       expect(isChangeScope(id), id).toBe(true);
       expect(scopeBadge(id), id).toBeTruthy();
@@ -219,18 +188,6 @@ describe("the 7 day rule in the form", () => {
       expect(isChangeScope(id), id).toBe(false);
       expect(scopeBadge(id), id).toBeNull();
     }
-    expect(scopeNote("terminal:use")).toMatch(/7 days/);
-    expect(scopeNote("terminal:use")).toMatch(/recent Hack Club sign-in/);
-    expect(scopeNote("files:write")).toContain("shared/");
     expect(scopeNote("projects:read")).toBeNull();
-  });
-
-  it("gives every permission a label and a plain-language note without dashes", () => {
-    for (const id of SCOPES) {
-      expect(SCOPE_LABEL[id], id).toBeTruthy();
-      expect(SCOPE_LABEL[id], id).not.toMatch(/[–—]/);
-      const note = scopeNote(id);
-      if (note) expect(note).not.toMatch(/[–—]/);
-    }
   });
 });

@@ -437,17 +437,21 @@ export function AlertsCard({ project }: { project: ProjectView }) {
 
   useEffect(() => {
     let cancelled = false;
-    api<{ settings: AlertSettings; history: AlertEvent[] }>(
-      `/api/projects/${project.id}/notify/alerts`
-    )
-      .then((res) => {
+    async function loadAlertSettings() {
+      try {
+        const result = await api<{ settings: AlertSettings; history: AlertEvent[] }>(
+          `/api/projects/${project.id}/notify/alerts`,
+        );
         if (cancelled) return;
-        apply(res.settings);
-        setHistory(res.history);
-      })
-      .catch((err) => {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Could not load alert settings");
-      });
+        apply(result.settings);
+        setHistory(result.history);
+      } catch (error) {
+        if (!cancelled) {
+          setLoadError(error instanceof Error ? error.message : "Could not load alert settings");
+        }
+      }
+    }
+    void loadAlertSettings();
     return () => {
       cancelled = true;
     };

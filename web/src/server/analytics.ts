@@ -13,19 +13,8 @@ import { getProjectForUser, getReadableProject } from "@/server/projects";
 
 export { cleanPath, cleanReferrer };
 
-/**
- * Page-view analytics for the apps people deploy.
- *
- * Nest does not give us the proxy's access log, so the numbers come from a
- * small script the owner adds to their site. It reports the path and the
- * referring site and nothing else. We store no IP address and set no cookie.
- * The visitor id is a hash of IP, browser and project that is salted with the
- * date, so it can count one day's visitors but cannot follow a person.
- *
- * Everything beyond the path is a switch the owner turns on: referrers and
- * campaigns, clicks, time, a funnel, speed and errors, custom events, the live
- * view and retention. The collector reads the switches too, so it stores nothing
- * for a feature that is off, whatever a copy of the script sends.
+/** Optional app analytics. No IP or cookie is stored; the visitor hash changes daily.
+ * Every extra event is owner-enabled, and the collector enforces the same switches as the snippet.
  */
 
 export const KEY_PREFIX = "nda_";
@@ -109,12 +98,7 @@ export function isBot(ua: string): boolean {
   return BOT.test(ua);
 }
 
-/**
- * The stand-in address for a visitor whose real address is not trusted
- * (TRUST_PROXY off / nothing trustworthy behind the proxy). All such visitors
- * share it, so per-address throttling skips it: otherwise the whole project's
- * traffic would count as one visitor.
- */
+/** Shared marker for untrusted addresses; skip per-address throttling so a proxy cannot consume the project limit. */
 export const UNKNOWN_IP = "0.0.0.0";
 
 export function visitorHash(args: { projectId: string; ip: string; ua: string; day: string }): string {
@@ -126,13 +110,7 @@ export const RETENTION_PERIOD_MS = 90 * 24 * 60 * 60 * 1000;
 /** The id in the visitor's browser: random letters and digits, as the script makes it. */
 export const BROWSER_ID = /^[A-Za-z0-9]{16,64}$/;
 
-/**
- * The code stored for a visitor who has the retention switch on: an HMAC-SHA256 of
- * the random id in their browser and the project. The key is derived from the server
- * secret and the number of the current 90 day period, so it changes every 90 days
- * and the codes of one period cannot be matched with those of the next. The raw id
- * is never stored. 32 hex characters.
- */
+/** Store only a project-scoped HMAC of the browser ID; its key rotates every 90 days. */
 export function retentionCode(args: { projectId: string; browserId: string; at: Date }): string {
   const period = Math.floor(args.at.getTime() / RETENTION_PERIOD_MS);
   const key = createHmac("sha256", config().APP_SECRET).update(`analytics retention v1|${period}`).digest();
@@ -161,13 +139,7 @@ function tooFast(key: string, now: number): boolean {
   return false;
 }
 
-/**
- * At most this many reports a minute for one project, whatever addresses they
- * come from. The per-address rules only help when the address is real: without
- * TRUST_PROXY every visitor shares UNKNOWN_IP and they never apply, so a flood
- * could otherwise fill the database unhindered. This cap bounds a project's
- * writes in every case, with room left for a genuinely busy site.
- */
+/** Bound project writes even when proxy addresses are untrusted or unavailable. */
 export const PROJECT_WRITE_LIMIT = 200;
 const PROJECT_WRITE_WINDOW_MS = 60_000;
 const projectWrites = new Map<string, { start: number; n: number }>();

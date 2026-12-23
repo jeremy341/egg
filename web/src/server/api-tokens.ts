@@ -7,16 +7,8 @@ import { HttpError, notFound } from "@/server/http";
 import { hasScope, type McpScope } from "@/server/oauth";
 import { terminals } from "@/server/terminal";
 
-/**
- * Personal access tokens for the public API and AI agents.
- *
- * A token is a bearer secret shown once. Only its SHA-256 is stored. Each token
- * has a short list of scopes and an expiry. Tokens can NOT create other tokens,
- * and they can never reach leftover removal, the permission switches, or account,
- * session and token management: those stay with a signed-in browser on purpose.
- * Terminal, file-change and saved-job execution scopes are short-lived:
- * they last 7 days at most (see `SHORT_LIVED_SCOPES`). Terminal and file
- * changes also need the owner's matching per-server switch.
+/** Bearer tokens are shown once and stored as hashes; scope and expiry are checked on each request.
+ * They cannot manage accounts, sessions, tokens, permission switches, or orphan removal.
  */
 
 export const SCOPES = [
@@ -74,13 +66,7 @@ export const SCOPE_LABEL: Record<Scope, string> = {
   "webhooks:write": "Create, change, delete and test webhooks, and replace a webhook secret",
 };
 
-/**
- * Permissions that can run commands on the container or change files. A token
- * holding one lives at most `SHORT_LIVED_MAX_DAYS` days, enforced on create/edit.
- * Terminal and file changes also need the owner's matching per-server switch;
- * jobs:write only manages named saved jobs and starts their saved commands;
- * it does not provide an ad-hoc command endpoint.
- */
+/** Terminal/file scopes need owner opt-in; terminal, file, and saved-job execution scopes expire within seven days. */
 export const SHORT_LIVED_SCOPES: readonly Scope[] = ["terminal:use", "files:write", "jobs:write"];
 export const SHORT_LIVED_MAX_DAYS = 7;
 
@@ -97,15 +83,11 @@ export const createTokenInput = z.object({
   name: z.string().trim().min(1, "Give the token a name.").max(60),
   scopes: z.array(z.enum(SCOPES)).min(1, "Pick at least one permission.").max(SCOPES.length),
   projectIds: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
-  /** Days until it expires. Left out, it is 90 days, or 7 for a token that holds a container scope. */
+  /** Days until expiry; defaults to 90 days, or 7 for a short-lived scope. */
   expiresInDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365)]).optional(),
 });
 
-/**
- * Edit a token. Every field is optional but at least one must be sent, and
- * unknown keys are refused so a typo cannot silently do nothing. The secret,
- * its hash and the prefix can never be edited.
- */
+/** Edits require at least one known field; the secret, hash, and prefix are immutable. */
 export const updateTokenInput = z
   .object({
     name: createTokenInput.shape.name,
@@ -247,11 +229,7 @@ export async function revokeApiToken(userId: string, tokenId: string, now = new 
   await audit(userId, "token.revoke", tokenId);
 }
 
-/**
- * Rename a token, change its scopes or move its expiry. A revoked token is
- * final (409); someone else's or an unknown token is a 404. The change is live
- * on the next request, because `principalFor` reads the row every time.
- */
+/** Revoked tokens stay final; another user's and unknown token ids both return 404. */
 export async function updateApiToken(userId: string, tokenId: string, raw: unknown, now = new Date()) {
   const input = updateTokenInput.parse(raw);
   const db = await getDb();
@@ -309,18 +287,7 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
 
 export type Principal = { userId: string; tokenId: string; scopes: Scope[]; projectIds?: string[] };
 
-/**
- * Map an OAuth token's hierarchical MCP scopes onto the API scopes the rest of
- * this file checks. The levels are cumulative and never widen a token:
- *
- * - `mcp:read`    - every read-only scope, nothing that changes state;
- * - `mcp:deploy`  - reads plus ordinary write scopes (projects, deployments,
- *                   env, domains, webhooks), but no shell and no file changes;
- * - `mcp:exec`    - everything, including `terminal:use` and `files:write`.
- *
- * The two container scopes are the ones the API already treats as dangerous
- * (see `SHORT_LIVED_SCOPES`), so only the strongest OAuth level carries them.
- */
+/** Map hierarchical MCP scopes to existing API scopes; only `mcp:exec` grants terminal and file changes. */
 const READ_API_SCOPES: readonly Scope[] = SCOPES.filter((s) => s.endsWith(":read"));
 const DEPLOY_API_SCOPES: readonly Scope[] = SCOPES.filter(
   (s) => s.endsWith(":write") && s !== "files:write"
@@ -342,11 +309,7 @@ export function bearerFrom(req: Request): string | null {
   return m ? m[1] : null;
 }
 
-/**
- * Who a bearer token belongs to, and what it may do. Expired, revoked and
- * unknown tokens all return null, so callers cannot tell them apart.
- * `lastUsedAt` is updated at most once an hour per token.
- */
+/** Expired, revoked, and unknown tokens all return null; usage timestamps update at most hourly. */
 export async function principalFor(secret: string | null, now = new Date()): Promise<Principal | null> {
   if (!secret || !secret.startsWith(TOKEN_PREFIX)) return null;
   const db = await getDb();

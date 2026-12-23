@@ -53,8 +53,8 @@ describe("deploy strategy stored per app", () => {
   it("refuses rolling and blue/green on an app with a volume, and accepts recreate", async () => {
     const p = await createProject(userId, { ...base, serverId, name: "Volume App", port: 3704, deploymentMode: "compose", composeFilePath: "compose.yaml", composeService: "web" });
     await setVolume(p.id, true);
-    await expect(updateProject(userId, p.id, { deployStrategy: "rolling" })).rejects.toThrow(/recreate strategy/);
-    await expect(updateProject(userId, p.id, { deployStrategy: "blue_green" })).rejects.toThrow(/recreate strategy/);
+    await expect(updateProject(userId, p.id, { deployStrategy: "rolling" })).rejects.toMatchObject({ status: 400 });
+    await expect(updateProject(userId, p.id, { deployStrategy: "blue_green" })).rejects.toMatchObject({ status: 400 });
     const kept = await updateProject(userId, p.id, { deployStrategy: "recreate" });
     expect(kept.deployStrategy).toBe("recreate");
   });

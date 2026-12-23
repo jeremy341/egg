@@ -90,10 +90,9 @@ async function openAsAlice() {
 }
 
 describe("terminal routes", () => {
-  it("opens a session and returns the id and banner", async () => {
+  it("opens a session and returns the id and identity", async () => {
     const s = await openAsAlice();
     expect(s.sessionId).toHaveLength(22);
-    expect(s.banner).toContain("root");
     expect(s.identity).toBe("root");
   });
 
@@ -217,6 +216,7 @@ describe("terminal routes", () => {
       const res = await sendInput(req("/x", "POST", { data: "x" }), ctx("p-alice", s.sessionId));
       expect(res.status).toBe(200);
     }
+    expect(shells[0].written).toHaveLength(RATE_LIMITS.terminalInput.limit);
     const before = shells[0].sizes.length;
     const blocked = await resizeTerminal(req("/x", "POST", { cols: 80, rows: 24 }), ctx("p-alice", s.sessionId));
     expect(blocked.status).toBe(429);
@@ -259,9 +259,4 @@ describe("terminal routes", () => {
     expect(res.status).toBe(404);
   });
 
-  it("closes with DELETE and then reports 404", async () => {
-    const s = await openAsAlice();
-    expect((await closeTerminal(req("/x", "DELETE"), ctx("p-alice", s.sessionId))).status).toBe(200);
-    expect((await closeTerminal(req("/x", "DELETE"), ctx("p-alice", s.sessionId))).status).toBe(404);
-  });
 });

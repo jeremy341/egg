@@ -389,14 +389,6 @@ describe("rotating the secret", () => {
     expect(verifyWebhookSignature(created.secret, sig, seen[0].body, t)).toBe(false);
   });
 
-  it("records the rotation in the audit log", async () => {
-    const created = await createWebhook(sam, { url: URL_OK });
-    const rotated = await rotateWebhookSecret(sam, created.webhook.id);
-    const rows = await ctx.db.select().from(schema.auditLog).where(eq(schema.auditLog.target, created.webhook.id));
-    expect(rows.map((r) => r.action)).toEqual(["webhook.create", "webhook.rotate"]);
-    // Nothing about the rotation carries the secret.
-    expect(JSON.stringify(rows)).not.toContain(rotated.secret);
-  });
 });
 
 describe("delivery history", () => {

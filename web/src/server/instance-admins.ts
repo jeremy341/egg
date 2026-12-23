@@ -4,11 +4,9 @@ import { getDb, schema } from "@/server/db";
 import { audit } from "@/server/audit";
 import { HttpError } from "@/server/http";
 import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
+import { emitSecurityEvent } from "@/server/security-events";
 
-/**
- * Granting and removing administrators. Every change needs an administrator who signed in again recently,
- * and every change is recorded in the audit log. The account named in SECURITY_REPORT_ADMIN_ID cannot be removed.
- */
+/** Admin changes require fresh sign-in and are audited; the configured administrator cannot be removed. */
 
 const emailInput = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
 export const userIdInput = z.object({ userId: z.string().min(1).max(100) });
@@ -18,7 +16,7 @@ export async function requireAdmin(actorId: string, freshSignIn: boolean): Promi
     throw new HttpError(403, "Only an instance administrator can change administrators.", "forbidden");
   }
   if (!freshSignIn) {
-    throw new HttpError(403, "Sign in with Hack Club again to change administrators.", "reauth_required");
+    throw new HttpError(403, "Sign in again to change administrators.", "reauth_required");
   }
 }
 
@@ -52,10 +50,7 @@ export async function listInstanceAdmins(actorId: string) {
   };
 }
 
-/**
- * Grant administration to the account whose verified email matches. Email is the only identifier an
- * administrator types, and only a verified address counts, so a typed address cannot claim someone else's account.
- */
+/** Grants by verified email only, so a typed address cannot claim another person's account. */
 export async function grantInstanceAdmin(actorId: string, raw: unknown, freshSignIn: boolean) {
   await requireAdmin(actorId, freshSignIn);
   const { email } = emailInput.parse(raw);
@@ -95,6 +90,7 @@ async function grantAdminTo(actorId: string, targetId: string) {
 
   await db.insert(schema.instanceAdmins).values({ userId: target.id, grantedBy: actorId, grantedAt: new Date() });
   await audit(actorId, "admin.grant", target.id, undefined, { level: "instance" });
+  emitSecurityEvent({ type: "admin.granted", userId: actorId });
   return { userId: target.id, name: target.name, changed: true };
 }
 
@@ -106,11 +102,20 @@ export async function revokeInstanceAdmin(actorId: string, raw: unknown, freshSi
     throw new HttpError(400, "The account set in SECURITY_REPORT_ADMIN_ID cannot be removed here.", "invalid");
   }
   const db = await getDb();
+  // Without an account named in the environment, removing the last granted administrator would leave the
+  // instance unclaimed again: signups would reopen and anyone with the setup token could take it over.
+  if (!instanceAdminId()) {
+    const granted = await db.select({ userId: schema.instanceAdmins.userId }).from(schema.instanceAdmins).limit(2).all();
+    if (granted.length <= 1 && granted.some((row) => row.userId === userId)) {
+      throw new HttpError(400, "That is the last administrator. Make someone else an administrator first.", "invalid");
+    }
+  }
   const removed = await db
     .delete(schema.instanceAdmins)
     .where(eq(schema.instanceAdmins.userId, userId))
     .returning({ userId: schema.instanceAdmins.userId });
   if (removed.length === 0) return { userId, changed: false };
   await audit(actorId, "admin.revoke", userId, undefined, { level: "instance" });
+  emitSecurityEvent({ type: "admin.revoked", userId: actorId });
   return { userId, changed: true };
 }

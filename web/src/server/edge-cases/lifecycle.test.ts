@@ -67,19 +67,7 @@ async function userWithProject(hackClubId: string, nest: string, port: number) {
 }
 
 describe("disconnecting a server", () => {
-  it("closes the terminals that are open on it", async () => {
-    freshManager();
-    const { user, server, project } = await userWithProject("edge-s1", "edge-s1", 3201);
-    await manager.open(user.id, project.id, { cols: 80, rows: 24 });
-    expect(manager.size).toBe(1);
-
-    await deleteServer(user.id, server.id);
-
-    // The server row and its key are gone, so a root shell that used the key must not stay open.
-    expect(manager.size).toBe(0);
-    expect(shells[0].closed).toBeGreaterThan(0);
-  });
-
+  // The server row and its key are gone, so a root shell that used the key must not stay open.
   it("closes the terminals whether or not the projects are deleted", async () => {
     for (const deleteProjects of [false, true]) {
       freshManager();

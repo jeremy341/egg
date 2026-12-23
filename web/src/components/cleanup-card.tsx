@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/components/api";
+import { api, apiErrorCode } from "@/components/api";
 import { Card, Label } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,14 @@ export function CleanupCard({ name, projectId }: { name: string; projectId?: str
   const cleanupState = status?.state;
   useEffect(() => {
     let alive = true;
-    void api<{ cleanup: Status | null }>(endpoint).then((r) => { if (alive) setStatus(r.cleanup); }).catch((err) => { if (alive) setError(err instanceof Error ? err.message : "Could not load cleanup status."); });
+    void (async () => {
+      try {
+        const response = await api<{ cleanup: Status | null }>(endpoint);
+        if (alive) setStatus(response.cleanup);
+      } catch (err) {
+        if (alive) setError(err instanceof Error ? err.message : "Could not load cleanup status.");
+      }
+    })();
     return () => { alive = false; };
   }, [endpoint]);
   useEffect(() => {
@@ -68,7 +75,7 @@ export function CleanupCard({ name, projectId }: { name: string; projectId?: str
       await api(`/api/cleanup/${status.id}${acknowledge ? "?acknowledgeOrphans=true" : ""}`, { method: "DELETE" });
       setStatus(null); router.refresh();
     } catch (err) {
-      const code = (err as { code?: string }).code;
+      const code = apiErrorCode(err);
       if (code === "confirm_orphans" && window.confirm(err instanceof Error ? err.message : "")) {
         setBusy(false);
         await cancel(true);

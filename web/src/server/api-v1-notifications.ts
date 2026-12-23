@@ -21,23 +21,8 @@ import {
   type WebhookView,
 } from "@/server/webhooks";
 
-/**
- * Orchard-style notification endpoints backed by Egg's existing notification
- * channel service in `webhooks.ts` (signed outbound webhooks). A "channel" is
- * one https receiver; a "rule" is that receiver's deployment event filter;
- * a "delivery" is one recorded send. The service seals the signing secret and
- * never reads it back, keeps deliveries for 30 days, and owns the URL checks.
- *
- * Project-level Discord/Slack posts live in `notify.ts` and are a different
- * feature; they stay behind the project notification endpoints. These endpoints
- * deliberately do not mix the two: an agent can tell which system it is using
- * from the paths and the `webhooks:*` scopes.
- *
- * Egg has no standalone rule record (the event list is a channel column) and
- * no stored payload to resend (only a delivery log). Those gaps are described
- * on the endpoints rather than hidden: `update_notification_rule` and
- * `delete_notification_rule` edit the channel's filter, and
- * `replay_notification_channel` sends a fresh copy of the recorded event.
+/** Signed outbound webhooks are separate from Discord/Slack posts. Secrets stay sealed, deliveries last 30 days,
+ * rules are channel filters, and replay sends a fresh event because payloads are not stored.
  */
 
 const channelId = z

@@ -8,6 +8,7 @@ import {
 import { BuildLogs } from "@/components/build-logs";
 import { CommitLink } from "@/components/commit-link";
 import { DeploymentActions } from "@/components/deployment-actions";
+import { DeploymentLifecycleCard } from "@/components/deployment-lifecycle-card";
 import { DeploymentTimeline } from "@/components/deployment-timeline";
 import { PageHeader } from "@/components/page-header";
 import { DeploymentSkeleton } from "@/components/skeletons/deployment";
@@ -16,6 +17,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/server/auth/current";
 import { deploymentTimeline } from "@/server/deployment-timeline";
+import { HttpError } from "@/server/http";
 import { deploymentLogs } from "@/server/projects";
 import { deploymentView } from "@/server/queries";
 
@@ -41,8 +43,9 @@ async function Content({ params }: Props) {
   let data;
   try {
     data = await deploymentView(user.id, id);
-  } catch {
-    notFound();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) notFound();
+    throw error;
   }
   const { deployment: d, project, domains, postDeployCheck, postDeployWaiting } = data;
   if (project.slug !== slug) notFound();
@@ -219,6 +222,10 @@ async function Content({ params }: Props) {
           </div>
         </dl>
       </section>
+
+      {d.env === "production" && d.isCurrent && d.rawState === "ready" ? (
+        <DeploymentLifecycleCard deploymentId={d.id} />
+      ) : null}
 
       <BuildLogs
         key={`${d.id}-${d.rawState}`}

@@ -77,10 +77,10 @@ describe("clone sources", () => {
   });
 
   it("refuses other servers, other users and itself", async () => {
-    await expect(getCloneSettings(userId, a, onOtherServer)).rejects.toThrow(/same server/);
-    await expect(getCloneSettings(userId, a, foreign)).rejects.toThrow(/not found/i);
-    await expect(getCloneSettings(userId, foreign, a)).rejects.toThrow(/not found/i);
-    await expect(getCloneSettings(userId, a, a)).rejects.toThrow(/different project/);
+    await expect(getCloneSettings(userId, a, onOtherServer)).rejects.toMatchObject({ status: 400 });
+    await expect(getCloneSettings(userId, a, foreign)).rejects.toMatchObject({ status: 404 });
+    await expect(getCloneSettings(userId, foreign, a)).rejects.toMatchObject({ status: 404 });
+    await expect(getCloneSettings(userId, a, a)).rejects.toMatchObject({ status: 400 });
   });
 });
 
@@ -101,13 +101,12 @@ describe("checkDomainApp ownership and health path", () => {
 
     const skipped = await checkDomainApp(userId, domain.id, "invalid", probe);
     expect(skipped.skipped).toBe(true);
-    expect(skipped.certificateLabel).toBe("Certificate not verified yet");
     expect(asked).toEqual([]);
 
     const ran = await checkDomainApp(userId, domain.id, "valid", probe);
     expect(ran.skipped).toBe(false);
     expect(asked).toEqual(["app.example.com/", "app.example.com/healthz"]);
 
-    await expect(checkDomainApp(otherId, domain.id, "valid", probe)).rejects.toThrow(/not found/i);
+    await expect(checkDomainApp(otherId, domain.id, "valid", probe)).rejects.toMatchObject({ status: 404 });
   });
 });

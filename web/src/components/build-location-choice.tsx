@@ -1,20 +1,18 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
 import type { BuildLocation } from "@/server/db/schema";
 
-/** The two places a build can run. GitHub Actions is listed first because it is the recommended one. */
-export const BUILD_CHOICES: { value: BuildLocation; title: string; text: string; recommended?: boolean }[] = [
+/** The two places a build can run. Building on Nest is listed first: it is the default and needs no extra setup. */
+export const BUILD_CHOICES: { value: BuildLocation; title: string; text: string }[] = [
+  {
+    value: "container",
+    title: "Build on Nest",
+    text: "Runs on your container under a memory and CPU cap. No extra setup.",
+  },
   {
     value: "github",
     title: "GitHub Actions",
     text: "Builds on GitHub's machines, so your Nest container only runs the app.",
-    recommended: true,
-  },
-  {
-    value: "container",
-    title: "Build on Nest",
-    text: "Runs on your container under a memory and CPU cap.",
   },
 ];
 
@@ -55,7 +53,6 @@ export function BuildLocationChoice({
             <span className="flex h-full flex-col gap-1 rounded-md bg-background p-3 shadow-border-base transition-[box-shadow] duration-(--dur-fast) hover:shadow-border-hover peer-checked:shadow-[0_0_0_2px_var(--foreground)] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--ds-focus-color)]">
               <span className="flex flex-wrap items-center gap-2 font-medium">
                 {c.title}
-                {c.recommended ? <Badge variant="outline">Recommended</Badge> : null}
               </span>
               <span className="text-label text-muted-foreground">{c.text}</span>
             </span>

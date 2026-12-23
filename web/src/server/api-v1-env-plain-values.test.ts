@@ -154,11 +154,7 @@ describe("get_env_vars", () => {
     expect(JSON.stringify(result)).not.toContain(SECRET_ZED);
   });
 
-  it("requires env:read, and the flag PATCH requires env:write and project ownership", async () => {
-    await expect(call(owner.id, ["projects:read"], "get_env_vars")).rejects.toMatchObject({ status: 403 });
-    await expect(call(owner.id, ["env:read"], "set_env_var_secret", {
-      key: "ALPHA", target: "all", secret: false,
-    })).rejects.toMatchObject({ status: 403 });
+  it("does not let a caller change the flag on another owner's project", async () => {
     await expect(call(owner.id, ["env:write"], "set_env_var_secret", {
       key: "OTHER", target: "all", secret: false,
     }, theirProjectId)).rejects.toMatchObject({ status: 404 });

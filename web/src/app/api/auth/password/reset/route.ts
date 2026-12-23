@@ -13,6 +13,7 @@ import {
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, readJson } from "@/server/http";
 import { clientIp, enforceRateLimit, rateLimiter } from "@/server/rate-limit";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const input = z.object({
   email: z.string().max(254),
@@ -36,12 +37,7 @@ function passwordCeiling(digest: string) {
   );
 }
 
-/**
- * Reset a lost password with the recovery key. A good reset sets the new
- * password, issues a new recovery key (shown once, in this response) and ends
- * every session; nobody is signed in by it. Every failure about the account
- * or the key is the same 403, whether or not the account exists.
- */
+/** Account and recovery-key failures share one 403 to prevent account discovery. */
 export const POST = handle(async (req: NextRequest) => {
   const body = await readJson(req, input);
   const email = normalizeEmail(body.email);
@@ -78,5 +74,6 @@ export const POST = handle(async (req: NextRequest) => {
   if (!replaced) throw new HttpError(403, PASSWORD_AUTH_ERROR, "forbidden");
   await revokeAllSessions(account.userId);
   await audit(account.userId, "account.password_reset");
+  emitSecurityEvent({ type: "account.password_changed", userId: account.userId });
   return NextResponse.json({ reset: true, recoveryKey });
 });

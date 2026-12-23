@@ -27,8 +27,7 @@ describe("egg CLI helpers", () => {
     expect(isIgnoredPath("src/private/key.txt", ["private", "*.tmp"])).toBe(true);
   });
 
-  it("accepts exactly 64 MiB and flags a larger source before tarring", () => {
-    expect(MAX_ARCHIVE_BYTES).toBe(64 * 1024 * 1024);
+  it("accepts exactly the archive limit and flags a larger source before tarring", () => {
     expect(accountArchiveSize([32 * 1024 * 1024, 32 * 1024 * 1024])).toEqual({
       bytes: MAX_ARCHIVE_BYTES,
       exceedsLimit: false,

@@ -39,35 +39,34 @@ function SideCard({
   );
 }
 
-/** Plain sentences for any resource that has reached the limit set in a project's alerts. */
 function resourcePressure(
-  u: NonNullable<Awaited<ReturnType<typeof serverViews>>[number]["usage"]>,
+  usage: NonNullable<Awaited<ReturnType<typeof serverViews>>[number]["usage"]>,
   limits: { diskPct: number; memoryPct: number; cpuPct: number }
 ) {
-  const out: { label: string; text: string }[] = [];
-  if (u.diskUsedMb !== null && u.diskTotalMb && (u.diskUsedMb / u.diskTotalMb) * 100 >= limits.diskPct) {
-    out.push({
+  const pressures: { label: string; text: string }[] = [];
+  if (usage.diskUsedMb !== null && usage.diskTotalMb && (usage.diskUsedMb / usage.diskTotalMb) * 100 >= limits.diskPct) {
+    pressures.push({
       label: "Disk",
       text: `Disk is over ${limits.diskPct}% full. Old releases and logs are the usual cause.`,
     });
   }
-  if (u.memUsedMb !== null && u.memTotalMb && (u.memUsedMb / u.memTotalMb) * 100 >= limits.memoryPct) {
-    out.push({
+  if (usage.memUsedMb !== null && usage.memTotalMb && (usage.memUsedMb / usage.memTotalMb) * 100 >= limits.memoryPct) {
+    pressures.push({
       label: "Memory",
       text: `Memory is over ${limits.memoryPct}% used. Apps may be restarted by the system.`,
     });
   }
-  if (u.cpuLoad !== null && u.cpus && (u.cpuLoad / u.cpus) * 100 >= limits.cpuPct) {
-    out.push({
+  if (usage.cpuLoad !== null && usage.cpus && (usage.cpuLoad / usage.cpus) * 100 >= limits.cpuPct) {
+    pressures.push({
       label: "CPU",
       text: `CPU load is over ${limits.cpuPct}% of the cores. Apps may answer slowly.`,
     });
   }
-  return out;
+  return pressures;
 }
 
-function mutedUntil(iso: string) {
-  return new Date(iso).toLocaleString("en-GB", {
+function formatMutedUntil(timestamp: string) {
+  return new Date(timestamp).toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -96,9 +95,9 @@ async function ProjectsContent() {
   ]);
   const down = projects.filter((p) => p.monitor === "down");
   const failing = projects.filter((p) => p.state === "error" && p.monitor !== "down");
-  const pressure = servers[0]?.usage ? resourcePressure(servers[0].usage, alerts.limits) : [];
+  const resourceWarnings = servers[0]?.usage ? resourcePressure(servers[0].usage, alerts.limits) : [];
 
-  const attention = down.length + failing.length + pressure.length;
+  const attention = down.length + failing.length + resourceWarnings.length;
   const needsAttention = attention + alerts.muted.length > 0;
   const building = projects.filter((p) => p.state === "building" || p.state === "queued").length;
   const tones: PixelTone[] = projects.map((p) => (p.monitor === "down" ? "error" : toneOf(p.state)));
@@ -107,7 +106,6 @@ async function ProjectsContent() {
     <div className="motion-enter space-y-6">
       <h1 className="sr-only">Projects</h1>
 
-      {/* The one fact: how many, and whether any of them needs you. */}
       {projects.length > 0 ? (
         <p className="text-body-lg">
           <FactLine tones={tones}>
@@ -140,7 +138,7 @@ async function ProjectsContent() {
                     </p>
                   </li>
                 ))}
-                {pressure.map((item) => (
+                {resourceWarnings.map((item) => (
                   <li key={item.label} className="px-4 py-3">
                     <StatusIndicator tone="warning" label={item.label} />
                     <p className="mt-0.5 text-muted-foreground">{item.text}</p>
@@ -164,7 +162,7 @@ async function ProjectsContent() {
                     />
                     <p className="mt-0.5 text-muted-foreground">
                       Alerts are paused
-                      {p.until ? ` until ${mutedUntil(p.until)}` : " until you resume them"}.
+                      {p.until ? ` until ${formatMutedUntil(p.until)}` : " until you resume them"}.
                     </p>
                   </li>
                 ))}
@@ -222,7 +220,7 @@ async function ProjectsContent() {
           id="account-activity"
           title="Activity across your projects"
           scope="account"
-          // eslint-disable-next-line react-hooks/purity
+          // eslint-disable-next-line react-hooks/purity -- anchor the rolling year to this server render.
           heatmap={buildHeatmap(activity, Date.now())}
           caption="Deployments and opened pull requests per UTC day, over all your projects, for the last 365 days."
         />

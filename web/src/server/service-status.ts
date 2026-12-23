@@ -4,7 +4,7 @@ import { captureCrashEventSafe, crashKindFromResult, detectCrashFromJournal, jou
 import { HttpError } from "@/server/http";
 import { getReadableProject, type ProjectRow } from "@/server/projects";
 import { getServerForUser, withServerSession } from "@/server/servers";
-import { SshError } from "@/server/ssh/connection";
+import { SshError, type ExecResult } from "@/server/ssh/connection";
 
 export type ServiceState = "running" | "starting" | "failed" | "stopped" | "not_deployed" | "unknown";
 
@@ -34,11 +34,7 @@ export type ServiceStatus = {
   crashOutput: string[] | null;
   /** One request to the health path. Code 0 means nothing answered. */
   http: { code: number; ms: number | null } | null;
-  /**
-   * How the last main process ended, when it was not a clean exit: its exit
-   * status and systemd's reason (exit-code, signal, oom-kill, ...). Null when
-   * the last exit was clean or systemd has none.
-   */
+  /** Exit code and systemd reason for the last unclean main-process exit; null when clean or unavailable. */
   lastExit?: { code: number | null; reason: string } | null;
   checkedAt: string;
 };
@@ -136,9 +132,9 @@ export function parseServiceStatus(stdout: string, at = new Date()): ServiceStat
 export async function fetchServiceStatus(userId: string, projectId: string): Promise<ServiceStatus> {
   const project = await getReadableProject(userId, projectId);
   const server = await getServerForUser(project.userId, project.serverId);
-  let res;
+  let probeResult: ExecResult;
   try {
-    res = await withServerSession(server, (s) =>
+    probeResult = await withServerSession(server, (s) =>
       s.script(
         serviceStatus({ unit: unitName(project.slug, undefined, serverDiscriminator(server.id)), port: project.workloadKind === "worker" ? null : project.port, path: project.healthPath }),
         { timeoutMs: 20_000 }
@@ -151,21 +147,16 @@ export async function fetchServiceStatus(userId: string, projectId: string): Pro
     }
     throw err;
   }
-  if (res.code !== 0) {
+  if (probeResult.code !== 0) {
     throw new HttpError(502, "Could not read the service from your container.", "upstream");
   }
-  const status = parseServiceStatus(res.stdout);
+  const status = parseServiceStatus(probeResult.stdout);
   await captureCrashFromStatus(project, status);
   return status;
 }
 
-/**
- * Keep a durable crash snapshot when the probe caught the unit failed. The kind
- * comes from systemd's own Result when it gave one, from the journal markers
- * otherwise; the occurrence time comes from the journal timestamps, so a probe
- * that keeps seeing the same failed unit never counts the same crash twice.
- * Diagnostics: the capture cannot throw and must not slow or break the status.
- */
+/** Record a durable, deduplicated crash snapshot from systemd and journal data. Capture failures must not
+ * slow or break service status responses. */
 export async function captureCrashFromStatus(project: ProjectRow, status: ServiceStatus) {
   const kind = crashKindFromResult(status.result, status.exitCode, status.exitSignal);
   if (!kind) return;
@@ -186,12 +177,7 @@ export async function captureCrashFromStatus(project: ProjectRow, status: Servic
 
 // ------------------------------------------------------------ last known status
 
-/**
- * How long a service reading is reused. The monitor writes its own samples
- * every few minutes, but they carry no health-path answer, so the page keeps
- * the last full reading for a short while instead of opening an SSH session on
- * every view. "Check now" bypasses it.
- */
+/** Reuse the full health-path reading briefly because monitor samples omit it; "Check now" bypasses this cache. */
 export const STATUS_TTL_MS = 30_000;
 const STATUS_CACHE_MAX = 500;
 
@@ -209,11 +195,7 @@ export function forgetServiceStatus(projectId: string) {
   recentReadings.delete(projectId);
 }
 
-/**
- * The last reading for a project if it is under `STATUS_TTL_MS` old, otherwise
- * a new one. Ownership is always checked first. `fresh` skips the stored
- * reading. The `status.checkedAt` field says when the container was asked.
- */
+/** Check ownership first; reuse recent readings unless `fresh` is set. `checkedAt` records the probe time. */
 export async function lastKnownServiceStatus(
   userId: string,
   projectId: string,

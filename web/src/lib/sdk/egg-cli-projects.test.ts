@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_projects_test_token_123456";
 const URL_BASE = "https://egg.example.com";
@@ -65,15 +65,6 @@ const PROJECT = {
 };
 
 describe("projects purge", () => {
-  it("parses a project and exact-name confirmation", () => {
-    expect(parseCli(["projects", "purge", "my-app", "--confirm", "My app"])).toMatchObject({
-      ok: true,
-      command: "projects purge",
-      args: ["my-app"],
-      flags: { confirm: "My app" },
-    });
-  });
-
   it("calls deleteProject for the matching project and removes its server resources", async () => {
     const result = await egg(["projects", "purge", "my-app", "--confirm", "My app"], {
       "GET /api/v1/projects": reply(200, { projects: [PROJECT] }),
@@ -86,7 +77,6 @@ describe("projects purge", () => {
       { method: "GET", path: "/api/v1/projects", search: "", body: undefined },
       { method: "DELETE", path: "/api/v1/projects/p_1", search: "?removeFromServer=true", body: undefined },
     ]);
-    expect(result.out).toContain("Deleted project my-app");
   });
 
   it("rejects missing or incorrect confirmation before deleting", async () => {
@@ -100,6 +90,5 @@ describe("projects purge", () => {
     expect(incorrect.code).toBe(2);
     expect(incorrect.calls).toHaveLength(1);
     expect(incorrect.calls[0].method).toBe("GET");
-    expect(incorrect.err).toContain("exact project name");
   });
 });

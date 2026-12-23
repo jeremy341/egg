@@ -6,9 +6,9 @@ To change the name, colours, ports or build limits of that copy, see [customisin
 
 ## Is Egg single-user?
 
-Without Hack Club, yes. A production instance has exactly one account: the local owner, `local:owner`, shown as "Owner". There is no sign-up form and no invitation; the only other ways to create a user are Hack Club sign-in and development sign-in, which is ignored in a production build. If several people want their own projects and servers, run one Egg per person or set up Hack Club Auth.
+Not necessarily. In local mode there is exactly one account: the local owner, `local:owner`, shown as "Owner". If several people want their own projects and servers, turn local mode off and set up an OpenID Connect provider, `PASSWORD_ACCOUNTS=1`, email-code sign-in or Hack Club, or run one Egg per person. Hack Club is not needed; see [Run Egg without Hack Club](INDEPENDENCE.md).
 
-With Hack Club set up, anyone with a Hack Club account who can open your site gets their own account. Servers and projects belong to the account that created them, and project sharing (members, invitations and roles) was removed, so there is no team view inside a project. Nobody gets special rights by being first: the `/admin` dashboard belongs only to the account id in `SECURITY_REPORT_ADMIN_ID`.
+With Hack Club set up and sign-up open, anyone with a Hack Club account who can open your site gets their own account. Servers and projects belong to the account that created them, and project sharing (members, invitations and roles) was removed, so there is no team view inside a project. Nobody gets special rights by being first: `/admin` is for the account that claimed the instance, accounts an administrator granted, and the account id in `SECURITY_REPORT_ADMIN_ID`.
 
 This is the boundary with [Orchard](https://orchard.infra.hackclub.com). Orchard is a cluster-managed platform for projects and teams; Egg is a deployment and operations API for one owner's projects on their own server. Cluster features such as managed PostgreSQL, pods, sandboxes and templates are outside Egg's target and are marked not applicable in the [Orchard comparison](../design/orchard-comparison.md) and [feature comparison](../feature-comparison.md).
 
@@ -28,17 +28,17 @@ Related: [What is Nest specific](README.md#what-is-nest-specific) · [Protecting
 
 Local mode exists so you can run Egg without an outside account. `pnpm run setup` writes `LOCAL_MODE=1` and a private `LOCAL_MODE_SECRET`; on your first visit you paste that recovery key and choose a password. Every local sign-in is the same owner, and Egg stores only a salted hash of the password. `APP_URL` must stay at `localhost`, `127.0.0.1` or `[::1]` unless you deliberately opt in with `LOCAL_MODE_ALLOW_REMOTE=1` behind your own access control.
 
-Hack Club sign-in is optional, not missing. It needs an app registered at [Hack Club Auth](https://auth.hackclub.com/developer/apps) with client id and secret and a redirect URI of `<APP_URL>/api/auth/callback`. Do not set those values alongside local mode: anyone with a Hack Club account who can reach the site then gets an account, and the local owner cannot complete the fresh sign-in needed to turn on Terminal or File changes. The login page and the guide both warn about that mix.
+Hack Club sign-in is optional, not missing (see [INDEPENDENCE.md](INDEPENDENCE.md) for the other sign-in methods). It needs an app registered at [Hack Club Auth](https://auth.hackclub.com/developer/apps) with client id and secret and a redirect URI of `<APP_URL>/api/auth/callback`. Do not set those values alongside local mode: Egg refuses that mix.
 
-Email and password sign-in cannot be turned on locally either. It needs an account that already has an email address and a fresh Hack Club sign-in; the local owner has neither, and the card is not shown. Development sign-in is another way in, but only under `pnpm dev` outside a production build. None of this affects deployments: sign-in decides who can use your Egg, not how apps reach your server.
+The local owner cannot add email and password sign-in: it needs an account with an email address, and the card is not shown for the owner. Development sign-in is another way in, but only under `pnpm dev` outside a production build. None of this affects deployments: sign-in decides who can use your Egg, not how apps reach your server.
 
-Related: [How sign-in works](README.md#how-sign-in-works) · [Run without Hack Club](README.md#run-without-hack-club) · [Password sign-in needs Hack Club](README.md#password-sign-in-needs-hack-club) · [Backend setup](../backend-setup.md)
+Related: [How sign-in works](README.md#how-sign-in-works) · [Run without Hack Club](README.md#run-without-hack-club) · [Adding a password to an existing account](README.md#adding-a-password-to-an-existing-account) · [Backend setup](../backend-setup.md)
 
 ## How do backups work?
 
 Everything Egg stores is in one SQLite file, `web/data/egg.db` by default: users, servers, sealed SSH keys, projects, deployments and logs. For a local install, stop Egg, copy that file and any `egg.db-wal` or `egg.db-shm` beside it, and keep `.env.local` in a separate place. The database holds encrypted keys that only `APP_SECRET` in that env file can open, so a copy of the database on its own cannot be restored into a working instance.
 
-To restore, stop Egg, put the file back at the same path, and start with the matching `.env.local`. There is no restore script. If you changed `DATABASE_URL`, back up that path instead. Keep `LOCAL_MODE_SECRET` and the GitHub App private key with your env backup as well; they are not in the database.
+To restore, stop Egg, put the file back at the same path, and start with the matching `.env.local`. For a compressed backup, `sh deploy/restore.sh` does this; see [Backups](README.md#backups) for its requirements. If you changed `DATABASE_URL`, back up that path instead. Keep `LOCAL_MODE_SECRET` and the GitHub App private key with your env backup as well; they are not in the database.
 
 On a server, `sh deploy/backup.sh` (or `pnpm run backup` from `web/`) makes a consistent copy while Egg runs, gzips it into `backups/` and keeps the newest 14; `BACKUP_KEEP` changes the count, and `EGG_DB` points at a custom host path. `sh deploy/upgrade.sh` backs up before it pulls and rebuilds. Neither flow copies deployed releases or the `shared/` folders on your deploy targets, so persistent data your apps write there needs its own backups.
 

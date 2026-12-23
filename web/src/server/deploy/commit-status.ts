@@ -11,11 +11,7 @@ export type CommitStatusProject = {
   providerHost?: string | null;
 };
 
-/**
- * Reports deployment state to supported Git commit-status APIs. GitHub and generic
- * repositories return { reported: false }. Provider and network failures are thrown
- * to the caller so deployment orchestration can decide how to record or surface them.
- */
+/** Report status where supported; provider and network failures stay visible to orchestration. */
 export async function reportCommitStatus(
   input: CommitStatusProject,
   sha: string,

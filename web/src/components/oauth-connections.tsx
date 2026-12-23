@@ -58,13 +58,19 @@ export function OAuthConnections() {
 
   useEffect(() => {
     let live = true;
-    api<{ clients: OAuthClient[] }>("/api/oauth/clients")
-      .then((res) => {
-        if (live) setClients(res.clients);
-      })
-      .catch((e: unknown) => {
-        if (live) setLoadError(e instanceof Error ? e.message : "Could not load your OAuth clients.");
-      });
+    async function loadClients() {
+      try {
+        const { clients: loadedClients } = await api<{ clients: OAuthClient[] }>(
+          "/api/oauth/clients",
+        );
+        if (live) setClients(loadedClients);
+      } catch (error) {
+        if (live) {
+          setLoadError(error instanceof Error ? error.message : "Could not load your OAuth clients.");
+        }
+      }
+    }
+    void loadClients();
     return () => {
       live = false;
     };

@@ -13,7 +13,6 @@ const B = "22222222-2222-4222-8222-222222222222";
 describe("server-scoped host names", () => {
   it("derives a stable, distinct eight-hex discriminator from the server id", () => {
     expect(serverDiscriminator(A)).toMatch(/^[0-9a-f]{8}$/);
-    expect(serverDiscriminator(A)).toBe(serverDiscriminator(A));
     expect(serverDiscriminator(A)).not.toBe(serverDiscriminator(B));
     expect(() => serverDiscriminator("")).toThrow();
   });

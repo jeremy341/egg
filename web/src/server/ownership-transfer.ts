@@ -5,21 +5,11 @@ import { getDb, schema } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { orgRoleOf } from "@/server/organizations";
 
-/**
- * Moving a project to another person. The current owner asks; the recipient
- * accepts. The recipient must already be a project member, and must still be
- * one (and, for an organization project, still in that organization) when they
- * accept. A request lasts 7 days.
- *
- * On acceptance the previous owner keeps admin access to the project as a
- * project member, so the change does not lock them out. The project's server
- * is not moved. That is an open product question: the new owner cannot manage
- * the server through the Servers page until it is decided.
+/** Requests expire in seven days; recipients must still be project/org members on acceptance.
+ * The old owner stays a project admin; server ownership does not transfer.
  */
 export const TRANSFER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-type TransferState = "pending" | "accepted" | "declined" | "cancelled" | "expired";
 
 async function loadProject(projectId: string) {
   const db = await getDb();
@@ -153,11 +143,6 @@ export async function cancelTransfer(actorId: string, transferId: string, now = 
   await audit(actorId, "project.transfer.cancel", transfer.projectId);
 }
 
-/**
- * The recipient accepts. Re-checks everything at this moment: the request is
- * still pending and in date, the project is still owned by the sender, and the
- * recipient is still a project member (and in the organization, if any).
- */
 export async function acceptTransfer(userId: string, transferId: string, now = new Date()): Promise<{ projectId: string }> {
   const transfer = await loadTransfer(transferId);
   assertRecipientCanAct(transfer, userId, now);

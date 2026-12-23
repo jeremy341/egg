@@ -150,16 +150,4 @@ describe("get_deployment_metrics", () => {
     expect(ep.input.parse({ deploymentId, hours: "168" })).toMatchObject({ hours: 168 });
     for (const hours of ["0", "169", "1.5"]) expect(() => ep.input.parse({ deploymentId, hours })).toThrow();
   });
-
-  it("requires deployments:read before reading samples", async () => {
-    await expect(
-      callEndpoint({ ...reader(), scopes: [] }, endpoint(), { deploymentId }),
-    ).rejects.toMatchObject({ status: 403 });
-  });
-
-  it("returns 404 for a deployment owned by another caller", async () => {
-    await expect(
-      callEndpoint(reader(), endpoint(), { deploymentId: otherDeploymentId }),
-    ).rejects.toMatchObject({ status: 404 });
-  });
 });

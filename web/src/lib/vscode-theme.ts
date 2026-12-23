@@ -1,20 +1,6 @@
 /**
- * VS Code colour themes, mapped onto Egg's. ONE source of truth for two jobs:
- *
- *  1. the built-in "VS Code Dark+" and "VS Code Light+" themes (their blocks in
- *     globals.css are VS Code's own colours put through this mapping; a test
- *     reads VS Code's committed theme files and checks every value), and
- *  2. the importer for a theme file a person brings from VS Code.
- *
- * Pure, so the settings page and the tests use the same code. A theme file is
- * untrusted input: it is read as data only (never evaluated), only values that
- * match the hex rule (HEX_COLOR in theme-color.ts) are ever used, and the
- * result is a plain token set that goes through the same save checks as any
- * other custom theme.
- *
- * Egg uses far fewer colours than VS Code, so this reads a few dozen keys at
- * most and ignores everything else (syntax colours, the activity bar, the
- * status bar and so on).
+ * Maps VS Code colours to Egg tokens for built-ins and imported themes.
+ * Imported files stay data; only validated hex values reach the shared theme checks.
  */
 
 import defaults from "@/lib/vscode-theme/registry-defaults.json";
@@ -147,7 +133,8 @@ export type VsPick = {
   blended: boolean;
 };
 
-const own = (obj: Readonly<Record<string, unknown>>, key: string): unknown => (Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined);
+const ownValue = (obj: Readonly<Record<string, unknown>>, key: string): unknown =>
+  Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
 
 /**
  * The 15 colours of the mapping from a `colors` section. A key the file does
@@ -156,35 +143,35 @@ const own = (obj: Readonly<Record<string, unknown>>, key: string): unknown => (O
  * VS Code itself shows for that key. The caller lists these.
  */
 export function pickColors(colors: Readonly<Record<string, unknown>>, scheme: ThemeScheme): Record<VsRole, VsPick> {
-  const base = baseOf(scheme);
-  const out = {} as Record<VsRole, VsPick>;
-  const page = (): Rgb => parseHex(out.page.hex)!.slice(0, 3) as Rgb;
+  const pageBackground = baseOf(scheme);
+  const picks = {} as Record<VsRole, VsPick>;
+  const pageColor = (): Rgb => parseHex(picks.page.hex)!.slice(0, 3) as Rgb;
 
-  const fromDefault = (key: string, over: Rgb): { hex: string; blended: boolean } => {
+  const fromDefault = (key: string, backgroundColor: Rgb): { hex: string; blended: boolean } => {
     const d = vscodeDefault(key, scheme);
-    if (typeof d === "string") return flattenHex(d, over)!;
+    if (typeof d === "string") return flattenHex(d, backgroundColor)!;
     if (d && typeof d === "object") {
       // A colour VS Code works out from another one: the muted text is the text at 70%, the hovered button its colour 20% lighter or darker.
       const sourceRole = VS_ROLES.find((r) => (VSCODE_MAP[r].keys as readonly string[])[0] === d.of);
-      const source = sourceRole ? out[sourceRole] : undefined;
+      const source = sourceRole ? picks[sourceRole] : undefined;
       const of = (source ? parseHex(source.hex) : parseHex(vscodeDefaultHex(d.of, scheme)))!.slice(0, 3) as Rgb;
-      if ("alpha" in d) return { hex: toHex(mixRgb(of, over, d.alpha)), blended: true };
+      if ("alpha" in d) return { hex: toHex(mixRgb(of, backgroundColor, d.alpha)), blended: true };
       const [h, s, l] = rgbToHsl(of);
       const moved = "lighten" in d ? l + l * d.lighten : l - l * d.darken;
       return { hex: toHex(hslToRgb(h, s, Math.min(1, Math.max(0, moved)))), blended: false };
     }
-    return { hex: toHex(over), blended: false };
+    return { hex: toHex(backgroundColor), blended: false };
   };
 
   for (const role of VS_ROLES) {
     const keys: readonly string[] = VSCODE_MAP[role].keys;
-    const over = role === "page" ? base : page();
+    const backgroundColor = role === "page" ? pageBackground : pageColor();
     let found: VsPick | null = null;
     let sawOther = false;
     for (const key of keys) {
-      const raw = own(colors, key);
+      const raw = ownValue(colors, key);
       if (raw === undefined) continue;
-      const flat = flattenHex(raw, over);
+      const flat = flattenHex(raw, backgroundColor);
       if (flat) {
         found = { role, key, hex: flat.hex, from: "file", blended: flat.blended };
         break;
@@ -193,12 +180,12 @@ export function pickColors(colors: Readonly<Record<string, unknown>>, scheme: Th
     }
     if (!found) {
       const key = keys[0];
-      const d = fromDefault(key, over);
+      const d = fromDefault(key, backgroundColor);
       found = { role, key, hex: d.hex, from: "default", why: sawOther ? "unsupported" : "missing", blended: false };
     }
-    out[role] = found;
+    picks[role] = found;
   }
-  return out;
+  return picks;
 }
 
 /**
@@ -339,11 +326,11 @@ export function importVsCodeTheme(text: string, byteLength = new TextEncoder().e
   if (!parsed.ok) return parsed;
   const file = parsed.value;
   if (!isRecord(file)) return { ok: false, error: "A VS Code theme file is a JSON object." };
-  if (own(file, "include") !== undefined) return { ok: false, error: "This theme extends another theme. Export it as one file first." };
+  if (ownValue(file, "include") !== undefined) return { ok: false, error: "This theme extends another theme. Export it as one file first." };
 
-  const colors = own(file, "colors");
+  const colors = ownValue(file, "colors");
   if (!isRecord(colors) || Object.keys(colors).length === 0) {
-    const contributes = own(file, "contributes");
+    const contributes = ownValue(file, "contributes");
     if (isRecord(contributes) && Array.isArray(contributes.themes)) {
       return { ok: false, error: "That is an extension's package.json. Import the theme file it points to instead." };
     }
@@ -351,14 +338,14 @@ export function importVsCodeTheme(text: string, byteLength = new TextEncoder().e
   }
 
   // The scheme: from `type`, else from how light the page colour is.
-  const type = own(file, "type");
+  const type = ownValue(file, "type");
   let scheme: ThemeScheme;
   let schemeFrom: VsImportReport["schemeFrom"] = "type";
   if (typeof type === "string") {
     scheme = type === "light" || type === "hc-light" ? "light" : "dark";
   } else {
     schemeFrom = "background";
-    const page = flattenHex(own(colors, "editor.background"), [255, 255, 255]);
+    const page = flattenHex(ownValue(colors, "editor.background"), [255, 255, 255]);
     const rgb = page ? (parseHex(page.hex)!.slice(0, 3) as Rgb) : null;
     // Dark when white text would read better on it than black text.
     scheme = !rgb || contrastRgb(rgb, [255, 255, 255]) >= contrastRgb(rgb, [0, 0, 0]) ? "dark" : "light";
@@ -369,7 +356,7 @@ export function importVsCodeTheme(text: string, byteLength = new TextEncoder().e
   const fromFile = all.filter((p) => p.from === "file").length;
   if (fromFile === 0) return { ok: false, error: "That file sets none of the colours Egg uses, so there is nothing to import." };
 
-  const name = themeName(own(file, "name") ?? own(file, "label"));
+  const name = themeName(ownValue(file, "name") ?? ownValue(file, "label"));
   return {
     ok: true,
     value: { name, scheme, tokens },

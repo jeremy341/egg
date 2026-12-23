@@ -8,7 +8,6 @@ import { clearTokenCacheForTests } from "@/server/github/app";
 import {
   closePullRequestPreviews,
   commentDeploymentOnPr,
-  previewComment,
   upsertPullRequestComment,
 } from "@/server/github/pulls";
 import { handleGithubEvent } from "@/server/github/webhook";
@@ -129,7 +128,6 @@ describe("pull_request events", () => {
       pr({ head: { ref: "feat/x", sha: sha(), repo: { full_name: "stranger/app" } } })
     );
     expect(fork.handled).toBe(false);
-    expect(fork.note).toMatch(/fork/);
 
     const draft = await handleGithubEvent("pull_request", pr({ draft: true }));
     expect(draft.handled).toBe(false);
@@ -163,24 +161,6 @@ describe("pull_request events", () => {
 });
 
 describe("the pull request comment", () => {
-  it("says nothing about errors, servers or secrets", () => {
-    const body = previewComment({
-      projectName: "App",
-      branch: "feat/x",
-      sha: "a".repeat(40),
-      state: "error",
-      port: 20001,
-      link: "https://deploy.example/projects/app/deployments/1",
-    });
-    expect(body).toContain("Preview failed");
-    expect(body).toContain("aaaaaaa");
-    expect(body).toContain("<!-- egg-preview -->");
-    expect(body).not.toMatch(/hackclub\.app/);
-    const ok = previewComment({ projectName: "App", branch: "b", sha: null, state: "ready", port: 20001, link: "l" });
-    expect(ok).toContain("Preview ready");
-    expect(ok).not.toMatch(/hackclub\.app/);
-  });
-
   function fakeGithub(existing: { id: number; body: string; user: { type: string } }[]) {
     const calls: { method: string; url: string; body?: string }[] = [];
     const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -222,12 +202,15 @@ describe("the pull request comment", () => {
     expect(g.calls).toHaveLength(0);
   });
 
-  it("comments when a pull request deployment finishes, and never throws", async () => {
+  it("posts a comment when a pull-request preview completes", async () => {
     await handleGithubEvent("pull_request", pr());
-    const [d] = await all();
+    const [deployment] = await all();
     const db = await getDb();
-    await db.update(schema.deployments).set({ state: "ready" }).where(eq(schema.deployments.id, d.id));
-    // Not finished-state or no pull request: nothing to do, and no error.
-    await expect(commentDeploymentOnPr("nope")).resolves.toBeUndefined();
+    await db.update(schema.deployments).set({ state: "ready" }).where(eq(schema.deployments.id, deployment.id));
+
+    const g = fakeGithub([]);
+    await commentDeploymentOnPr(deployment.id, g.fetcher);
+
+    expect(g.calls.some((call) => call.method === "POST" && call.url.endsWith("/issues/7/comments"))).toBe(true);
   });
 });

@@ -9,20 +9,11 @@ const MIN_SECRET = 4;
 const MIN_SHORT = 2;
 /** A line of a multi-line secret is masked on its own once it is this long. */
 const MIN_LINE = 8;
-/**
- * Shifted base64 forms (see `shiftedBase64Forms`) are only made for values at least this long, and only
- * kept when the stable middle is at least this long. Shorter pieces of base64 appear in unrelated
- * text often enough that masking them would hide real log output.
- */
+/** Minimum stable base64 fragment length; shorter matches would hide unrelated log output. */
 const MIN_SHIFTED = 8;
 
-/**
- * The base64 text a value leaves inside a longer base64 string. The value may start on a 3-byte
- * boundary or one or two bytes past it. A header like `Authorization: Basic base64("user:" + secret)`
- * encodes the secret at such an offset, so the plain base64 form never appears in it. The
- * characters that also depend on the bytes next to the value are cut off, which leaves only text
- * that is the same wherever the value sits. That stable middle is what is masked.
- */
+/** Mask the stable middle of shifted base64 encodings; boundary characters depend on adjacent bytes and
+ * would otherwise cause false matches in unrelated output. */
 function shiftedBase64Forms(v: string): string[] {
   if (v.length < MIN_SHIFTED) return [];
   const out: string[] = [];
@@ -57,14 +48,8 @@ function encodedForms(v: string): string[] {
   return forms.filter((f) => f !== v && f.length >= MIN_SECRET);
 }
 
-/**
- * The strings to mask for a set of secret values, longest first. Output is
- * cut into lines before it is stored, so a multi-line value (a PEM key, a JSON
- * credential) would never match whole: each of its longer lines is masked too.
- * Base64 and percent-encoded forms of each value are masked as well. A value of
- * two or three characters is kept in the list and masked only where it stands
- * alone (see `maskSecrets`).
- */
+/** Build longest-first needles for raw, encoded, and multiline secrets. Short values are masked only as
+ * standalone tokens to avoid corrupting unrelated logs. */
 export function secretNeedles(values: readonly string[]): string[] {
   const out = new Set<string>();
   for (const v of values) {

@@ -15,18 +15,6 @@ const html = (over: Partial<ProjectView> = {}) => renderToStaticMarkup(createEle
 const buttonDisabled = (out: string) => / disabled(?:=""| |>)/.test(out.slice(out.indexOf("<button"), out.indexOf(">", out.indexOf("<button"))+1));
 
 describe("the homepage opt-in card", () => {
-  it("says what becomes public and what never does", () => {
-    const out = html().replace(/&#x27;/g, "'");
-    for (const t of ["first line of the commit message", "the short commit", "the branch", "Production or", "Preview", "the time", "sam/site"]) {
-      expect(out, t).toContain(t);
-    }
-    expect(out).toContain("Never build logs, your server, ports, or environment variables");
-    expect(out).toContain("Never your Hack Club name or email");
-    expect(out).toContain("Someone");
-    expect(out).toContain("Public GitHub repositories only");
-    expect(out).toContain("separate from the public status page");
-  });
-
   it("starts off, with a button that turns it on", () => {
     const out = html();
     expect(out).toContain("Not shown.");

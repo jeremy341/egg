@@ -278,7 +278,7 @@ export const SEGMENTS: readonly Segment[] = [
       {
         anchor: "project-settings",
         title: "Check what Egg found.",
-        body: "It guessed the name, runtime and port from your repository. Change anything that is wrong.",
+        body: "It guessed the name, runtime and port from your repository. You can usually deploy as it is; change only what looks wrong.",
         kind: "read",
         side: "right",
       },

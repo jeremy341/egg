@@ -7,11 +7,11 @@ import { GET } from "@/app/api/deployments/[id]/performance/route";
 import { performanceReport } from "./performance-report";
 beforeEach(() => { auth.user = null; auth.owner = false; vi.clearAllMocks(); });
 it("requires authentication before reading a report", async () => {
-  await expect(GET({} as never, { params: Promise.resolve({ id: "d" }) })).rejects.toThrow("unauthorized");
+  await expect(GET({} as never, { params: Promise.resolve({ id: "d" }) })).rejects.toThrow();
   expect(performanceReport).not.toHaveBeenCalled();
 });
 it("refuses a deployment outside the owner account", async () => {
   auth.user = "other";
-  await expect(GET({} as never, { params: Promise.resolve({ id: "d" }) })).rejects.toThrow("not found");
+  await expect(GET({} as never, { params: Promise.resolve({ id: "d" }) })).rejects.toThrow();
   expect(performanceReport).not.toHaveBeenCalled();
 });

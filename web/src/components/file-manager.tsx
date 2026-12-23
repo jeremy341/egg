@@ -104,9 +104,11 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
   const listKey = `${path}#${reloadKey}`;
   useEffect(() => {
     const ctl = new AbortController();
-    fileGet<DirListing>(base, "list", path, ctl.signal).then(
-      (data) => setList({ key: listKey, path, data }),
-      (err: unknown) => {
+    void (async () => {
+      try {
+        const data = await fileGet<DirListing>(base, "list", path, ctl.signal);
+        setList({ key: listKey, path, data });
+      } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setList({
           key: listKey,
@@ -114,7 +116,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
           error: err instanceof FileApiError ? err : new FileApiError(message(err), "error", 0),
         });
       }
-    );
+    })();
     return () => ctl.abort();
   }, [base, path, listKey]);
 
@@ -144,13 +146,15 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
   useEffect(() => {
     if (!previewKey || !selectedPath) return;
     const ctl = new AbortController();
-    fileGet<FileContent>(base, "read", selectedPath, ctl.signal).then(
-      (data) => setPreviewResult({ key: previewKey, state: { status: "ready", data } }),
-      (err: unknown) => {
+    void (async () => {
+      try {
+        const data = await fileGet<FileContent>(base, "read", selectedPath, ctl.signal);
+        setPreviewResult({ key: previewKey, state: { status: "ready", data } });
+      } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setPreviewResult({ key: previewKey, state: { status: "error", message: message(err) } });
       }
-    );
+    })();
     return () => ctl.abort();
   }, [base, previewKey, selectedPath]);
 
@@ -534,7 +538,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
             <p>
               File changes are off by default, because a change to a file can change the code your app runs. You can
               still browse, read and download files. To turn them on, open Account, find Container permissions and
-              switch File changes on. You will be asked to sign in with Hack Club again first.
+              switch File changes on. You will be asked to sign in again first.
             </p>
             <Link
               href={PERMISSIONS_HREF}

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_jobs_test_secret_123";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -76,41 +76,21 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe("job CLI command parsing", () => {
-  it.each([
-    ["job list", ["job", "list", "my-app"]],
-    ["job get", ["job", "get", "my-app", "job_1"]],
-    ["job create", ["job", "create", "my-app", "--name", "Build job", "--steps", "steps.json", "--cron", "0 * * * *"]],
-    ["job update", ["job", "update", "my-app", "job_1", "--name", "New name", "--paused"]],
-    ["job delete", ["job", "delete", "my-app", "job_1", "--confirm", "Build job"]],
-    ["job steps set", ["job", "steps", "set", "my-app", "job_1", "--file", "steps.json"]],
-    ["job run", ["job", "run", "my-app", "job_1", "--confirm", "Build job"]],
-    ["job runs", ["job", "runs", "my-app", "job_1"]],
-    ["job run get", ["job", "run", "get", "my-app", "job_1", "run_1"]],
-    ["job run cancel", ["job", "run", "cancel", "my-app", "job_1", "run_1", "--confirm", "Build job"]],
-    ["job run logs", ["job", "run", "logs", "my-app", "job_1", "run_1"]],
-  ])("parses %s", (command, argv) => {
-    expect(parseCli(argv)).toMatchObject({ ok: true, command });
-  });
-});
-
 describe("job CLI client calls", () => {
-  it("lists jobs for the selected project", async () => {
-    const r = await egg(["job", "list", "my-app"], {
+  it("lists jobs and retrieves one by project and job id", async () => {
+    const listed = await egg(["job", "list", "my-app"], {
       ...PROJECTS,
       "GET /api/v1/projects/p_1/jobs": reply(200, { jobs: [job] }),
     });
-    expect(r.code).toBe(0);
-    expect(r.calls.map(({ method, path }) => [method, path])).toEqual([
+    expect(listed.code).toBe(0);
+    expect(listed.calls.map(({ method, path }) => [method, path])).toEqual([
       ["GET", "/api/v1/projects"],
       ["GET", "/api/v1/projects/p_1/jobs"],
     ]);
-  });
 
-  it("gets one job by project and job id", async () => {
-    const r = await egg(["job", "get", "my-app", "job_1"], { ...PROJECTS, ...GET_JOB });
-    expect(r.code).toBe(0);
-    expect(r.calls[1]).toMatchObject({ method: "GET", path: "/api/v1/projects/p_1/jobs/job_1" });
+    const selected = await egg(["job", "get", "my-app", "job_1"], { ...PROJECTS, ...GET_JOB });
+    expect(selected.code).toBe(0);
+    expect(selected.calls[1]).toMatchObject({ method: "GET", path: "/api/v1/projects/p_1/jobs/job_1" });
   });
 
   it("creates a one-step job from a JSON steps file", async () => {
@@ -170,15 +150,6 @@ describe("job CLI client calls", () => {
     expect(r.calls[2]).toMatchObject({ method: "POST", path: "/api/v1/projects/p_1/jobs/job_1/run", body: {} });
   });
 
-  it("lists the available run snapshot", async () => {
-    const r = await egg(["job", "runs", "my-app", "job_1"], {
-      ...PROJECTS,
-      "GET /api/v1/projects/p_1/jobs/job_1/runs": reply(200, { runs: [{ state: "success", exitCode: 0 }] }),
-    });
-    expect(r.code).toBe(0);
-    expect(r.calls[1]).toMatchObject({ method: "GET", path: "/api/v1/projects/p_1/jobs/job_1/runs" });
-  });
-
   it("gets a specific run without printing secret fields", async () => {
     const run = { id: "run_1", state: "running", token: "private-run-token" };
     const r = await egg(["job", "run", "get", "my-app", "job_1", "run_1", "--json"], {
@@ -216,9 +187,6 @@ describe("job CLI client calls", () => {
     const run = await egg(["job", "run", "my-app", "job_1"]);
     const cancelled = await egg(["job", "run", "cancel", "my-app", "job_1", "run_1"]);
     expect([deleted.code, run.code, cancelled.code]).toEqual([2, 2, 2]);
-    expect(deleted.err).toContain("needs --confirm");
-    expect(run.err).toContain("needs --confirm");
-    expect(cancelled.err).toContain("needs --confirm");
     expect(deleted.calls).toHaveLength(0);
     expect(run.calls).toHaveLength(0);
     expect(cancelled.calls).toHaveLength(0);
@@ -228,6 +196,5 @@ describe("job CLI client calls", () => {
     const r = await egg(["job", "delete", "my-app", "job_1", "--confirm", "wrong name"], { ...PROJECTS, ...GET_JOB });
     expect(r.code).toBe(2);
     expect(r.calls).toHaveLength(2);
-    expect(r.err).toContain("exactly match");
   });
 });

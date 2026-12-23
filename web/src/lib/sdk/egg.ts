@@ -1,16 +1,4 @@
-/**
- * A small client for the Egg API, in one file with no dependencies.
- * Copy this file into your own project, or import it from here.
- *
- *   const nest = new Egg({ token: process.env.NEST_TOKEN!, baseUrl: "https://your-egg" });
- *   const { projects } = await nest.listProjects();
- *
- * It runs on Node 20+ and in the browser, using the global `fetch`. Pass your
- * own `fetch` to test it with a fake. Every failure is a `EggError` with a
- * `status`, a `code` and a `message`; the token is never put in an error.
- *
- * Which token permission each method needs is written on the method.
- */
+/** Dependency-free Egg API client for Node 20+ and browsers. Failures are EggError and never include the token; methods list required scopes. */
 
 // ------------------------------------------------------------------ transport
 
@@ -194,6 +182,15 @@ export type StatusCollection = {
   projectIds: string[];
   createdAt: string;
   updatedAt: string;
+};
+
+/** One line of the instance health report. */
+export type InstanceStatusCheck = {
+  id: string;
+  title: string;
+  status: "ok" | "warn" | "fail";
+  detail: string;
+  fix?: string;
 };
 
 export type InstanceFlags = {
@@ -954,12 +951,18 @@ function retryAfter(res: FetchResponse): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function errorFrom(res: FetchResponse, text: string): EggError {
+function errorFrom(res: FetchResponse, text: string, secret: string): EggError {
   const wait = retryAfter(res);
   try {
-    const e = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
-    if (e && typeof e.message === "string") {
-      return new EggError(res.status, typeof e.code === "string" ? e.code : "http_error", e.message, wait);
+    const apiError = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
+    if (apiError && typeof apiError.message === "string") {
+      return new EggError(
+        res.status,
+        typeof apiError.code === "string" ? apiError.code : "http_error",
+        // An API error may echo the request back; never let the token reach the message.
+        secret ? apiError.message.split(secret).join("[hidden]") : apiError.message,
+        wait,
+      );
     }
   } catch {
     // Not JSON: fall through to the generic message.
@@ -980,8 +983,8 @@ export class Egg {
     if (!options.baseUrl || !options.baseUrl.trim()) {
       throw new EggError(0, "missing_base_url", "Pass the address of your Egg, such as https://deploy.example.com.");
     }
-    const global = (globalThis as { fetch?: FetchLike }).fetch;
-    const chosen = options.fetch ?? (typeof global === "function" ? global.bind(globalThis) : undefined);
+    const globalFetch = (globalThis as { fetch?: FetchLike }).fetch;
+    const chosen = options.fetch ?? (typeof globalFetch === "function" ? globalFetch.bind(globalThis) : undefined);
     if (!chosen) {
       throw new EggError(0, "no_fetch", "No fetch is available here. Pass one as the fetch option.");
     }
@@ -1018,7 +1021,7 @@ export class Egg {
       if (timer) clearTimeout(timer);
     }
 
-    if (!res.ok) throw errorFrom(res, text);
+    if (!res.ok) throw errorFrom(res, text, this.token);
     try {
       return JSON.parse(text) as T;
     } catch {
@@ -1558,6 +1561,11 @@ export class Egg {
   /** Read instance-wide switches and the announcement. Needs `projects:read` and instance administrator access. */
   getInstanceFlags(): Promise<{ flags: InstanceFlags }> {
     return this.request("GET", "/instance-flags");
+  }
+
+  /** Read the instance health checks (sign-in, signups, URL, worker, migrations, mail, backups). Secret values are never returned. Needs `projects:read` and instance administrator access. */
+  getInstanceStatus(): Promise<{ checks: InstanceStatusCheck[] }> {
+    return this.request("GET", "/instance-status");
   }
 
   /** Change one allow-listed instance flag. Needs `projects:write` and instance administrator access. */

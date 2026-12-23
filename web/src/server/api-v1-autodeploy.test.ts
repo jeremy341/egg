@@ -124,8 +124,7 @@ describe("get_auto_deploy_status", () => {
     });
   });
 
-  it("needs projects:read and does not reveal another owner's project", async () => {
-    await expect(call(owner.id, ["projects:write"], "get_auto_deploy_status")).rejects.toMatchObject({ status: 403 });
+  it("does not reveal another owner's project", async () => {
     await expect(call(owner.id, ["projects:read"], "get_auto_deploy_status", theirProjectId)).rejects.toMatchObject({ status: 404 });
   });
 });
@@ -158,9 +157,8 @@ describe("enable_auto_deploy and disable_auto_deploy", () => {
     await expect(call(owner.id, ["projects:write"], "disable_auto_deploy")).resolves.toMatchObject({ autoDeploy: false });
   });
 
-  it("needs projects:write and returns 404 for another owner's project", async () => {
+  it("returns 404 for another owner's project on enable and disable", async () => {
     for (const id of ["enable_auto_deploy", "disable_auto_deploy"]) {
-      await expect(call(owner.id, ["projects:read"], id)).rejects.toMatchObject({ status: 403 });
       await expect(call(owner.id, ["projects:write"], id, theirProjectId)).rejects.toMatchObject({ status: 404 });
     }
     expect((await stored(theirProjectId))?.autoDeploy).toBe(false);

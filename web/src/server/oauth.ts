@@ -4,18 +4,8 @@ import { newId, randomToken, safeEqual, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
 
-/**
- * OAuth 2.1 authorization-code server with PKCE (S256) for MCP clients.
- *
- * Only digests of authorization codes, client secrets and access tokens are
- * stored: the raw code/secret/token is shown exactly once. Codes live 10
- * minutes and are single-use; access tokens live one day. Scopes are
- * hierarchical (exec implies deploy implies read), so a token holding a
- * stronger scope satisfies every weaker check.
- *
- * Route handlers, the consent screen and the API authentication layer consume
- * these functions; nothing here reads cookies or talks to HTTP, which keeps
- * the security rules in one testable place.
+/** MCP OAuth uses PKCE S256, hashed secrets, 10-minute codes, one-day access tokens, and hierarchical scopes.
+ * This module keeps protocol rules independent of HTTP routes and cookies.
  */
 
 export const ACCESS_TOKEN_PREFIX = "egg_oauth_";
@@ -88,12 +78,7 @@ function isLoopback(host: string): boolean {
   return LOOPBACK_HOSTS.has(host) || host.endsWith(".localhost");
 }
 
-/**
- * Validate a redirect URI. Only https is allowed, except for loopback HTTP
- * (native/desktop clients). Fragments and embedded credentials are refused.
- * When `allowed` is given the URI must also appear there literally. Returns
- * the normalized URI so callers store and compare one canonical form.
- */
+/** Allows HTTPS or loopback HTTP only; rejects credentials/fragments and returns one normalized form. */
 export function validateRedirectUri(value: unknown, allowed?: readonly string[]): string {
   if (typeof value !== "string" || value.length === 0) {
     throw bad("A redirect URI is required.", "invalid_redirect_uri");
@@ -238,11 +223,7 @@ export type RegisterClientInput = {
 /** The registration response: the raw secret is included here and nowhere else. */
 export type RegisteredClient = ClientSummary & { clientSecret: string };
 
-/**
- * Register a client. Returns the generated client id and the raw secret once;
- * only the secret's hash is stored. Redirect URIs are normalized and must be
- * https or loopback http.
- */
+/** Returns the client secret once and stores only its hash. */
 export async function registerClient(raw: RegisterClientInput, now = new Date()): Promise<RegisteredClient> {
   const { userId } = raw;
   const name = typeof raw?.name === "string" ? raw.name.trim() : "";
@@ -376,10 +357,7 @@ export type TokenResponse = {
   refresh_token: string;
 };
 
-/**
- * Insert one access token and one refresh token for a family, inside the
- * caller's transaction, so a grant and its tokens commit or fail together.
- */
+/** Inserts access and refresh tokens in the caller's transaction. */
 async function issueTokens(
   tx: Tx,
   args: { clientId: string; userId: string; scopes: McpScope[]; familyId: string; refreshExpiresAt: Date; now: Date }
@@ -424,11 +402,7 @@ async function deleteFamily(tx: Tx, familyId: string): Promise<void> {
   await tx.delete(schema.oauthTokens).where(eq(schema.oauthTokens.familyId, familyId));
 }
 
-/**
- * Exchange an authorization code for an access token. The code is consumed and
- * the token inserted in one transaction; the conditional update on `usedAt`
- * makes a second exchange of the same code fail even under concurrency.
- */
+/** A conditional update keeps authorization codes single-use under concurrency. */
 export async function exchangeCode(input: ExchangeCodeInput, now = new Date()): Promise<TokenResponse> {
   if (typeof input?.code !== "string" || !input.code) throw bad("An authorization code is required.", "invalid_grant");
   if (typeof input?.clientId !== "string" || !input.clientId) throw bad("Invalid client.", "invalid_client");
@@ -498,12 +472,7 @@ export type RefreshInput = {
   scope?: string;
 };
 
-/**
- * Rotate a refresh token. The presented row is marked used and a new one joins
- * its family, so each refresh token works once. Presenting an already-used row
- * (or racing two presentations) means it leaked: the whole family and its
- * access tokens are revoked. A requested scope may narrow the grant, never widen it.
- */
+/** Refresh tokens rotate once; reuse revokes the family, and a refresh may only narrow scopes. */
 export async function exchangeRefreshToken(input: RefreshInput, now = new Date()): Promise<TokenResponse> {
   if (typeof input?.refreshToken !== "string" || !input.refreshToken.startsWith(REFRESH_TOKEN_PREFIX)) {
     throw bad("Invalid refresh token.", "invalid_grant");
@@ -575,11 +544,7 @@ export async function exchangeRefreshToken(input: RefreshInput, now = new Date()
   }
 }
 
-/**
- * Revoke a token by its raw value (RFC 7009). Revoking an access token removes
- * that token; revoking a refresh token removes its whole family, including the
- * access tokens issued from it. Unknown tokens are a no-op.
- */
+/** Revoking a refresh token also revokes its family; unknown tokens are a no-op. */
 export async function revokeToken(token: string): Promise<boolean> {
   if (typeof token !== "string" || !token) return false;
   const db = await getDb();
@@ -629,10 +594,7 @@ export type OAuthPrincipal = {
   scopes: McpScope[];
 };
 
-/**
- * Resolve an egg_oauth_ bearer token for the API layer. Expired and unknown
- * tokens are indistinguishable (null), as with personal access tokens.
- */
+/** Expired and unknown bearer tokens both return null, preventing token-state probing. */
 export async function principalForOAuthToken(secret: string | null, now = new Date()): Promise<OAuthPrincipal | null> {
   if (!secret || !secret.startsWith(ACCESS_TOKEN_PREFIX)) return null;
   const db = await getDb();

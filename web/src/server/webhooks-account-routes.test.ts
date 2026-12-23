@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { sql } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
+import { readJsonObject } from "@/server/test/response";
 
 vi.mock("@/server/auth/current", () => ({ getCurrentUser: vi.fn(), requireUser: vi.fn() }));
 // Never touch the network from a route test.
@@ -29,9 +29,6 @@ const req = (path: string, method: string, body?: unknown, headers: Record<strin
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 const idCtx = (id: string) => ({ params: Promise.resolve({ id }) });
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const bodyOf = async (res: Response) => (await res.json()) as Record<string, any>;
-
 beforeAll(async () => {
   ctx = await useFreshDb();
   sam = await upsertUser({ id: "wa1", name: "Sam", email: null, slackId: null });
@@ -67,21 +64,23 @@ describe("account webhook routes", () => {
     const made = await createRoute(req("/api/account/webhooks", "POST", { url: "https://hooks.example.com/in" }), undefined);
     expect(made.status).toBe(201);
     expect(made.headers.get("cache-control")).toBe("no-store");
-    const { webhook, secret } = await bodyOf(made);
+    const { webhook, secret } = await readJsonObject<{ webhook: { id: string }; secret: string }>(made);
     expect(secret).toMatch(/^whsec_/);
 
-    const tested = await bodyOf(await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "test" }), idCtx(webhook.id)));
+    const tested = await readJsonObject(await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "test" }), idCtx(webhook.id)));
     expect(tested.delivery).toMatchObject({ status: "success", event: "webhook.test" });
 
-    const listText = await (await listRoute(req("/api/account/webhooks", "GET"), undefined)).text();
+    const listed = await listRoute(req("/api/account/webhooks", "GET"), undefined);
+    const listText = await listed.clone().text();
     expect(listText).not.toContain(secret);
-    expect(JSON.parse(listText).webhooks[0].deliveries).toHaveLength(1);
+    const listBody = await readJsonObject<{ webhooks: { deliveries: unknown[] }[] }>(listed);
+    expect(listBody.webhooks[0].deliveries).toHaveLength(1);
 
-    const rotated = await bodyOf(await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "rotate" }), idCtx(webhook.id)));
+    const rotated = await readJsonObject(await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "rotate" }), idCtx(webhook.id)));
     expect(rotated.secret).toMatch(/^whsec_/);
     expect(rotated.secret).not.toBe(secret);
 
-    const paused = await bodyOf(await patchRoute(req(`/api/account/webhooks/${webhook.id}`, "PATCH", { active: false }), idCtx(webhook.id)));
+    const paused = await readJsonObject<{ webhook: { active: boolean } }>(await patchRoute(req(`/api/account/webhooks/${webhook.id}`, "PATCH", { active: false }), idCtx(webhook.id)));
     expect(paused.webhook.active).toBe(false);
 
     expect((await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "nope" }), idCtx(webhook.id))).status).toBe(400);
@@ -90,9 +89,9 @@ describe("account webhook routes", () => {
   });
 
   it("keep one user's webhooks from another", async () => {
-    const { webhook } = await bodyOf(await createRoute(req("/api/account/webhooks", "POST", { url: "https://hooks.example.com/in" }), undefined));
+    const { webhook } = await readJsonObject<{ webhook: { id: string } }>(await createRoute(req("/api/account/webhooks", "POST", { url: "https://hooks.example.com/in" }), undefined));
     vi.mocked(getCurrentUser).mockResolvedValue(kim as never);
-    expect((await bodyOf(await listRoute(req("/api/account/webhooks", "GET"), undefined))).webhooks).toEqual([]);
+    expect((await readJsonObject(await listRoute(req("/api/account/webhooks", "GET"), undefined))).webhooks).toEqual([]);
     expect((await patchRoute(req(`/api/account/webhooks/${webhook.id}`, "PATCH", { active: false }), idCtx(webhook.id))).status).toBe(404);
     expect((await deleteRoute(req(`/api/account/webhooks/${webhook.id}`, "DELETE"), idCtx(webhook.id))).status).toBe(404);
     expect((await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "rotate" }), idCtx(webhook.id))).status).toBe(404);
@@ -100,7 +99,7 @@ describe("account webhook routes", () => {
   });
 
   it("rate limit test sends", async () => {
-    const { webhook } = await bodyOf(await createRoute(req("/api/account/webhooks", "POST", { url: "https://hooks.example.com/in" }), undefined));
+    const { webhook } = await readJsonObject<{ webhook: { id: string } }>(await createRoute(req("/api/account/webhooks", "POST", { url: "https://hooks.example.com/in" }), undefined));
     const statuses: number[] = [];
     for (let i = 0; i < 12; i++) {
       statuses.push((await actionRoute(req(`/api/account/webhooks/${webhook.id}`, "POST", { action: "test" }), idCtx(webhook.id))).status);

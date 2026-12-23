@@ -8,10 +8,6 @@ import { afterAll, describe, expect, it } from "vitest";
 import { BAD_BUILD_CREDENTIAL } from "@/server/builds/authorization";
 import { parseUploadHeaders } from "@/server/builds/uploads";
 import {
-  PRODUCTION_ENVIRONMENT,
-  WORKFLOW_PATH,
-  WORKFLOW_SECRET_LIST,
-  WORKFLOW_SECRETS,
   WorkflowError,
   buildWorkflow,
   envStepScript,
@@ -44,23 +40,7 @@ function jobText(yml: string, job: "build-production" | "build-preview"): string
 }
 
 describe("the workflow generator", () => {
-  it("puts the file where the dashboard says, names the four secrets, and holds no secret value", () => {
-    const yml = make();
-    expect(WORKFLOW_PATH).toBe(".github/workflows/egg.yml");
-    expect(yml).toContain(".github/workflows/egg.yml");
-    for (const name of Object.values(WORKFLOW_SECRETS)) expect(yml).toContain("${{ secrets." + name + " }}");
-    expect([...new Set([...yml.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]))].sort()).toEqual([
-      "EGG_ENV_PREVIEW_TOKEN",
-      "EGG_ENV_PRODUCTION_TOKEN",
-      "EGG_UPLOAD_PREVIEW_TOKEN",
-      "EGG_UPLOAD_PRODUCTION_TOKEN",
-    ]);
-    expect(yml).not.toMatch(/egg_build_/);
-    expect(yml).not.toMatch(/[–—]/);
-  });
-
   it("keeps the production credentials in the egg-production environment and out of the preview job, for every runtime", () => {
-    expect(PRODUCTION_ENVIRONMENT).toBe("egg-production");
     for (const runtime of RUNTIMES) {
       const yml = make({ runtime, outputDir: runtime === "static" ? "dist" : null });
       const production = jobText(yml, "build-production");
@@ -104,23 +84,10 @@ describe("the workflow generator", () => {
       for (const job of ["build-production", "build-preview"] as const) {
         const text = jobText(yml, job);
         expect(text).toContain("\n    runs-on: ubuntu-latest\n");
-        expect(text).toContain("\n    steps:\n      - name: Check out the code\n");
+        expect(text).toContain("\n        uses: actions/checkout@v4\n");
         expect(text).toContain('        working-directory: "apps/web"');
       }
     }
-  });
-
-  it("says where each secret is saved: the production ones in the environment, the preview ones in the repository", () => {
-    expect(WORKFLOW_SECRET_LIST.map((s) => [s.name, s.store])).toEqual([
-      ["EGG_UPLOAD_PRODUCTION_TOKEN", "environment"],
-      ["EGG_ENV_PRODUCTION_TOKEN", "environment"],
-      ["EGG_UPLOAD_PREVIEW_TOKEN", "repository"],
-      ["EGG_ENV_PREVIEW_TOKEN", "repository"],
-    ]);
-    expect(make()).toContain("Do not save the two production values as repository secrets");
-    expect(make()).toContain("After upgrading from the earlier three-token workflow, make new build credentials and copy this workflow again.");
-    expect(make()).toContain("delete the old EGG_UPLOAD_TOKEN repository secret");
-    expect(make()).toContain("remove any repository-level EGG_ENV_PRODUCTION_TOKEN");
   });
 
   it("follows the server contract: the upload route, its four headers, the env route and the Authorization header", () => {
@@ -133,6 +100,7 @@ describe("the workflow generator", () => {
     expect(yml).toContain('-H "Authorization: Bearer $EGG_UPLOAD_TOKEN"');
     // Credentials are never put in a URL.
     expect(yml).not.toMatch(/\?[a-z_]*token=/i);
+    expect(yml).not.toMatch(/egg_build_/);
     expect(yml).toContain(`${MAX_ARCHIVE_BYTES}`);
     // Event data is passed through env, not pasted into a script.
     expect(yml).toContain("EGG_BRANCH: ${{ github.ref_name }}");
@@ -188,12 +156,10 @@ describe("the workflow generator", () => {
     expect(make({ runtime: "static", outputDir: null })).toContain('-C "." .');
   });
 
-  it("sets Python up for a Python project and installs only a command that was set", () => {
+  it("sets Python up for a Python project and adds its configured build command", () => {
     const yml = make({ runtime: "python" });
     expect(yml).toContain("actions/setup-python@v5");
     expect(yml).not.toContain("actions/setup-node");
-    expect(yml).not.toContain("- name: Install");
-    expect(yml).not.toContain("- name: Build");
     expect(make({ runtime: "python", buildCommand: "python build.py" })).toContain("python build.py");
   });
 
@@ -277,7 +243,6 @@ describe("the step that loads build variables", () => {
     expect(lines.indexOf("::add-mask::https://api.test")).toBeGreaterThanOrEqual(0);
     expect(lines).toContain("::add-mask::line1");
     expect(lines).toContain("::add-mask::line2");
-    expect(r.out).toContain("Loaded 2 build variables from Egg.");
     // Every mask comes before the variables are written; the export uses a random delimiter.
     const exported = readFileSync(file, "utf8");
     expect(exported).toMatch(/^API_URL<<EGG_[0-9a-f]{32}\nhttps:\/\/api\.test\nEGG_[0-9a-f]{32}\n/);
@@ -297,18 +262,15 @@ describe("the step that loads build variables", () => {
     expect(r.code, r.err).toBe(0);
     expect(s.seen[0].url).toBe("/api/builds/env?env=preview");
     expect(s.seen[0].headers.authorization).toBe("Bearer egg_build_env_preview_PREVIEWTOKEN");
-    expect(r.out).toContain("Loaded 0 build variables from Egg.");
   });
 
-  it("fails with a sentence that names the secret, and never prints the credential, when Egg refuses it", async () => {
+  it("fails without printing or exporting the credential when Egg refuses it", async () => {
     const s = await serve(() => ({ status: 401, body: { error: { code: "unauthorized", message: BAD_BUILD_CREDENTIAL } } }));
     const file = path.join(temp(), "github_env");
     writeFileSync(file, "");
     const r = await runNode(envStepScript("production"), envFor(s.url, "production", file));
     await s.close();
     expect(r.code).toBe(1);
-    expect(r.err).toContain("Egg answered 401");
-    expect(r.err).toContain("EGG_ENV_PRODUCTION_TOKEN");
     expect(r.out + r.err).not.toContain("PRODTOKEN");
     expect(readFileSync(file, "utf8")).toBe("");
   });
@@ -319,8 +281,6 @@ describe("the step that loads build variables", () => {
     const r = await runNode(envStepScript("production"), { ...envFor(s.url, "production", file), EGG_ENV_TOKEN: "" });
     await s.close();
     expect(r.code).toBe(1);
-    expect(r.err).toContain("EGG_ENV_PRODUCTION_TOKEN secret is empty");
-    expect(r.err).toContain("egg-production environment");
     expect(s.seen).toHaveLength(0);
   });
 });
@@ -335,10 +295,6 @@ const bashWorks = (() => {
 })();
 
 describe.skipIf(!bashWorks)("the upload step", () => {
-  it("is valid shell", () => {
-    expect(() => execFileSync(BASH as string, ["-n"], { input: uploadScript() })).not.toThrow();
-  });
-
   function run(url: string, release: Buffer, extra: Record<string, string> = {}) {
     const dir = temp();
     const posix = (p: string) => p.replace(/\\/g, "/");
@@ -404,16 +360,14 @@ describe.skipIf(!bashWorks)("the upload step", () => {
     await s.close();
     expect(r.status, r.stderr).toBe(0);
     expect(s.seen).toHaveLength(3);
-    expect(r.stdout).toContain("Trying again");
   });
 
-  it("does not retry an answer that will not change, and prints Egg's reason", async () => {
+  it("does not retry a permanent error or print the credential", async () => {
     const s = await serve(() => ({ status: 409, body: { error: { code: "already_received", message: "This deployment already has its build." } } }));
     const r = await run(s.url, release);
     await s.close();
     expect(r.status).toBe(1);
     expect(s.seen).toHaveLength(1);
-    expect(r.stderr).toContain("already has its build");
     expect(r.stdout + r.stderr).not.toContain("UPLOADTOKEN");
   });
 

@@ -25,12 +25,8 @@ type PullAuthProject = { id: string };
 
 const emptyPlan = (): BuildPullAuthPlan => ({ beforeBuild: [], afterBuild: [] });
 
-/**
- * Resolve the registry part of an image reference using Docker's first path
- * component rule. A single-component name such as `nginx:latest` is still a
- * Docker Hub image; an explicit host is present when there is a slash and the
- * first component contains a dot or colon, or is `localhost`.
- */
+/** Follow Docker's first-component rule: single-part names use Docker Hub; dotted, coloned, or localhost
+ * first components name an explicit registry. */
 function registryHostOfImage(raw: string): string | null {
   const image = raw.trim();
   if (!image || image.startsWith("$") || /^(?:scratch|null|~)$/i.test(image)) return null;
@@ -88,11 +84,7 @@ function addHost(hosts: string[], seen: Set<string>, image: string): void {
   hosts.push(host);
 }
 
-/**
- * Find registry hosts in Dockerfile `FROM` instructions and Compose `image:`
- * scalars. This deliberately handles just those two small syntaxes and scans
- * only a bounded prefix, so it remains predictable for arbitrary project text.
- */
+/** Scan bounded Dockerfile/Compose prefixes for registry hosts without parsing arbitrary project text. */
 export function detectRegistryHosts(content: string): string[] {
   const source = content.slice(0, MAX_REGISTRY_SCAN_CHARS);
   const hosts: string[] = [];
@@ -147,11 +139,7 @@ function matchingCredentialHost(host: string, credentialHosts: Set<string>): str
   return DOCKER_HUB_HOSTS.find((candidate) => credentialHosts.has(candidate)) ?? null;
 }
 
-/**
- * Build a short-lived Docker login/logout plan for image registries referenced
- * by this project's Dockerfile or Compose file. Passwords are only attached as
- * stdin payloads; they never appear in the remote command string.
- */
+/** Plan temporary registry logins; send passwords on stdin, never in remote command strings. */
 export async function planPullAuth(project: PullAuthProject, content: string): Promise<BuildPullAuthPlan> {
   const hosts = detectRegistryHosts(content);
   if (hosts.length === 0) return emptyPlan();

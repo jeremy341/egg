@@ -5,11 +5,6 @@ import { ArrowClockwiseIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-/**
- * What the error boundaries show instead of the framework fallback: one plain
- * sentence, Try again, and a way back to Projects. `fullPage` centres it in the
- * viewport for global-error, which renders outside the dashboard frame.
- */
 export function AppError({
   onRetry,
   digest,

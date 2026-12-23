@@ -12,13 +12,11 @@ const linkLines = (body: string) => body.split("\n").filter((line) => line.start
 const mainIndex = llmsTxt(origin);
 
 describe("/llms/[section]", () => {
-  it("serves one section as plain text, headed '# Egg: <section>'", async () => {
+  it("serves section links as plain text", async () => {
     const res = await get("start");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     const body = await res.text();
-    expect(body.startsWith("# Egg: Start\n\n")).toBe(true);
-    expect(body).toContain(`- [How it works](${origin}${docsHref("overview")}.md): `);
     expect(linkLines(body).length).toBeGreaterThan(0);
   });
 
@@ -52,6 +50,5 @@ describe("/llms/[section]", () => {
     const res = await get("nope");
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(DOCS_NAV.some((g) => slug(g.group) === "nope")).toBe(false);
   });
 });

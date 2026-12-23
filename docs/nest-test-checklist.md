@@ -4,8 +4,8 @@ Work through this list in order on the Nest machine. Write down anything that do
 
 ## Before you start
 
-- [ ] Use the feature branch build (`feature/build-actions-and-audit-fixes`), not an older copy.
-- [ ] Run the database migrations on a new database. The admin table is migration `0048`.
+- [ ] Use a build of `main` at or after `4798861d` (the merge of PR #11), not an older copy. Note the commit you tested.
+- [ ] Run the database migrations on a new database. The admin table is migration `0053`; the newest at the time of writing is `0079`. All of them should apply cleanly.
 - [ ] Set `SECURITY_REPORT_ADMIN_ID` to your account id, so you have an administrator from the start.
 - [ ] Run `pnpm run doctor`. Expect the rate-limit warning (`TRUST_PROXY` is off). That is correct unless a reverse proxy sets `X-Forwarded-For`.
 - [ ] Note your Nest username, the server host, and the domain you plan to use.
@@ -73,6 +73,19 @@ Work through this list in order on the Nest machine. Write down anything that do
 - [ ] Tablet (about 1024 px): the Files list keeps the file names readable.
 - [ ] Laptop (about 1440 px): the deployment row shows the commit and actions.
 - [ ] Dark mode: text is readable on the Settings and Admin pages.
+
+## 11. Features added in December
+
+These landed after the first version of this list and have only been tested against a mock SSH server. Note what you see even when it works.
+
+- [ ] Keys page (`/keys`): the SSH keys for your account and projects are listed. Rotate a project key; the next deploy still connects.
+- [ ] Environment variable sets: create a named set, attach it to a project, deploy. The app reads the values. A `${NAME}` reference in another variable expands at deploy time.
+- [ ] Resource limits: set a CPU and memory limit on a project and deploy. Check on the container that the limit is applied (`systemctl show <unit> -p CPUQuota -p MemoryMax`).
+- [ ] Scheduled jobs: add a job with two steps and a time zone. Run it now and read the output. Pause it, then resume it. Confirm the systemd timer exists and the app is not slowed while it runs.
+- [ ] Push webhooks from a non-GitHub host (GitLab, Gitea or Forgejo): send a push to the project's webhook and confirm it deploys that commit.
+- [ ] Deployment metrics: after a deploy, the rollout shows its stages and the release is marked on the CPU and memory samples.
+- [ ] CLI: `pnpm egg` signs in through the browser (OAuth), lists projects, and runs a deploy.
+- [ ] Security findings and usage: the project shows its security findings and the usage summary without errors.
 
 ## Report
 

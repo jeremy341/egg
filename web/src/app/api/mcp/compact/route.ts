@@ -7,11 +7,7 @@ import { parseMcpView } from "@/server/mcp-toolsets";
 
 const MAX_BODY_BYTES = 100 * 1024;
 
-/**
- * The compact MCP server: one JSON-RPC message in, one JSON response out, three tools
- * (search_api, describe_operation, call_api). Bearer token only, like /api/mcp.
- * Accepts the same ?toolsets= and ?scope= narrowing.
- */
+/** Compact JSON-RPC endpoint; authentication and tool filtering match `/api/mcp`. */
 export const POST = handle(
   async (req: NextRequest) => {
     const principal = await authenticateMcp(req);

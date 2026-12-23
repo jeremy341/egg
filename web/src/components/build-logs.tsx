@@ -7,8 +7,10 @@ import {
   CheckCircleIcon,
   XCircleIcon,
 } from "@phosphor-icons/react";
+import { useDisplay } from "@/components/display-store";
 import { Input } from "@/components/ui/input";
 import { PixelLoader } from "@/components/ui/pixel-loader";
+import { formatBuildTime } from "@/lib/log-time";
 import { isActive } from "@/lib/status";
 import { cn } from "@/lib/utils";
 
@@ -20,13 +22,6 @@ export type LogLine = {
 };
 
 const subscribeNone = () => () => {};
-
-/** Local time of day. Only called after mount, so the server and the first client render never differ. */
-function clock(iso: string) {
-  const d = new Date(iso);
-  const p = (n: number, w = 2) => String(n).padStart(w, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
-}
 
 /**
  * The deployment log. While the deployment is running it streams new lines
@@ -52,6 +47,7 @@ export function BuildLogs({
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const active = isActive(rawState);
+  const { logTime } = useDisplay();
   // Local time after mount; the server render shows a placeholder so the two never disagree.
   const mounted = useSyncExternalStore(subscribeNone, () => true, () => false);
   // The newest line id this page has. The stream resumes after it. It is a ref, not an effect
@@ -163,7 +159,7 @@ export function BuildLogs({
             ) : (
               visible.map((l) => (
                 <p key={l.id} className="log-line flex gap-4 whitespace-pre-wrap">
-                  <span className="tabular shrink-0 text-subtle-foreground">{mounted ? clock(l.at) : "--:--:--.---"}</span>
+                  <span className="tabular shrink-0 text-subtle-foreground">{mounted ? formatBuildTime(l.at, logTime) : "--:--:--.---"}</span>
                   <span
                     className={cn(
                       "break-all",

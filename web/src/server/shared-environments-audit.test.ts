@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
-import { formatMeta } from "@/server/activity";
 import {
   createEnvironmentSet,
   deleteSharedEnvironmentVariables,
@@ -40,11 +39,6 @@ describe("shared environment audit keys", () => {
       .where(eq(schema.auditLog.action, "env.sets.variables.replace")).get();
     const replaceMeta = JSON.parse(replaceAudit!.meta!) as Record<string, string>;
     expect(replaceMeta.keys).toBe("KEEP_KEY, NEW_KEY, OLD_KEY");
-    expect(formatMeta("env.sets.variables.replace", replaceMeta).fields).toContainEqual({
-      label: "Variables",
-      value: "KEEP_KEY, NEW_KEY, OLD_KEY",
-      mono: false,
-    });
     expect(replaceAudit?.meta).not.toContain("private-");
 
     await ctx.db.delete(schema.auditLog);
@@ -53,11 +47,6 @@ describe("shared environment audit keys", () => {
       .where(eq(schema.auditLog.action, "env.sets.variables.delete")).get();
     const deleteMeta = JSON.parse(deleteAudit!.meta!) as Record<string, string>;
     expect(deleteMeta.keys).toBe("NEW_KEY");
-    expect(formatMeta("env.sets.variables.delete", deleteMeta).fields).toContainEqual({
-      label: "Variables",
-      value: "NEW_KEY",
-      mono: false,
-    });
     expect(deleteAudit?.meta).not.toContain("private-");
   });
 });

@@ -17,14 +17,15 @@ export function CrashPanel({ projectId, lines }: { projectId: string; lines: str
 
   useEffect(() => {
     let live = true;
-    api<{ crash: Crash | null }>(`/api/projects/${projectId}/last-crash`)
-      .then((res) => {
-        if (live) setCrash(res.crash);
-      })
-      .catch(() => {
-        // The panel is extra; a failed read just leaves it out.
+    void (async () => {
+      try {
+        const response = await api<{ crash: Crash | null }>(`/api/projects/${projectId}/last-crash`);
+        if (live) setCrash(response.crash);
+      } catch {
+        // This optional panel stays out when crash history cannot be read.
         if (live) setCrash(null);
-      });
+      }
+    })();
     return () => {
       live = false;
     };

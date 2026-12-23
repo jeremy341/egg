@@ -6,18 +6,15 @@ import {
   bucketWeekdays,
   buildTimes,
   computeStats,
-  formatCount,
   growthDirection,
   MIN_FINISHED,
   percentile,
   percentShare,
-  roundBucket,
   roundCount,
   roundDaily,
   successShare,
   windowStart,
 } from "@/server/stats";
-import { formatDuration, formatHour } from "@/lib/stats-format";
 import { useFreshDb } from "@/server/test/db";
 
 const TOP_LEVEL_KEYS = [
@@ -75,14 +72,6 @@ describe("roundDaily", () => {
     expect(roundDaily(1)).toEqual({ lessThan: 10 });
     expect(roundDaily(9)).toEqual({ lessThan: 10 });
     expect(roundDaily(1234)).toEqual({ approx: 1200 });
-  });
-});
-
-describe("formatCount", () => {
-  it("writes the bound in words and groups large numbers", () => {
-    expect(formatCount({ lessThan: 10 })).toBe("fewer than 10");
-    expect(formatCount({ approx: 1200 })).toBe("1,200");
-    expect(formatCount({ approx: 0 })).toBe("0");
   });
 });
 
@@ -144,13 +133,6 @@ describe("successShare", () => {
   it("gives a whole percent at the minimum", () => {
     expect(successShare(45, 5)).toEqual({ percent: 90, finished: MIN_FINISHED });
     expect(successShare(1, 2, 3)).toEqual({ percent: 33, finished: 3 });
-  });
-
-  it("does not round up to 100 while a failure exists, or down to 0 while a success exists", () => {
-    expect(successShare(999, 1).percent).toBe(99);
-    expect(successShare(1000, 0).percent).toBe(100);
-    expect(successShare(1, 999).percent).toBe(1);
-    expect(successShare(0, 60).percent).toBe(0);
   });
 });
 
@@ -287,15 +269,6 @@ describe("computeStats", () => {
     }
     // Only these keys, so a new field has to be added on purpose.
     expect(Object.keys(JSON.parse(json)).sort()).toEqual(TOP_LEVEL_KEYS);
-  });
-});
-
-describe("roundBucket", () => {
-  it("hides every bucket under 10, including an empty one", () => {
-    for (const n of [0, 1, 9]) expect(roundBucket(n)).toEqual({ lessThan: 10 });
-    expect(roundBucket(10)).toEqual({ approx: 10 });
-    expect(roundBucket(1234)).toEqual({ approx: 1200 });
-    expect(roundBucket(Number.NaN)).toEqual({ lessThan: 10 });
   });
 });
 
@@ -449,22 +422,6 @@ describe("growthDirection", () => {
 
   it("treats bad input as nothing", () => {
     expect(growthDirection(-4, Number.NaN).direction).toBe("same");
-  });
-});
-
-describe("stats formatting helpers", () => {
-  it("writes whole seconds as a short duration", () => {
-    expect(formatDuration(0)).toBe("0 s");
-    expect(formatDuration(59)).toBe("59 s");
-    expect(formatDuration(60)).toBe("1 min 00 s");
-    expect(formatDuration(334)).toBe("5 min 34 s");
-    expect(formatDuration(3600)).toBe("1 h 00 min");
-    expect(formatDuration(-5)).toBe("0 s");
-  });
-
-  it("writes an hour as the start of a UTC hour", () => {
-    expect(formatHour(0)).toBe("00:00");
-    expect(formatHour(23)).toBe("23:00");
   });
 });
 

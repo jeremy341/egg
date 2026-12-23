@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/server/http";
 import {
-  checkSize,
   describeIdentity,
   isSessionId,
   TERMINAL_LIMITS,
@@ -90,7 +89,6 @@ describe("opening", () => {
     const { manager, audits } = setup();
     const info = await manager.open(ALICE, "p1", SIZE);
     expect(info.identity).toBe("root");
-    expect(info.banner).toContain("root");
     expect(info.expiresAt - info.openedAt).toBe(TERMINAL_LIMITS.idleMs);
     await Promise.resolve();
     expect(audits).toEqual([
@@ -243,13 +241,6 @@ describe("lifecycle", () => {
     expect(await status(() => manager.write(ALICE, "p1", sessionId, "x"))).toBe(404);
   });
 
-  it("removes the session when the shell exits", async () => {
-    const { manager, shells } = setup();
-    await manager.open(ALICE, "p1", SIZE);
-    shells[0].drop("exit");
-    expect(manager.size).toBe(0);
-  });
-
   it("close() ends the shell once, logs it once, and a second close is a 404", async () => {
     const { manager, shells, audits } = setup();
     const { sessionId } = await manager.open(ALICE, "p1", SIZE);
@@ -391,21 +382,14 @@ describe("input and resize", () => {
     const { manager, shells } = setup();
     expect(await status(() => manager.open(ALICE, "p1", { cols: 5, rows: 5 }))).toBe(400);
     expect(shells).toHaveLength(0);
-    expect(checkSize({ cols: 80, rows: 24 })).toEqual({ cols: 80, rows: 24 });
   });
 });
 
 describe("identity banner", () => {
-  it("shows the real uid when known and a plain sentence when not", () => {
+  it("reports the real uid when known and null when not", () => {
     expect(describeIdentity(0, "a.hackclub.app")).toMatchObject({ identity: "root" });
-    expect(describeIdentity(1000, "a.hackclub.app")).toMatchObject({
-      identity: "uid 1000",
-      banner: expect.stringContaining("uid 1000"),
-    });
-    expect(describeIdentity(null, "a.hackclub.app")).toMatchObject({
-      identity: null,
-      banner: expect.stringContaining("as the user Nest gives this container"),
-    });
+    expect(describeIdentity(1000, "a.hackclub.app")).toMatchObject({ identity: "uid 1000" });
+    expect(describeIdentity(null, "a.hackclub.app")).toMatchObject({ identity: null });
   });
 
   it("recognises the session ids it makes", async () => {

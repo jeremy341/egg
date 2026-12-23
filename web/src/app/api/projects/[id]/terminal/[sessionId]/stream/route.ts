@@ -11,19 +11,8 @@ const HIGH_WATER_BYTES = 256 * 1024;
 const DROP_SLOW_READER_BYTES = 2 * 1024 * 1024;
 const encoder = new TextEncoder();
 
-/**
- * Terminal output as Server-Sent Events. Events:
- *
- *   event: ready   data: {}                  the stream is open; clear the screen, a replay follows
- *   event: out     data: <base64 of bytes>   a chunk of terminal output (raw bytes, so UTF-8 that
- *                                            splits between chunks still decodes). The first `out`
- *                                            is the buffered tail (last 64 KB) when there is one.
- *   event: end     data: {"reason": "..."}   the session closed (closed, idle, limit, shell-exit,
- *                                            connection-lost, error); the stream then ends
- *   : ping                                   comment every 15 s to keep the connection open
- *
- * Owner only: any other session id, or one that belongs to someone else, is a 404.
- * Nothing here logs the bytes.
+/** SSE sends `ready`, base64 `out` (including a buffered tail), `end`, and 15-second pings.
+ * Owner-only; terminal bytes are never logged.
  */
 export const GET = handle<Ctx>(async (req: NextRequest, { params }) => {
   const user = await authed();

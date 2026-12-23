@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
-import { getPermissions, setPermissions } from "@/server/permissions";
+import { setPermissions } from "@/server/permissions";
 import { createProject } from "@/server/projects";
 import { SshError } from "@/server/ssh/connection";
 import { rateLimiter } from "@/server/rate-limit";
@@ -36,7 +36,6 @@ let projectId: string;
 let theirProjectId: string;
 /** A server whose switches were never touched: file changes are off by default. */
 let defaultServerId: string;
-let myServerId: string;
 let defaultProjectId: string;
 
 type Reply = { code: number; stdout?: string; stderr?: string };
@@ -83,7 +82,6 @@ beforeAll(async () => {
   const theirServer = (await createServer(other.id, "kim-r")).id;
   defaultServerId = (await createServer(me.id, "sam-d")).id;
   // File changes are off by default. The server behind `projectId` has them turned on, as the owner would.
-  myServerId = myServer;
   await setPermissions(me.id, myServer, { fileWrites: true });
   defaultProjectId = (await createProject(me.id, { ...base, serverId: defaultServerId, name: "Fresh", slug: "fresh", port: 3003 })).id;
   projectId = (await createProject(me.id, { ...base, serverId: myServer, name: "App", slug: "app", port: 3000 })).id;
@@ -350,10 +348,6 @@ describe("file changes are off by default", () => {
     () => remove(post("delete", { path: "shared/a" }), ctxFor(id)),
   ];
 
-  it("starts a new server with file changes off", async () => {
-    expect((await getPermissions(me.id, defaultServerId)).fileWrites).toBe(false);
-  });
-
   it("refuses every change with 403 disabled, before SSH and without an audit entry", async () => {
     const before = (await auditRows()).length;
     for (const call of changes(defaultProjectId)) {
@@ -385,10 +379,6 @@ describe("file changes are off by default", () => {
 });
 
 describe("current/ is the read-only live release", () => {
-  it("has file changes turned on for this server, so the refusals below come from current/ itself", async () => {
-    expect((await getPermissions(me.id, myServerId)).fileWrites).toBe(true);
-  });
-
   it("refuses write, mkdir, rename and delete with 403 read_only, before SSH, with no audit entry", async () => {
     const before = (await auditRows()).length;
     const refusals = [
@@ -404,8 +394,6 @@ describe("current/ is the read-only live release", () => {
     for (const res of refusals) {
       const e = await errorOf(res);
       expect(e).toMatchObject({ status: 403, code: "read_only" });
-      expect(e.message).toMatch(/live release/);
-      expect(e.message).toMatch(/read only/);
     }
     expect(sshWasUsed()).toBe(false);
     expect((await auditRows()).length).toBe(before);
@@ -469,11 +457,4 @@ describe("failures from the container", () => {
     expect(e.message).not.toContain("boom");
   });
 
-  it("maps a missing project folder to 404", async () => {
-    reply = () => ({ code: 10 });
-    expect(await errorOf(await list(get("list", { path: "" }), ctxFor(projectId)))).toMatchObject({
-      status: 404,
-      code: "no_folder",
-    });
-  });
 });

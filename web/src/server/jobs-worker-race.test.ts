@@ -66,7 +66,7 @@ describe("worker tick races", () => {
           }
           return job;
         },
-        processJob: async () => {},
+        runClaimedJob: async () => {},
       },
     });
 
@@ -112,7 +112,7 @@ describe("worker tick races", () => {
           }
           return job;
         },
-        processJob: async (job) => {
+        runClaimedJob: async (job) => {
           markProcessing();
           await processGate;
           await ctx.db.update(schema.jobs).set({ state: "done" }).where(eq(schema.jobs.id, job.id));

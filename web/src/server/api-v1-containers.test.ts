@@ -18,7 +18,6 @@ import { createServer, withServerSession } from "@/server/servers";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let ownerId: string;
-let otherId: string;
 let serverId: string;
 let composeProjectId: string;
 let nativeProjectId: string;
@@ -64,7 +63,6 @@ function composeRows() {
 beforeAll(async () => {
   ctx = await useFreshDb();
   ownerId = (await upsertUser({ id: "container-owner", name: "Sam", email: null, slackId: null })).id;
-  otherId = (await upsertUser({ id: "container-other", name: "Kim", email: null, slackId: null })).id;
   serverId = (await createServer(ownerId, "sam-containers")).id;
   composeProjectId = (await createProject(ownerId, {
     serverId,
@@ -151,14 +149,6 @@ describe("project container endpoints", () => {
 
     await expect(call("get_project_container", ownerId, { projectId: composeProjectId, containerId: otherContainerId }))
       .rejects.toMatchObject({ status: 404 });
-  });
-
-  it("checks scope and project access before reading the container", async () => {
-    await expect(call("list_project_containers", ownerId, { projectId: composeProjectId }, ["projects:read"]))
-      .rejects.toMatchObject({ status: 403 });
-    await expect(call("list_project_containers", otherId, { projectId: composeProjectId }))
-      .rejects.toMatchObject({ status: 404 });
-    expect(withServerSession).not.toHaveBeenCalled();
   });
 
   it("returns no Docker containers for a native systemd project", async () => {

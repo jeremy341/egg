@@ -3,31 +3,13 @@ import { toOnCalendar, type Schedule } from "@/lib/cron-schedule";
 import { SH_MARKER_HELPERS, UNIT_MARKER, UNIT_PREFIX, currentEnvLink, currentLink, scopedSlug } from "@/server/deploy/layout";
 import { NOT_OURS_EXIT, SH_ENV_HELPERS, migrateEnvCall, removeOwnUnit, systemdEscape } from "@/server/deploy/remote";
 
-/**
- * Scheduled jobs on the container: a systemd timer starts a oneshot service,
- * which runs the command inside the project's current release.
- *
- * Both unit files carry the same ownership marker as the app's service, so a
- * job never replaces a unit someone else wrote and is removed with the project.
- * Every interpolated value is shell-quoted, the schedule reaches the file only
- * as digits, day names and a validated IANA zone (see toOnCalendar), and each
- * command is escaped for systemd the way the app's start command is.
- */
+/** A systemd timer runs each job inside the current release. Ownership markers and validated, escaped
+ * values prevent jobs from replacing someone else's unit or command. */
 
 const HEAD = "set -euo pipefail\n";
 
-/**
- * Unit names use the first eight hex characters of the job id, so two jobs can
- * collide on a name. The full job id in the marker decides which job owns the
- * file. Install refuses a unit owned by another job of this project; it may
- * still rewrite a unit we marked before jobs carried a `job=`, as before, so a
- * pre-upgrade job upgrades to the owning marker on its next save. Removal and
- * running require an exact `job=` match (a pre-upgrade project-marked unit
- * counts as this project's), so one job can never stop, delete or start
- * another job's units under a colliding name. A file with more than one
- * marker line belongs to no one and is always refused; trailing whitespace
- * after the id does not break a reinstall.
- */
+/** Unit names can collide because they use a short job-id prefix, so ownership checks use the full id.
+ * Legacy project markers remain upgradeable; ambiguous or foreign markers are refused. */
 const JOB_OWNERSHIP_HELPER =
   `egg_job_markers() { local f="$1"; grep -cE "^${UNIT_MARKER} " -- "$f" 2>/dev/null || return 0; }\n` +
   `egg_unit_is_job() { local f="$1" slug="$2" id="$3" scope="\${4-}" line ms; ` +
@@ -73,12 +55,7 @@ export function jobUnits(slug: string, jobId: string, scope?: string) {
 /** A name that is safe to put in a unit's description. */
 export const JOB_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
 
-/**
- * A job of a container project runs inside its running container. The command
- * is quoted for the unit's login shell, so nothing in it is expanded before
- * `sh -lc` reads it inside the container: variables and command substitution
- * are the container's own, not the container host's.
- */
+/** Quote job commands for the container's login shell so expansions happen inside the container, not on its host. */
 export function dockerJobCommand(args: { slug: string; containerPort: number; command: string; scope?: string }) {
   return `docker exec -e PORT=${Number(args.containerPort)} ${shellQuote(`egg-${scopedSlug(args.slug, args.scope)}`)} sh -lc ${shellQuote(args.command)}`;
 }
@@ -138,11 +115,7 @@ export function jobTimerFile(args: { slug: string; jobId: string; name: string; 
   );
 }
 
-/**
- * Write both unit files and start the timer (or leave it stopped for a paused
- * job). Exit 31 when the project has no release, 30 when a unit by that name
- * exists and is not ours. Running it again for the same job replaces its files.
- */
+/** Install the service and timer, preserving foreign units and leaving paused jobs stopped. */
 export function installJob(args: {
   home: string;
   slug: string;
@@ -326,11 +299,7 @@ export function cancelJobRun(args: { slug: string; jobId: string; runId: string;
   );
 }
 
-/**
- * Print how each job is doing as J<n>_<Key>=value lines, where n is the
- * position in `jobs`. Reads only. The last run's end time comes out as epoch
- * seconds (J<n>_LastEnd) so the app does not have to parse systemd's date text.
- */
+/** Read job status as indexed key/value lines; emit end times as epoch seconds to avoid parsing systemd dates. */
 export function jobStatus(args: { slug: string; jobIds: string[]; scope?: string }) {
   return (
     args.jobIds

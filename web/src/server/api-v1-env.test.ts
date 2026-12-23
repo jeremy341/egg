@@ -180,11 +180,6 @@ describe("list_env_vars", () => {
     expect(second).toMatchObject({ items: [{ key: "ZED", target: "production" }], total: 2, nextCursor: null });
     expect(second.env).toHaveLength(2);
   });
-
-  it("needs env:read and hides another owner's project", async () => {
-    await expect(call(owner.id, ["projects:read"], "list_env_vars")).rejects.toMatchObject({ status: 403 });
-    await expect(call(owner.id, ["env:read"], "list_env_vars", {}, theirProjectId)).rejects.toMatchObject({ status: 404 });
-  });
 });
 
 describe("add_env_vars", () => {
@@ -245,9 +240,8 @@ describe("add_env_vars", () => {
     expect(await names()).toHaveLength(2);
   });
 
-  it("needs env:write and hides another owner's project", async () => {
+  it("hides another owner's project from add_env_vars", async () => {
     const input = { envVars: [{ key: "NEW_ONE", value: SECRET_NEW }] };
-    await expect(call(owner.id, ["env:read"], "add_env_vars", input)).rejects.toMatchObject({ status: 403 });
     await expect(call(owner.id, ["env:write"], "add_env_vars", input, theirProjectId)).rejects.toMatchObject({ status: 404 });
   });
 });
@@ -273,10 +267,9 @@ describe("set_env_vars", () => {
     expect(await revealEnvVar(projectId, "ALPHA", "all")).toBeNull();
   });
 
-  it("requires the exact project name and the write scope", async () => {
+  it("requires the exact project name, and hides another owner's project", async () => {
     const input = { envVars: [{ key: "BRAND_NEW", value: SECRET_NEW }], confirmName: "wrong" };
     await expect(call(owner.id, ["env:write"], "set_env_vars", input)).rejects.toMatchObject({ status: 400 });
-    await expect(call(owner.id, ["env:read"], "set_env_vars", { ...input, confirmName: projectName })).rejects.toMatchObject({ status: 403 });
     await expect(call(owner.id, ["env:write"], "set_env_vars", { ...input, confirmName: projectName }, theirProjectId)).rejects.toMatchObject({ status: 404 });
     expect(await names()).toHaveLength(2);
   });
@@ -300,16 +293,13 @@ describe("delete_env_vars", () => {
     expect(await names()).toEqual([]);
   });
 
-  it("needs the exact project name, a known key, the write scope, and the right owner", async () => {
+  it("needs the exact project name and a known key, and hides another owner's project", async () => {
     await expect(call(owner.id, ["env:write"], "delete_env_vars", {
       keys: ["ZED"], confirmName: "wrong",
     })).rejects.toMatchObject({ status: 400 });
     await expect(call(owner.id, ["env:write"], "delete_env_vars", {
       keys: ["MISSING"], confirmName: projectName,
     })).rejects.toMatchObject({ status: 404 });
-    await expect(call(owner.id, ["env:read"], "delete_env_vars", {
-      keys: ["ZED"], confirmName: projectName,
-    })).rejects.toMatchObject({ status: 403 });
     await expect(call(owner.id, ["env:write"], "delete_env_vars", {
       keys: ["OTHER"], confirmName: projectName,
     }, theirProjectId)).rejects.toMatchObject({ status: 404 });

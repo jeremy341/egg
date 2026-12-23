@@ -4,11 +4,13 @@ import {
   SESSION_COOKIE,
   createSession,
   sessionCookieOptions,
-  upsertUser,
 } from "@/server/auth/session";
+import type { SessionUser } from "@/server/auth/session";
+import { provisionUser } from "@/server/auth/provision-user";
+import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { config, localModeEnabled } from "@/server/config";
 import { HttpError, handle } from "@/server/http";
-import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { readTextLimited } from "@/server/body-limit";
 import { matchesLocalSecret } from "@/server/auth/local-secret";
 import { createLocalCredential, localCredential, replaceLocalCredential } from "@/server/auth/local-credential";
@@ -17,6 +19,7 @@ import { revokeOtherSessions } from "@/server/account";
 import { deleteSession } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
 import { assertSignupsEnabled } from "@/server/instance-flags";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const LOCAL_OWNER_ID = "local:owner";
 
@@ -26,11 +29,7 @@ function signInError(c: ReturnType<typeof config>, code: string) {
   return NextResponse.redirect(url, 303);
 }
 
-/**
- * Self-hosted sign-in with a separate local secret. Host is client-controlled
- * and is not an authentication boundary, so possession of the setup-generated
- * secret is required even when the server is reachable over the network.
- */
+/** The host is client-controlled, so network access still requires the setup secret. */
 export const POST = handle(async (req: NextRequest) => {
   if (!localModeEnabled()) throw new HttpError(404, "Not found", "not_found");
   const db = await getDb();
@@ -43,12 +42,14 @@ export const POST = handle(async (req: NextRequest) => {
   const ip = clientIp(req.headers);
   // Route handlers do not expose the socket address. With no trusted proxy,
   // use a shared bucket so requests still face a bounded scrypt workload.
-  enforceRateLimit("signIn", ip ?? "local-mode:unknown-client");
+  const rateKey = ip ?? "local-mode:unknown-client";
+  enforceRateLimit("signIn", rateKey);
+  await enforcePersistentRateLimit("signIn", rateKey);
   const form = new URLSearchParams(await readTextLimited(req, 2048));
   const flow = form.get("flow") ?? "login";
   const current = await localCredential();
   let verifiedHash: string | null = null;
-  let owner: Awaited<ReturnType<typeof upsertUser>> | null = null;
+  let owner: SessionUser | null = null;
   if (flow === "setup" || flow === "reset") {
     const recoveryKey = form.get("recoveryKey") ?? "";
     if (!c.LOCAL_MODE_SECRET || !matchesLocalSecret(c.LOCAL_MODE_SECRET, recoveryKey, c.APP_SECRET)) {
@@ -78,20 +79,27 @@ export const POST = handle(async (req: NextRequest) => {
       if (!(await replaceLocalCredential(current.passwordHash, passwordHash))) {
         return signInError(c, "local_password_conflict");
       }
-      owner = await upsertUser({ id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null });
+      owner = await provisionUser(
+        { id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null },
+        req.cookies.get(SIGNUP_INVITE_COOKIE)?.value,
+      );
       await revokeOtherSessions(owner.id, undefined);
       verifiedHash = passwordHash;
     }
   } else if (flow === "login") {
     const password = form.get("password") ?? "";
     if (!current || !(await verifyLocalPassword(password, current.passwordHash))) {
+      emitSecurityEvent({ type: "signin.failed" });
       return signInError(c, "local_password");
     }
     verifiedHash = current.passwordHash;
   } else {
     return signInError(c, "local_password_conflict");
   }
-  const user = owner ?? await upsertUser({ id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null });
+  const user = owner ?? await provisionUser(
+    { id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null },
+    req.cookies.get(SIGNUP_INVITE_COOKIE)?.value,
+  );
   // The session this browser already has ends only once the sign-in is certain,
   // so a raced sign-in that fails never loses it.
   const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
@@ -100,10 +108,12 @@ export const POST = handle(async (req: NextRequest) => {
     const latest = await localCredential();
     if (latest?.passwordHash !== verifiedHash) {
       await deleteSession(session.token);
+      emitSecurityEvent({ type: "signin.failed" });
       return signInError(c, "local_password");
     }
   }
   await deleteSession(oldToken);
+  emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
   const res = NextResponse.redirect(new URL("/projects", c.APP_URL), 303);
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
   return res;

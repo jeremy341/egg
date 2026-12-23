@@ -156,8 +156,8 @@ export function DeploymentsView({
     return () => clearTimeout(id);
   }, []);
 
-  // The homepage frame snaps its boxes to a 30px grid after layout (see GridFrame). A filter changes
-  // how tall the list is, so ask it to snap again; it listens for resize.
+  // In demo mode a filter changes how tall the list is. Fire a resize so anything on the page that
+  // measures it (window resize listeners) measures again.
   useEffect(() => {
     if (demo) window.dispatchEvent(new Event("resize"));
   }, [demo, query.status]);

@@ -132,8 +132,8 @@ export function PasswordSignInCard({
   const description = !email
     ? "Your account does not share an email address, so a password cannot be used to sign in."
     : enabled
-      ? `You can sign in with ${email} and your password, as well as with Hack Club.`
-      : "Off. You sign in with Hack Club. Turn this on to also sign in with your email and a password.";
+      ? `You can sign in with ${email} and your password, as well as with your usual sign-in.`
+      : "Off. You sign in with your usual sign-in. Turn this on to also sign in with your email and a password.";
 
   return (
     <Card id="password-signin-heading" title="Sign in with a password" description={description}>

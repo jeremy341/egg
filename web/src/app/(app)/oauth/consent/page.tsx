@@ -57,6 +57,9 @@ function ErrorState({ code, detail }: { code: string; detail?: string }) {
  * re-checked against the registered client before it is shown — the page is
  * reachable directly, not only through /api/oauth/authorize.
  */
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function OAuthConsentPage({ searchParams }: PageProps) {
   // Session and (indirectly) the clock decide what renders, so this is request-time work.
   await connection();

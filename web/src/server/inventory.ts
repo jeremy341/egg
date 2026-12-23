@@ -19,11 +19,7 @@ import {
   type UnitState,
 } from "@/server/ssh/inventory-probe";
 
-/**
- * What is on a Nest container, set against what Egg knows. The pure
- * functions here (classify, portConflicts, parseOrphanId) take plain data, so
- * they are tested without a container or a database.
- */
+/** Compare container inventory with Egg records; pure classification helpers need no remote host or database. */
 
 export type ProjectInfo = { id: string; slug: string; name: string; port: number };
 export type PreviewInfo = { projectId: string; releaseId: string; port: number; branch: string };
@@ -125,11 +121,7 @@ export type OrphanTarget =
   | { kind: "unit"; unit: string }
   | { kind: "folder"; name: string };
 
-/**
- * Decide whether an id from the cleanup request is a unit name or a folder
- * name, or neither. A unit ends in `.service`; a folder is a project slug, which
- * can never contain a dot, so the two cannot be mistaken for each other.
- */
+/** Classify cleanup ids by `.service` suffix; project slugs cannot contain dots. */
 export function parseOrphanId(id: unknown): OrphanTarget | null {
   if (typeof id !== "string" || id.length === 0 || id.length > 100) return null;
   if (id.endsWith(".service")) return UNIT_NAME.test(id) ? { kind: "unit", unit: id } : null;
@@ -316,11 +308,7 @@ export function classifyInventory(
   };
 }
 
-/**
- * Projects whose port is held by something that is not their own service.
- * `projects` may carry a port the user has not saved yet, so the settings page
- * can warn before the change is made.
- */
+/** Find ports held by other services so settings can warn before a project saves a conflicting port. */
 export function portConflicts(
   projects: ProjectInfo[],
   inventory: Pick<Inventory, "ports">
@@ -428,13 +416,8 @@ export type OrphanResult = {
 
 export const MAX_ORPHANS_PER_REQUEST = 50;
 
-/**
- * Remove orphaned services and folders. Every id is validated, then checked
- * against a fresh read of the container: only what is an orphan right now is
- * touched, so a service that belongs to a project is refused even if the
- * request names it. Returns one result per id; a failure on one does not stop
- * the others.
- */
+/** Recheck each validated id against fresh container state before removal, and report each result
+ * independently so one failure does not stop the rest. */
 export async function removeOrphans(
   userId: string,
   serverId: string,

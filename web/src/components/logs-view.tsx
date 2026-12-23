@@ -14,6 +14,7 @@ import { Segmented } from "@/components/segmented";
 import { StatusIndicator } from "@/components/status-dot";
 import { ConnectionAlert } from "@/components/connection-alert";
 import { CrashPanel } from "@/components/crash-panel";
+import { useDisplay } from "@/components/display-store";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -30,6 +31,7 @@ import {
   type LogRange,
 } from "@/lib/log-filter";
 import { newerLines } from "@/lib/log-page";
+import { formatLogLine } from "@/lib/log-time";
 import { cn } from "@/lib/utils";
 
 /**
@@ -168,6 +170,9 @@ export function LogsView({
   // the level of the error above them, so the whole trace is marked.
   const all = useMemo(() => (older.length > 0 ? [...older, ...lines] : lines), [older, lines]);
   const levels = useMemo(() => (level === "problems" ? lineLevels(all) : null), [level, all]);
+  // Only the drawn text takes the chosen timestamp format; levels, paging and downloads read the server's lines.
+  const { logTime } = useDisplay();
+  const drawn = useMemo(() => all.map((l) => formatLogLine(l, logTime)), [all, logTime]);
 
   // Older lines go above the ones on screen. Keep what the reader was looking at in place.
   useLayoutEffect(() => {
@@ -249,7 +254,7 @@ export function LogsView({
   const showSkeleton = !ready && all.length === 0;
   const canLoadOlder = cursor !== null && cursor.scope === scope && !showSkeleton && !(error && all.length === 0);
 
-  // Saves exactly the lines on screen, as plain text.
+  // Saves the lines on screen as plain text, with the timestamps the server wrote.
   function download() {
     const name = projects.find((p) => p.id === projectId)?.name ?? "project";
     const url = URL.createObjectURL(
@@ -419,7 +424,7 @@ export function LogsView({
                     : "Nothing printed in this time range. Try a longer one."}
             </p>
           ) : (
-            all.map((l, i) => {
+            drawn.map((l, i) => {
               const mark = levels?.[i];
               if (!levels) {
                 return (
@@ -440,10 +445,8 @@ export function LogsView({
       )}
       {level === "problems" ? (
         <p className="text-label text-muted-foreground">
-          Warnings and errors are found from what each line says: a level such as [ERROR] or
-          level=warn, words like error, failed, fatal and warning, error names like TypeError:,
-          and the lines of a stack trace under an error. Counts of zero, like “0 errors”, do not
-          count.
+          Matches level tags ([ERROR], level=warn), words (error, failed, fatal, warning), error
+          names such as TypeError, and stack traces. “0 errors” is ignored.
         </p>
       ) : null}
     </div>

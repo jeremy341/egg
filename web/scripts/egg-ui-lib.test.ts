@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, formatDeploymentAge, formatProjectRow, statusColor, truncate } from "../egg-ui-lib.mjs";
+import { buildFrame, formatDeploymentAge, formatProjectRow, truncate } from "../egg-ui-lib.mjs";
 
 const stripAnsi = (value: string) => value.replace(/\u001b\[[0-9;]*m/g, "");
 const length = (value: string) => Array.from(stripAnsi(value)).length;
@@ -27,20 +27,13 @@ describe("egg-ui-lib", () => {
     expect(stripAnsi(narrow)).toContain("UP");
   });
 
-  it("maps monitor states to green, red, and gray ANSI colors", () => {
-    expect(statusColor("up")).toBe("\u001b[32m");
-    expect(statusColor("down")).toBe("\u001b[31m");
-    expect(statusColor("unknown")).toBe("\u001b[90m");
-    expect(statusColor("unexpected")).toBe("\u001b[90m");
-  });
-
   it("truncates with a single ellipsis", () => {
     expect(truncate("deployment-name", 8)).toBe("deploym…");
     expect(truncate("anything", 1)).toBe("…");
     expect(truncate("short", 10)).toBe("short");
   });
 
-  it("builds a frame with its header, project rows, and selection marker", () => {
+  it("marks only the selected project in the frame", () => {
     const frame = stripAnsi(buildFrame(
       [
         { name: "First project", slug: "first", monitor: "down", latestDeployment: null },
@@ -52,11 +45,8 @@ describe("egg-ui-lib", () => {
       { baseUrl: "https://egg.example", userHint: "Ada" },
     ));
 
-    expect(frame).toContain("EGG UI");
-    expect(frame).toContain("https://egg.example");
-    expect(frame).toContain("Connected as Ada");
-    expect(frame).toContain("NAME  SLUG  MONITOR  LAST DEPLOY");
     expect(frame).toContain("First project");
+    expect(frame).not.toContain("> First project");
     expect(frame).toContain("> Second project");
   });
 

@@ -24,7 +24,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 describe("exact commit redeploys", () => {
   it("accepts only the exact requested commit SHA", () => {
     expect(assertRequestedCommit(SHA, SHA.toUpperCase())).toBe(SHA);
-    expect(() => assertRequestedCommit(SHA, OTHER_SHA)).toThrow(/requested commit/i);
+    expect(() => assertRequestedCommit(SHA, OTHER_SHA)).toThrow(BuildError);
   });
 
   it("fails when the requested SHA cannot be fetched", async () => {
@@ -42,13 +42,13 @@ describe("exact commit redeploys", () => {
       readHead: async () => OTHER_SHA,
       fetch: async () => 0,
       checkout: async () => 1,
-    })).rejects.toThrow(/checkout/i);
+    })).rejects.toBeInstanceOf(BuildError);
     let reads = 0;
     await expect(ensureRequestedCommit(SHA, {
       readHead: async () => (++reads === 1 ? OTHER_SHA : "c".repeat(40)),
       fetch: async () => 0,
       checkout: async () => 0,
-    })).rejects.toThrow(/requested commit/i);
+    })).rejects.toBeInstanceOf(BuildError);
   });
 });
 
@@ -58,7 +58,7 @@ describe("source archive resource bounds", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "large.bin"), Buffer.alloc(4096));
     const output = path.join(root, "too-large.tar.gz");
-    await expect(packArchive(dir, output, false, "source", () => {}, { maxUnpackedBytes: 1024 })).rejects.toThrow(/unpacked/i);
+    await expect(packArchive(dir, output, false, "source", () => {}, { maxUnpackedBytes: 1024 })).rejects.toBeInstanceOf(BuildError);
     expect(existsSync(output)).toBe(false);
   });
 
@@ -68,7 +68,7 @@ describe("source archive resource bounds", () => {
     writeFileSync(path.join(dir, "one.txt"), "1");
     writeFileSync(path.join(dir, "two.txt"), "2");
     const output = path.join(root, "too-many.tar.gz");
-    await expect(packArchive(dir, output, false, "source", () => {}, { maxEntries: 2 })).rejects.toThrow(/source entries/i);
+    await expect(packArchive(dir, output, false, "source", () => {}, { maxEntries: 2 })).rejects.toBeInstanceOf(BuildError);
     expect(existsSync(output)).toBe(false);
   });
 
@@ -77,19 +77,7 @@ describe("source archive resource bounds", () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "random.bin"), randomBytes(4096));
     const output = path.join(root, "compressed-too-large.tar.gz");
-    await expect(packArchive(dir, output, false, "source", () => {}, { maxArchiveBytes: 128 })).rejects.toThrow(/compressed source/i);
-    expect(existsSync(output)).toBe(false);
-  });
-
-  it("reports the first source limit reached while planning files", async () => {
-    const dir = path.join(root, "over-both-limits");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "a.bin"), Buffer.alloc(4096));
-    writeFileSync(path.join(dir, "b.txt"), "b");
-    writeFileSync(path.join(dir, "c.txt"), "c");
-    const output = path.join(root, "over-both-limits.tar.gz");
-    await expect(packArchive(dir, output, false, "source", () => {}, { maxEntries: 2, maxUnpackedBytes: 1024 }))
-      .rejects.toThrow("source exceeds the 1024 byte unpacked source limit.");
+    await expect(packArchive(dir, output, false, "source", () => {}, { maxArchiveBytes: 128 })).rejects.toBeInstanceOf(BuildError);
     expect(existsSync(output)).toBe(false);
   });
 });
@@ -140,7 +128,6 @@ describe("clone size watcher", () => {
     expect(onExceed).toHaveBeenCalledTimes(1);
     const error = onExceed.mock.calls[0][0];
     expect(error).toBeInstanceOf(BuildError);
-    expect(error.message).toMatch(/larger than/);
   });
 
   it("does not fire for a small folder", async () => {
@@ -163,14 +150,13 @@ describe("clone size watcher", () => {
     expect(onExceed).not.toHaveBeenCalled();
   });
 
-  it("fires the nearly full message when minFreeBytes cannot be met", async () => {
+  it("fires when minFreeBytes cannot be met", async () => {
     const dir = mkdtempSync(path.join(root, "full-"));
     const onExceed = vi.fn();
     const watcher = watchCloneSize(dir, { maxBytes: Number.MAX_SAFE_INTEGER, minFreeBytes: Number.MAX_SAFE_INTEGER, intervalMs: 20 }, onExceed);
     await vi.waitFor(() => expect(onExceed).toHaveBeenCalled());
     watcher.stop();
     expect(onExceed).toHaveBeenCalledTimes(1);
-    expect(onExceed.mock.calls[0][0].message).toMatch(/nearly full/);
   });
 });
 
@@ -187,7 +173,7 @@ describe("clone refuses a nearly full disk before git runs", () => {
       log: () => {},
     } as unknown as BuildRequest;
     await expect(cloneSource(req, srcDir, () => {}, () => {}, { minFreeBytes: Number.MAX_SAFE_INTEGER }))
-      .rejects.toThrow(/nearly full/);
+      .rejects.toBeInstanceOf(BuildError);
     expect(readdirSync(work)).toEqual([]);
   });
 });

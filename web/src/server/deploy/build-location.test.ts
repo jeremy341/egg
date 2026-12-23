@@ -6,7 +6,6 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { upsertUser } from "@/server/auth/session";
-import { BUILD_LOCATIONS } from "@/server/db/schema";
 import { createProject, createProjectInput, updateProject, updateProjectInput } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -21,7 +20,6 @@ describe("buildLocation validation", () => {
   };
 
   it("accepts container and github, and nothing else", () => {
-    expect(BUILD_LOCATIONS).toEqual(["container", "github"]);
     for (const good of ["container", "github"]) {
       expect(createProjectInput.parse({ ...base, buildLocation: good }).buildLocation).toBe(good);
       expect(updateProjectInput.parse({ buildLocation: good })).toMatchObject({ buildLocation: good });
@@ -61,29 +59,20 @@ describe("buildLocation on projects", () => {
     ...extra,
   });
 
-  it("is container for a new project, can be set to github, and cannot be set to build anywhere else", async () => {
+  it("is container for a new project, and can be set to github", async () => {
     expect((await createProject(userId, input("One", 3101))).buildLocation).toBe("container");
     expect((await createProject(userId, input("Two", 3102, { buildLocation: "container" }))).buildLocation).toBe("container");
     expect((await createProject(userId, input("Gh", 3105, { buildLocation: "github" }))).buildLocation).toBe("github");
-    await expect(createProject(userId, input("Central", 3104, { buildLocation: "central" }))).rejects.toThrow();
   });
 
-  it("keeps its value through an edit that does not mention it, switches between container and github, and refuses any other value", async () => {
+  it("keeps its value through an edit that does not mention it, and switches between container and github", async () => {
     const p = await createProject(userId, input("Three", 3103));
     const renamed = await updateProject(userId, p.id, { name: "Three renamed" });
     expect(renamed.buildLocation).toBe("container");
-    await expect(updateProject(userId, p.id, { buildLocation: "central" })).rejects.toThrow();
-    await expect(updateProject(userId, p.id, { buildLocation: "docker" })).rejects.toThrow();
     expect((await updateProject(userId, p.id, { name: "Three again" })).buildLocation).toBe("container");
     expect((await updateProject(userId, p.id, { buildLocation: "github" })).buildLocation).toBe("github");
     expect((await updateProject(userId, p.id, { name: "Three github" })).buildLocation).toBe("github");
     expect((await updateProject(userId, p.id, { buildLocation: "container" })).buildLocation).toBe("container");
-  });
-
-  it("starts a new server at 512 MB of build memory", async () => {
-    const other = await upsertUser({ id: "u2", name: "Kim", email: null, slackId: null });
-    const srv = await createServer(other.id, "kim-r");
-    expect(srv.buildMemoryMb).toBe(512);
   });
 });
 

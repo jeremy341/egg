@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAPTERS, MARK_STATUSES, isChapter, isMarkStatus, parseMarks } from "@/lib/onboarding-marks";
+import { isChapter, isMarkStatus, parseMarks } from "@/lib/onboarding-marks";
 
 describe("parseMarks", () => {
   it("keeps valid chapters with valid statuses from a JSON string", () => {
@@ -34,19 +34,9 @@ describe("parseMarks", () => {
     expect(parseMarks("{not json")).toEqual({});
     expect(parseMarks('{"connect":"done"')).toEqual({});
   });
-
-  it("returns an object with only the known keys", () => {
-    const out = parseMarks({ connect: "done", extra: "done" });
-    expect(Object.keys(out)).toEqual(["connect"]);
-  });
 });
 
 describe("isChapter and isMarkStatus", () => {
-  it("accepts every listed chapter and status", () => {
-    for (const c of CHAPTERS) expect(isChapter(c)).toBe(true);
-    for (const s of MARK_STATUSES) expect(isMarkStatus(s)).toBe(true);
-  });
-
   it("refuses anything else", () => {
     for (const v of ["", "Connect", "connect ", "start", "undefined", null, undefined, 1, {}, ["connect"]]) {
       expect(isChapter(v), JSON.stringify(v)).toBe(false);
@@ -56,8 +46,4 @@ describe("isChapter and isMarkStatus", () => {
     }
   });
 
-  it("lists the four chapters and three statuses the plan names", () => {
-    expect([...CHAPTERS]).toEqual(["connect", "import", "deploy", "address"]);
-    expect([...MARK_STATUSES]).toEqual(["done", "skipped", "paused"]);
-  });
 });

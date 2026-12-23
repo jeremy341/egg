@@ -37,11 +37,7 @@ export type ExecOptions = {
   timeoutMs?: number;
   /** Abort a remote command when its owning job is canceled or loses its lease. */
   signal?: AbortSignal;
-  /**
-   * Most bytes of stdout plus stderr to keep. A container is the user's own
-   * machine, so it can print without end; past this the command is cut off
-   * and the call fails. Default 128 MB, room for a 50 MB file sent as base64.
-   */
+  /** Bound remote output so a noisy container cannot exhaust memory; default leaves room for 50 MB base64 files. */
   maxOutputBytes?: number;
   /** Retain only this many bytes per stream as a diagnostic tail. */
   outputTailBytes?: number;

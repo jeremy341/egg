@@ -15,9 +15,10 @@ export const CHECK_TIMEOUT_MS = 5000;
 /** Internal marker so a resolution deadline is told apart from a refusal. */
 class LookupTimeout extends Error {}
 
-/** Race a resolution against a deadline, handling a lookup that settles late. */
+/** Race DNS resolution against a deadline. */
 function withLookupDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-  work.catch(() => {});
+  // A lookup can reject after the timeout wins; observe that late rejection.
+  void work.catch(() => undefined);
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new LookupTimeout()), ms);
     work.then(

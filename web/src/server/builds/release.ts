@@ -3,11 +3,7 @@ import { resolveRuntime, type RuntimeInput } from "@/server/deploy/runtime";
 import { ArchiveError, inspectArchive } from "@/server/builds/archive-check";
 import { GithubBuildError, discardUpload, waitForUpload } from "@/server/builds/uploads";
 
-/**
- * The GitHub side of a deployment, up to the point where the pipeline holds a checked release file. Nothing
- * from the user's repository is cloned, installed or run on Egg's machine: the deployment waits for the
- * finished release, verifies it again, and reads its headers without unpacking it.
- */
+/** Wait for and verify GitHub's release archive on Egg; repository code is never cloned or run here. */
 
 export type GithubRelease = BuildResult & { run: string };
 

@@ -68,45 +68,31 @@ beforeEach(() => {
 const refusedAsSuspended = { status: 403, code: "account_suspended" };
 
 describe("suspended accounts: service-level writes", () => {
-  it("project create is refused after the grace period", async () => {
+  it("refuses project create, settings, env and deployments after the grace period", async () => {
     await expect(createProject(blocked.id, {})).rejects.toMatchObject(refusedAsSuspended);
-  });
-
-  it("project settings and environment variables are refused after the grace period", async () => {
     await expect(updateProject(owner.id, ownedProject, { name: "x" })).rejects.toMatchObject(refusedAsSuspended);
     await expect(setEnvVar(owner.id, ownedProject, { key: "A", value: "b", target: "all" })).rejects.toMatchObject(refusedAsSuspended);
-  });
-
-  it("a deployment (including a webhook-triggered one) is refused after the grace period", async () => {
     const project = { id: "p-blocked", userId: blocked.id, deploymentMode: "native", workloadKind: "web" } as unknown as ProjectRow;
     const input: NewDeployment = { env: "production", source: "manual", branch: "main" };
     await expect(enqueueDeployment(project, input)).rejects.toMatchObject(refusedAsSuspended);
-  });
-
-  it("the same writes are not refused during grace (they fail later, on their own validation)", async () => {
-    await expect(createProject(graced.id, {})).rejects.not.toMatchObject({ code: "account_suspended" });
   });
 });
 
 describe("suspended accounts: browser routes", () => {
   const route = handle(async () => ok({ ran: true }));
 
-  it("refuses a blocked account's write, but lets its read through", async () => {
+  it("refuses a blocked account's write while keeping its reads and sign-out open", async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(blocked);
     const write = await route(new NextRequest("http://localhost:3000/api/projects/p1", { method: "PATCH" }), undefined);
     expect(write.status).toBe(403);
     expect((await write.json()).error.code).toBe("account_suspended");
     expect((await route(new NextRequest("http://localhost:3000/api/projects"), undefined)).status).toBe(200);
+    expect((await route(new NextRequest("http://localhost:3000/api/auth/logout", { method: "POST" }), undefined)).status).toBe(200);
   });
 
   it("keeps a graced account's writes open", async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(graced);
     expect((await route(new NextRequest("http://localhost:3000/api/projects", { method: "POST" }), undefined)).status).toBe(200);
-  });
-
-  it("keeps sign-out open for a blocked account", async () => {
-    vi.mocked(getCurrentUser).mockResolvedValue(blocked);
-    expect((await route(new NextRequest("http://localhost:3000/api/auth/logout", { method: "POST" }), undefined)).status).toBe(200);
   });
 
   it("refuses a security report submitted from a blocked signed-in account", async () => {

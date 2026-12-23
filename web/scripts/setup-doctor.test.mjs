@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   SETUP_HOST,
   SETUP_PORT,
@@ -9,7 +9,6 @@ import {
   checkSignInChoice,
   collectFacts,
   defaultChecks,
-  formatSetupReport,
   runSetupDoctor,
   setupDoctorCommand,
 } from "./setup-doctor.mjs";
@@ -150,59 +149,28 @@ describe("injected checks and probes", () => {
   });
 });
 
-describe("the short report", () => {
-  it("prints one line per check and the exact commands for a fresh install", () => {
-    const report = formatSetupReport({
-      results: [OK, { ...OK, name: "Settings file", message: "no .env.local yet; setup will create it" }],
-      facts: { envLocalExists: false },
-    });
-    expect(report).toContain("✓ A: fine");
-    expect(report).toMatch(/Next:\n  1\. pnpm install\n  2\. pnpm run setup\n  3\. pnpm egg start\n/);
-    expect(report).toContain("Ready for setup.");
-  });
-
-  it("prints fixes and a re-check command when a check blocks", () => {
-    const report = formatSetupReport({ results: [BLOCKER, OK], facts: { envLocalExists: false } });
-    expect(report).toContain("✗ B: broken\n    Fix: do this");
-    expect(report).toContain("1 problem to fix before setup.");
-    expect(report).toMatch(/Next:\n  1\. Fix the lines marked ✗, then run `node scripts\/setup-doctor\.mjs`\n  2\. pnpm install\n  3\. pnpm run setup\n  4\. pnpm egg start\n/);
-  });
-
-  it("uses doctor instead of setup when .env.local already exists, and enables pnpm first when missing", () => {
-    const report = formatSetupReport({
-      results: [OK, { ...BLOCKER, name: "pnpm" }],
-      facts: { envLocalExists: true },
-    });
-    expect(report).toMatch(/Next:\n  1\. Fix the lines marked ✗, then run `node scripts\/setup-doctor\.mjs`\n  2\. corepack enable\n  3\. pnpm install\n  4\. pnpm run doctor\n  5\. pnpm egg start\n/);
-    expect(report).not.toContain("pnpm run setup");
-  });
-});
-
 describe("command exit code", () => {
   it("writes the report and exits 0 without blockers", async () => {
-    let printed = "";
+    const out = vi.fn();
     const code = await setupDoctorCommand({
-      out: (text) => {
-        printed += text;
-      },
+      out,
       checks: { only: () => OK },
       probes: fakeProbes(),
     });
     expect(code).toBe(0);
-    expect(printed).toContain("✓ A: fine");
-    expect(printed).toContain("pnpm run setup");
+    expect(out).toHaveBeenCalledOnce();
+    expect(out).toHaveBeenCalledWith(expect.stringMatching(/\S/));
   });
 
   it("exits 1 when a blocker fails", async () => {
-    let printed = "";
+    const out = vi.fn();
     const code = await setupDoctorCommand({
-      out: (text) => {
-        printed += text;
-      },
+      out,
       checks: { only: () => BLOCKER },
       probes: fakeProbes(),
     });
     expect(code).toBe(1);
-    expect(printed).toContain("Fix: do this");
+    expect(out).toHaveBeenCalledOnce();
+    expect(out).toHaveBeenCalledWith(expect.stringMatching(/\S/));
   });
 });

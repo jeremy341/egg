@@ -11,11 +11,7 @@ const body = z.object({
   confirmHostKey: z.string().regex(HOST_KEY_FINGERPRINT, "That is not a SHA256 host key fingerprint").optional(),
 });
 
-/**
- * Connect over SSH and report what the container supports. The first time, the
- * host key is shown for confirmation and nothing is pinned until the owner sends
- * it back as `confirmHostKey`.
- */
+/** The host key is pinned only after the owner confirms it. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   enforceRateLimit("sshSession", user.id);

@@ -13,13 +13,8 @@ export function isRepoFullName(value: string | null | undefined): value is strin
   return commitUrl(value, "0000000") !== null;
 }
 
-/**
- * Whether a repository is public, asked of GitHub with the App's installation token. The answer is
- * "public" only when GitHub says so plainly: the repository exists under the same name, is not
- * private, and is not "internal". Anything else, including a network error, a timeout, a missing
- * installation, a renamed repository or a malformed answer, is "unknown", and callers must treat
- * "unknown" like "private".
- */
+/** Treat a repository as public only when GitHub confirms its name and public visibility; errors or
+ * malformed answers return unknown, which callers must treat as private. */
 export async function repoVisibility(
   installationId: number,
   repoFullName: string,

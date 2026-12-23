@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_bindings_env_test_token";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -51,40 +51,20 @@ async function egg(argv: string[], routes: Routes = {}) {
 const LIST = { "GET /api/v1/environments": reply(200, { environments }) };
 
 describe("bindings-env CLI commands", () => {
-  it("parses each implemented command and its group options", () => {
-    const cases: [string[], string][] = [
-      [["env", "get", "Staging"], "env get"],
-      [["env", "get-default"], "env get-default"],
-      [["env", "create", "--name", "Preview", "--slug", "preview"], "env create"],
-      [["env", "sets", "remove", "Staging", "--confirm", "Staging"], "env sets remove"],
-      [["env", "set-default", "Staging"], "env set-default"],
-      [["env", "vars", "get", "Staging", "--show-values"], "env vars get"],
-      [["env", "vars", "set", "Staging", "API_URL=https://api.example", "--file", ".env"], "env vars set"],
-      [["env", "vars", "unset", "Staging", "API_URL", "--confirm", "Staging"], "env vars unset"],
-    ];
+  it("resolves named and default shared environments", async () => {
+    const named = await egg(["env", "get", "Staging", "--json"], LIST);
 
-    for (const [argv, command] of cases) {
-      expect(parseCli(argv), command).toMatchObject({ ok: true, command });
-    }
+    expect(named.code).toBe(0);
+    expect(named.calls).toEqual([{ method: "GET", path: "/api/v1/environments", body: undefined }]);
+    expect(JSON.parse(named.out)).toEqual({ environment: environments[0] });
+
+    const fallback = await egg(["env", "get-default", "--json"], LIST);
+    expect(fallback.code).toBe(0);
+    expect(fallback.calls).toHaveLength(1);
+    expect(JSON.parse(fallback.out)).toEqual({ environment: environments[1] });
   });
 
-  it("gets a named shared environment through listEnvironments", async () => {
-    const result = await egg(["env", "get", "Staging", "--json"], LIST);
-
-    expect(result.code).toBe(0);
-    expect(result.calls).toEqual([{ method: "GET", path: "/api/v1/environments", body: undefined }]);
-    expect(JSON.parse(result.out)).toEqual({ environment: environments[0] });
-  });
-
-  it("gets the default shared environment when requested", async () => {
-    const result = await egg(["env", "get-default", "--json"], LIST);
-
-    expect(result.code).toBe(0);
-    expect(result.calls).toHaveLength(1);
-    expect(JSON.parse(result.out)).toEqual({ environment: environments[1] });
-  });
-
-  it("creates a shared environment by name", async () => {
+  it("creates an environment and sets the default by name", async () => {
     const created = { id: "env_3", name: "Preview", isDefault: false };
     const result = await egg(["env", "create", "--name", "Preview"], {
       "POST /api/v1/environments": reply(201, { environment: created }),
@@ -92,7 +72,16 @@ describe("bindings-env CLI commands", () => {
 
     expect(result.code).toBe(0);
     expect(result.calls).toEqual([{ method: "POST", path: "/api/v1/environments", body: { name: "Preview" } }]);
-    expect(result.out).toContain("Preview");
+
+    const changed = await egg(["env", "set-default", "Staging"], {
+      ...LIST,
+      "PUT /api/v1/environments/env_1/default": reply(200, { environment: environments[0] }),
+    });
+    expect(changed.code).toBe(0);
+    expect(changed.calls).toEqual([
+      { method: "GET", path: "/api/v1/environments", body: undefined },
+      { method: "PUT", path: "/api/v1/environments/env_1/default", body: undefined },
+    ]);
   });
 
   it("deletes a shared environment only with its exact name", async () => {
@@ -100,7 +89,6 @@ describe("bindings-env CLI commands", () => {
       ...LIST,
       "DELETE /api/v1/environments/env_1": reply(200, { deleted: { id: "env_1", name: "Staging" } }),
     });
-
     expect(result.code).toBe(0);
     expect(result.calls).toEqual([
       { method: "GET", path: "/api/v1/environments", body: undefined },
@@ -108,31 +96,15 @@ describe("bindings-env CLI commands", () => {
     ]);
   });
 
-  it("rejects a destructive delete without confirmation with exit 2", async () => {
-    const result = await egg(["env", "sets", "remove", "Staging"], LIST);
+  it("rejects a shared environment delete without an exact name before deleting", async () => {
+    const missing = await egg(["env", "sets", "remove", "Staging"], LIST);
 
-    expect(result.code).toBe(2);
-    expect(result.calls).toEqual([]);
-  });
+    expect(missing.code).toBe(2);
+    expect(missing.calls).toEqual([]);
 
-  it("rejects a destructive delete when the confirmation is not the exact name", async () => {
-    const result = await egg(["env", "sets", "remove", "Staging", "--confirm", "staging"], LIST);
-
-    expect(result.code).toBe(2);
-    expect(result.calls).toEqual([{ method: "GET", path: "/api/v1/environments", body: undefined }]);
-  });
-
-  it("sets the default shared environment by name", async () => {
-    const result = await egg(["env", "set-default", "Staging"], {
-      ...LIST,
-      "PUT /api/v1/environments/env_1/default": reply(200, { environment: environments[0] }),
-    });
-
-    expect(result.code).toBe(0);
-    expect(result.calls).toEqual([
-      { method: "GET", path: "/api/v1/environments", body: undefined },
-      { method: "PUT", path: "/api/v1/environments/env_1/default", body: undefined },
-    ]);
+    const wrong = await egg(["env", "sets", "remove", "Staging", "--confirm", "staging"], LIST);
+    expect(wrong.code).toBe(2);
+    expect(wrong.calls).toEqual([{ method: "GET", path: "/api/v1/environments", body: undefined }]);
   });
 
   it("lists shared variable names and targets without requesting values", async () => {
@@ -141,7 +113,6 @@ describe("bindings-env CLI commands", () => {
       ...LIST,
       "GET /api/v1/environments/env_1/variables": reply(200, { env }),
     });
-
     expect(result.code).toBe(0);
     expect(result.calls).toEqual([
       { method: "GET", path: "/api/v1/environments", body: undefined },

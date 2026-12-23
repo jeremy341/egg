@@ -112,6 +112,7 @@ const CLIENT_CALLS: Record<string, Call$> = {
   revoke_deploy_hook: (n) => n.revokeDeployHook("P"),
   get_notifications: (n) => n.getNotifications("P"),
   get_instance_flags: (n) => n.getInstanceFlags(),
+  get_instance_status: (n) => n.getInstanceStatus(),
   set_instance_flag: (n) => n.setInstanceFlag("announcement", "Maintenance window"),
   get_smtp_settings: (n) => n.getSmtpSettings(),
   save_smtp_settings: (n) => n.saveSmtpSettings({ host: "smtp.example.com", port: 587, username: null, fromAddress: "noreply@example.com", secure: false }),
@@ -307,10 +308,8 @@ describe("the typed client covers the whole public API", () => {
   });
 
   it.each(CLIENT_ENDPOINTS.map((e) => [e.id, e.method, e.path] as const))("%s uses %s %s", async (id, method, path) => {
-    const call = CLIENT_CALLS[id];
-    expect(call, `The client has no method for ${id}`).toBeTypeOf("function");
     const { nest, calls } = recorder();
-    await call(nest);
+    await CLIENT_CALLS[id](nest);
     expect(calls).toHaveLength(1);
     expect(calls[0].init.method).toBe(method);
     expect(new URL(calls[0].url).pathname).toBe(`/api/v1${expectedPath(path)}`);
@@ -337,18 +336,15 @@ describe("request bodies and queries of the newer calls", () => {
     expect(JSON.parse(calls[0].init.body!)).toEqual({ branch: "main" });
   });
 
-  it("sends the channel host as confirmName when deleting a notification channel", async () => {
+  it("sends confirmation names when deleting a channel or service", async () => {
     const { nest, calls } = recorder();
     await nest.deleteNotificationChannel("HOOK", "hooks.example.com");
-    expect(calls[0].init.method).toBe("DELETE");
-    expect(JSON.parse(calls[0].init.body!)).toEqual({ confirmName: "hooks.example.com" });
-  });
-
-  it("sends the service name as confirmName when deleting a service", async () => {
-    const { nest, calls } = recorder();
     await nest.deleteService("SVC", "Public service");
-    expect(calls[0].init.method).toBe("DELETE");
-    expect(JSON.parse(calls[0].init.body!)).toEqual({ confirmName: "Public service" });
+    expect(calls.map((call) => call.init.method)).toEqual(["DELETE", "DELETE"]);
+    expect(calls.map((call) => JSON.parse(call.init.body!))).toEqual([
+      { confirmName: "hooks.example.com" },
+      { confirmName: "Public service" },
+    ]);
   });
 
   it("sends the body of create, update, env and file calls as JSON", async () => {
@@ -386,5 +382,3 @@ describe("request bodies and queries of the newer calls", () => {
     ]);
   });
 });
-
-

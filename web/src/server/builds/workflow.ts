@@ -2,27 +2,8 @@ import type { Runtime } from "@/server/db/schema";
 import { MAX_ARCHIVE_BYTES } from "@/server/deploy/build";
 import { cleanRootDir } from "@/server/root-detect";
 
-/**
- * The GitHub Actions workflow for a project that builds on GitHub. It is made from the project's saved
- * settings and from the contract of the two public build routes (`POST /api/builds/upload` and
- * `GET /api/builds/env`, see `server/builds/uploads.ts` and `app/api/builds/*`):
- *
- * - it runs on every push, because Egg makes a deployment for a push to any branch (the production branch
- *   deploys to production, others build a preview), and by hand with `workflow_dispatch`;
- * - it has two jobs. `build-production` runs only on the production branch and declares
- *   `environment: egg-production`, so the production credentials live in that GitHub Environment, where GitHub
- *   can limit them to the production branch (deployment branch rules) and ask for a reviewer. `build-preview`
- *   runs on every other branch and reads only the preview credentials, kept as repository secrets. A workflow
- *   that someone edits on another branch can ask for the environment, but GitHub then refuses it the secrets;
- * - the build credentials travel only in the Authorization header;
- * - the upload sends the four headers the route requires: X-Egg-Commit, X-Egg-Sha256, X-Egg-Branch, X-Egg-Run;
- * - the archive is the release: the folder the app runs from, with the same layout the container build packs
- *   (`archiveRoot` of `resolveRuntime`): node_modules is left out for Node, because the container does the
- *   production install; a static site sends only its output directory.
- *
- * No secret value is ever written into the file. Project text that reaches the file is either checked against
- * a strict pattern (branch, folders, URL) or is a one-line command that goes into a block scalar.
- */
+/** Builds GitHub Actions workflows for remote builds. Secrets stay in GitHub, and every project value
+ * interpolated into the workflow is validated or shell-quoted. */
 
 /** Where the file goes in the repository. */
 export const WORKFLOW_PATH = ".github/workflows/egg.yml";
@@ -38,11 +19,7 @@ export const WORKFLOW_SECRETS = {
   envProduction: "EGG_ENV_PRODUCTION_TOKEN",
 } as const;
 
-/**
- * What each secret holds: `credential` is the field of the build-credentials answer whose value goes in it, and
- * `store` is where it is saved on GitHub: the production ones in the `egg-production` environment, the
- * preview ones in the repository.
- */
+/** Map each build credential to its GitHub secret field and storage location. */
 export const WORKFLOW_SECRET_LIST = [
   { name: WORKFLOW_SECRETS.uploadProduction, credential: "productionUploadToken", store: "environment", purpose: "Sends a finished production build to Egg." },
   { name: WORKFLOW_SECRETS.envProduction, credential: "productionEnvToken", store: "environment", purpose: "Reads the production build variables." },
@@ -65,12 +42,7 @@ export type WorkflowInput = {
 
 const BRANCH = /^[A-Za-z0-9._/-]+$/;
 
-/**
- * Fetches the project's build variables from Egg and hands them to the later steps. The job gives it the one
- * credential for its environment as EGG_ENV_TOKEN, so a preview job holds no production credential. A value is
- * masked in the log before it is exported, and nothing from the response is printed. It uses Node's own fetch, so
- * the step needs no other tool. Exported so a test can run this exact text.
- */
+/** Fetch environment values with the job's scoped credential; mask them before export and never print the response. */
 export function envStepScript(target: "production" | "preview"): string {
   const production = target === "production";
   const secret = production ? WORKFLOW_SECRETS.envProduction : WORKFLOW_SECRETS.envPreview;

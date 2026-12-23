@@ -5,13 +5,6 @@ import { getDb, schema } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { rateLimiter } from "@/server/rate-limit";
 
-/**
- * The pieces every API endpoint is made from: the rate-limit buckets, the
- * `Endpoint` description and the `endpoint()` builder. The endpoint lists
- * (`api-v1.ts` and `api-v1-more.ts`) are written with these, and the HTTP
- * routes, the OpenAPI document and the MCP tools are all generated from them.
- */
-
 // ---------------------------------------------------------------- rate limits
 
 /**

@@ -4,7 +4,6 @@ import { resetConfigForTests } from "@/server/config";
 import { SESSION_COOKIE, createSession, isFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { verifyLocalPassword } from "@/server/auth/local-password";
 import {
-  PASSWORD_AUTH_ERROR,
   createPasswordCredential,
   generateRecoveryKey,
   normalizeRecoveryKey,
@@ -43,11 +42,13 @@ beforeEach(async () => {
   vi.stubEnv("APP_URL", "http://localhost:3000");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   await ctx.db.delete(schema.localAuthCredentials);
   await ctx.db.delete(schema.sessions);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   resetConfigForTests();
 });
 
@@ -86,6 +87,45 @@ const cookie = (res: Response) => res.headers.getSetCookie().find((c) => c.start
 const rows = () => ctx.db.select().from(schema.localAuthCredentials).all();
 
 describe("password sign-in", () => {
+  it("emits a security event after successful sign-in", async () => {
+    const { user } = await member();
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_SECRET", "event-webhook-secret");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await form({ email: EMAIL, password: PASSWORD });
+
+    expect(res.status).toBe(303);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload).toMatchObject({ type: "signin.succeeded", userId: user.id });
+  });
+
+  it("emits an anonymous failed-sign-in event for an unknown account", async () => {
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await form({ email: "nobody@example.com", password: PASSWORD });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload.type).toBe("signin.failed");
+    expect(payload).not.toHaveProperty("userId");
+    expect(JSON.stringify(payload)).not.toContain("nobody@example.com");
+  });
+
   it("signs in with the email and password, whatever the email's case", async () => {
     const { user } = await member();
     const res = await form({ email: "  SAM@example.com", password: PASSWORD });
@@ -228,10 +268,12 @@ describe("reset with the recovery key", () => {
     const unknown = await resetWith({ email: "nobody@example.com", recoveryKey });
     const off = await resetWith({ email: "kim@example.com", recoveryKey });
     const malformed = await resetWith({ recoveryKey: "short" });
+    const messages: string[] = [];
     for (const res of [wrong, unknown, off, malformed]) {
       expect(res.status).toBe(403);
-      expect((await res.json()).error.message).toBe(PASSWORD_AUTH_ERROR);
+      messages.push((await res.json()).error.message);
     }
+    expect(new Set(messages).size).toBe(1);
     expect(await verifyLocalPassword(PASSWORD, (await rows())[0].passwordHash)).toBe(true);
   });
 

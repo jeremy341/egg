@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "@/components/api";
+import { api, apiErrorCode } from "@/components/api";
 import { PageHeader } from "@/components/page-header";
 import { Label } from "@/components/settings-ui";
 import { StatusIndicator } from "@/components/status-dot";
@@ -40,7 +40,6 @@ function day(value: string): string {
 const STANDING_LABEL = { active: "Active", grace: "Banned, in grace", blocked: "Banned, writes blocked" } as const;
 const STANDING_TONE = { active: "neutral", grace: "warning", blocked: "error" } as const;
 
-/** Find an account, read its standing and history, and act on it. Every action is checked again on the server. */
 export function AdminUsers() {
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<UserRow[] | null>(null);
@@ -51,13 +50,18 @@ export function AdminUsers() {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
 
-  // Search as the person types. A response for an older search is ignored.
+  // Ignore results from earlier searches.
   useEffect(() => {
     let alive = true;
     const timer = setTimeout(() => {
-      api<{ users: UserRow[] }>(`/api/admin/users?q=${encodeURIComponent(query)}`)
-        .then((data) => alive && setUsers(data.users))
-        .catch((err: unknown) => alive && setError(err instanceof Error ? err.message : "Could not search accounts."));
+      void (async () => {
+        try {
+          const response = await api<{ users: UserRow[] }>(`/api/admin/users?q=${encodeURIComponent(query)}`);
+          if (alive) setUsers(response.users);
+        } catch (err) {
+          if (alive) setError(err instanceof Error ? err.message : "Could not search accounts.");
+        }
+      })();
     }, 200);
     return () => {
       alive = false;
@@ -80,7 +84,7 @@ export function AdminUsers() {
 
   /** A ban, a lift or an administrator change needs a fresh Hack Club sign-in. Send the person there. */
   function needsSignIn(err: unknown): boolean {
-    if (err instanceof Error && (err as Error & { code?: string }).code === "reauth_required") {
+    if (apiErrorCode(err) === "reauth_required") {
       window.location.assign(REAUTH_HREF);
       return true;
     }
@@ -110,7 +114,7 @@ export function AdminUsers() {
     <div className="motion-enter space-y-6">
       <PageHeader
         title="Accounts"
-        description="Find an account by name or Hack Club ID. Bans give the account 15 days of normal use, then block its writes. Reads and exports keep working."
+        description="Find an account by name or account ID. Bans give the account 15 days of normal use, then block its writes. Reads and exports keep working."
       />
 
       {error ? (
@@ -132,7 +136,7 @@ export function AdminUsers() {
               id="account-search"
               type="search"
               autoComplete="off"
-              placeholder="Name or Hack Club ID"
+              placeholder="Name or account ID"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />

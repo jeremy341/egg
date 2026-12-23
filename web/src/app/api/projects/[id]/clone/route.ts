@@ -3,14 +3,7 @@ import { getBuildSettings, getCloneSettings, listCloneSources } from "@/server/p
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * Nothing here writes. Without `from`, returns this project's own build
- * settings and the projects (same server) that settings can be copied from.
- * With `?from=<project id>`, returns that project's build and run settings
- * (an allow-list: never variables, secrets, hooks, notification URLs, the port
- * or the repository) for the form to show. The user saves them with the
- * normal project update.
- */
+/** Only build/run settings copy; variables, secrets, hooks, URLs, ports, and repository settings stay out. */
 export const GET = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

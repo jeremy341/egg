@@ -8,6 +8,9 @@ import { domainViews, projectViews, serverViews } from "@/server/queries";
 
 export const metadata = { title: "Domains" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function DomainsPage() {
   const user = await requireUser();
   const [views, projects, servers] = await Promise.all([

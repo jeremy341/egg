@@ -6,11 +6,7 @@ import { enforceRateLimit } from "@/server/rate-limit";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * "Test connection" for a project that builds on GitHub. Owner only. It makes read-only GitHub requests with
- * the app's installation token, so it is limited per user. The answer lists each check as pass, fail or not
- * checked with one sentence; it never contains a token, a credential or the contents of the workflow file.
- */
+/** Results never include the installation token, credentials, or workflow contents. */
 export const POST = handle<Ctx>(async (_req, { params }) => {
   const user = await authed();
   const { id } = await params;

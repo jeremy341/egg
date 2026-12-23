@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
+import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
 import { runMonitorPass } from "@/server/monitor";
 import { runStatusProbes } from "@/server/nest-status";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
@@ -18,14 +19,8 @@ export type Job = typeof schema.jobs.$inferSelect;
 const LEASE_RENEW_MS = 15_000;
 const STALE_AFTER_MS = 60_000;
 
-/**
- * Atomically claim the oldest queued job whose project has no running job.
- * The eligibility check and state change happen in one UPDATE, so two workers
- * cannot claim separate jobs for the same project. The claim also stamps the
- * job with its project, so `jobs_running_project_idx` is a second guard: if
- * it ever refuses the claim, another worker already holds that project, and
- * the job is simply left queued (this returns null) for a later tick.
- */
+/** Atomically claim the oldest eligible job; the running-project index is a second guard against two
+ * workers claiming different jobs for the same project. */
 export async function claimNextJob(workerId: string): Promise<Job | null> {
   const db = await getDb();
   const now = new Date();
@@ -114,13 +109,8 @@ export async function countOrphanedJobs(workerId: string): Promise<number> {
   return orphans.length;
 }
 
-/**
- * Run one claimed job to completion, honouring cancellation.
- * An external signal (used by a worker's shutdown deadline) aborts both the
- * pipeline and the lease watcher, so a process that must exit cannot keep a
- * database lease alive after its SSH work has been interrupted.
- */
-export async function processJob(job: Job, deps: PipelineDeps = defaultDeps(), externalSignal?: AbortSignal) {
+/** Run a claimed job; shutdown aborts its pipeline and lease watcher so interrupted SSH work cannot retain a lease. */
+export async function runClaimedJob(job: Job, deps: PipelineDeps = defaultDeps(), externalSignal?: AbortSignal) {
   const db = await getDb();
   const abort = new AbortController();
   const onExternalAbort = () => abort.abort();
@@ -230,13 +220,15 @@ export function startWorker(options: {
   monitorMs?: number;
   /** How often to check that Nest and Egg answer, for the public Nest status page. 0 turns it off. */
   statusMs?: number;
+  /** Override the configured database backup interval in tests. 0 turns scheduled backups off. */
+  backupMs?: number;
   deps?: PipelineDeps;
   workerId?: string;
   onError?: (err: unknown) => void;
   /** Injectable worker operations for deterministic lifecycle tests. */
   workerOps?: {
     claimNextJob?: typeof claimNextJob;
-    processJob?: typeof processJob;
+    runClaimedJob?: typeof runClaimedJob;
   };
 } = {}): WorkerHandle {
   const workerId = options.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
@@ -273,9 +265,9 @@ export function startWorker(options: {
           // even if stop was requested while the database claim was in progress.
           running++;
           inFlightIds.add(job.id);
-          const p = (options.workerOps?.processJob ?? processJob)(job, options.deps, shutdownAbort.signal)
+          const p = (options.workerOps?.runClaimedJob ?? runClaimedJob)(job, options.deps, shutdownAbort.signal)
             .catch((err: unknown) => {
-              // processJob should not reject, but if it does (for example a failed status write
+              // runClaimedJob should not reject, but if it does (for example a failed status write
               // before its own catch), it must not become an unhandled rejection that crashes the web process.
               if (options.onError) {
                 try {
@@ -347,6 +339,33 @@ export function startWorker(options: {
         }, statusMs)
       : null;
 
+  const backupMs = options.backupMs ?? backupScheduleIntervalMs();
+  let backingUp = false;
+  let activeBackup: Promise<void> | null = null;
+  const scheduleBackup = () => {
+    if (backingUp || stopped) return;
+    backingUp = true;
+    activeBackup = withMaintenanceLease("backup-schedule", () => runScheduledBackupIfDue(), 60_000, backupMs)
+      .then(() => {})
+      .catch((err) => {
+        if (options.onError) {
+          try {
+            options.onError(err);
+          } catch {
+            console.error("Scheduled backup failed and the error reporter also failed.", err);
+          }
+        } else {
+          console.error("Scheduled backup could not acquire its maintenance lease.", err);
+        }
+      })
+      .finally(() => {
+        backingUp = false;
+        activeBackup = null;
+      });
+  };
+  const backupTimer = backupMs > 0 ? setInterval(scheduleBackup, backupMs) : null;
+  if (backupMs > 0) scheduleBackup();
+
   return {
     workerId,
     unfinishedJobIds: () => [...inFlightIds],
@@ -357,7 +376,9 @@ export function startWorker(options: {
       clearInterval(staleTimer);
       if (monitorTimer) clearInterval(monitorTimer);
       if (statusTimer) clearInterval(statusTimer);
+      if (backupTimer) clearInterval(backupTimer);
       await activeTick;
+      if (activeBackup) await activeBackup;
       await Promise.allSettled([...inFlight]);
     },
   };

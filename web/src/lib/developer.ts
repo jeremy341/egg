@@ -49,7 +49,7 @@ export function scopeBadge(id: string): string | null {
 /** Extra words under a permission, for the ones that need more than their label. */
 export function scopeNote(id: string): string | null {
   if (id === "terminal:use") {
-    return "Needs the terminal switched on for the server. You turned it on with a recent Hack Club sign-in, and a token can use it until its 7 days end or you switch it off. The token does not sign in again.";
+    return "Needs the terminal switched on for the server. You turned it on with a recent sign-in, and a token can use it until its 7 days end or you switch it off. The token does not sign in again.";
   }
   if (id === "files:write") {
     return "Needs file changes switched on for the server, with the same recent sign-in rule. Only the shared/ folder can change, never the live release.";

@@ -83,7 +83,7 @@ describe("GET /api/activity/export", () => {
     expect(lines(csv)[0]).toBe('"Time (UTC)","Kind","Action","Description","Target","Details","Access token","Entry id"');
     expect(lines(csv)).toHaveLength(2);
     expect(csv).toContain('"deploy.redeploy"');
-    expect(csv).toContain("from branch main");
+    expect(csv).toContain("main");
     expect(csv).not.toContain("someone-elses");
   });
 
@@ -211,7 +211,8 @@ describe("GET /api/v1/projects/{projectId}/deployments/export", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     const csv = await res.text();
-    expect(lines(csv)).toHaveLength(2);
-    expect(csv).toContain(deploymentId);
+    const dashboard = await run(deploymentsExport as Handler, get(`/api/projects/${projectId}/deployments/export`), { id: projectId });
+    expect(dashboard.status).toBe(200);
+    expect(csv).toBe(await dashboard.text());
   });
 });

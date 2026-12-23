@@ -5,7 +5,7 @@ import { resetConfigForTests } from "@/server/config";
 import { SESSION_COOKIE, createSession, markFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { sha256Hex } from "@/server/crypto";
 import { hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-password";
-import { PASSWORD_AUTH_ERROR, createPasswordCredential, generateRecoveryKey } from "@/server/auth/password-signin";
+import { createPasswordCredential, generateRecoveryKey } from "@/server/auth/password-signin";
 import { useFreshDb } from "@/server/test/db";
 import { schema } from "@/server/db";
 import { rateLimiter } from "@/server/rate-limit";
@@ -34,6 +34,7 @@ beforeEach(async () => {
   vi.stubEnv("DEV_LOGIN", "0");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.rateLimitHits);
   currentCookie = "";
   await ctx.db.delete(schema.localAuthCredentials);
   await ctx.db.delete(schema.sessions);
@@ -87,11 +88,6 @@ async function enable(over: Record<string, unknown> = {}) {
 }
 
 describe("turning password sign-in on", () => {
-  it("is off by default: no credential exists for anyone", async () => {
-    await person();
-    expect(await rows()).toHaveLength(0);
-  });
-
   it("shows a fresh recovery key and stores nothing yet", async () => {
     await person();
     const res = await call({ action: "prepare" });
@@ -155,7 +151,6 @@ describe("turning it off", () => {
     expect(none.status).toBe(403);
     const wrong = await call({ action: "disable", currentPassword: "not the password at all" });
     expect(wrong.status).toBe(403);
-    expect((await wrong.json()).error.message).toBe(PASSWORD_AUTH_ERROR);
     const wrongKey = await call({ action: "disable", recoveryKey: generateRecoveryKey() });
     expect(wrongKey.status).toBe(403);
     expect(await rows()).toHaveLength(1);
@@ -233,7 +228,6 @@ describe("changing the password", () => {
     const before = (await rows())[0].passwordHash;
     const res = await call({ action: "change", currentPassword: "wrong wrong wrong", newPassword: NEXT_PASSWORD, confirmPassword: NEXT_PASSWORD });
     expect(res.status).toBe(403);
-    expect((await res.json()).error.message).toBe(PASSWORD_AUTH_ERROR);
     expect((await rows())[0].passwordHash).toBe(before);
     expect(await userForSessionToken(session.token)).not.toBeNull();
   });

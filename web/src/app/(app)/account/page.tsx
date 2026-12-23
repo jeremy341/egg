@@ -20,6 +20,7 @@ import { LocalPasswordCard } from "@/components/local-password-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { PasswordSignInCard } from "@/components/password-signin-card";
 import { hasOtherSignIn, passwordCredential, signInEnvironment } from "@/server/auth/password-signin";
+import { serverAddress } from "@/lib/site";
 
 export const metadata = { title: "Account" };
 
@@ -31,6 +32,20 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     </div>
   );
 }
+
+function sessionExpiry(value: Date): string {
+  return `${value.toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  })} UTC`;
+}
+
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
 
 export default async function AccountPage() {
   const user = await requireUser();
@@ -55,7 +70,7 @@ export default async function AccountPage() {
         <Card
           id="profile-heading"
           title="Profile"
-          description="Your Hack Club details come from your Hack Club account. Change them there."
+          description="Your name and email come from the account you sign in with. Change them there."
         >
           <dl className="hairline-y overflow-hidden rounded-md shadow-border-base">
             <Row label="Shown as">
@@ -65,7 +80,7 @@ export default async function AccountPage() {
                 Change in Settings
               </Link>
             </Row>
-            <Row label="Hack Club name">{user.name}</Row>
+            <Row label="Name">{user.name}</Row>
             <Row label="Email">{user.email ?? "Not shared"}</Row>
           </dl>
         </Card>
@@ -102,7 +117,7 @@ export default async function AccountPage() {
         <ContainerPermissionsSection
           servers={servers.map((s) => ({
             id: s.id,
-            label: s.host === "hackclub.app" ? `${s.nestUsername}.hackclub.app` : s.host,
+            label: serverAddress(s),
             nestUsername: s.nestUsername,
             // Anything missing falls back to the defaults, so the terminal is never shown as on by mistake.
             permissions: normalizePermissions(permissionsOf(s)),
@@ -124,10 +139,13 @@ export default async function AccountPage() {
         <AccountView
           name={user.name}
           sessions={sessions.map((s) => ({
-            id: s.id,
+            handle: s.handle,
             label: browserLabel(s.userAgent),
             started: timeAgo(s.createdAt),
+            lastUsed: timeAgo(s.lastUsedAt),
+            expires: sessionExpiry(s.expiresAt),
             current: s.current,
+            freshlyAuthenticated: s.freshlyAuthenticated,
           }))}
         />
       </div>

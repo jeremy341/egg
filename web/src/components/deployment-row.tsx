@@ -31,11 +31,6 @@ function EnvPill({ deployment }: { deployment: DeploymentView }) {
   );
 }
 
-/**
- * One deployment. A grid from 1400px up, a stacked card below that.
- * The whole row is one link (stretched over the commit text); the actions
- * menu sits above it.
- */
 export function DeploymentRow({
   deployment,
   showProject = true,
@@ -65,7 +60,6 @@ export function DeploymentRow({
   return (
     <li
       className={cn(
-        // Phones: title on its own line, then status, environment and age, then the branch.
         "density-row relative grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 min-[1400px]:gap-x-4 min-[1400px]:gap-y-3",
         selectable && "pl-12",
         selected && "bg-[var(--ds-gray-alpha-100)]",
@@ -78,7 +72,6 @@ export function DeploymentRow({
       )}
     >
       {selectable ? (
-        // The whole 44px strip is the target; it sits above the stretched link.
         <label className="absolute inset-y-0 left-0 z-10 flex w-11 cursor-pointer items-center justify-center">
           <input
             type="checkbox"
@@ -126,10 +119,8 @@ export function DeploymentRow({
             </Link>
           )}
         </p>
-        {/* A finished, healthy release stays quiet; anything else keeps its full-weight word. */}
         <StatusDot
           state={deployment.state}
-          // Below sm the status has a line of its own, so a long label never squeezes the title or the pill.
           className={cn("shrink-0 max-sm:col-span-3", deployment.state === "ready" && "font-normal text-muted-foreground")}
         />
       </div>

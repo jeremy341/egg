@@ -3,12 +3,7 @@ import { config } from "@/server/config";
 
 const BASE = "https://auth.hackclub.com";
 
-/**
- * Hack Club Auth is an OAuth2 / OpenID Connect provider. Community apps may
- * request openid, profile, email, slack_id and verification_status only.
- * We ask for the minimum needed to identify someone: openid and profile.
- * The email scope is added so a person can be recognised across accounts.
- */
+/** Requests only the identity scopes needed to recognize an account across sign-in methods. */
 export const SCOPES = ["openid", "profile", "email"] as const;
 
 export type HackClubProfile = {
@@ -35,8 +30,8 @@ export type AuthRequest = {
 
 /** Build the authorize URL, with state and PKCE (ignored if unsupported). */
 export function createAuthRequest(): AuthRequest {
-  const c = config();
-  if (!c.HACKCLUB_CLIENT_ID) {
+  const settings = config();
+  if (!settings.HACKCLUB_CLIENT_ID) {
     throw new Error("HACKCLUB_CLIENT_ID is not set");
   }
   const state = randomBytes(24).toString("base64url");
@@ -46,7 +41,7 @@ export function createAuthRequest(): AuthRequest {
     .digest("base64url");
 
   const url = new URL(`${BASE}/oauth/authorize`);
-  url.searchParams.set("client_id", c.HACKCLUB_CLIENT_ID);
+  url.searchParams.set("client_id", settings.HACKCLUB_CLIENT_ID);
   url.searchParams.set("redirect_uri", redirectUri());
   url.searchParams.set("response_type", "code");
   url.searchParams.set("scope", SCOPES.join(" "));
@@ -62,8 +57,8 @@ export async function completeLogin(
   codeVerifier: string,
   fetchImpl: FetchLike = fetch
 ): Promise<HackClubProfile> {
-  const c = config();
-  if (!c.HACKCLUB_CLIENT_ID || !c.HACKCLUB_CLIENT_SECRET) {
+  const settings = config();
+  if (!settings.HACKCLUB_CLIENT_ID || !settings.HACKCLUB_CLIENT_SECRET) {
     throw new Error("Hack Club Auth is not configured");
   }
 
@@ -75,8 +70,8 @@ export async function completeLogin(
     },
     body: new URLSearchParams({
       grant_type: "authorization_code",
-      client_id: c.HACKCLUB_CLIENT_ID,
-      client_secret: c.HACKCLUB_CLIENT_SECRET,
+      client_id: settings.HACKCLUB_CLIENT_ID,
+      client_secret: settings.HACKCLUB_CLIENT_SECRET,
       redirect_uri: redirectUri(),
       code,
       code_verifier: codeVerifier,

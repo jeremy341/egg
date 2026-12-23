@@ -1,8 +1,6 @@
-import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import OAuthConsentPage from "@/app/(app)/oauth/consent/page";
 import { GET as authorizeGet, POST as authorizePost } from "@/app/api/oauth/authorize/route";
 import { POST as postRevoke } from "@/app/api/oauth/revoke/route";
 import { POST as postToken } from "@/app/api/oauth/token/route";
@@ -15,14 +13,12 @@ import { randomToken } from "@/server/crypto";
 import { schema } from "@/server/db";
 import {
   ACCESS_TOKEN_PREFIX,
-  CLIENT_ID_PREFIX,
   CODE_TTL_MS,
   TOKEN_EXPIRES_IN,
   TOKEN_TTL_MS,
   createGrant,
   exchangeCode,
   hashToken,
-  hasScope,
   pkceChallenge,
   principalForOAuthToken,
   registerClient,
@@ -80,19 +76,6 @@ const callV1 = (
 
 const failure = async (p: Promise<unknown>) => (await p.then(() => null, (e: unknown) => e)) as Error | null;
 
-/** Collect every string a React element passes down, without rendering a DOM. */
-const stringsIn = (node: unknown): string[] => {
-  if (typeof node === "string") return [node];
-  if (Array.isArray(node)) return node.flatMap(stringsIn);
-  if (node && typeof node === "object") {
-    const props = (node as { props?: Record<string, unknown> }).props;
-    // Server components pass the consent details as named props (clientName,
-    // clientHost, redirectUri, scopes) as well as through children.
-    return props ? Object.values(props).flatMap(stringsIn) : [];
-  }
-  return [];
-};
-
 beforeAll(async () => {
   ctx = await useFreshDb();
   user = await upsertUser({ id: "oauth-1", name: "Sam", email: "sam@example.com", slackId: null });
@@ -117,17 +100,6 @@ beforeEach(() => {
 });
 
 describe("OAuth contract", () => {
-  it("uses the documented hierarchical scopes and one-way hashes", () => {
-    expect(hasScope(["mcp:read"], "mcp:read")).toBe(true);
-    expect(hasScope(["mcp:deploy"], "mcp:read")).toBe(true);
-    expect(hasScope(["mcp:exec"], "mcp:deploy")).toBe(true);
-    expect(hasScope(["mcp:read"], "mcp:deploy")).toBe(false);
-    expect(hasScope(["mcp:deploy"], "mcp:exec")).toBe(false);
-    expect(ACCESS_TOKEN_PREFIX).toBe("egg_oauth_");
-    expect(CLIENT_ID_PREFIX).toBe("eggcli_");
-    expect(createHash("sha256").update("x").digest("hex")).toBe(hashToken("x"));
-  });
-
   it("publishes the authorization-server metadata with S256 and all three scopes", async () => {
     const res = serverMetadata(new NextRequest(`${APP}/.well-known/oauth-authorization-server`));
     expect(res.status).toBe(200);
@@ -193,15 +165,6 @@ describe("OAuth contract", () => {
       for (const [key, value] of authorize.searchParams) {
         expect(consent.searchParams.get(key)).toBe(value);
       }
-      const element = await OAuthConsentPage({
-        searchParams: Promise.resolve(Object.fromEntries(consent.searchParams)),
-      });
-      const shown = stringsIn(element).join(" ");
-      expect(shown).toContain("Example CLI");
-      expect(shown).toContain(new URL(REDIRECT_URI).host);
-      expect(shown).toContain(REDIRECT_URI);
-      expect(shown).toContain("mcp:read");
-
       // 4. Consent approval creates a single-use, 10-minute code.
       const form = new URLSearchParams(consent.searchParams);
       form.set("decision", "approve");

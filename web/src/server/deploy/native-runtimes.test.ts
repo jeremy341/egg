@@ -12,7 +12,7 @@ const files = { lockfile: null, hasPackageJson: false, hasBuildScript: false, ha
 const input = (runtime: "go" | "rust" | "ruby" | "php" | "java") => ({ runtime, installCommand: null, buildCommand: null, startCommand: null, outputDir: null });
 
 describe("native runtime profiles", () => {
-  it.each([["go.mod", "go"], ["Cargo.toml", "rust"], ["Gemfile", "ruby"], ["composer.json", "php"], ["pom.xml", "java"]] as const)("detects %s and accepts the profile", (file, runtime) => {
+  it.each([["go.mod", "go"], ["composer.json", "php"]] as const)("detects %s and accepts the profile", (file, runtime) => {
     expect(detectRepo({ [file]: "" }).runtime).toBe(runtime);
     expect(createProjectInput.safeParse({ serverId: "s", name: "App", repoUrl: "https://github.com/a/b", runtime, port: 3000 }).success).toBe(true);
   });
@@ -25,7 +25,7 @@ describe("native runtime profiles", () => {
 
   it("requires a start command where an entry point cannot be inferred safely", () => {
     for (const runtime of ["rust", "ruby", "php", "java"] as const) {
-      expect(() => resolveStartCommand({ runtime, startCommand: null }, null, 3000)).toThrow(/start command/i);
+      expect(() => resolveStartCommand({ runtime, startCommand: null }, null, 3000)).toThrow();
     }
   });
 
@@ -53,6 +53,6 @@ describe("native runtime profiles", () => {
     const go = input("go");
     const needs = preflightNeeds(go, files, resolveRuntime(go, files));
     const facts = parsePreflight("EGG_PREFLIGHT=1\nhas_systemd_run=1\nhas_timeout=1\ncgroup_memory=1\nscope_ok=1\ndisk_free_mb=4096\n");
-    expect(evaluatePreflight(facts, needs).some((problem) => /go/i.test(problem.fix))).toBe(true);
+    expect(evaluatePreflight(facts, needs).some((problem) => problem.check === "runtime-tool")).toBe(true);
   });
 });

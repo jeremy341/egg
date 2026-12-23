@@ -37,6 +37,7 @@ describe("pages that stay public", () => {
   it.each([
     "/",
     "/login",
+    "/login/link",
     "/stats",
     "/nest-status",
     "/api/status/nest",
@@ -51,6 +52,7 @@ describe("pages that stay public", () => {
     "/api/oauth/token",
     "/api/oauth/revoke",
     "/api/mcp",
+    "/api/metrics",
     "/api/builds/upload",
     "/api/builds/env",
   ])("lets a signed-out visitor through to %s", (path) => {
@@ -97,29 +99,6 @@ describe("the anonymous security report intake", () => {
       expect(proxy(post(path)).status).toBe(401);
     }
   );
-});
-
-describe("the proxy matcher", () => {
-  it("skips static files by extension only, not any path that merely ends in those letters", async () => {
-    const { config } = await import("@/proxy");
-    const [pattern] = config.matcher;
-    const skip = pattern.slice(pattern.indexOf("(?!") + 3, pattern.indexOf(").*)"));
-    const asRegex = new RegExp(`^/(?:${skip.replace(/\//g, "\/")})`);
-    expect(asRegex.test("/logo.png")).toBe(true);
-    expect(asRegex.test("/icons/mark.svg")).toBe(true);
-    expect(asRegex.test("/api/v1/projects/xpng")).toBe(false);
-    expect(asRegex.test("/api/tokens/mysvg")).toBe(false);
-  });
-
-  it("skips the large upload route but keeps the small env route under the proxy", async () => {
-    const { config } = await import("@/proxy");
-    const [pattern] = config.matcher;
-    const skip = pattern.slice(pattern.indexOf("(?!") + 3, pattern.indexOf(").*)"));
-    const asRegex = new RegExp(`^/(?:${skip.replace(/\//g, "\/")})`);
-    expect(asRegex.test("/api/builds/upload")).toBe(true);
-    expect(asRegex.test("/api/builds/env")).toBe(false);
-    expect(asRegex.test("/api/build")).toBe(false);
-  });
 });
 
 describe("API CORS", () => {

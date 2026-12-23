@@ -6,14 +6,7 @@ import { useOptionalAccount } from "@/components/account-context";
 import { applyAppearance, currentCustomThemes, readAppearance, savePreferences, storeAppearance } from "@/components/appearance";
 import { THEMES, themeMode, type Appearance } from "@/lib/preferences";
 
-/**
- * The quick light, dark and system switches. They go through the same choice
- * as Settings: System turns Match my device on; Light or Dark turns it off and
- * keeps the light or dark theme already chosen for that side. Every place that
- * remembers it is kept in step: next-themes (the class on <html> and
- * localStorage), the egg_prefs cookie that sets it before paint, and, when
- * signed in, the account.
- */
+/** Keep the app class, prepaint cookie and signed-in preference in sync. */
 export function useThemeChoice() {
   const { theme, resolvedTheme, setTheme: setNextTheme } = useTheme();
   const signedIn = useOptionalAccount() !== null;

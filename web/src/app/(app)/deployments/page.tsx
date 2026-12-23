@@ -10,6 +10,9 @@ export const metadata = { title: "Deployments" };
 /** This page loads the newest rows only. Older ones are on each project's Deployments tab. */
 const SHOWN = 100;
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function DeploymentsPage() {
   const user = await requireUser();
   const deployments = await deploymentViews(user.id, { limit: SHOWN });

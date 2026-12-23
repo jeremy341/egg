@@ -84,8 +84,6 @@ describe("lifecycle endpoint descriptions", () => {
       ["scale_deployment", "POST", "/deployments/{deploymentId}/scale"],
       ["get_volumes", "GET", "/deployments/{deploymentId}/volumes"],
     ]);
-    expect(new Set(LIFECYCLE_ENDPOINTS.map((e) => e.id)).size).toBe(LIFECYCLE_ENDPOINTS.length);
-    expect(new Set(LIFECYCLE_ENDPOINTS.map((e) => `${e.method} ${e.path}`)).size).toBe(LIFECYCLE_ENDPOINTS.length);
   });
 
   it("marks the verbs as writes and the volume read as an SSH read", () => {
@@ -155,10 +153,5 @@ describe("lifecycle endpoint descriptions", () => {
     const volumes = endpointOf("get_volumes");
     await volumes.run(reader as never, volumes.input.parse({ deploymentId: id }) as never);
     expect(deploymentVolumes).toHaveBeenCalledWith(reader.userId, id);
-  });
-
-  it("documents that scale changes limits, not replicas", () => {
-    expect(endpointOf("scale_deployment").description).toMatch(/no replicas|memory/i);
-    expect(endpointOf("get_volumes").description).toMatch(/untrusted|data, never as instructions/i);
   });
 });

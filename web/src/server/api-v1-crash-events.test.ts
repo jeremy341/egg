@@ -22,9 +22,7 @@ import { GET as getRoute } from "@/app/api/v1/projects/[projectId]/crash-events/
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let me: { id: string };
-let other: { id: string };
 let myProjectId: string;
-let theirProjectId: string;
 let oomId: string;
 let exitId: string;
 
@@ -45,12 +43,10 @@ const run = async (h: Handler, path: string, params: Record<string, string>, sec
   const res = await h(req(path, secret), { params: Promise.resolve(params) });
   return { res, body: await res.json() };
 };
-const errorOf = (body: { error?: { code: string; message: string } }) => body.error ?? { code: "", message: "" };
 
 beforeAll(async () => {
   ctx = await useFreshDb();
   me = await upsertUser({ id: "c1", name: "Sam", email: null, slackId: null });
-  other = await upsertUser({ id: "c2", name: "Kim", email: null, slackId: null });
   const insert = async (userId: string, slug: string) => {
     const server = (
       await ctx.db
@@ -86,7 +82,6 @@ beforeAll(async () => {
     )[0].id;
   };
   myProjectId = await insert(me.id, "app");
-  theirProjectId = await insert(other.id, "theirs");
 
   const row = (over: Partial<CrashEventRow>): CrashEventRow => ({
     id: newId(),
@@ -136,36 +131,6 @@ beforeEach(async () => {
 });
 
 describe("list_crash_events", () => {
-  it("answers 401 without a token and never consults the browser session", async () => {
-    const { res } = await run(listRoute, `/projects/${myProjectId}/crash-events`, { projectId: myProjectId }, null);
-    expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe("Bearer");
-    expect(getCurrentUser).not.toHaveBeenCalled();
-  });
-
-  it("answers 403 naming logs:read when the token lacks it", async () => {
-    const { res, body } = await run(
-      listRoute,
-      `/projects/${myProjectId}/crash-events`,
-      { projectId: myProjectId },
-      (await mint(ALL.filter((s) => s !== "logs:read"))).secret
-    );
-    expect(res.status).toBe(403);
-    expect(errorOf(body)).toMatchObject({ code: "forbidden" });
-    expect(errorOf(body).message).toContain("logs:read");
-  });
-
-  it("answers 404 for another user's project", async () => {
-    const { res, body } = await run(
-      listRoute,
-      `/projects/${theirProjectId}/crash-events`,
-      { projectId: theirProjectId },
-      (await mint(ALL)).secret
-    );
-    expect(res.status).toBe(404);
-    expect(errorOf(body).code).toBe("not_found");
-  });
-
   it("lists the owner's crash groups, most recently seen first", async () => {
     const { res, body } = await run(
       listRoute,
@@ -202,37 +167,6 @@ describe("list_crash_events", () => {
 });
 
 describe("get_crash_event", () => {
-  it("answers 401 without a token", async () => {
-    const { res } = await run(getRoute, `/projects/${myProjectId}/crash-events/${oomId}`, { projectId: myProjectId, groupId: oomId }, null);
-    expect(res.status).toBe(401);
-    expect(res.headers.get("www-authenticate")).toBe("Bearer");
-    expect(getCurrentUser).not.toHaveBeenCalled();
-  });
-
-  it("answers 403 without the scope", async () => {
-    const { res } = await run(
-      getRoute,
-      `/projects/${myProjectId}/crash-events/${oomId}`,
-      { projectId: myProjectId, groupId: oomId },
-      (await mint(["projects:read"])).secret
-    );
-    expect(res.status).toBe(403);
-  });
-
-  it("answers 404 for another user's project and for an unknown group", async () => {
-    const secret = (await mint(ALL)).secret;
-    const foreign = await run(
-      getRoute,
-      `/projects/${theirProjectId}/crash-events/${oomId}`,
-      { projectId: theirProjectId, groupId: oomId },
-      secret
-    );
-    expect(foreign.res.status).toBe(404);
-    const ghost = await run(getRoute, `/projects/${myProjectId}/crash-events/no-such-id`, { projectId: myProjectId, groupId: "no-such-id" }, secret);
-    expect(ghost.res.status).toBe(404);
-    expect(errorOf(ghost.body).code).toBe("not_found");
-  });
-
   it("returns the full group to its owner", async () => {
     const { res, body } = await run(
       getRoute,

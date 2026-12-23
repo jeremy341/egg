@@ -295,7 +295,7 @@ export function recommendUsage(summary: ProjectUsageSummary): UsageRecommendatio
       ruleId: "cpu-alert-threshold-headroom",
       scope: "shared_server",
       title: "CPU alert threshold headroom",
-      message: `The shared server's CPU p95 was ${summary.server.cpu.p95.toFixed(1)}% against this project's ${summary.alertThresholds.cpuPercent}% CPU alert threshold across sustained samples. Consider a lower threshold if earlier alerts are useful; review before changing it.`,
+      message: `Shared-server CPU p95 across sustained samples was ${summary.server.cpu.p95.toFixed(1)}%, below this project's ${summary.alertThresholds.cpuPercent}% alert threshold. Consider lowering it for earlier alerts; review before changing it.`,
       advisoryOnly: true,
       evidence: {
         hostCpuP95Percent: summary.server.cpu.p95,
@@ -326,7 +326,7 @@ export function recommendUsage(summary: ProjectUsageSummary): UsageRecommendatio
       ruleId: "memory-alert-threshold-headroom",
       scope: "shared_server",
       title: "Memory alert threshold headroom",
-      message: `The shared server's memory p95 was ${summary.server.memory.p95.toFixed(1)}% against this project's ${summary.alertThresholds.memoryPercent}% memory alert threshold across sustained samples. Consider a lower threshold if earlier alerts are useful; review before changing it.`,
+      message: `Shared-server memory p95 across sustained samples was ${summary.server.memory.p95.toFixed(1)}%, below this project's ${summary.alertThresholds.memoryPercent}% alert threshold. Consider lowering it for earlier alerts; review before changing it.`,
       advisoryOnly: true,
       evidence: {
         hostMemoryP95Percent: summary.server.memory.p95,
@@ -361,7 +361,7 @@ export function recommendUsage(summary: ProjectUsageSummary): UsageRecommendatio
       ruleId: "service-memory-near-host-capacity",
       scope: "project_service",
       title: "Service memory is near measured host capacity",
-      message: `This service's memory p95 was ${(capacityRatio * 100).toFixed(1)}% of the server's smallest measured total memory in this window. Review service memory use and host capacity; Egg has no per-project memory ceiling in these samples.`,
+      message: `Service memory p95 was ${(capacityRatio * 100).toFixed(1)}% of the server's lowest measured memory total in this window. Review service use and host capacity; no per-project limit is measured.`,
       advisoryOnly: true,
       evidence: {
         serviceMemoryP95Mb,
@@ -390,7 +390,7 @@ export function recommendUsage(summary: ProjectUsageSummary): UsageRecommendatio
       ruleId: "shared-disk-growth-positive",
       scope: "shared_server",
       title: "Shared server disk is growing",
-      message: `Measured shared-server disk use increased by ${growth.changeMb.toFixed(1)} MB (${growth.mbPerDay.toFixed(1)} MB/day) across ${growth.sampleCount} nondecreasing samples. This trend is not attributable to this project alone.`,
+      message: `Shared-server disk use rose ${growth.changeMb.toFixed(1)} MB (${growth.mbPerDay.toFixed(1)} MB/day) across ${growth.sampleCount} nondecreasing samples. This cannot be attributed to this project alone.`,
       advisoryOnly: true,
       evidence: {
         startUsedMb: growth.startUsedMb,

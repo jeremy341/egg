@@ -1,11 +1,6 @@
 import { z } from "zod";
 
-/**
- * A same-site path to send someone to after sign-in, or `fallback`. A bare
- * "starts with / and not //" check is not enough: browsers read a backslash as a
- * slash and drop tabs and line breaks, so "/\evil.example" and "/<tab>/evil.example"
- * both leave the site. Reject those, then confirm the path still resolves to our own origin.
- */
+/** Reject backslashes and control characters before resolving the redirect against our own origin. */
 export function safeNextPath(raw: unknown, fallback = "/account"): string {
   if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//")) return fallback;
   if (/[\\\u0000-\u001f\u007f]/.test(raw)) return fallback;
@@ -25,6 +20,10 @@ const oauthCookie = z.object({
   n: z.string().optional(),
   /** Hash of the session token that started a reauth; required for reauth by the callback. */
   r: z.string().optional(),
+  /** Which provider started this: absent for Hack Club, `oidc` for a generic OpenID Connect provider. */
+  k: z.literal("oidc").optional(),
+  /** The OpenID Connect nonce the ID token must echo. */
+  x: z.string().optional(),
 });
 export type OauthCookie = z.infer<typeof oauthCookie>;
 

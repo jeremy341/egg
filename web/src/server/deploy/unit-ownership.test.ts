@@ -14,6 +14,9 @@ import { startMockSsh, type MockSsh } from "@/server/test/mock-ssh";
 let mock: MockSsh;
 let session: NestSession;
 let unitDir: string;
+const callsFile = () => mock.home + "/systemctl.calls";
+async function clearSystemctlCalls() { await session.exec(": > " + shellQuote(callsFile())); }
+async function systemctlCalls() { return (await session.exec("cat " + shellQuote(callsFile()) + " 2>/dev/null || true")).stdout; }
 
 beforeAll(async () => {
   const key = generateServerKey("unit-ownership-test");
@@ -21,7 +24,7 @@ beforeAll(async () => {
   session = await NestSession.connect({ host: "127.0.0.1", port: mock.port, username: "test", privateKey: key.privateKey });
   unitDir = `${mock.home}/units`;
   await session.exec(`mkdir -p ${shellQuote(unitDir)}`);
-  mock.addShim("systemctl", `if [ "$1" = is-active ]; then exit 1; fi\nexit 0`);
+  mock.addShim("systemctl", 'printf "%s\n" "$*" >> "$HOME/systemctl.calls"\nif [ "$1" = is-active ]; then exit 1; fi\nexit 0');
 });
 
 afterAll(async () => {
@@ -53,7 +56,6 @@ describe("guardUnitFree", () => {
     writeUnit(unit, "foo");
     const res = await session.script(guardUnitFree(unitDir, unit, "foo-pv-12345678"));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was created by Egg for another project");
     expect(await present(unit)).toBe(true);
   });
 
@@ -71,7 +73,6 @@ describe("guardUnitFree", () => {
     mock.writeFile(`${unitDir}/${unit}`, "[Service]\nExecStart=/bin/true\n");
     const res = await session.script(guardUnitFree(unitDir, unit, "foo-pv-12345678"));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was not created by Egg");
   });
 
   it("with no project, checks only the marker, the shape outside one project uses", async () => {
@@ -87,7 +88,6 @@ describe("removeOwnUnit", () => {
     writeUnit(unit, "bar");
     const res = await session.script(systemctlDown + SH_MARKER_HELPERS + removeOwnUnit(unitDir, unit, "foo"));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was created by Egg for another project");
     expect(await present(unit)).toBe(true);
   });
 
@@ -109,7 +109,6 @@ describe("removeOwnUnit", () => {
     mock.writeFile(`${unitDir}/${unit}`, "[Service]\nExecStart=/bin/true\n");
     const res = await session.script(systemctlDown + SH_MARKER_HELPERS + removeOwnUnit(unitDir, unit, "foo"));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was not created by Egg");
     expect(await present(unit)).toBe(true);
   });
 });
@@ -187,7 +186,6 @@ describe("installJob", () => {
     writeUnit(colliding, "foo-job-11111111");
     const res = await session.script(jobScript("foo"));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was created by Egg for another project");
     expect(await present(colliding)).toBe(true);
     await session.exec(`rm -rf ${shellQuote(`${mock.home}/.egg/foo`)}`);
   });
@@ -236,14 +234,18 @@ describe("runJobNow", () => {
 
   it("refuses to start another project's job unit", async () => {
     writeUnit(service, "bar");
+    await clearSystemctlCalls();
     const res = await session.script(runJobNow({ slug: "foo", jobId: JOB, unitDir }));
     expect(res.code).toBe(32);
-    expect(res.stderr).toContain("is not installed");
+    expect(await systemctlCalls()).not.toContain("start " + service + " --no-block");
     expect(await present(service)).toBe(true);
   });
 
   it("starts its own job unit", async () => {
     writeUnit(service, "foo");
-    expect((await session.script(runJobNow({ slug: "foo", jobId: JOB, unitDir }))).code).toBe(0);
+    await clearSystemctlCalls();
+    const res = await session.script(runJobNow({ slug: "foo", jobId: JOB, unitDir }));
+    expect(res.code).toBe(0);
+    expect(await systemctlCalls()).toContain("start " + service + " --no-block");
   });
 });

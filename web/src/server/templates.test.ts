@@ -9,7 +9,7 @@ import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 import * as connections from "@/server/providers/connections";
 import { buildTemplateProjectInput } from "@/server/api-v1-templates";
-import { APP_TEMPLATES, appTemplateCatalogSchema, appTemplateSchema } from "@/server/templates";
+import { APP_TEMPLATES, appTemplateSchema } from "@/server/templates";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let userId: string;
@@ -39,8 +39,6 @@ afterAll(async () => {
 
 describe("project template catalog", () => {
   it("validates its entries, unique slugs, public GitHub URLs, and project creation inputs", () => {
-    expect(appTemplateCatalogSchema.parse(APP_TEMPLATES)).toEqual(APP_TEMPLATES);
-    expect(APP_TEMPLATES).toHaveLength(6);
     expect(new Set(APP_TEMPLATES.map((template) => template.slug)).size).toBe(APP_TEMPLATES.length);
 
     for (const template of APP_TEMPLATES) {

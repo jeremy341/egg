@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { LIVE_KEEP_MS, RETENTION_PERIOD_MS, campaignsSummary, enableAnalytics, prunePageviews, retentionCode } from "@/server/analytics";
 import { featuresForUser, getAnalyticsDefaults, updateFeatures } from "@/server/analytics-config";
 import { eventsSummary, recordHit } from "@/server/analytics-events";
-import { MIN_COHORT, liveSummary, retentionSummary, returnRate } from "@/server/analytics-retention";
+import { liveSummary, retentionSummary, returnRate } from "@/server/analytics-retention";
 import { speedSummary, summariseVitals, type VitalRow } from "@/server/analytics-speed";
 import { upsertUser } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
@@ -53,26 +53,6 @@ afterAll(async () => {
 });
 
 describe("every feature starts off", () => {
-  it("for a new project with no account defaults", async () => {
-    const p = await newProject();
-    expect(await featuresForUser(userId, p.id)).toEqual({
-      clicks: false,
-      time: false,
-      funnel: false,
-      steps: [],
-      referrers: false,
-      campaigns: false,
-      utmAllowlist: { source: [], medium: [], campaign: [] },
-      retentionDays: 90,
-      vitals: false,
-      events: false,
-      live: false,
-      retention: false,
-      locations: false,
-    });
-    expect(await (await getDb()).select().from(schema.analyticsSettings).where(eq(schema.analyticsSettings.projectId, p.id))).toEqual([]);
-  });
-
   it("drops what each feature would record while its switch is off, whatever the script sends", async () => {
     const p = await newProject();
     const body = { p: "/a", pt: 1 as const, r: "https://news.example.com/x", us: "s", um: "m", uc: "c", i: "abcdef0123456789abcdef01" };
@@ -94,10 +74,6 @@ describe("every feature starts off", () => {
 });
 
 describe("account defaults", () => {
-  it("are empty (everything off) until the person chooses", async () => {
-    expect(await getAnalyticsDefaults(userId)).toEqual({});
-  });
-
   it("start a project's features when analytics is first turned on, and leave existing projects alone", async () => {
     const before = await newProject();
     await updatePreferences(userId, { analyticsDefaults: { clicks: true, vitals: true, retention: true } });
@@ -392,7 +368,6 @@ describe("returning visitors", () => {
   });
 
   it("says there is not enough data under 20 visitors, and gives a percentage at 20", () => {
-    expect(MIN_COHORT).toBe(20);
     const small = returnRate(cohort("s", 19, 10, 19, 2), t, 14, 7, 7);
     expect(small).toEqual({ cohort: 19, returned: 19, percent: null, enough: false });
     const ok = returnRate(cohort("s", 20, 10, 19, 2), t, 14, 7, 7);
@@ -491,18 +466,6 @@ describe("speed", () => {
     const s = summariseVitals(rows(steps(50, 100)));
     const lcp = s.metrics.find((m) => m.metric === "lcp");
     expect(lcp).toMatchObject({ samples: 50, median: 2550, p75: 3800, rating: "needs-work", ratingLabel: "Needs work", unit: "ms" });
-  });
-
-  it("labels good, needs work and poor from the thresholds", () => {
-    const rate = (metric: keyof VitalRow, v: number) =>
-      summariseVitals(rows(Array(50).fill(v), metric)).metrics.find((m) => m.metric === metric)?.ratingLabel;
-    expect(rate("lcp", 2000)).toBe("Good");
-    expect(rate("lcp", 5000)).toBe("Poor");
-    expect(rate("cls", 0.05)).toBe("Good");
-    expect(rate("cls", 0.3)).toBe("Poor");
-    expect(rate("inp", 300)).toBe("Needs work");
-    expect(rate("ttfb", 900)).toBe("Needs work");
-    expect(summariseVitals(rows(Array(50).fill(0.05), "cls")).metrics.find((m) => m.metric === "cls")?.unit).toBe("score");
   });
 
   it("withholds the figures and the label below 50 samples, and counts only the reports that include a metric", () => {

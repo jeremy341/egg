@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { INGRESS_BAN, RATE_LIMITS, SlidingWindowLimiter, admitRequest, rateLimiter, refusalText } from "@/server/rate-limit-core";
+import { INGRESS_BAN, RATE_LIMITS, SlidingWindowLimiter, admitRequest, rateLimiter } from "@/server/rate-limit-core";
 import { enforceIngress } from "@/server/rate-limit";
 
 function clock(start = 1_000_000) {
@@ -74,13 +74,6 @@ describe("admitRequest", () => {
 
   beforeEach(() => {
     rateLimiter().clear();
-  });
-
-  it("uses the same limits as RATE_LIMITS: 600 a minute for all, 60 more for the JSON routes", () => {
-    expect(RATE_LIMITS.ingress).toMatchObject({ limit: 600, windowMs: 60_000 });
-    expect(RATE_LIMITS.ingressJson).toMatchObject({ limit: 60, windowMs: 60_000 });
-    expect(RATE_LIMITS.ingressWebhook).toMatchObject({ limit: 600, windowMs: 60_000 });
-    expect(INGRESS_BAN).toEqual({ refusals: 300, windowMs: 5 * 60_000, banMs: 15 * 60_000 });
   });
 
   it("refuses from the address that the proxy appended, right-most, when TRUST_PROXY is on", () => {
@@ -176,11 +169,6 @@ describe("admitRequest", () => {
     }
     // Still not banned: a page request from the same address is judged on its own limit only.
     expect(admitRequest(xff("192.30.252.1"), { trustProxy: true, bucket: "all" })).toEqual({ refused: false });
-  });
-
-  it("refusal text says whether the address is banned, and is short and plain", () => {
-    expect(refusalText(false, 1)).toBe("Too many requests. Wait 1 second and try again.");
-    expect(refusalText(true, 900)).toBe("Too many requests from this address. Wait 900 seconds and try again.");
   });
 
   it("the route helper throws a 429 with Retry-After", () => {

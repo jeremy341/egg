@@ -116,21 +116,19 @@ describe("summariseFlow", () => {
     expect(linkValue(byNext, "first:/", "next:/n1")).toBe(2);
   });
 
-  it("counts two visitors on the same day as two visits", () => {
-    const s = summariseFlow(
+  it("counts each visit separately, even two visitors at the same time or one visitor hash on two days", () => {
+    const sameTime = summariseFlow(
       [view("v1", "2026-11-04", "10:00:00", "/"), view("v2", "2026-11-04", "10:00:00", "/")],
       30
     );
-    expect(s.visits).toBe(2);
-    expect(linkValue(s, "from:Direct", "first:/")).toBe(2);
-  });
+    expect(sameTime.visits).toBe(2);
+    expect(linkValue(sameTime, "from:Direct", "first:/")).toBe(2);
 
-  it("counts the same visitor hash on two days as two visits", () => {
-    const s = summariseFlow(
+    const sameHashTwoDays = summariseFlow(
       [view("v1", "2026-11-04", "10:00:00", "/"), view("v1", "2026-11-05", "10:00:00", "/")],
       30
     );
-    expect(s.visits).toBe(2);
+    expect(sameHashTwoDays.visits).toBe(2);
   });
 });
 

@@ -21,16 +21,21 @@ export function StatisticsCard({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     let alive = true;
-    api<{ statistics: Switches }>(`/api/projects/${projectId}/statistics`)
-      .then((data) => {
-        if (alive) setSwitches({ ...OFF, ...data.statistics });
-      })
-      .catch((err: unknown) => {
-        if (alive) setError(err instanceof Error ? err.message : "Could not load statistics settings");
-      })
-      .finally(() => {
+    async function loadStatistics() {
+      try {
+        const { statistics } = await api<{ statistics: Switches }>(
+          `/api/projects/${projectId}/statistics`,
+        );
+        if (alive) setSwitches({ ...OFF, ...statistics });
+      } catch (error) {
+        if (alive) {
+          setError(error instanceof Error ? error.message : "Could not load statistics settings");
+        }
+      } finally {
         if (alive) setLoaded(true);
-      });
+      }
+    }
+    void loadStatistics();
     return () => {
       alive = false;
     };

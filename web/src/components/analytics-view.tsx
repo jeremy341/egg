@@ -54,7 +54,6 @@ function Stat({
   label: string;
   value: string;
   note?: string;
-  /** The number the page is about: set larger than its neighbour. */
   lead?: boolean;
 }) {
   return (
@@ -74,7 +73,6 @@ function Stat({
   );
 }
 
-/** Shown on a tab whose switch is off, with the way to turn it on. */
 function Off({ children }: { children: ReactNode }) {
   return (
     <p className="rounded-lg bg-card p-4 text-muted-foreground shadow-border-small">
@@ -89,7 +87,6 @@ function Off({ children }: { children: ReactNode }) {
 
 type Context = { userId: string; projectId: string; on: boolean; features: FeatureSwitches };
 
-/** Page views, visitors, the chart, top pages, referrers and campaigns, with the live view above them. */
 async function Overview({ userId, projectId, on, features }: Context) {
   const [summary, campaigns, live, locations] = await Promise.all([
     analyticsSummary(userId, projectId, 30),
@@ -146,7 +143,6 @@ async function Overview({ userId, projectId, on, features }: Context) {
   );
 }
 
-/** Page speed and JavaScript errors. Both come from the one "Speed and errors" switch. */
 async function Speed({ userId, projectId, features }: Context) {
   if (!features.vitals) return <Off>Speed and errors is off.</Off>;
   const [speed, errors] = await Promise.all([
@@ -161,7 +157,6 @@ async function Speed({ userId, projectId, features }: Context) {
   );
 }
 
-/** The funnel, time on page, clicks and custom events. */
 async function Events({ userId, projectId, features }: Context) {
   const [funnel, time, clicks, events] = await Promise.all([
     features.funnel ? funnelSummary(userId, projectId, 30) : null,
@@ -186,7 +181,6 @@ async function Events({ userId, projectId, features }: Context) {
   );
 }
 
-/** Who is on the site now and who comes back. */
 async function Visitors({ userId, projectId, features }: Context) {
   const [live, retention] = await Promise.all([
     features.live ? liveSummary(userId, projectId) : null,
@@ -201,11 +195,6 @@ async function Visitors({ userId, projectId, features }: Context) {
   );
 }
 
-/**
- * The project analytics page. Every chart on it is a Bklit UI chart from
- * `analytics-bklit-cards`; the live view is two figures and stays a card of
- * numbers. Only the selected tab's data is read.
- */
 export async function AnalyticsView({ params, searchParams }: AnalyticsPageProps) {
   const { slug } = await params;
   const tab: AnalyticsTab = parseTab((await searchParams)?.tab);

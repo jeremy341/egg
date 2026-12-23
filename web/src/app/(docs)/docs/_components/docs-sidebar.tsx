@@ -11,10 +11,10 @@ import { filterNav, useCurrentDocsPage } from "./docs-nav";
 
 // Row sizes follow the Loadout docs: 15px page links on a tall row with the
 // text set in from the group label, and a filled row for the page you are on.
-const rowClass =
+export const rowClass =
   "flex min-h-9 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-[15px] leading-5 tracking-[-0.01em] transition-colors duration-(--dur-fast) focus-visible:outline-offset-[-2px]";
-const rowIdle = "font-normal text-muted-foreground hover:bg-[var(--ds-gray-alpha-100)] hover:text-foreground";
-const rowCurrent = "bg-[var(--ds-gray-200)] font-medium text-foreground";
+export const rowIdle = "font-normal text-muted-foreground hover:bg-[var(--ds-gray-alpha-100)] hover:text-foreground";
+export const rowCurrent = "bg-[var(--ds-gray-200)] font-medium text-foreground";
 
 /**
  * The search field and the grouped, folding list of pages. The docs sidebar

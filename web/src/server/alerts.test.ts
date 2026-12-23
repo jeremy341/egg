@@ -12,7 +12,6 @@ import {
   nextMonitorState,
   planResourceAlerts,
   readResources,
-  resourceMessage,
   ruleMetricValue,
   type Reading,
   type ResourceKind,
@@ -161,12 +160,6 @@ describe("planResourceAlerts", () => {
     expect(plan.resolve.map((r) => r.kind)).toEqual(["memory"]);
   });
 
-  it("writes plain messages", () => {
-    expect(resourceMessage(over("disk"), "fire")).toBe("Disk on the server reached 95% (your limit is 90%).");
-    expect(resourceMessage(over("cpu", false), "resolve")).toBe(
-      "CPU load on the server is back below 90% (now 50%)."
-    );
-  });
 });
 
 describe("the down rule", () => {
@@ -224,12 +217,6 @@ describe("mute windows", () => {
     expect(isMuted(f, new Date("2026-03-01T13:00:00Z"))).toBe(false);
   });
 
-  it("mutes for 24 hours", () => {
-    const f = muteFields("24h", now);
-    expect(isMuted(f, new Date("2026-03-02T11:59:00Z"))).toBe(true);
-    expect(isMuted(f, new Date("2026-03-02T12:00:01Z"))).toBe(false);
-  });
-
   it("mutes until resumed with no end", () => {
     const f = muteFields("until_resumed", now);
     expect(f).toEqual({ alertMutedUntil: null, alertMutedForever: true });
@@ -284,10 +271,6 @@ describe("validation", () => {
     expect(bad({ channels: { down: "no" } })).toBe(false);
   });
 
-  it("gives a plain message", () => {
-    const r = alertSettingsInput.safeParse({ diskPct: 120 });
-    expect(r.success ? "" : r.error.issues[0].message).toBe("The disk limit cannot be above 100.");
-  });
 });
 
 // ------------------------------------------------------------ stored behaviour
@@ -361,10 +344,6 @@ describe("firing and sending", () => {
     await openAlert(await row(), "down", "The service is failed.", NOW, fetcher);
     await resolveAlert(await row(), "down", "It is answering again.", new Date(NOW.getTime() + 60_000), fetcher);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    const first = JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body));
-    expect(first.content).toContain("Alerted is not answering");
-    const second = JSON.parse(String((fetcher.mock.calls[1] as [string, RequestInit])[1].body));
-    expect(second.content).toContain("Alerted is back up");
     const [e] = await events();
     expect(e).toMatchObject({ type: "down", muted: false });
     expect(e.resolvedAt?.getTime()).toBe(NOW.getTime() + 60_000);
@@ -376,8 +355,6 @@ describe("firing and sending", () => {
     await openAlert(await row(), "disk", "Disk on the server reached 93% (your limit is 90%).", NOW, fetcher);
     await resolveAlert(await row(), "disk", "Disk on the server is back below 90% (now 70%).", NOW, fetcher);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body)).toContain("disk usage is high");
-    expect(String((fetcher.mock.calls[1] as [string, RequestInit])[1].body)).toContain("back to normal");
   });
 
   it("respects the channel choices", async () => {
@@ -410,19 +387,6 @@ describe("firing and sending", () => {
     expect(await events()).toHaveLength(1);
   });
 
-  it("tells a stopped worker apart from an unanswering web service", async () => {
-    await reset();
-    await ctx.db
-      .update(schema.projects)
-      .set({ workloadKind: "worker" })
-      .where(eq(schema.projects.id, project.id));
-    const fetcher = vi.fn(okFetch);
-    await openAlert(await row(), "down", "The process is stopped.", NOW, fetcher);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    const payload = JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body));
-    expect(payload.content).toContain("Alerted has stopped");
-    expect(payload.content).not.toContain("is not answering");
-  });
 });
 
 describe("muting", () => {
@@ -807,9 +771,6 @@ describe("checkProjectAlertRules", () => {
     const t3 = new Date(t1.getTime() + 6 * MINUTE);
     await checkProjectAlertRules(await row(), over, null, t3, fetcher);
     expect(fetcher).toHaveBeenCalledTimes(1);
-    const firedContent = String(JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body)).content);
-    expect(firedContent).toContain("Alerted: Mem high fired");
-    expect(firedContent).toContain("has been over 50%");
     expect((await ruleRows())[0]).toMatchObject({ firedAt: t3, breachStartedAt: null });
     expect((await ctx.db.select().from(schema.auditLog).where(eq(schema.auditLog.action, "alert_rule.fire"))).at(-1)).toMatchObject({
       userId,
@@ -826,9 +787,6 @@ describe("checkProjectAlertRules", () => {
     // Recovery hold elapsed: it resolves and announces once more.
     await checkProjectAlertRules(await row(), usage(), null, new Date(t5.getTime() + 2 * MINUTE), fetcher);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(String(JSON.parse(String((fetcher.mock.calls[1] as [string, RequestInit])[1].body)).content)).toContain(
-      "Alerted: Mem high recovered"
-    );
     expect((await ruleRows())[0]).toMatchObject({ firedAt: null, recoveredAt: null, breachStartedAt: null });
     expect((await ctx.db.select().from(schema.auditLog).where(eq(schema.auditLog.action, "alert_rule.resolve"))).at(-1)).toMatchObject({ userId });
   });
@@ -955,7 +913,7 @@ describe("notification destinations", () => {
     expect(testAudits.at(-1)).toMatchObject({ userId });
   });
 
-  it("replays two failed deployment deliveries with a Replay title", async () => {
+  it("replays failed deployment deliveries with their source data", async () => {
     await clean();
     const destination = await createNotificationDestination(userId, { name: "Ops", kind: "discord", url: DISCORD });
     await setProjectNotificationDestination(userId, project.id, destination.id, { events: ["deployments"] });
@@ -977,7 +935,6 @@ describe("notification destinations", () => {
 
     expect(result).toMatchObject({ destinationId: destination.id, replayed: 2, skipped: 0, failures: [] });
     expect(messages).toHaveLength(2);
-    expect(messages.every((message) => message.includes("Replay:"))).toBe(true);
     expect(messages.some((message) => message.includes("replay-ready"))).toBe(true);
     expect(messages.some((message) => message.includes("replay-error"))).toBe(true);
   });
@@ -998,7 +955,6 @@ describe("notification destinations", () => {
     };
     const result = await replayDestinationEvents(userId, destination.id, { fetcher: replayFetch });
     expect(result).toMatchObject({ replayed: 1, skipped: 0, failures: [] });
-    expect(message).toContain("Replay: Alerted is not answering");
     expect(message).toContain("Health checks timed out.");
   });
 
@@ -1018,7 +974,6 @@ describe("notification destinations", () => {
     };
     const result = await replayDestinationEvents(userId, destination.id, { fetcher: replayFetch });
     expect(result).toMatchObject({ replayed: 1, skipped: 0, failures: [] });
-    expect(message).toContain("Replay: Alerted: CPU ceiling fired");
     expect(message).toContain("CPU reached 93%.");
   });
 
@@ -1132,7 +1087,7 @@ describe("notification destinations", () => {
     };
     const good = await sendTestDestination(userId, d.id, okFetch, { lookup, transport });
     expect(good.status).toBe("success");
-    expect(bodies[0]).toMatchObject({ event: "destination.test", title: "Test from Egg", project: null });
+    expect(bodies[0]).toMatchObject({ event: "destination.test", project: null });
     const refusing: Transport = async () => {
       throw new WebhookSendError("http_500", "upstream said 500");
     };

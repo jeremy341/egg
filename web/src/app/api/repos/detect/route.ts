@@ -29,12 +29,7 @@ const query = z.union([
   }),
 ]);
 
-/**
- * A short, per-user cache for the expensive provider reads. Detection is triggered on every keystroke while a
- * repository/branch/root is being typed, and each read costs calls against the shared unauthenticated GitHub API
- * (60 requests/hour/IP). Repeating the same query a few seconds later is served from memory instead. The user id is
- * part of the key so one user's connection-backed result is never served to another.
- */
+/** Cache provider reads briefly to limit API calls; include the user in the key to isolate connections. */
 const DETECT_CACHE_MS = 15_000;
 const DETECT_CACHE_MAX_KEYS = 500;
 const detectCache = new Map<string, { at: number; value: unknown }>();

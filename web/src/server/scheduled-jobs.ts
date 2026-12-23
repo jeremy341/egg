@@ -35,12 +35,7 @@ import { getServerForUser, withServerSession } from "@/server/servers";
 import { SshError, type NestSession } from "@/server/ssh/connection";
 import { probeSession } from "@/server/ssh/probe";
 
-/**
- * Scheduled jobs: commands a systemd timer runs inside the project's current
- * release on the container. The job row stores its ordered steps and local
- * schedule; actual activations are synchronized from systemd journal markers
- * into a bounded run table.
- */
+/** Schedule ordered commands in systemd and synchronize activations into a bounded run history. */
 
 export const MAX_JOBS_PER_PROJECT = 5;
 export const MAX_JOB_RUN_HISTORY = 100;
@@ -211,13 +206,7 @@ async function onContainer<T>(
   }
 }
 
-/**
- * A job's units on the container and its row in the database must move together.
- * Serialise all remote installs/removes for one job id so a slow install can never
- * interleave with a delete of the same job (the DB lease used by deployments does
- * not cover scheduled jobs). The lock is process-local; the CAS below is what
- * protects against writers in other processes.
- */
+/** Serialize remote changes per job in this process; database compare-and-swap protects other workers. */
 const jobLocks = new Map<string, Promise<void>>();
 
 async function withJobLock<T>(jobId: string, run: () => Promise<T>): Promise<T> {
@@ -402,11 +391,7 @@ function runExitCode(run: ParsedRun): number | null {
   return null;
 }
 
-/**
- * Persist only IDs found in systemd's InvocationID property or an invocation
- * marker emitted by the actual service activation. A vanished active ID without
- * an end marker becomes `unknown` after a restart; it is never called success.
- */
+/** Persist only systemd or activation-marker IDs; a missing end marker after restart stays unknown. */
 async function storeJobRunSnapshot(jobId: string, snapshot: ParsedRunSnapshot) {
   const db = await getDb();
   const now = new Date();
@@ -640,7 +625,7 @@ async function install(
     if (res.code === TIME_ZONE_UNSUPPORTED_EXIT) {
       throw new HttpError(
         409,
-        `This container's systemd cannot validate the requested time zone (${timeZone}). Update systemd or install its time-zone database before using named time zones. The job was not saved.`,
+        `Systemd could not validate time zone ${timeZone}. Update systemd or install its time-zone data, then retry. The job was not saved.`,
         "unsupported_time_zone"
       );
     }
@@ -763,12 +748,7 @@ export async function updateJob(
   });
 }
 
-/**
- * After a failed commit, put the container back in step with the database: reinstall
- * the row's current state if it still exists, otherwise remove the units so no live
- * timer is left without a row. Reading the row again avoids restoring a stale copy of
- * a job that another writer has since changed or deleted.
- */
+/** After a failed DB commit, reload the current row before restoring units so concurrent edits are not lost. */
 async function restoreRemoteToRow(
   userId: string,
   projectId: string,
@@ -1072,7 +1052,7 @@ export async function fetchJobRunLogs(userId: string, projectId: string, jobId: 
     );
     if (res.code !== 0) throw new HttpError(502, "Could not read the job's output.", "upstream");
     if (res.stdout.trim() === "JOB_RUN_LOGS_UNAVAILABLE") {
-      throw new HttpError(409, "This container's systemd journal cannot filter logs by invocation id, so run-specific output is unavailable.", "unsupported");
+      throw new HttpError(409, "This systemd journal cannot filter by invocation ID, so run-specific logs are unavailable.", "unsupported");
     }
     return res.stdout.split(/\r?\n/).filter((line) => line.length > 0);
   });

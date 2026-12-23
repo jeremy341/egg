@@ -66,6 +66,7 @@ import { TEMPLATE_ENDPOINTS } from "@/server/api-v1-templates";
 import { STATUS_COLLECTION_ENDPOINTS } from "@/server/api-v1-status-collections";
 import { INSTANCE_FLAG_ENDPOINTS } from "@/server/api-v1-instance-flags";
 import { CRASH_EVENT_ENDPOINTS } from "@/server/api-v1-crash-events";
+import { INSTANCE_STATUS_ENDPOINTS } from "@/server/api-v1-instance-status";
 import { REGISTRY_CREDENTIAL_ENDPOINTS } from "@/server/api-v1-registry-credentials";
 import { CONFIG_SECURITY_ENDPOINTS } from "@/server/api-v1-config-security";
 import { ALERT_RULE_ENDPOINTS } from "@/server/api-v1-alert-rules";
@@ -84,27 +85,11 @@ import {
   redeploy,
   rollback,
 } from "@/server/projects";
-import { deploymentPage, deploymentViews, domainViews, projectViews } from "@/server/queries";
+import { deploymentPage, domainViews, projectViews } from "@/server/queries";
 import { fetchRuntimeLogContext, fetchRuntimeLogPage, fetchRuntimeLogs, fetchUsage } from "@/server/runtime-info";
 import { SshError } from "@/server/ssh/connection";
 
-/**
- * The public API, v1. One list of endpoint descriptions (`ENDPOINTS`) drives
- * the HTTP routes, the OpenAPI document and the MCP tools, so the three cannot
- * drift apart. Each endpoint's `run` takes the token's Principal and checks the
- * scope before it does anything else.
- *
- * This file holds the first endpoints (projects, deployments, logs, domains,
- * usage); `api-v1-more.ts` holds the next round (projects, env, domains, hooks,
- * alerts, analytics, servers, activity) and `api-v1-shell.ts` the terminal and
- * files, which are tightly limited. `api-v1-github.ts`, `api-v1-jobs.ts`
- * and `api-v1-env-sets.ts` hold their related endpoints. All are written
- * with `api-v1-kit.ts`.
- *
- * Deliberately NOT here, and never reachable with a token: leftover removal,
- * container permission switches, account and session management, and token
- * management. Those stay with a signed-in browser.
- */
+/** `ENDPOINTS` drives REST, OpenAPI and MCP; browser-only account, session, token, server-permission and leftover controls stay outside this API. */
 
 export { API_LIMITS, enforceApiRate };
 export type { Bucket, Endpoint };
@@ -280,11 +265,6 @@ const branchName = createProjectInput.shape.productionBranch.removeDefault();
 const projectId = projectIdInput;
 const deploymentId = deploymentIdInput;
 const serverId = serverIdInput;
-const logAt = z.union([
-  z.coerce.number().int().min(1).max(8_639_996_400_000_000),
-  z.string().datetime({ offset: true }).transform((value) => Date.parse(value)),
-]);
-
 const CORE_ENDPOINTS: Endpoint[] = [
   endpoint({
     id: "find",
@@ -543,6 +523,7 @@ export const ENDPOINTS: Endpoint[] = [
   ...RESOURCE_LIMIT_ENDPOINTS,
   ...DEPLOY_ARCHIVE_ENDPOINTS,
   ...CRASH_EVENT_ENDPOINTS,
+  ...INSTANCE_STATUS_ENDPOINTS,
 ];
 
 export function endpointById(id: string): Endpoint | undefined {

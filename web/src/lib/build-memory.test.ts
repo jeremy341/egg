@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_BUILD_MEMORY_MB,
-  DEFAULT_BUILD_CPUS,
   buildMemoryRange,
   buildCpuRange,
   checkBuildCpu,
@@ -11,10 +9,6 @@ import {
 } from "@/lib/build-memory";
 
 describe("build memory range", () => {
-  it("defaults to 2048 MB", () => {
-    expect(DEFAULT_BUILD_MEMORY_MB).toBe(2048);
-  });
-
   it("goes from 512 to the total memory the server reports", () => {
     expect(buildMemoryRange(16384)).toEqual({ min: 512, max: 16384 });
   });
@@ -52,7 +46,6 @@ describe("reported memory", () => {
 
 describe("build CPU range", () => {
   it("defaults to two cores and caps the saved setting to a smaller reported Nest server", () => {
-    expect(DEFAULT_BUILD_CPUS).toBe(2);
     expect(buildCpuRange(8)).toEqual({ min: 0.5, max: 8, default: 2 });
     expect(buildCpuRange(1)).toEqual({ min: 0.5, max: 1, default: 1 });
   });

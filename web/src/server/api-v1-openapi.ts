@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SCOPE_LABEL, SCOPES } from "@/server/api-tokens";
 import { API_LIMITS, ENDPOINTS, type Endpoint } from "@/server/api-v1";
+import { flagExtensions, operationFlags } from "@/server/api-v1-flags";
 
 /**
  * The OpenAPI 3.1 document, generated from the same ENDPOINTS list that
@@ -98,6 +99,7 @@ export function buildOpenApi(): Json {
         ep.scope ? `Requires the \`${ep.scope}\` scope.` : "Any valid token can call this; it needs no scope."
       } Counts toward the ${ep.bucket} rate limit.`,
       security: [{ bearerAuth: ep.scope ? [ep.scope] : [] }],
+      ...flagExtensions(operationFlags(ep)),
       ...(params.length ? { parameters: params } : {}),
       ...(body ? { requestBody: body } : {}),
       responses: {
@@ -159,9 +161,10 @@ export function buildOpenApi(): Json {
 
 /**
  * A trimmed description for agents with a small context window: one entry per
- * operation with its id, method, path, summary and parameters. No schemas, no
+ * operation with its id, method, path, summary and parameters, plus the
+ * `x-destructive` and `x-sensitive` flags where they apply. No schemas, no
  * descriptions, no bodies, no error tables. Built from the full document, so the
- * two cannot disagree on ids or parameters. The full document is the reference.
+ * two cannot disagree on ids, parameters or flags. The full document is the reference.
  */
 export function buildAgentSpec(): Json {
   const doc = buildOpenApi();
@@ -170,12 +173,14 @@ export function buildAgentSpec(): Json {
   for (const [path, methods] of Object.entries(paths)) {
     for (const [method, op] of Object.entries(methods)) {
       if (op.operationId === "get_openapi") continue;
+      const flags = Object.fromEntries(Object.entries(op).filter(([key]) => key.startsWith("x-")));
       operations.push({
         operationId: op.operationId,
         method: method.toUpperCase(),
         path: `/api/v1${path}`,
         summary: op.summary,
         parameters: op.parameters ?? [],
+        ...flags,
       });
     }
   }

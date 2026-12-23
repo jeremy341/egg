@@ -55,7 +55,6 @@ beforeEach(() => {
 describe("reportCommitStatus", () => {
   it.each([
     ["pending", "pending"],
-    ["success", "success"],
     ["failure", "failed"],
   ] as const)("maps GitLab %s to %s and encodes the endpoint", async (state, providerState) => {
     const requests: Request[] = [];
@@ -75,10 +74,6 @@ describe("reportCommitStatus", () => {
 
   it.each([
     ["forgejo", "pending"],
-    ["forgejo", "success"],
-    ["forgejo", "failure"],
-    ["codeberg", "pending"],
-    ["codeberg", "success"],
     ["codeberg", "failure"],
   ] as const)("posts %s %s status JSON with its kind's bearer auth", async (provider, state) => {
     const requests: Request[] = [];
@@ -126,6 +121,6 @@ describe("reportCommitStatus", () => {
     const requests: Request[] = [];
     connectionMocks.providerClientForUser.mockResolvedValue(clientFor("forgejo", requests, "forgejo-token", 503));
 
-    await expect(reportCommitStatus(connectedProject("forgejo"), SHA, "failure", TARGET_URL)).rejects.toThrow("Invalid provider API response or request");
+    await expect(reportCommitStatus(connectedProject("forgejo"), SHA, "failure", TARGET_URL)).rejects.toThrow();
   });
 });

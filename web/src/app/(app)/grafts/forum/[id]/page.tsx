@@ -8,6 +8,9 @@ import { notFound } from "next/navigation";
 
 export const metadata = { title: "Forum topic · Egg" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function ForumThreadPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   if (!(await graftIsEnabled("forum"))) notFound();

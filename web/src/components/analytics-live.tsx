@@ -2,10 +2,6 @@ import type { LiveSummary } from "@/server/analytics-retention";
 
 const number = new Intl.NumberFormat("en");
 
-/**
- * Page views and visitors in the last few minutes. Two numbers, so it is a card of figures and
- * not a chart: there is no series to draw.
- */
 export function LiveCard({ summary }: { summary: LiveSummary }) {
   return (
     <section aria-labelledby="live-title" className="overflow-hidden rounded-lg bg-card shadow-border-small">

@@ -2,12 +2,6 @@ import { describe, expect, it } from "vitest";
 import { etagFor, etagMatches, jsonWithEtag } from "@/server/etag";
 
 describe("etag", () => {
-  it("is stable for the same text and changes with it", () => {
-    expect(etagFor('{"a":1}')).toBe(etagFor('{"a":1}'));
-    expect(etagFor('{"a":1}')).not.toBe(etagFor('{"a":2}'));
-    expect(etagFor("x")).toMatch(/^"[A-Za-z0-9_-]{27}"$/);
-  });
-
   it("matches a single tag, a list, a weak tag and a star", () => {
     const tag = etagFor("body");
     expect(etagMatches(tag, tag)).toBe(true);
@@ -27,6 +21,7 @@ describe("etag", () => {
     expect(first.headers.get("cache-control")).toBe("public, max-age=300");
     expect(await first.json()).toEqual({ n: 1 });
     const tag = first.headers.get("etag")!;
+    expect(tag).toMatch(/^"[A-Za-z0-9_-]{27}"$/);
 
     const again = jsonWithEtag(
       new Request(url, { headers: { "If-None-Match": tag } }),
@@ -43,5 +38,7 @@ describe("etag", () => {
       "public, max-age=300"
     );
     expect(changed.status).toBe(200);
+    expect(changed.headers.get("etag")).toBe(etagFor('{"n":2}'));
+    expect(changed.headers.get("etag")).not.toBe(tag);
   });
 });

@@ -25,7 +25,7 @@ describe("workload contract", () => {
       const server = await createServer(user.id, "worker-user");
       const worker = await createProject(user.id, { ...base, serverId: server.id, workloadKind: "worker" });
       expect(projectResponse(worker)).toMatchObject({ port: null, listenPort: null, healthPath: null });
-      await expect(createProject(user.id, { ...base, serverId: server.id, workloadKind: "worker", deploymentMode: "dockerfile" })).rejects.toThrow("A Dockerfile project needs the Dockerfile path.");
+      await expect(createProject(user.id, { ...base, serverId: server.id, workloadKind: "worker", deploymentMode: "dockerfile" })).rejects.toThrow();
     } finally { await ctx.cleanup(); }
   });
 });

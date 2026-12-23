@@ -5,6 +5,7 @@ import { requireUser } from "@/server/auth/current";
 import { normalizePermissions } from "@/lib/container-permissions";
 import { permissionsOf } from "@/server/permissions";
 import { listServers } from "@/server/servers";
+import { serverAddress } from "@/lib/site";
 
 export const metadata = { title: "Container" };
 
@@ -23,7 +24,7 @@ async function ContainerContent() {
     <ContainerView
       servers={servers.map((s) => ({
         id: s.id,
-        label: s.host === "hackclub.app" ? `${s.nestUsername}.hackclub.app` : s.host,
+        label: serverAddress(s),
         // A missing or unreadable value keeps the default (on); the server still enforces the switch.
         orphanRemoval: normalizePermissions(permissionsOf(s)).orphanRemoval,
       }))}

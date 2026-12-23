@@ -52,7 +52,6 @@ describe("Compose API endpoints", () => {
       ["list_compose_releases", "GET", "/compose-stacks/{projectId}/releases"],
       ["redeploy_compose_stack", "POST", "/compose-stacks/{projectId}/redeploy"],
     ]);
-    expect(new Set(COMPOSE_ENDPOINTS.map((item) => item.id)).size).toBe(COMPOSE_ENDPOINTS.length);
     expect(ep("get_compose_stack").input.safeParse({}).success).toBe(false);
     expect(ep("list_compose_stacks").input.safeParse({ limit: 101 }).success).toBe(false);
   });

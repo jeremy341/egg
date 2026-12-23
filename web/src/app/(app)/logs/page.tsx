@@ -6,6 +6,9 @@ import { projectViews } from "@/server/queries";
 
 export const metadata = { title: "Logs" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function LogsPage() {
   const user = await requireUser();
   const projects = await projectViews(user.id);

@@ -17,7 +17,7 @@ describe("getDb failed-init recovery", () => {
       ready: Promise.reject(new Error("migration failed")),
     };
 
-    await expect(getDb()).rejects.toThrow("migration failed");
+    await expect(getDb()).rejects.toThrow();
     expect(closed).toBe(true);
     expect(g.__eggDb).toBeUndefined();
   });

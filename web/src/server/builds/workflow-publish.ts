@@ -7,14 +7,8 @@ import { HttpError } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
 import { repoFromProject } from "@/server/root-detect";
 
-/**
- * Opens a pull request that adds the Egg build workflow to a project's repository, so the user never writes the YAML
- * and approves the change by merging it. The base (production) branch is only read, and is never written: the file
- * goes on a working branch with a fixed name, and that branch is the pull request's head.
- *
- * The file is exactly what `buildWorkflow` returns, and it holds no secret. The installation token is used as a
- * bearer header and is never put in a URL, an error, a log line or the audit row.
- */
+/** Propose the generated workflow on a fixed working branch so users review it through a pull request.
+ * Keep installation tokens in bearer headers and out of URLs, errors, logs, and audit rows. */
 
 export const WORKFLOW_BRANCH = "egg/add-build-workflow";
 
@@ -74,11 +68,7 @@ function call(fetchImpl: FetchLike, token: string, method: string, url: string, 
 /** Each segment of a branch name is encoded on its own, so the slashes stay as path separators. */
 const refPath = (branch: string) => branch.split("/").map(encodeURIComponent).join("/");
 
-/**
- * The HTTP error for a failed GitHub answer. It is decided from the JSON `message` alone, never the raw body, and no
- * part of GitHub's text is copied into the error. A permission refusal is recognised first, because GitHub gives it
- * as 403 or 404.
- */
+/** Map GitHub failures from the JSON message only; never copy raw response bodies into user-visible errors. */
 function classify(status: number, message: string): HttpError {
   const permission =
     /Resource not accessible by integration/i.test(message) || (/workflow/i.test(message) && /permission/i.test(message));

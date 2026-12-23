@@ -18,14 +18,7 @@ import {
 } from "@/server/webhook-net";
 import { durationText } from "@/lib/status";
 
-/**
- * Deployment notifications for Discord and Slack incoming webhooks.
- *
- * The URL is a secret and the server posts to it, so it is locked down:
- * https only, a fixed list of hosts, and the path shape those services use.
- * That keeps it from being used to make our server call internal addresses.
- * Redirects are refused, and the stored URL is sealed.
- */
+/** Notification delivery. Webhook URLs are sealed and host-checked to prevent internal requests. */
 
 type Kind = "discord" | "slack";
 
@@ -112,9 +105,7 @@ function payload(kind: Kind, m: Message) {
   if (kind === "discord") {
     return { username: "Egg", content: text, allowed_mentions: { parse: [] } };
   }
-  // Slack parses markup in `text`; commit messages, branches, project names and
-  // error strings are attacker-influenced and could otherwise ping a whole channel
-  // with <!channel> or forge links. Discord already disables mentions above.
+  // Escape untrusted Slack text to prevent mentions and forged links; Discord disables mentions separately.
   return { text: text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") };
 }
 
@@ -175,12 +166,7 @@ export async function sendTestNotification(
   );
 }
 
-/**
- * Called when a deployment reaches a final state. Never throws: a broken
- * webhook must not affect a deployment. The legacy per-project webhook keeps
- * its exact behaviour; routed notification destinations receive the same
- * result independently of it.
- */
+/** Send after a deployment finishes; notification failures never affect it. Keep legacy delivery behavior. */
 export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fetcher = fetch) {
   try {
     const db = await getDb();
@@ -231,10 +217,7 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
   }
 }
 
-/**
- * Tell the project's channel that a deploy made the app slower or less reliable.
- * The history row is written either way, like the other alerts. Never throws.
- */
+/** Record and send the regression alert; delivery failures never escape. */
 export async function notifyDeployRegressed(deploymentId: string, reasons: string[], fetcher: Fetcher = fetch) {
   try {
     const db = await getDb();
@@ -262,10 +245,7 @@ export async function notifyDeployRegressed(deploymentId: string, reasons: strin
   }
 }
 
-/**
- * Tell the project's webhook that the live app stopped answering, or came back.
- * Never throws: a broken webhook must not stop the monitor.
- */
+/** Send monitor status changes without letting webhook failures stop monitoring. */
 export async function notifyProjectStatus(
   project: { id: string; slug: string; name: string; notifyUrlEnc: string | null },
   change: "down" | "up",
@@ -290,7 +270,7 @@ export async function notifyProjectStatus(
   }
 }
 
-// ------------------------------------------------------------ alert settings
+// Alert settings
 
 export type AlertKind = AlertType;
 
@@ -523,7 +503,7 @@ export async function pruneAlertEvents(now = new Date()) {
     );
 }
 
-// ------------------------------------------------------------ firing alerts
+// Firing alerts
 
 type AlertProject = Pick<
   ProjectRow,
@@ -652,7 +632,7 @@ export async function resolveAlert(
   }
 }
 
-// ------------------------------------------------------------ alert rules
+// Alert rules
 
 /** How many custom rules one project may have. */
 export const MAX_ALERT_RULES_PER_PROJECT = 20;
@@ -856,7 +836,7 @@ export async function deleteAlertRule(userId: string, projectId: string, ruleId:
   await audit(userId, "alert_rule.delete", project.id, { name: row.name });
 }
 
-// ------------------------------------------------------- destinations
+// Destinations
 
 /** How many destinations one account may have. */
 export const MAX_DESTINATIONS_PER_USER = 20;
@@ -962,12 +942,14 @@ function readDeliverySource(value: string): { event: string; source?: DeliverySo
 
 function parseRouteEvents(raw: string): NotificationEvent[] {
   try {
-    const v = JSON.parse(raw) as unknown;
-    if (Array.isArray(v)) {
-      return v.filter((e): e is NotificationEvent => (schema.NOTIFICATION_EVENTS as readonly unknown[]).includes(e));
+    const events = JSON.parse(raw) as unknown;
+    if (Array.isArray(events)) {
+      return events.filter((event): event is NotificationEvent =>
+        (schema.NOTIFICATION_EVENTS as readonly unknown[]).includes(event)
+      );
     }
   } catch {
-    // fall through
+    // Malformed saved settings must not block other notification channels.
   }
   return [];
 }
@@ -1003,13 +985,7 @@ function toDestinationView(r: DestinationRow): DestinationView {
   };
 }
 
-/**
- * Validate the target URL for the destination's kind and return the form to
- * store. Discord and Slack only accept their own incoming webhook addresses —
- * a Discord destination holding a Slack URL would post Discord payloads where
- * Slack cannot read them — and a generic webhook receiver must pass the
- * outbound webhook SSRF rules. All refuse anything else with a 400.
- */
+/** Match each destination type to its endpoint; generic URLs must pass the outbound SSRF checks. */
 function validatedUrl(kind: DestinationKind, raw: string): string {
   if (kind === "webhook") return parseWebhookUrl(raw).toString();
   if (kind === "email") {
@@ -1132,10 +1108,7 @@ export async function deleteNotificationDestination(userId: string, destinationI
   await audit(userId, "destination.delete", row.id, { name: row.name });
 }
 
-/**
- * Send one sample message so the owner can confirm the destination works. One
- * attempt, no retries, plainly fake values.
- */
+/** Send one attempt with fake values to verify the destination. */
 export async function sendTestDestination(
   userId: string,
   destinationId: string,
@@ -1159,7 +1132,7 @@ export async function sendTestDestination(
   return outcome;
 }
 
-// ------------------------------------------------------------------ routing
+// Routing
 
 export async function listProjectNotificationDestinations(
   userId: string,
@@ -1259,7 +1232,7 @@ export async function removeProjectNotificationDestination(
   await audit(userId, "destination.unroute", project.id);
 }
 
-// ------------------------------------------------------------------ sending
+// Sending
 
 export type DestinationSendDeps = {
   lookup?: Lookup;
@@ -1315,11 +1288,7 @@ function destinationTarget(row: DestinationRow): string {
   return parsed.url;
 }
 
-/**
- * Deliver one message to one destination and record the outcome in the
- * delivery ledger: one attempt, a short error code only, never a response
- * body. Never throws.
- */
+/** Deliver once and record a short error code, never the receiver's response body. Never throws. */
 async function deliverToDestination(
   row: DestinationRow,
   project: { id: string | null; slug: string | null },
@@ -1353,9 +1322,7 @@ async function deliverToDestination(
       if (!settings) throw new SmtpSendError("smtp_not_configured");
       await (deps.sendMail ?? sendSmtpMail)(settings, recipient, m.title, `${m.title}\n${m.detail}\n${m.link}`);
     } else if (row.kind === "webhook") {
-      // A generic receiver gets a small JSON body over the same SSRF-checked
-      // transport the signed webhooks use. It is unsigned; owners who need a
-      // signature use a webhook instead.
+      // Generic receivers use the SSRF-checked transport; use a webhook destination when signatures are needed.
       await safePost(
         new URL(url),
         {
@@ -1405,11 +1372,7 @@ async function deliverToDestination(
   };
 }
 
-/**
- * Send one message to every destination the project routes this event group
- * to, recording each outcome in the delivery ledger. Never throws: a broken
- * destination must not affect the alert or the deployment.
- */
+/** Deliver to routed destinations and record each result; failures never affect alerts or deployments. */
 export async function notifyDestinations(
   project: { id: string; slug: string },
   group: NotificationEvent,
@@ -1620,10 +1583,7 @@ export async function replayDestinationEvents(
   return summary;
 }
 
-/**
- * Tell the project's destinations that a custom alert rule fired or recovered.
- * Called from the monitor after it has decided the phase. Never throws.
- */
+/** Send a custom rule alert after the monitor decides its phase; never throws. */
 export async function announceRuleAlert(
   project: { id: string; slug: string; name: string },
   rule: { id?: string; name: string },

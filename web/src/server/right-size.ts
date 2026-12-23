@@ -1,12 +1,6 @@
-/**
- * Suggests a memory and CPU size for an app from what it measured. Nothing is applied: the owner reads the
- * suggestion and decides. The inputs are the per-app samples kept by the monitor (memory in MB, CPU as a
- * share of one core in percent), over up to 14 days.
- *
- * Memory: 115% of the highest daily peak, and never below 128 MiB.
- * CPU: the larger of 115% of the P99 and 150% of the P95, and never below 100 millicores.
- * Percentiles use the nearest-rank method. One CPU core is 1000 millicores, so 1% of a core is 10m.
- * At least 3 UTC days of samples are needed before anything is suggested.
+/** Suggest sizes from up to 14 days of monitor samples; nothing is applied automatically.
+ * Require three UTC days. Memory uses 115% of daily peak (min 128 MiB).
+ * CPU uses max(115% P99, 150% P95) (min 100m); percentiles use nearest rank, one core is 1000m.
  */
 
 export const RIGHT_SIZE_WINDOW_DAYS = 14;

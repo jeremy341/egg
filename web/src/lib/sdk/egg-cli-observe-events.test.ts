@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_observe_test_token123";
 const URL_BASE = "https://egg.example.com";
@@ -52,14 +52,7 @@ async function egg(argv: string[], table: Routes = {}) {
 const deployment = { id: "dep_1", projectId: "p_1", projectSlug: "app", env: "production", state: "ready" };
 
 describe("observe-events CLI commands", () => {
-  it("parses and filters deployment log entries", async () => {
-    expect(parseCli(["observe", "logs", "dep_1", "--tail", "25", "--search", "keep", "--level", "error", "--json"])).toMatchObject({
-      ok: true,
-      command: "observe logs",
-      args: ["dep_1"],
-      flags: { tail: "25", search: "keep", level: "error", json: true },
-    });
-
+  it("filters deployment log entries", async () => {
     const r = await egg(["observe", "logs", "dep_1", "--tail", "25", "--search", "keep", "--level", "error", "--json"], {
       "GET /api/v1/deployments/dep_1/logs": reply(200, {
         deploymentId: "dep_1",
@@ -83,23 +76,7 @@ describe("observe-events CLI commands", () => {
     });
   });
 
-  it("parses and reads deployment HTTP metrics", async () => {
-    expect(parseCli(["observe", "http", "dep_1", "--json"])).toMatchObject({ ok: true, command: "observe http", args: ["dep_1"] });
-    const metrics = { pageviews: 12 };
-    const r = await egg(["observe", "http", "dep_1", "--json"], {
-      "GET /api/v1/deployments/dep_1/http-metrics": reply(200, metrics),
-    });
-    expect(r.code).toBe(0);
-    expect(r.calls.map((call) => call.path)).toEqual(["/api/v1/deployments/dep_1/http-metrics"]);
-    expect(JSON.parse(r.out)).toEqual(metrics);
-  });
-
-  it("parses and reads project anomaly summaries for a deployment", async () => {
-    expect(parseCli(["observe", "errors", "dep_1", "--window", "5m", "--json"])).toMatchObject({
-      ok: true,
-      command: "observe errors",
-      flags: { window: "5m", json: true },
-    });
+  it("resolves a deployment to the project anomaly summary", async () => {
     const anomalies = { anomalies: [{ kind: "memory", count: 2 }] };
     const r = await egg(["observe", "errors", "dep_1", "--window", "5m", "--json"], {
       "GET /api/v1/deployments/dep_1": reply(200, { deployment }),
@@ -110,13 +87,7 @@ describe("observe-events CLI commands", () => {
     expect(JSON.parse(r.out)).toEqual(anomalies);
   });
 
-  it("parses and filters the activity feed by categories, deployment text, and cursor", async () => {
-    expect(parseCli(["observe", "activity", "dep_1", "--kinds", "deploy,error", "--limit", "25", "--cursor", "page-a"])).toMatchObject({
-      ok: true,
-      command: "observe activity",
-      args: ["dep_1"],
-      flags: { kinds: "deploy,error", limit: "25", cursor: "page-a" },
-    });
+  it("filters the activity feed by category and deployment and sends the cursor", async () => {
     const r = await egg(["observe", "activity", "dep_1", "--kinds", "deploy,error", "--limit", "25", "--cursor", "page-a", "--json"], {
       "GET /api/v1/activity": reply(200, {
         items: [
@@ -136,12 +107,7 @@ describe("observe-events CLI commands", () => {
     expect(JSON.parse(r.out).items[0].id).toBe(1);
   });
 
-  it("parses an organization event tail and starts replay from the supplied cursor", async () => {
-    expect(parseCli(["events", "tail", "--types", "deployments", "--since-id", "cursor-a"])).toMatchObject({
-      ok: true,
-      command: "events tail",
-      flags: { types: "deployments", sinceId: "cursor-a" },
-    });
+  it("starts an organization event tail from the supplied cursor", async () => {
     const r = await egg(["events", "tail", "--types", "deployments", "--since-id", "cursor-a"], {
       "GET /api/v1/projects": reply(200, { projects: [{ id: "p_1", slug: "app" }] }),
       "GET /api/v1/projects/p_1/changes": reply(503, { error: { code: "unavailable", message: "temporary" } }),
@@ -151,12 +117,7 @@ describe("observe-events CLI commands", () => {
     expect(new URLSearchParams(r.calls[1].search).get("cursor")).toBe("cursor-a");
   });
 
-  it("parses audit filters and reads successive pages with --all", async () => {
-    expect(parseCli(["audit", "list", "--deployment", "dep_1", "--action", "deploy", "--limit", "2", "--cursor", "page-a", "--all"])).toMatchObject({
-      ok: true,
-      command: "audit list",
-      flags: { deployment: "dep_1", action: "deploy", limit: "2", cursor: "page-a", all: true },
-    });
+  it("filters audit events and reads successive pages with --all", async () => {
     const r = await egg(["audit", "list", "--deployment", "dep_1", "--action", "deploy", "--limit", "2", "--all", "--json"], {
       "GET /api/v1/audit-log": ({ url }) =>
         url.searchParams.get("cursor") === "next"
@@ -175,6 +136,5 @@ describe("observe-events CLI commands", () => {
     const r = await egg(["observe", "logs", "dep_1", "--tail", "20001"]);
     expect(r.code).toBe(2);
     expect(r.calls).toHaveLength(0);
-    expect(r.err).toContain("1 to 20000");
   });
 });

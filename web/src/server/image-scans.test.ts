@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { SCOPES, type Scope } from "@/server/api-tokens";
-import { IMAGE_SCAN_ENDPOINTS, apiListProjectImageScans, apiScanProjectImage } from "@/server/api-v1-image-scans";
+import { apiListProjectImageScans, apiScanProjectImage } from "@/server/api-v1-image-scans";
 import { schema } from "@/server/db";
 import { dockerImageTag } from "@/server/deploy/remote";
 import { serverDiscriminator } from "@/server/deploy/layout";
@@ -181,14 +181,6 @@ describe("scanProjectImage", () => {
 });
 
 describe("image scan API endpoints", () => {
-  it("registers the requested summary-only paths and scopes", () => {
-    expect(IMAGE_SCAN_ENDPOINTS.map(({ method, path, scope }) => ({ method, path, scope }))).toEqual([
-      { method: "POST", path: "/projects/{projectId}/image-scan", scope: "projects:write" },
-      { method: "GET", path: "/projects/{projectId}/image-scans", scope: "projects:read" },
-    ]);
-    expect(IMAGE_SCAN_ENDPOINTS.every((endpoint) => endpoint.untrusted)).toBe(true);
-  });
-
   it("defaults to the current ready release tag and returns only severity counts", async () => {
     const result = await apiScanProjectImage(principal(me.id), dockerProjectId, {});
     const expectedImageRef = dockerImageTag("docker-app", (await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, deploymentId)).get())!.releaseId, false, serverDiscriminator(serverId));

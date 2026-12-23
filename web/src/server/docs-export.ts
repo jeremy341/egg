@@ -1,5 +1,3 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { CONTENT } from "@/app/(docs)/docs/_content";
 import { DOCS_NAV, getSection } from "@/app/(docs)/docs/_data/nav";
 import { SUMMARIES } from "@/app/(docs)/docs/_data/summaries";
 
@@ -299,11 +297,18 @@ export function docsMarkdownPath(slug: string): string {
 }
 
 /** Render the current in-app React docs for a slug as Markdown, or null for an unknown/incomplete slug. */
-export function buildDocsMarkdown(slug: string): string | null {
+// The React renderer and docs content are loaded only when a page is requested. Static imports here
+// would put react-dom/server into every route that shares this module (deploy pipeline, adoption).
+export async function buildDocsMarkdown(slug: string): Promise<string | null> {
   const section = getSection(slug);
+  if (!section) return null;
+  const [{ renderToStaticMarkup }, { CONTENT }] = await Promise.all([
+    import("react-dom/server"),
+    import("@/app/(docs)/docs/_content"),
+  ]);
   const content = CONTENT[slug];
   const summary = SUMMARIES[slug];
-  if (!section || !content || !summary) return null;
+  if (!content || !summary) return null;
 
   const html = renderToStaticMarkup(content());
   const body = normalizeMarkdown(renderNode(parseHtml(html)));

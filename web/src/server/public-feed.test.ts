@@ -375,3 +375,12 @@ describe("GET /api/public/deployments", () => {
     expect(last).toBe(429);
   });
 });
+
+it("does not report installation database failures as authorization failures", async () => {
+  const p = await project("sam/installation-db-error");
+  await ctx.db.run(sql`DROP TABLE github_installations`);
+
+  await expect(setHomepageFeed(sam.id, p.id, true, { visibility: async () => "public" })).rejects.not.toMatchObject({
+    status: 403,
+  });
+});

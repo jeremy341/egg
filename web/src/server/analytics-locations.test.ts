@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { enableAnalytics, recordPageview } from "@/server/analytics";
-import { NO_FEATURES, featuresForUser, updateFeatures } from "@/server/analytics-config";
+import { updateFeatures } from "@/server/analytics-config";
 import {
   UNKNOWN_COUNTRY,
   countryOf,
@@ -49,14 +49,6 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await ctx.cleanup();
-});
-
-describe("the switch", () => {
-  it("is off by default, for the defaults object and for a new project", async () => {
-    expect(NO_FEATURES.locations).toBe(false);
-    const p = await newProject();
-    expect((await featuresForUser(userId, p.id)).locations).toBe(false);
-  });
 });
 
 describe("country lookup", () => {

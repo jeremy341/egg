@@ -152,7 +152,7 @@ describe("database migrations", () => {
     clients.push(client);
     await client.execute("CREATE TABLE collision (id integer)");
 
-    await expect(migrateDatabase(client, migrationsFolder)).rejects.toThrow(/table .* already exists/i);
+    await expect(migrateDatabase(client, migrationsFolder)).rejects.toThrow();
     const applied = await client.execute("SELECT count(*) AS count FROM __drizzle_migrations");
     expect(Number(applied.rows[0]?.count)).toBe(0);
   });

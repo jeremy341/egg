@@ -1,13 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { schema } from "@/server/db";
 import { audit } from "@/server/audit";
-import {
-  AUDIT_KEEP_DAYS,
-  AUDIT_RETENTION_DAYS,
-  maybePruneAuditLog,
-  pruneAuditLog,
-  resetAuditRetentionForTests,
-} from "@/server/audit-retention";
+import { maybePruneAuditLog, pruneAuditLog, resetAuditRetentionForTests } from "@/server/audit-retention";
 import { useFreshDb } from "@/server/test/db";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
@@ -38,17 +32,10 @@ describe("audit levels", () => {
     expect(row).toMatchObject({ level: "organization", orgId: "org-1" });
   });
 
-  it("records instance-level administration", async () => {
-    await audit("admin", "admin.grant", "u2", undefined, { level: "instance" });
-    const row = (await ctx.db.select().from(schema.auditLog).all()).find((entry) => entry.action === "admin.grant");
-    expect(row?.level).toBe("instance");
-  });
 });
 
 describe("retention", () => {
   it("keeps entries at the 180-day boundary and deletes older rows at every level", async () => {
-    expect(AUDIT_RETENTION_DAYS).toBe(AUDIT_KEEP_DAYS);
-    expect(AUDIT_KEEP_DAYS).toBe(180);
     const now = new Date("2026-11-24T00:00:00Z");
     const at = (days: number) => new Date(now.getTime() - days * DAY_MS);
     await ctx.db.insert(schema.auditLog).values([

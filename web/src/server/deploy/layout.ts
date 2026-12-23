@@ -1,8 +1,4 @@
-/**
- * Where things live inside a Nest container, and what they are called.
- * Everything sits under one folder so removing Egg is one `rm -rf`
- * plus deleting the egg-*.service units.
- */
+/** Keep Egg-managed paths under one container folder for removal; this module also defines their names. */
 
 import { createHash } from "node:crypto";
 
@@ -30,13 +26,9 @@ export function currentLink(home: string, slug: string) {
   return `${projectDir(home, slug)}/current`;
 }
 
-/**
- * Runtime variables live beside the release folders, never inside them: a release
- * folder is what a static app serves, so a file there can be fetched over HTTP.
- * `env/<release id>.env` is one release's file (mode 600, folder mode 700), and
- * `current.env` is a link to the file of the release `current` points at. The
- * production unit reads the link, so switching releases switches the variables.
- */
+/** Variables stay outside release folders, which static apps serve over HTTP.
+ * `env/<release id>.env` is one release's file (mode 600, folder mode 700);
+ * `current.env` is a link to the live one. */
 export function envDir(home: string, slug: string) {
   return `${projectDir(home, slug)}/env`;
 }
@@ -56,16 +48,8 @@ export function sharedDir(home: string, slug: string) {
 /** Every unit Egg writes starts with this. */
 export const UNIT_PREFIX = "egg-";
 
-/**
- * A short, stable discriminator derived from the server's id. systemd units,
- * Docker containers, images, Compose projects and their volumes are all
- * host-global: two Nest accounts whose servers point at the same host may pick
- * the same project slug. Folding the server id into every host-global name and
- * ownership marker keeps one account from taking over the other's resources.
- *
- * Eight hex characters (32 bits) keep names readable and well inside the
- * systemd (255 bytes) and Docker (255 chars) limits, even for a 39-char slug.
- */
+/** Host-global names include a server-id prefix so accounts sharing a host cannot claim each other's
+ * units, containers, images, or volumes. The short prefix keeps names within systemd and Docker limits. */
 export function serverDiscriminator(serverId: string): string {
   if (typeof serverId !== "string" || serverId.length === 0) throw new Error("A server id is required for a scoped name.");
   return createHash("sha256").update(serverId).digest("hex").slice(0, 8);
@@ -103,14 +87,8 @@ export function slugify(name: string) {
 /** Release ids are UUIDs: safe in paths and easy to recognise when pruning. */
 export const RELEASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/**
- * How Egg recognises what it created on a container. Anything without
- * a marker belongs to the user and is never overwritten, stopped or removed.
- *
- * A unit carries a comment line near the top. A project
- * folder carries a marker file; older folders are recognised by holding only
- * the entries we create (releases, incoming, shared, current) and no .git.
- */
+/** Ownership markers distinguish Egg resources from user resources; unmarked files are never changed.
+ * Legacy project folders are recognized by their Egg-only contents. */
 export const UNIT_MARKER = "# egg:managed";
 export const FOLDER_MARKER = ".egg-managed";
 

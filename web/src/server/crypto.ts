@@ -10,12 +10,7 @@ import {
 } from "node:crypto";
 import { config } from "@/server/config";
 
-/**
- * Sealing for secrets stored in the database (SSH private keys, env vars).
- * AES-256-GCM with a key derived from APP_SECRET. Each value gets its own
- * random IV, and a context string is bound in as additional authenticated
- * data so a sealed value cannot be moved to a different row or purpose.
- */
+/** AES-256-GCM sealing for stored secrets; row/purpose context is authenticated to prevent moving ciphertext. */
 
 const VERSION = "v1";
 
@@ -73,12 +68,7 @@ export function sha256Hex(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/**
- * A keyed digest (HMAC-SHA256) for correlating a value without storing it, such
- * as a rate-limit source. The key is derived from APP_SECRET with a purpose
- * label, so the digest cannot be recomputed from the database alone and one
- * purpose's digests never match another's.
- */
+/** Purpose-keyed HMAC for correlating values without storing them; digests from different purposes do not match. */
 export function keyedDigestHex(purpose: string, value: string): string {
   const subkey = hkdfSync(
     "sha256",

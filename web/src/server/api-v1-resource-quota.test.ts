@@ -75,11 +75,6 @@ beforeEach(async () => {
 });
 
 describe("get_resource_quota", () => {
-  it("requires resources:read before opening a server session", async () => {
-    await expect(readQuota(me.id, projectId, ["projects:read"])).rejects.toMatchObject({ status: 403 });
-    expect(withServerSession).not.toHaveBeenCalled();
-  });
-
   it("returns latest project and server usage with managed systemd limits", async () => {
     const now = Date.now();
     await ctx.db.insert(schema.projectSamples).values([

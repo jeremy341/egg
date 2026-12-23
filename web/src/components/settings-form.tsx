@@ -14,6 +14,7 @@ import {
   storeAppearance,
 } from "@/components/appearance";
 import { CustomThemesSection } from "@/components/custom-themes";
+import { DisplaySettings } from "@/components/display-settings";
 import { Segmented } from "@/components/segmented";
 import { Card } from "@/components/settings-ui";
 import { CharacterAvatar } from "@/components/ui/character-avatar";
@@ -324,7 +325,7 @@ export function SettingsForm({
       <Card
         id="profile-heading"
         title="Profile"
-        description={`Shown in the menu and on your account page. Not used in any address, and two people can share a name. Without one, Egg shows your Hack Club name (${hackClubName}).`}
+        description={`Shown in the menu and on your account page. Not used in any address, and two people can share a name. Without one, Egg shows your sign-in name (${hackClubName}).`}
         footer={footer("profile")}
       >
         <div className="space-y-6">
@@ -337,7 +338,7 @@ export function SettingsForm({
             <Field
               label="Display name"
               htmlFor={nameId}
-              hint={`Up to ${NAME_MAX} characters. Leave it empty to use your Hack Club name.`}
+              hint={`Up to ${NAME_MAX} characters. Leave it empty to use your sign-in name.`}
               hintId={`${nameId}-hint`}
               error={nameError}
               errorId={`${nameId}-error`}
@@ -377,7 +378,7 @@ export function SettingsForm({
             </label>
             <p id={`${showNameId}-hint`} className="max-w-[60ch] pl-7 text-label text-muted-foreground">
               Public status pages and the Egg homepage show your display name. With this off they say &ldquo;Someone&rdquo;.
-              Your Hack Club name is never shown on public pages.
+              Your sign-in name is never shown on public pages.
             </p>
           </div>
 
@@ -414,7 +415,7 @@ export function SettingsForm({
       <Card
         id="appearance-heading"
         title="Appearance"
-        description="Theme and spacing. They apply straight away and follow you to other devices."
+        description="Theme, spacing and reading. Changes apply straight away. Theme and density follow you to other devices."
         footer={footer("appearance")}
       >
         <div className="space-y-6">
@@ -515,6 +516,8 @@ export function SettingsForm({
               ]}
             />
           </Fieldset>
+
+          <DisplaySettings />
         </div>
       </Card>
 

@@ -117,7 +117,7 @@ const SWITCH_OFF: [string, ReactNode][] = [
     "403. Turn on Removing leftovers. Leftovers stay listed while it is off.",
   ],
   [
-    "Confirm with Hack Club first. Turning this on needs a sign-in in the last 5 minutes.",
+    "Confirm your sign-in first. Turning this on needs a sign-in in the last 5 minutes.",
     "403. Flip the switch again. It sends you through Hack Club and back to Account, where the switch is applied.",
   ],
 ];
@@ -686,7 +686,8 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       </Callout>
 
       {limits("security-limits", [
-        ["Session", "30 days", "The cookie and the stored session both expire. Sign in again.", "server/auth/session.ts (SESSION_DAYS)"],
+        ["Session", "30 days by default; 1 to 90", "The cookie and stored session expire. A configured idle timeout can expire it sooner. Sign in again.", "server/config.ts (SESSION_MAX_DAYS, SESSION_IDLE_HOURS)"],
+        ["Browser sessions per account", "Unlimited by default; 1 to 100", "A new sign-in removes the oldest sessions above the limit.", "server/config.ts (SESSION_MAX_PER_USER)"],
         ["Fresh sign-in", "5 minutes", "Older than that, turning on Terminal or File changes sends you to Hack Club again, and turning on password sign-in is refused until you sign in again.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
         ["Sign-in handshake", "10 minutes", "A sign-in that takes longer fails. Start again from the login page, in one browser.", "app/api/auth/login/route.ts (maxAge)"],
         ["Sign-in attempts", "20 a minute per address", "A redirect to the login page. Wait a minute.", "server/rate-limit.ts (RATE_LIMITS.signIn)"],
@@ -939,11 +940,11 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
   account: () => (
     <Section
       id="account"
-      intro="Your Hack Club sign-in, the Settings page, the browsers that are signed in, the cards on the Account page, and how to delete your account."
+      intro="Your Hack Club sign-in, the Settings page, the browsers that are signed in, how to download your data, and how to delete your account."
     >
       <P>
         Open Account from the account menu. It has cards for Profile, GitHub, Container permissions, Webhooks,
-        Signed-in browsers and Delete account. How Egg looks and what new projects start with are on a separate
+        Where you are signed in, Your data and Delete account. How Egg looks and what new projects start with are on a separate
         page, Settings, which is in the same menu.
       </P>
       <List>
@@ -1013,6 +1014,11 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ],
           ["Appearance, Density", "Comfortable or Compact", "Comfortable"],
           [
+            "Appearance, Reading and logs",
+            "Typeface (default, high legibility or dyslexia-friendly), text size (default, large or larger), contrast (device or more), transparency (device or reduce) and log timestamps (default, 24-hour, 12-hour or ISO UTC). Saved in this browser only.",
+            "Default or Device",
+          ],
+          [
             "Deploys, Default branch",
             "A valid git branch name of up to 100 characters. It is filled in as the production branch when you add a project from a pasted repository URL. A repository you pick from GitHub keeps its own default branch.",
             <C key="b">main</C>,
@@ -1067,19 +1073,19 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       {steps("account-signin-steps", "Sign in", [
         { title: "Open the login page", body: "Its heading is “Log in to Egg”." },
         { title: "Press Continue with Hack Club", body: "Approve at Hack Club." },
-        { title: "Land on Projects", body: "Egg sets a session cookie that lasts 30 days." },
+        { title: "Land on Projects", body: "Egg sets a session cookie that lasts 30 days by default." },
       ])}
       <P>
         The account menu has <B>Sign out</B>. It ends this browser’s session and closes every terminal your account
-        has open. Some switches ask you to confirm with Hack Club again. That is a second sign-in that counts for 5
-        minutes, and it must be the same Hack Club account. A copy of Egg running in local mode has no Hack Club
-        account, so it skips the confirmation.
+        has open. Some switches and the data download ask you to confirm with Hack Club again. That is a second
+        sign-in that counts for 5 minutes, and it must be the same Hack Club account. A copy of Egg running in local
+        mode has no Hack Club account, so it skips the confirmation.
       </P>
       <P>
         Hack Club is the way to sign in until you add another. The <B>Sign in with a password</B> card on Account
         can also turn on sign-in with your email and a password. It is off until you turn it on. You can turn it on
-        only within 5 minutes of a Hack Club sign-in. If your last one is older, Egg answers “Confirm with Hack Club
-        first. Turning on password sign-in needs a sign-in in the last 5 minutes.” Sign in with Hack Club again, then
+        only within 5 minutes of a sign-in. If your last one is older, Egg answers “Confirm your sign-in
+        first. Turning on password sign-in needs a sign-in in the last 5 minutes.” Sign in again, then
         retry. The account must share an email address with Egg, the password needs at least 12 characters, and Egg
         shows a recovery key during setup, which you confirm you saved before the password is accepted. You cannot turn it
         off if it would leave you with no way to sign in.
@@ -1095,10 +1101,19 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       )}
       <H2 id="account-sessions" />
       <P>
-        The Signed-in browsers card lists each session with a label such as “Chrome on Windows” and when it was
-        signed in. This one has a “This browser” badge. Press <B>Sign out</B> on another to end it, or{" "}
-        <B>Sign out everywhere else</B> to end them all. Ending another session closes every terminal your account
-        has open, because a terminal belongs to the account and not to one browser.
+        The “Where you are signed in” card lists active sessions with a short browser label, when each signed in and
+        when it expires. “This browser” marks the current session; “Fresh sign-in” means it was confirmed in the last
+        five minutes. Press <B>Sign out</B> on another browser to end it, or <B>Sign out everywhere else</B> to end
+        them all. Ending another session closes every terminal your account has open, because a terminal belongs to
+        the account and not to one browser.
+      </P>
+      <H2 id="account-export" />
+      <P>
+        Choose <B>Download my data</B> on Account for a versioned JSON file of your profile, servers, projects,
+        environment variable names, deployments, domains, settings, sessions, activity and memberships. It includes
+        names and safe metadata for keys and access tokens, never their key or token material, hashes, or environment
+        variable values. Notification destinations are masked and their URLs are left out. Egg asks for a sign-in
+        from the last five minutes before preparing the file.
       </P>
       <H2 id="account-delete" />
       {steps("account-delete-steps", "Delete your account", [
@@ -1114,8 +1129,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       </P>
 
       {limits("account-limits", [
-        ["Session", "30 days", "Sign in again.", "server/auth/session.ts (SESSION_DAYS)"],
-        ["Fresh sign-in", "5 minutes", "It matters only for turning on Terminal, File changes or password sign-in.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
+        ["Session", "30 days by default; 1 to 90", "Sign in again, or after the configured idle timeout.", "server/config.ts (SESSION_MAX_DAYS, SESSION_IDLE_HOURS)"],
+        ["Browser sessions per account", "Unlimited by default; 1 to 100", "A new sign-in removes the oldest sessions above the limit.", "server/config.ts (SESSION_MAX_PER_USER)"],
+        ["Fresh sign-in", "5 minutes", "It matters for turning on Terminal, File changes, password sign-in or downloading data.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
         ["Sign-in handshake", "10 minutes", "Start again from the login page, in one browser.", "app/api/auth/login/route.ts (maxAge)"],
         ["Sign-in attempts", "20 a minute per address", "A redirect to the login page. Wait a minute.", "server/rate-limit.ts (RATE_LIMITS.signIn)"],
         ["Servers", "5 per account", "“You can connect up to 5 servers.”", "server/servers.ts (MAX_SERVERS_PER_USER)"],
@@ -1149,7 +1165,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         title: "End a lost laptop’s session",
         given: "You signed in on a laptop you no longer have.",
         steps: [
-          { title: "Open Account", body: "Find the other row under Signed-in browsers." },
+          { title: "Open Account", body: "Find the other row under Where you are signed in." },
           { title: "Press Sign out", body: "Use the button on that row." },
         ],
         result: "The row disappears and any terminal that session had open closes. This browser stays signed in.",
@@ -1158,7 +1174,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         title: "Start clean after a scare",
         given: "You think a token or a cookie may have leaked.",
         steps: [
-          { title: "Sign out everywhere else", body: "Press it on the Signed-in browsers card. Every other session ends and your terminals close." },
+          { title: "Sign out everywhere else", body: "Press it on the Where you are signed in card. Every other session ends and your terminals close." },
           { title: "Revoke the tokens", body: "On the Developer page, press Revoke on each token you do not recognise." },
           { title: "Read Activity", body: "Set Kind to Access and tokens and look for entries you did not make." },
         ],
@@ -1701,7 +1717,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         caption="Sign-in"
         head={["What", "Limit", "Set in"]}
         rows={[
-          ["Session", "30 days.", <C key="1">SESSION_DAYS, server/auth/session.ts</C>],
+          ["Session", "30 days by default; up to 90 days.", <C key="1">SESSION_MAX_DAYS, server/config.ts</C>],
+          ["Idle sign-in timeout", "Off by default.", <C key="session-idle">SESSION_IDLE_HOURS, server/config.ts</C>],
+          ["Browser sessions per account", "Unlimited by default.", <C key="session-cap">SESSION_MAX_PER_USER, server/config.ts</C>],
           ["Fresh sign-in", "5 minutes.", <C key="2">REAUTH_WINDOW_MS, server/auth/session.ts</C>],
           ["Sign-in handshake", "10 minutes.", <C key="3">app/api/auth/login/route.ts</C>],
           ["Sign-in attempts", "20 a minute per address. Counted only when TRUST_PROXY is on.", <C key="4">RATE_LIMITS.signIn, server/rate-limit.ts</C>],

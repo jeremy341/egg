@@ -28,7 +28,7 @@ export const accessSettingsInput = z.object({
 }).strict();
 export type AccessSettingsView = { mode: "open" | "password" | "sign_in" | "basic-auth"; excludedPaths: string[]; passwordSet: boolean };
 
-async function accessTable() {
+export async function ensureAccessProtectionTable() {
   const db = await getDb();
   await db.run(sql`CREATE TABLE IF NOT EXISTS project_access_protection (
     project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -38,33 +38,38 @@ async function accessTable() {
   return db;
 }
 
+export function parseStoredAccessProtection(configJson: string): AccessProtectionConfig {
+  let value: unknown;
+  try {
+    value = JSON.parse(configJson);
+  } catch {
+    throw new Error("Stored project access settings are invalid");
+  }
+  const parsed = accessProtectionConfigSchema.safeParse(value);
+  if (!parsed.success) throw new Error("Stored project access settings are invalid");
+  return parsed.data;
+}
+
 /** Publicly safe mode lookup used only by the Egg sign-in callback. */
 export async function getProjectAccessMode(projectId: string): Promise<AccessSettingsView["mode"]> {
-  const db = await accessTable();
+  const db = await ensureAccessProtectionTable();
   const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${projectId}`);
   if (!row) return "open";
-  let stored: unknown;
-  try { stored = JSON.parse(row.config_json); } catch { throw new Error("Stored project access settings are invalid"); }
-  const parsed = accessProtectionConfigSchema.safeParse(stored);
-  if (!parsed.success) throw new Error("Stored project access settings are invalid");
-  return parsed.data.mode === "off" ? "open" : parsed.data.mode === "egg" ? "sign_in" : parsed.data.mode;
+  const stored = parseStoredAccessProtection(row.config_json);
+  return stored.mode === "off" ? "open" : stored.mode === "egg" ? "sign_in" : stored.mode;
 }
 
 /** Owner-only settings view; credential material is never returned. */
 export async function getAccessSettings(userId: string, projectId: string): Promise<AccessSettingsView> {
   const project = await getProjectForUser(userId, projectId);
-  const db = await accessTable();
+  const db = await ensureAccessProtectionTable();
   const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${project.id}`);
   if (!row) return { mode: "open", excludedPaths: [], passwordSet: false };
-  let stored: unknown;
-  try { stored = JSON.parse(row.config_json); } catch { throw new Error("Stored project access settings are invalid"); }
-  const parsed = accessProtectionConfigSchema.safeParse(stored);
-  if (!parsed.success) throw new Error("Stored project access settings are invalid");
-  const value = parsed.data;
+  const settings = parseStoredAccessProtection(row.config_json);
   return {
-    mode: value.mode === "off" ? "open" : value.mode === "egg" ? "sign_in" : value.mode,
-    excludedPaths: value.excludedPaths,
-    passwordSet: "passwordHash" in value,
+    mode: settings.mode === "off" ? "open" : settings.mode === "egg" ? "sign_in" : settings.mode,
+    excludedPaths: settings.excludedPaths,
+    passwordSet: "passwordHash" in settings,
   };
 }
 
@@ -73,27 +78,24 @@ export async function saveAccessSettings(userId: string, projectId: string, raw:
   const input = accessSettingsInput.safeParse(raw);
   if (!input.success) throw new HttpError(400, input.error.issues[0]?.message ?? "Invalid access settings", "validation");
   const project = await getProjectForUser(userId, projectId);
-  const db = await accessTable();
+  const db = await ensureAccessProtectionTable();
   const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${project.id}`);
-  let stored: unknown;
-  if (row) {
-    try { stored = JSON.parse(row.config_json); } catch { throw new Error("Stored project access settings are invalid"); }
-  }
-  const previous = row ? accessProtectionConfigSchema.safeParse(stored) : null;
-  if (row && previous && !previous.success) throw new Error("Stored project access settings are invalid");
+  const previous = row ? parseStoredAccessProtection(row.config_json) : null;
   let passwordHash: string | undefined;
   if (input.data.mode === "password") {
     if (input.data.password) passwordHash = await hashAccessPassword(input.data.password);
-    else if (previous?.success && "passwordHash" in previous.data) passwordHash = previous.data.passwordHash;
-    if (!passwordHash) throw new HttpError(400, "Set a password for shared-password mode.", "validation");
+    else if (previous && "passwordHash" in previous) passwordHash = previous.passwordHash;
   }
   let next: AccessProtectionConfig;
   if (input.data.mode === "open") next = { mode: "off", excludedPaths: input.data.excludedPaths };
   else if (input.data.mode === "sign_in") next = { mode: "egg", excludedPaths: input.data.excludedPaths };
-  else if (input.data.mode === "password") next = { mode: "password", passwordHash: passwordHash!, excludedPaths: input.data.excludedPaths };
+  else if (input.data.mode === "password") {
+    if (!passwordHash) throw new HttpError(400, "Set a password for shared-password mode.", "validation");
+    next = { mode: "password", passwordHash, excludedPaths: input.data.excludedPaths };
+  }
   else {
-    if (!previous?.success || previous.data.mode !== "basic-auth") throw new HttpError(400, "Basic authentication requires server-side username credentials.", "validation");
-    next = { ...previous.data, excludedPaths: input.data.excludedPaths };
+    if (!previous || previous.mode !== "basic-auth") throw new HttpError(400, "Basic authentication requires server-side username credentials.", "validation");
+    next = { ...previous, excludedPaths: input.data.excludedPaths };
   }
   const serialized = JSON.stringify(next);
   await db.run(sql`INSERT INTO project_access_protection(project_id, config_json, updated_at)
@@ -115,9 +117,9 @@ function derivePassword(password: string, salt: Buffer): Promise<Buffer> {
 
 /** Salted scrypt password verifier; the plaintext password is never retained. */
 export async function hashAccessPassword(password: string): Promise<string> {
-  const value = passwordInput.parse(password);
+  const validatedPassword = passwordInput.parse(password);
   const salt = randomBytes(16);
-  const key = await derivePassword(value, salt);
+  const key = await derivePassword(validatedPassword, salt);
   return `scrypt$32768$8$1$${salt.toString("base64url")}$${key.toString("base64url")}`;
 }
 

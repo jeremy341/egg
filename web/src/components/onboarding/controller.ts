@@ -14,6 +14,7 @@ import {
   type Signals,
   type View,
 } from "@/lib/onboarding-flow";
+import { reachable } from "@/lib/onboarding-folds";
 import type { Chapter, MarkStatus, Marks, OnboardingFacts } from "@/lib/onboarding-marks";
 import { clearReplay, peekReplay } from "@/components/onboarding/replay";
 import { endTour, hideStep, showStep, type StepHandlers, type StepSpec } from "@/components/onboarding/tour";
@@ -89,7 +90,8 @@ export function readSignals(root: ParentNode = document): Signals {
   let deployment: Signals["deployment"] = null;
   for (const el of root.querySelectorAll<HTMLElement>("[data-tour]")) {
     const name = el.dataset.tour;
-    if (!name || !isRendered(el) || present.has(name)) continue;
+    // A target folded away in a closed section counts: the step opens the section (tour.ts).
+    if (!name || present.has(name) || !reachable<HTMLElement>(el, isRendered)) continue;
     present.add(name);
     if (name === "repo-source" && isGithubState(el.dataset.tourState)) github = el.dataset.tourState;
     if (name === "test-failure") testFailure = el.textContent?.replace(/\s+/g, " ").trim() || "";

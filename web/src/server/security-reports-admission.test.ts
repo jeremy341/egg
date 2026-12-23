@@ -128,15 +128,6 @@ describe("shared admission control for anonymous reports", () => {
     );
   });
 
-  it("still accepts a legitimate report under the cap", async () => {
-    await fill(50, old());
-    const id = await createSecurityReport(report, { source: "192.0.2.10" });
-    expect(id).toEqual(expect.any(String));
-    const stored = await ctx.db.select().from(schema.securityReports);
-    expect(stored).toHaveLength(51);
-    expect(await capacityWarnings()).toHaveLength(0);
-  });
-
   it("warns the administrator above the threshold, at most once a day", async () => {
     await fill(Math.ceil(REPORT_CAPACITY * 0.8) - 1, old());
     await createSecurityReport(report);

@@ -7,12 +7,7 @@ import { HttpError } from "@/server/http";
 import { clientIdForToken, getClient, hashToken, revokeToken } from "@/server/oauth";
 import { clientIp, rateLimiter } from "@/server/rate-limit";
 
-/**
- * RFC 7009 token revocation. A token that is unknown, expired or already
- * revoked is a successful no-op: an attacker who guesses a value learns
- * nothing, and a client can forget a token it no longer has. As on the token
- * endpoint, failures use OAuth error objects rather than the app's API shape.
- */
+/** Unknown or expired tokens are successful no-ops to prevent token probing. */
 
 const MAX_BODY_BYTES = 16 * 1024;
 const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };

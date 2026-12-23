@@ -2,12 +2,6 @@ import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/ssr";
 import { commitUrl } from "@/lib/github";
 import { cn } from "@/lib/utils";
 
-/**
- * A short commit SHA. It links to the commit on GitHub (new tab) when the
- * repository and the full SHA are known, and is plain text otherwise, so there
- * is never a dead link. Inside a row whose main link is stretched over it, the
- * anchor sits above that link (`relative z-10`) instead of nested in it.
- */
 export function CommitLink({
   repo,
   sha,

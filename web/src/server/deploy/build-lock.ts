@@ -1,31 +1,8 @@
 import { and, eq, isNull, or } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 
-/**
- * One build at a time on a container, so a preview build cannot starve a production
- * build of memory, and so two source extractions cannot both measure the same free disk
- * space. The lock is two columns on the server row (holder and last renewal) and is shared
- * by all Egg workers.
- *
- * How the lock ends, and what a waiting build may do about it:
- *
- *  - A build that finishes, fails or is canceled gives the lock back, but only after it has
- *    confirmed on the container that its own build scope is stopped and its files are removed.
- *    If it could not confirm that (the connection died, the cleanup did not run), it keeps the
- *    lock and stops renewing it, so the lock goes stale instead of opening early.
- *  - A lock that was not renewed for LOCK_STALE_AFTER_MS is stale. A stale lock is never taken
- *    blindly: its holder may be a paused Egg worker whose build is still running on the
- *    container. A waiting build first has to verify over its own SSH session that no
- *    egg-build scope is running (stopping any that is) and that the holder's leftovers are
- *    removed. That is the `verifyStale` callback. Only when it succeeds is the lock taken, with a
- *    compare-and-swap on the stale holder and its timestamp, so of several waiting builds only
- *    one takes it and the others go back to waiting. If the check fails, the waiting build fails
- *    closed with the callback's error, and the lock stays as it was.
- *  - A holder that comes back after its lock was taken has its renewal refused. It is then told
- *    (`handle.lost`) and has to stop its own build.
- *
- * Without a `verifyStale` callback a stale lock is never taken at all.
- */
+/** Serializes builds per container across Egg workers. A stale lock is released only after SSH
+ * confirms the prior build scope stopped and its files were removed. */
 export const LOCK_STALE_AFTER_MS = 90_000;
 export const LOCK_RENEW_EVERY_MS = 20_000;
 export const LOCK_POLL_MS = 3_000;
@@ -57,12 +34,8 @@ export async function tryAcquireBuildLock(
   return taken.length === 1;
 }
 
-/**
- * Take a stale lock over, only if it still has exactly the holder and timestamp that were seen
- * when it was found stale. A renewal, a release or another build's takeover in between changes
- * one of them, and then this returns false and changes nothing. The caller must already have
- * verified that the stale holder's remote build is stopped.
- */
+/** Compare-and-swap the observed stale holder and timestamp; callers must first verify its remote build
+ * has stopped. */
 export async function takeOverBuildLock(
   serverId: string,
   stale: StaleLock,
@@ -114,11 +87,7 @@ export type BuildLockOptions = {
   signal?: AbortSignal;
   /** Called once, when the lock is taken by someone else and this build has to wait. */
   onWait?: () => void;
-  /**
-   * Called with a stale lock's holder. It must check on the container that the holder's build is
-   * stopped and clean up after it, and throw if it cannot confirm that. When it returns, the lock
-   * is taken over (compare-and-swap). Without it a stale lock fails the wait.
-   */
+  /** Verify and clean up the stale holder's remote build before compare-and-swap takeover. */
   verifyStale?: (stale: StaleLock) => Promise<void>;
   pollMs?: number;
   maxWaitMs?: number;
@@ -149,12 +118,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", done, { once: true });
   });
 
-/**
- * Run `fn` while holding the server's build lock, waiting for the build ahead if there is
- * one. `fn` is told whether it had to wait (a stale lock that was taken over counts as waiting,
- * because the disk may have changed). A canceled deployment stops waiting at once and never
- * takes the lock.
- */
+/** Run under the per-server build lock; cancellation stops waiting, and stale-lock takeover counts as waiting. */
 export async function withBuildLock<T>(
   serverId: string,
   holder: string,
@@ -179,7 +143,7 @@ export async function withBuildLock<T>(
     if (!lock.at || Date.now() - lock.at.getTime() >= staleAfterMs) {
       if (!options.verifyStale) {
         throw new BuildLockError(
-          "A previous build lock expired without confirming that its remote process stopped, and nothing here could check. The build was not started."
+          "The previous build lock expired, but its remote process could not be verified. The build was not started."
         );
       }
       const stale: StaleLock = { holder: lock.holder, at: lock.at ?? null };

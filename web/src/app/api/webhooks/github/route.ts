@@ -8,53 +8,19 @@ import { claimDelivery, handleGithubEvent, matchesWebhookEventShape, releaseDeli
 import { HttpError } from "@/server/http";
 import { maintenanceState } from "@/server/maintenance";
 
-/**
- * Largest body read from GitHub. GitHub allows deliveries of up to 25 MB, but
- * Egg acts on only five events (ping, push, installation, pull_request,
- * repository), and their payloads are normally a few KB. A push lists the files
- * changed in its head commit and a pull request carries its description, so 5 MiB
- * leaves room for large ones. A bigger delivery is refused with 413 and is not
- * recorded, so GitHub's redelivery is the way to retry it. Egg's security page
- * reads this value (see security-facts), so change both together.
- */
+/** 5 MiB bounds large supported events; the security page's `security-facts` mirrors this limit. */
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 /** A body that stops arriving for this long is dropped, which frees its in-flight slot. */
 const BODY_IDLE_TIMEOUT_MS = 15_000;
-/**
- * The whole body must arrive within this long. GitHub gives up on a delivery after 10 seconds,
- * so a real one is never this slow; without it a few connections sending a byte at a time
- * could hold every in-flight slot and shut real deliveries out.
- */
+/** Bounds slow body reads so they cannot occupy every in-flight slot. */
 const BODY_DEADLINE_MS = 30_000;
 const SIGNATURE_FORMAT = /^sha256=[0-9a-f]{64}$/;
-/**
- * A global ceiling on verified deliveries, even when no client address is known
- * (TRUST_PROXY off). It is counted only AFTER the HMAC has been verified: a
- * flood of well-formed but wrong signatures cannot burn the shared budget and
- * 429 genuine GitHub deliveries, and without the secret a flood has to hold one
- * of the few body-read slots to cost anything at all. Set above any real GitHub
- * delivery rate so legitimate events are never lost.
- */
+/** Count only verified deliveries so bad signatures cannot exhaust the shared limit. */
 const GLOBAL_WEBHOOK_LIMIT = 120;
 const GLOBAL_WEBHOOK_WINDOW_MS = 60_000;
 const GLOBAL_WEBHOOK_KEY = "webhook-global";
 
-/**
- * PRE-READ admission. HMAC can only be checked after the whole body arrives, so
- * an attacker can send a well-formed signature header and trickle bytes to hold
- * a body-read slot. Two cheap gates run before the read:
- *
- * - a global in-flight counter capped at one LESS than the body-read pool, so at
- *   least one read slot is always reserved for a verified/known source;
- * - a per-source concurrency cap, so one address cannot even fill that smaller
- *   counter (when no address is trusted there is no key to cap, but the global
- *   counter and the read deadlines still bound the damage).
- *
- * A source that has delivered one verified event is remembered and skips both
- * gates. That is the "never ban GitHub" property: a real delivery from a known
- * address can always use the reserved slot, and nothing here ever bans an
- * address (see admitRequest, whose webhook bucket is also ban-free).
- */
+/** Bound unverified body reads and reserve capacity for previously verified sources. */
 export const webhookPreReads = new InFlightLimit(webhookBodyReads.max - 1);
 export const webhookPreReadsBySource = new KeyedInFlight(1);
 const MAX_KNOWN_SOURCES = 512;
@@ -77,7 +43,7 @@ export function resetWebhookAdmissionForTests(): void {
 }
 
 function maintenanceResponse() {
-  return NextResponse.json({ error: { code: "maintenance", message: "GitHub events are paused during maintenance. Redeliver this event from GitHub after the window ends; Egg has not recorded it as handled." } }, { status: 503, headers: { "Retry-After": "60" } });
+  return NextResponse.json({ error: { code: "maintenance", message: "GitHub events are paused. Egg has not recorded this delivery as handled; redeliver it after maintenance." } }, { status: 503, headers: { "Retry-After": "60" } });
 }
 
 function sameSignature(expected: string, given: string): boolean {
@@ -86,11 +52,7 @@ function sameSignature(expected: string, given: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/**
- * Read the body while hashing it, then compare the HMAC in constant time.
- * Returns null for a bad signature. The signature covers the whole body, so it
- * can only be checked at the end; the hash is fed chunk by chunk meanwhile.
- */
+/** Hash raw body bytes as they arrive, then compare the HMAC in constant time. */
 async function readSignedBody(req: NextRequest, secret: string, signature: string): Promise<Buffer | null> {
   const mac = createHmac("sha256", secret);
   const bytes = await readBytesLimited(req, MAX_BODY_BYTES, {
@@ -101,13 +63,7 @@ async function readSignedBody(req: NextRequest, secret: string, signature: strin
   return sameSignature(`sha256=${mac.digest("hex")}`, signature) ? bytes : null;
 }
 
-/**
- * GitHub webhook. Public by design, so the only thing that lets a request in
- * is a valid HMAC signature over the raw body. Requests are refused before any
- * body is read when they lack a length, declare too much, or carry a signature
- * that is missing or malformed. Only then is a slot taken for the read, and at
- * most a few bodies are read at once.
- */
+/** Public endpoint: reject malformed headers before buffering and verify an HMAC over the raw body. */
 export async function POST(req: NextRequest) {
   const secret = config().GITHUB_WEBHOOK_SECRET;
   if (!secret) {
@@ -134,17 +90,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Cheap PRE-READ admission. HMAC cannot be checked until the body is in, so
-  // the unverified starts are bounded here instead: one global counter with a
-  // slot held back for known sources, plus a per-address cap. No address means
-  // no key to cap (GitHub is anonymous then too), so only the global counter
-  // applies - never a ban or a shared-key refusal that could block GitHub.
+  // Bound unverified readers before HMAC verification; known sources retain reserved capacity.
   const source = clientIp(req.headers);
   const known = source !== null && knownSources.has(source);
   const releasePre = known ? null : webhookPreReads.acquire();
   const releaseSource = known || source === null ? null : webhookPreReadsBySource.acquire(source);
-  // No address means no key to cap, so a null per-source handle is expected
-  // there (and for known sources); only a failed acquire is a refusal.
+  // A missing per-source handle is expected without an address or for a known source.
   const refused = (!known && releasePre === null) || (!known && source !== null && releaseSource === null);
   if (refused) {
     releasePre?.();
@@ -176,11 +127,9 @@ export async function POST(req: NextRequest) {
     releaseSource?.();
   }
   if (!body) return NextResponse.json({ error: "bad signature" }, { status: 401 });
-  // A source that signed one delivery correctly is known from then on and uses
-  // the reserved read slot, so a trickle flood cannot shut out its redeliveries.
+  // Known sources bypass the pre-read caps so an unverified flood cannot block redeliveries.
   rememberVerifiedSource(source);
-  // Only now, on a verified delivery, does the shared global ceiling count: wrong
-  // signatures were refused without ever touching it (see GLOBAL_WEBHOOK_LIMIT).
+  // Count only verified deliveries against the global ceiling.
   const global = rateLimiter().check(GLOBAL_WEBHOOK_KEY, GLOBAL_WEBHOOK_LIMIT, GLOBAL_WEBHOOK_WINDOW_MS);
   if (!global.allowed) {
     return NextResponse.json(
@@ -200,11 +149,9 @@ export async function POST(req: NextRequest) {
   if (!matchesWebhookEventShape(event, payload)) {
     return NextResponse.json({ handled: false, deployments: [], note: "unsupported event or payload" });
   }
-  // Pause every event, including preview removal and installation/repository
-  // updates. Do not consume replay state for an event that was not processed.
+  // Do not claim replay state while maintenance prevents event handling.
   if ((await maintenanceState()).active) return maintenanceResponse();
-  // GitHub signs the body, not the event header. Bind both into the key so an
-  // invalid/alternate label cannot consume the digest for a correctly labeled event.
+  // The event header is unsigned, so include it in the replay key with the signed body.
   const eventHash = createHash("sha256").update(event).update("\0").update(raw).digest("hex");
   if (!(await claimDelivery(eventHash))) {
     return NextResponse.json({ handled: false, deployments: [], note: "duplicate delivery" });

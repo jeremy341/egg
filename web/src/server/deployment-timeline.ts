@@ -12,11 +12,7 @@ function outcomeOf(metadata: string): TimelineMetric["outcome"] {
   }
 }
 
-/**
- * The timeline of one deployment. Read only: it uses the deployment row, the stage measurements the
- * pipeline already writes and the log lines the caller already loaded. The caller has checked that
- * the person may read this deployment.
- */
+/** Build a read-only timeline from the deployment, recorded stage metrics, and already-loaded logs. */
 export async function deploymentTimeline(deploymentId: string, logs: TimelineLog[]): Promise<Timeline | null> {
   const db = await getDb();
   const dep = await db.select().from(schema.deployments).where(eq(schema.deployments.id, deploymentId)).get();

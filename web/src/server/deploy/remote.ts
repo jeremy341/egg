@@ -16,11 +16,7 @@ import {
   sharedDir,
 } from "@/server/deploy/layout";
 
-/**
- * Shell scripts that run on the Nest container (fed to `bash -s`). Every
- * interpolated value goes through shellQuote, and ids and slugs are validated
- * before they get here, so nothing user-supplied is ever left unquoted.
- */
+/** Remote scripts use `bash -s`; quote interpolated values and validate ids/slugs before building them. */
 
 const HEAD = "set -euo pipefail\n";
 
@@ -31,13 +27,8 @@ export function ownershipMarker(slug: string, scope?: string) {
   return `${UNIT_MARKER} project=${slug}${scope ? ` scope=${scope}` : ""}\n`;
 }
 
-/**
- * Shell helpers for the runtime variables files (see layout.ts: envFileOf). Releases made before
- * those files moved out of the release folder still have `<release>/.env`, which a static app
- * serves over HTTP. `egg_migrate_env` moves each into `env/<release id>.env`, points the units that
- * read it at the new path, and only then deletes the old file. It never fails the script that calls
- * it. Needs SH_MARKER_HELPERS' UNIT_MARKER; units are matched by the project name in their marker.
- */
+/** Move legacy `.env` files out of served releases and update only units marked for this project.
+ * Requires `SH_MARKER_HELPERS` and must preserve the caller script's success state. */
 export const SH_ENV_HELPERS =
   // Replace one exact line of a unit file, keeping its mode.
   `egg_fix_env() { local f="$1" old="$2" new="$3" t l; [ -f "$f" ] && [ ! -L "$f" ] || return 0; grep -qxF -- "$old" "$f" || return 0; t="$f.egg-tmp-$$"; ` +
@@ -88,12 +79,7 @@ export function migrateEnvCall(home: string, slug: string, unitDir: string) {
 /** Exit code when a folder or service on the container is not ours and must not be touched. */
 export const NOT_OURS_EXIT = 30;
 
-/**
- * Create the project's folders. Refuses (exit 30) when ~/.egg/<slug>
- * is a link, or holds something Egg did not put there, such as the
- * user's own git checkout. An empty folder is fine. Once created, the folder
- * gets a marker so later runs and the cleanup know it is ours.
- */
+/** Create Egg-owned project folders, refusing links or user data so deploys cannot overwrite them. */
 export function prepareDirs(home: string, slug: string, scope?: string) {
   const p = projectDir(home, slug);
   const ours = scope ? `egg_dir_managed ${shellQuote(p)} ${shellQuote(scope)}` : `egg_dir_managed ${shellQuote(p)}`;
@@ -113,14 +99,8 @@ export function prepareDirs(home: string, slug: string, scope?: string) {
   );
 }
 
-/**
- * Exit 30 when a service file with this name already exists and Egg
- * did not write it, or its marker names another Egg project. Run before the
- * unit is written, so a deploy never replaces a service the user made and never
- * takes a unit another Egg project already owns (a slug such as a-pv-12345678
- * spells the preview unit name of the project a). Without `project` only the
- * marker is checked, the shape callers outside one project use.
- */
+/** Refuse an existing unit unless its marker belongs to this project; host-global unit names can
+ * collide with preview slugs. Callers without a project check only the marker. */
 export function guardUnitFree(unitDir: string, unit: string, project?: string, scope?: string) {
   const ours = project === undefined
     ? `egg_unit_marked "$f"`
@@ -324,14 +304,8 @@ export function journalTail(unit: string, lines = 40, since?: string, until?: nu
   );
 }
 
-/**
- * Delete release folders that are not in the keep list, the uploaded archives, and the build
- * variables files (`incoming/<release id>.buildenv`) of every release that is not being built
- * right now. A build removes its own variables file as soon as it has loaded it, so one that is
- * still here belongs to a build that was interrupted. `building` lists the release ids of builds
- * that may be running, and their files are never removed. Pruning runs after a deploy is
- * activated, and a project has one deploy at a time, so in practice that list is empty.
- */
+/** Prune old release artifacts but preserve files owned by active builds; an interrupted build's
+ * variables file remains until its release is safely removed. */
 export function pruneReleases(
   home: string,
   slug: string,
@@ -430,15 +404,8 @@ export function removePreview(args: {
   );
 }
 
-/**
- * Stop, disable and delete a service file, but only when it carries our
- * marker. A service with the same name that someone else wrote is left alone,
- * and a marked unit whose project= marker names another project is left alone
- * too: unit names overlap (a-pv-12345678 is both a slug and a preview unit's
- * suffix), so a colliding name must never let one project stop another's
- * service. A unit Egg marked before the project= existed stays ours, as before.
- * Needs SH_MARKER_HELPERS earlier in the script.
- */
+/** Remove only a unit marked for this project; host-global unit names can collide across projects.
+ * Requires `SH_MARKER_HELPERS` in the generated script. */
 export function removeOwnUnit(unitDir: string, unit: string, project?: string, scope?: string) {
   const file = shellQuote(`${unitDir}/${unit}`);
   const failure = 45;
@@ -522,12 +489,7 @@ export function runtimeLogs(unit: string, lines: number, since?: string, until?:
   return journalTail(unit, Math.max(1, Math.min(lines, 1000)), since, until);
 }
 
-/**
- * Print the state of a service as EGG_KEY=value lines: what systemd says about
- * it, the machine's uptime, and one real request to the app's health path.
- * Nothing here changes anything, and every step tolerates failure so a stopped
- * or missing service still produces a readable answer.
- */
+/** Read systemd, uptime, and health-path status without changing the service; failures still yield a report. */
 export function serviceStatus(args: {
   unit: string;
   port: number | null;
@@ -700,12 +662,7 @@ export function dockerUpdateLimitsCommand(a: {
   return ["docker", "update", "--restart=no", ...limits, a.container].join(" ");
 }
 
-/**
- * Swap the project's container to this release and restart the unit. The new
- * container is created first under a temporary name, so a failed create
- * changes nothing; the old container is removed only after the new one exists,
- * and a failure leaves an honest error and stops before the restart.
- */
+/** Create the replacement container before removing the old one, so failed activation preserves the live app. */
 export function dockerActivationScript(a: { unit: string; container: string; candidate: string; create: string }) {
   if (!DOCKER_NAME.test(a.container) || !DOCKER_NAME.test(a.candidate)) throw new Error("The container name is not valid.");
   // dockerCreateCommand() shell-quotes every argument, so the flag is emitted as '--name', not --name.
@@ -743,12 +700,7 @@ export function dockerComposeUpScript(a: { composeFile: string; project: string;
   );
 }
 
-/**
- * Read the user's Compose file through Docker's own parser and keep only the
- * canonical output: both the resolved YAML later commands run and the JSON form
- * Egg validates. The original file is never executed, so interpolation and
- * include files cannot differ between validation and the deploy itself.
- */
+/** Use Docker's resolved Compose output for both validation and deployment so interpolation cannot diverge. */
 export function dockerComposeConfigScript(a: { composeFile: string; canonical: string; json: string; project: string }) {
   if (!DOCKER_NAME.test(a.project)) throw new Error("The Compose project name is not valid.");
   return (
@@ -766,14 +718,8 @@ export function dockerComposeConfigScript(a: { composeFile: string; canonical: s
   );
 }
 
-/**
- * Write a Docker config with the project's registry credentials into a private
- * folder for one deploy, so `docker compose pull` can authenticate through
- * DOCKER_CONFIG. Concatenated after the Compose config script, before the pull
- * step runs. The credentials themselves never appear in a command or in the
- * log: the config is written from the script's stdin, mode 600, and the folder
- * sits inside the release, so a failed build discards it with the release.
- */
+/** Write registry credentials to a mode-600 Docker config for this deploy. The secret stays off the
+ * command line and logs, and a failed build removes the config with its release. */
 export function dockerAuthConfigScript(a: { dir: string; configJson: string }) {
   return (
     `set -euo pipefail\n` +
@@ -798,12 +744,16 @@ export function dockerDiscardRelease(a: { container: string; candidate: string; 
 export function dockerTeardownLines(slug: string, scope?: string) {
   const name = `egg-${scopedSlug(slug, scope)}`;
   if (!DOCKER_NAME.test(name)) throw new Error("The container name is not valid.");
+  // The name is already validated above. It is still quoted for the shell, and its dots are escaped
+  // so grep matches the literal name rather than any character.
+  const pattern = name.replace(/\./g, "\\.");
+  const composeFilter = shellQuote(`label=com.docker.compose.project=${name}`);
   return (
     `if command -v docker >/dev/null 2>&1; then\n` +
-    `  for c in $(docker ps -aq --filter label=com.docker.compose.project=${name} 2>/dev/null); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
-    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E '^${name}(-pv-[0-9a-f]{8})?$' || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
-    `  for i in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^${name}:' || true); do docker rmi -- "$i" >/dev/null 2>&1 || true; done\n` +
-    `  docker network rm -- ${name}_default >/dev/null 2>&1 || true\n` +
+    `  for c in $(docker ps -aq --filter ${composeFilter} 2>/dev/null); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
+    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}(-pv-[0-9a-f]{8})?$`)} || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
+    `  for i in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}:`)} || true); do docker rmi -- "$i" >/dev/null 2>&1 || true; done\n` +
+    `  docker network rm -- ${shellQuote(`${name}_default`)} >/dev/null 2>&1 || true\n` +
     `  echo "EGG_CLEANUP_WARNING: Docker volumes of this project were preserved. Remove them manually only after making a backup."\n` +
     `fi\n`
   );

@@ -2,25 +2,19 @@
 
 import { useEffect, useState, type RefObject } from "react";
 
-/** A heading of the page being read: an `h2` (a page section) or an `h3` (a subsection). */
+/** An article section (`h2`) or subsection (`h3`). */
 export type PageHeading = { id: string; title: string; level: 2 | 3 };
 
-/** A heading found in the article, with its element (to measure) and its place in the list. */
 type Found = PageHeading & { el: HTMLElement };
 
-/**
- * The article body being read. Next keeps pages you have left in the document
- * (hidden), so a page can have more than one `[data-docs-body]`. With `from`
- * (an element beside the article) the body is the one in the same
- * `[data-docs-page]` wrapper; without it, the first one that is on screen.
- */
 function articleBody(from?: Element | null): Element | null {
-  const own = from
+  // Next retains visited docs pages in the DOM; prefer the current page wrapper.
+  const pageBody = from
     ?.closest("[data-docs-page]")
     ?.querySelector("[data-docs-body]");
-  if (own) return own;
-  const all = Array.from(document.querySelectorAll("[data-docs-body]"));
-  return all.find((el) => el.getClientRects().length > 0) ?? all[0] ?? null;
+  if (pageBody) return pageBody;
+  const articleBodies = Array.from(document.querySelectorAll("[data-docs-body]"));
+  return articleBodies.find((article) => article.getClientRects().length > 0) ?? articleBodies[0] ?? null;
 }
 
 function findHeadings(from?: Element | null): Found[] {
@@ -35,10 +29,7 @@ function findHeadings(from?: Element | null): Found[] {
   })).filter((h) => h.title !== "");
 }
 
-/**
- * The h2 and h3 headings of the article body only (never the sidebar or the
- * docs index), in document order.
- */
+/** Returns the article's `h2` and `h3` headings in document order. */
 export function scanPageHeadings(from?: Element | null): PageHeading[] {
   return findHeadings(from).map(({ id, title, level }) => ({
     id,
@@ -47,13 +38,7 @@ export function scanPageHeadings(from?: Element | null): PageHeading[] {
   }));
 }
 
-/**
- * The headings of the article on screen. `fallback` is what the server drew
- * (so the list exists with scripts off); once mounted the real headings are
- * read from the article, so a heading added to a page shows up with no list to
- * keep in step. `key` changes when the page changes. `rootRef` is an element
- * beside the article, used to find this page's own article.
- */
+/** Uses live article headings after mount, with the server list as fallback. */
 export function usePageHeadings(
   fallback: PageHeading[],
   key: string,
@@ -63,73 +48,68 @@ export function usePageHeadings(
   useEffect(() => {
     const found = scanPageHeadings(rootRef?.current);
     setItems(found.length > 0 ? found : fallback);
-    // `fallback` is derived from `key`, so only the key matters.
+    // `fallback` changes with `key`, so the page key is the only dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return items;
 }
 
-/** How far from the top of the window the reading line is, in px. Headings stop 128px down when linked to. */
+/** Scroll threshold, 160px from the top; linked headings stop 128px below it. */
 export const READING_LINE = 160;
 
-/**
- * The id of the heading the reader is in: the last one whose top is above the
- * reading line, so it follows the scroll. At the very bottom of the page it is
- * the last heading (a short last section would otherwise never be reached);
- * above the first heading it is null.
- */
+/** Tracks the last heading above the reading line, or the final heading at page bottom. */
 export function useActiveHeading(
   headings: PageHeading[],
   rootRef?: RefObject<Element | null>,
 ): string | null {
   const [active, setActive] = useState<string | null>(null);
-  const key = headings.map((h) => h.id).join("|");
+  const headingIds = headings.map((heading) => heading.id).join("|");
 
   useEffect(() => {
-    const body = articleBody(rootRef?.current);
-    const els = (key ? key.split("|") : [])
+    const article = articleBody(rootRef?.current);
+    const headingElements = (headingIds ? headingIds.split("|") : [])
       .map((id) =>
-        body
-          ? body.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
+        article
+          ? article.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
           : null,
       )
       .filter((el): el is HTMLElement => el !== null);
-    if (els.length === 0) {
+    if (headingElements.length === 0) {
       setActive(null);
       return;
     }
 
-    let frame = 0;
-    const evaluate = () => {
-      frame = 0;
-      const doc = document.documentElement;
+    let frameRequestId = 0;
+    const updateActiveHeading = () => {
+      frameRequestId = 0;
+      const documentElement = document.documentElement;
       const atBottom =
         window.scrollY > 0 &&
-        window.scrollY + window.innerHeight >= doc.scrollHeight - 2;
-      let current: string | null = atBottom ? els[els.length - 1].id : null;
+        window.scrollY + window.innerHeight >= documentElement.scrollHeight - 2;
+      let currentHeadingId: string | null = atBottom ? headingElements[headingElements.length - 1].id : null;
       if (!atBottom) {
-        for (const el of els) {
-          if (el.getBoundingClientRect().top <= READING_LINE) current = el.id;
+        for (const heading of headingElements) {
+          if (heading.getBoundingClientRect().top <= READING_LINE) currentHeadingId = heading.id;
           else break;
         }
       }
-      setActive(current);
+      setActive(currentHeadingId);
     };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(evaluate);
+    const scheduleHeadingUpdate = () => {
+      if (!frameRequestId) frameRequestId = requestAnimationFrame(updateActiveHeading);
     };
 
-    evaluate();
-    window.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule);
-    window.addEventListener("hashchange", schedule);
+    updateActiveHeading();
+    window.addEventListener("scroll", scheduleHeadingUpdate, { passive: true });
+    window.addEventListener("resize", scheduleHeadingUpdate);
+    window.addEventListener("hashchange", scheduleHeadingUpdate);
     return () => {
-      if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-      window.removeEventListener("hashchange", schedule);
+      if (frameRequestId) cancelAnimationFrame(frameRequestId);
+      window.removeEventListener("scroll", scheduleHeadingUpdate);
+      window.removeEventListener("resize", scheduleHeadingUpdate);
+      window.removeEventListener("hashchange", scheduleHeadingUpdate);
     };
-  }, [key, rootRef]);
+  }, [headingIds, rootRef]);
 
   return active;
 }

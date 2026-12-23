@@ -42,16 +42,16 @@ export function HostingOptions({ prefix, workloadKind, deploymentMode, capabilit
   return (
     <>
       <div>
-        <Label htmlFor={`${prefix}-workload`}>Workload</Label>
+        <Label htmlFor={`${prefix}-workload`}>Kind of app</Label>
         <NativeSelect id={`${prefix}-workload`} disabled={workloadLocked} value={workloadKind} onChange={(e) => onWorkloadChange(e.target.value as WorkloadKind)} aria-describedby={`${prefix}-workload-help`}>
-          <option value="web">Web service</option>
+          <option value="web">Website or API (web service)</option>
           <option value="worker">Bot or background worker</option>
         </NativeSelect>
       </div>
       <div>
-        <Label htmlFor={`${prefix}-mode`}>Deployment mode</Label>
+        <Label htmlFor={`${prefix}-mode`}>How it runs</Label>
         <NativeSelect id={`${prefix}-mode`} value={deploymentMode} onChange={(e) => onModeChange(e.target.value as DeploymentMode)} aria-describedby={`${prefix}-mode-help`}>
-          <option value="native" disabled={capabilities?.deploymentModes.native === false}>Native process · systemd</option>
+          <option value="native" disabled={capabilities?.deploymentModes.native === false}>Directly on your server (usual)</option>
           <option value="dockerfile" disabled={!capabilities?.deploymentModes.dockerfile}>Dockerfile{!capabilities?.deploymentModes.dockerfile ? " · unavailable" : ""}</option>
           <option value="compose" disabled={!capabilities?.deploymentModes.compose}>Docker Compose{!capabilities?.deploymentModes.compose ? " · unavailable" : ""}</option>
           {deploymentMode === "image" && <option value="image" disabled>Prebuilt image · set with the API</option>}
@@ -62,11 +62,11 @@ export function HostingOptions({ prefix, workloadKind, deploymentMode, capabilit
           {workloadLocked && <span className="mb-1 block">Create a separate project to change between a web service and a worker.</span>}
           {workloadKind === "worker"
             ? "For bots and background apps, such as a Discord bot, a Slack app or a queue worker. No HTTP health check: Egg keeps the process running under systemd and checks that it stays up. A bot that must receive webhooks can open one optional listen port."
-            : "Your service must listen on PORT at 0.0.0.0. Egg checks HTTP health before routing traffic."}
+            : "Your service must listen on PORT at 0.0.0.0. Egg checks that it answers before sending visitors to it."}
           {" "}Scheduled jobs use the existing Scheduled Jobs section in project settings.
         </p>
         <p id={`${prefix}-mode-help`}>
-          {deploymentMode === "native" ? "systemd manages startup, logs and restarts. Install and build commands run on your Nest container with its configured memory and CPU limits." : "Container builds require a working target Docker engine, resource limits, disk capacity and verified port mapping. Persistent data needs explicit volumes."}
+          {deploymentMode === "native" ? "systemd, the Linux service manager, starts your app, keeps its logs and restarts it if it stops. Install and build commands run on your Nest container with its configured memory and CPU limits." : "A container is a sealed box holding your app and what it needs. Container builds require a working target Docker engine, resource limits, disk capacity and verified port mapping. Persistent data needs explicit volumes."}
           {(!capabilities?.deploymentModes.dockerfile || !capabilities?.deploymentModes.compose) && <span className="mt-1 block">{reason}</span>}
         </p>
       </div>

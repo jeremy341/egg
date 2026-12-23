@@ -14,12 +14,7 @@ const sizeInput = z
   })
   .default({ cols: 80, rows: 24 });
 
-/**
- * Open a shell on the project's container. Only ever called from the Open
- * button; it is not a link and not a prefetch. Replies with the session id the
- * other routes need, and the text the page shows about who the shell runs as.
- * Refused with 403 before any SSH work when the owner has the terminal off.
- */
+/** A disabled terminal is rejected before any SSH work. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

@@ -1,12 +1,15 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { motionReduced } from "@/lib/motion";
+import { hasFloatingNav } from "./floating-nav";
 
 /**
  * The sticky header of the public pages.
  *
- * It never moves and never changes size. At the top of the page it is clear,
+ * It never moves and never changes size (on the homepage and the security page it is not sticky: it scrolls away and the
+ * floating pill, floating-nav.tsx, takes over). At the top of the page it is clear,
  * so the grid runs behind it. Once the page has scrolled 8px it fills with the
  * page colour and gains a hairline, in 200ms. The state is binary and comes
  * from an IntersectionObserver on an 8px marker at the top of the page, so
@@ -20,6 +23,7 @@ import { motionReduced } from "@/lib/motion";
  * the focus starting point behave as with any anchor.
  */
 export function SiteHeader({ children }: { children: React.ReactNode }) {
+  const home = hasFloatingNav(usePathname());
   const marker = useRef<HTMLSpanElement>(null);
   const [scrolled, setScrolled] = useState(false);
   const [settled, setSettled] = useState(false);
@@ -78,7 +82,7 @@ export function SiteHeader({ children }: { children: React.ReactNode }) {
       <header
         data-scrolled={scrolled ? "" : undefined}
         data-settled={settled ? "" : undefined}
-        className="sticky top-0 z-(--z-header) shadow-[0_1px_0_transparent] data-scrolled:bg-background-subtle data-scrolled:shadow-[0_1px_0_var(--border)] data-settled:transition-[background-color,box-shadow] data-settled:duration-(--dur-base) data-settled:ease-snappy has-[#site-menu:not([hidden])]:bg-background-subtle has-[#site-menu:not([hidden])]:shadow-[0_1px_0_var(--border)]"
+        className={`${home ? "relative" : "sticky top-0"} z-(--z-header) shadow-[0_1px_0_transparent] data-scrolled:bg-background-subtle data-scrolled:shadow-[0_1px_0_var(--border)] data-settled:transition-[background-color,box-shadow] data-settled:duration-(--dur-base) data-settled:ease-snappy has-[#site-menu:not([hidden])]:bg-background-subtle has-[#site-menu:not([hidden])]:shadow-[0_1px_0_var(--border)]`}
       >
         {children}
       </header>

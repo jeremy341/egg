@@ -7,11 +7,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/**
- * Replace the project's active key of this kind. The response carries the new
- * private key once when it is a git key; `removedFromGithub` says whether the
- * old deploy key was taken off GitHub.
- */
+/** A new private key is returned once; `removedFromGithub` reports old-key cleanup. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

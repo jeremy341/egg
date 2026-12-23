@@ -13,7 +13,7 @@ cd web
 pnpm run doctor
 ```
 
-A cross (`✗`) stops Egg; a warning (`!`) does not. The commands below run from `web/` unless an entry says otherwise. The Docker and `deploy/` commands run from the repository root, next to `compose.yaml`.
+A cross (`✗`) stops Egg; a warning (`!`) does not. The doctor reads `web/.env.local`, so it is for setup A. For setup B, read `docker compose logs app` and the instance health report on `/admin`. The commands below run from `web/` unless an entry says otherwise. The Docker and `deploy/` commands run from the repository root, next to `compose.yaml`.
 
 ## 1. Port conflicts
 
@@ -63,9 +63,9 @@ cd web && pnpm run setup && pnpm egg start
 
 ## 3. Local mode mixed with Hack Club
 
-**Symptom.** The login page shows both the local form and a **Continue with Hack Club** button. The local owner cannot turn on Terminal or File changes, and the Account address ends in `?reauth=mismatch`. People with a Hack Club account who can open the site get their own accounts.
+**Symptom.** Egg does not start. The doctor prints `✗ Local mode: LOCAL_MODE cannot be combined with the HACKCLUB_CLIENT_ values`, and the log says `LOCAL_MODE cannot be combined with Hack Club credentials.`
 
-**Cause.** You set `LOCAL_MODE=1` and also filled in `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`. With both set, Egg has two kinds of account. A Hack Club account is not the local owner (`local:owner`), so it cannot confirm the local owner's fresh sign-in, and anyone with a Hack Club account can sign up just by opening the site.
+**Cause.** You set `LOCAL_MODE=1` and also filled in `HACKCLUB_CLIENT_ID` or `HACKCLUB_CLIENT_SECRET`. Local mode is for one owner, so Egg refuses the mix.
 
 **Fix.** Pick one method. For a private single-owner instance, empty both Hack Club values in `web/.env.local` and restart:
 
@@ -75,27 +75,23 @@ sed -i 's/^HACKCLUB_CLIENT_ID=.*/HACKCLUB_CLIENT_ID=/; s/^HACKCLUB_CLIENT_SECRET
 pnpm egg start
 ```
 
-On macOS use `sed -i ''` instead of `sed -i`. Leave `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` intact. Restart, sign in as Owner, and the switches work again. If you keep Hack Club instead, remove `LOCAL_MODE=1` and use a Hack Club account.
+On macOS use `sed -i ''` instead of `sed -i`. If you keep Hack Club instead, remove `LOCAL_MODE=1`.
 
-**Caution.** Leaving both configured gives your instance open sign-up to anyone with a Hack Club account who can reach the address.
+**Caution.** With Hack Club on and sign-up open, anyone with a Hack Club account who can reach the address can create an account.
 
-## 4. Reauth mismatch (`?reauth=mismatch`)
+## 4. Confirming your sign-in fails
 
-**Symptom.** Turning on **Terminal** or **File changes** for a server, or turning on password sign-in, returns you to Account with `?reauth=mismatch` in the address. The page shows no message and the switch stays off. The same switch may instead say `Confirm with Hack Club first. Turning this on needs a sign-in in the last 5 minutes.`
+**Symptom.** Turning on **Terminal** or **File changes** for a server, or turning on password sign-in, says `Confirm your sign-in first. Turning this on needs a sign-in in the last 5 minutes.`, or returns you to Account with `?reauth=mismatch` or `?reauth=not_configured` in the address.
 
-**Cause.** These changes need a fresh sign-in (within `REAUTH_WINDOW_MS`, five minutes). With both local mode and Hack Club set up, Egg sends the local owner to Hack Club, and Hack Club cannot confirm a `local:owner` account. With neither set up, Egg returns `?reauth=not_configured`. The result is the same whether or not a message is shown.
+**Cause.** These changes need a fresh sign-in (within `REAUTH_WINDOW_MS`, five minutes). `mismatch` means the confirmation came back for a different account or a different browser session than the one that asked. `not_configured` means the way this account signs in is no longer set up on the instance, and the account has no password.
 
-**Fix.** Remove the sign-in method you are not using, exactly as in entry 3, and restart:
+**Fix.** For `mismatch`, sign out at the provider, or pick the same account there, and try again. For `not_configured`, restore the sign-in settings the account was made with, or give it a password from the host (from `web/`, see [recovering access](INDEPENDENCE.md#recover-access-from-the-host)):
 
 ```bash
-cd web
-sed -i 's/^HACKCLUB_CLIENT_ID=.*/HACKCLUB_CLIENT_ID=/; s/^HACKCLUB_CLIENT_SECRET=.*/HACKCLUB_CLIENT_SECRET=/' .env.local
-pnpm egg start
+pnpm run admin -- set-password <email-or-id>
 ```
 
-Then sign in again as Owner and turn the switch on within five minutes. On a Hack Club-only instance, sign in with the **same** Hack Club account and retry.
-
-**Caution.** Repeatedly retrying the switch while both methods are configured cannot succeed, because a Hack Club sign-in can never confirm the separate local owner account.
+**Caution.** Removing a sign-in method can leave the accounts made with it with no way to confirm.
 
 ## 5. Missing `APP_SECRET` or `LOCAL_MODE_SECRET`
 
@@ -138,7 +134,7 @@ docker compose ps
 
 ## 7. Docker permissions
 
-**Symptom.** The app or worker container exits with `EACCES`, the doctor inside the container reports a folder that `cannot be created` or `is not writable`, or `sh deploy/upgrade.sh` says `Database at ... is not readable by this user`. The app healthcheck never passes.
+**Symptom.** The app or worker container exits with `EACCES`, the log reports that the database cannot be opened, or `sh deploy/upgrade.sh` says `Database at ... is not readable by this user`. The app healthcheck never passes.
 
 **Cause.** The containers run as uid 1000 (see `user: "1000:1000"` in `compose.yaml`), but the host folder in `EGG_DATA_DIR` is owned by another user, so Egg cannot write its database or work folder. A Docker named volume in place of a host path makes the same error appear, because `chown` on the host cannot reach it.
 

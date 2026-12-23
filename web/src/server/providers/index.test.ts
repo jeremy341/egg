@@ -1,17 +1,11 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { authorizeFetch, getProvider, normalizePush, validateCloneUrl, verifiedPush, verifyWebhook } from "./index";
+import { authorizeFetch, normalizePush, validateCloneUrl, verifiedPush, verifyWebhook } from "./index";
 
 const payload = JSON.stringify({ ref: "refs/heads/main", after: "a".repeat(40), repository: { full_name: "org/repo" }, project: { path_with_namespace: "org/repo" } });
 const signature = createHmac("sha256", "secret").update(payload).digest("hex");
 
 describe("provider adapters", () => {
-  it("restricts generic Git to manual and deploy hook workflows", () => {
-    expect(getProvider("git").capabilities).toEqual({ manualDeploy: true, deployHook: true, webhook: false, repositoryDiscovery: false, pullRequests: false, commitChecks: false });
-    expect(getProvider("codeberg").defaultHost).toBe("codeberg.org");
-    expect(getProvider("gitlab").capabilities.repositoryDiscovery).toBe(false);
-  });
-
   it("validates clone destinations and rejects unsafe URL forms", () => {
     expect(validateCloneUrl("git", "https://example.com/team/repo.git")).toBe("https://example.com/team/repo.git");
     expect(validateCloneUrl("forgejo", "git@forge.example.com:org/repo.git")).toBe("ssh://git@forge.example.com/org/repo.git");

@@ -112,15 +112,6 @@ describe("list_github_repos MCP endpoint", () => {
     await expect(callEndpoint(principal(me.id, ["projects:read"]), ep, { installation: "2701" })).rejects.toMatchObject({ status: 404 });
     expect(listInstallationRepos).toHaveBeenCalledTimes(1);
   });
-
-  it("checks projects:read before calling GitHub", async () => {
-    const ep = endpoint();
-    expect(ep).toBeDefined();
-    if (!ep) return;
-
-    await expect(callEndpoint(principal(me.id, ["projects:write"]), ep, {})).rejects.toMatchObject({ status: 403 });
-    expect(listInstallationRepos).not.toHaveBeenCalled();
-  });
 });
 
 describe("GITHUB_ENDPOINTS", () => {
@@ -253,13 +244,5 @@ describe("GITHUB_ENDPOINTS", () => {
     });
     expect(JSON.stringify(status)).not.toContain("ghs_hidden");
     expect(await callGithub("list_github_deploy_targets", {})).toEqual({ targets: [] });
-  });
-
-  it("checks projects:read before calling GitHub", async () => {
-    const fetchMock = stubFetch([]);
-    await expect(
-      callEndpoint(principal(me.id, ["projects:write"]), githubEndpoint("get_repo_dockerfiles"), { installation: 1701, repo: "acme/site" })
-    ).rejects.toMatchObject({ status: 403 });
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

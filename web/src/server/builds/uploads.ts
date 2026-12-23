@@ -24,16 +24,8 @@ import { MAX_ARCHIVE_BYTES, BuildError, assertGitRef } from "@/server/deploy/bui
 import { DeploymentLogger } from "@/server/deploy/logger";
 import { HttpError } from "@/server/http";
 
-/**
- * Finished releases that GitHub Actions sends. An upload is streamed to a private file under
- * DEPLOY_WORK_DIR/uploads while its SHA-256 is computed, checked against what the sender declared, and
- * only then attached to the deployment that is waiting for that commit. Attaching is two files named
- * after the deployment: `<id>.json` (what was declared) and `<id>.tar.gz` (the bytes). The first
- * attach wins; a second one for the same deployment is refused. The deploy worker picks them up from
- * there, so web and worker must share DEPLOY_WORK_DIR.
- *
- * Nothing here writes the token, the archive path or any variable value to a log.
- */
+/** Verify streamed GitHub build uploads before attaching them to a waiting deployment. Keep credentials,
+ * archive paths, and environment values out of logs. */
 
 /** How long a deployment waits for the build to arrive, and how often it looks. */
 export const UPLOAD_WAIT_MS = 60 * 60_000;
@@ -41,12 +33,7 @@ export const UPLOAD_POLL_MS = 10_000;
 /** Uploads and part-files older than this are removed whenever a new upload arrives. */
 const STALE_MS = 3 * 60 * 60_000;
 
-/**
- * Receive limits. Without a byte for `UPLOAD_IDLE_MS` the client has stalled and the upload is cut off; the whole
- * body may take at most `UPLOAD_MAX_MS`, so a client that trickles bytes cannot hold a connection forever. At most
- * `MAX_CONCURRENT_UPLOADS` bodies are received at once across Egg, and `MAX_CONCURRENT_UPLOADS_PER_PROJECT` for one
- * project (two, so that two workflow runs of one project can overlap). A refused upload gets 503 or 429 with Retry-After.
- */
+/** Bound idle and total upload time, plus global/per-project concurrency, so slow clients cannot hold connections. */
 export const UPLOAD_IDLE_MS = 60_000;
 export const UPLOAD_MAX_MS = 15 * 60_000;
 export const MAX_CONCURRENT_UPLOADS = 4;
@@ -150,13 +137,8 @@ export function parseUploadHeaders(h: Headers): UploadHeaders {
 
 type DeploymentRow = typeof schema.deployments.$inferSelect;
 
-/**
- * The deployment of this project that is waiting for this commit on this branch: queued or running,
- * not a rollback, and not yet holding an upload. A deployment whose commit is not known yet (a manual
- * deploy or a deploy hook) takes the next build of its branch; one that names a commit takes only that commit.
- * `received` is a matching deployment that already holds an upload. With `environment`, only deployments of that
- * environment count: an upload credential made for preview never finds a production deployment, and the other way round.
- */
+/** Find a waiting deployment for this branch/commit and environment; preview credentials can never match
+ * production. Manual deploys without a commit accept the next branch build. */
 export async function findWaiting(
   projectId: string,
   branch: string,
@@ -193,11 +175,7 @@ export async function eventLog(deploymentId: string, level: "info" | "warn", mes
 
 // ----------------------------------------------------------------- receiving
 
-/**
- * Stream the request body into a private part-file, hashing as it goes. Two deadlines end a body that takes too
- * long: `idleMs` without a byte, and `maxDurationMs` for the whole body. Either answers 408 and deletes the file.
- * Every timer is cleared and the reader released on every path.
- */
+/** Stream into a private part-file while hashing; idle/total deadlines return 408 and remove partial data. */
 async function streamToFile(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
@@ -384,11 +362,7 @@ export function attachArchiveUpload(
   });
 }
 
-/**
- * Take a finished release from GitHub. Returns the deployment it was attached to. Order: find the waiting
- * deployment (before reading the body), stream and hash, compare with the declared checksum, find the
- * deployment again, attach.
- */
+/** Find the waiting deployment before reading the body, verify the streamed checksum, then recheck and attach. */
 export async function acceptUpload(a: UploadOptions): Promise<{ deploymentId: string }> {
   const release = takeUploadSlot(a.projectId, a.maxConcurrent ?? MAX_CONCURRENT_UPLOADS, a.maxPerProject ?? MAX_CONCURRENT_UPLOADS_PER_PROJECT);
   try {
@@ -546,11 +520,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", done, { once: true });
   });
 
-/**
- * Wait for the build to arrive: look every `pollMs`, give up after `timeoutMs`. A cancel (the signal, or the
- * deployment's own state) stops the wait. The upload is verified again before it is returned. On a
- * failure, a stop or a timeout, anything received is removed.
- */
+/** Wait for and reverify the upload; cancellation, timeout, or failure removes any received files. */
 export async function waitForUpload(a: {
   deploymentId: string;
   commit: string | null;

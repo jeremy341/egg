@@ -7,11 +7,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/**
- * Revoke one of the signed-in user's keys. A deploy key is removed from GitHub
- * first; if GitHub refuses, the key stays active. Someone else's key, or one
- * already revoked, is a 404.
- */
+/** A deploy key stays active if GitHub refuses its removal. */
 export const DELETE = handle<Ctx>(async (_req, { params }) => {
   const user = await authed();
   const { id } = await params;

@@ -5,11 +5,7 @@ import { fetchRuntimeLogPage } from "@/server/runtime-info";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/**
- * Answers `{ lines, older }`. `older` is a cursor for the lines before these, or
- * null when the journal has none; send it back as `before` to read them.
- * Reads journald over SSH, so the polling is limited per user.
- */
+/** Journal polling uses SSH and is rate-limited per user. */
 export const GET = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   enforceRateLimit("sshSession", user.id);

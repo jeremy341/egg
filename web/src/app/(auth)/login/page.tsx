@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { NestMark } from "@/components/nest-mark";
 import { PixelField } from "@/components/pixel-field";
 import { InfoIcon, WarningCircleIcon } from "@phosphor-icons/react/dist/ssr";
@@ -8,10 +9,12 @@ import { Input } from "@/components/ui/input";
 import { LoadingRegion, Skeleton, SkeletonText } from "@/components/ui/skeleton";
 import { pixel } from "@/lib/fonts";
 import { LOGIN_ERRORS, loginErrorMessage } from "@/lib/login-errors";
-import { config, hackClubConfigured, localModeEnabled } from "@/server/config";
+import { config, hackClubConfigured, localModeEnabled, oidcConfigured, passwordAccountsEnabled } from "@/server/config";
 import { localPasswordConfigured } from "@/server/auth/local-credential";
+import { emailCodeAvailable } from "@/server/auth/email-code";
 import { cn } from "@/lib/utils";
 import { PasswordResetForm } from "@/components/password-reset-form";
+import { EmailCodeForm } from "@/components/email-code-form";
 
 export const metadata = { title: "Log in" };
 
@@ -67,18 +70,28 @@ function delay(ms: number): React.CSSProperties {
 async function LoginContent({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; local?: string; method?: string }>;
+  searchParams: Promise<{ error?: string; local?: string; method?: string; invite?: string }>;
 }) {
-  const { error, local: localFlow, method } = await searchParams;
+  const { error, local: localFlow, method, invite } = await searchParams;
+  if (invite) {
+    const query = new URLSearchParams({ token: invite });
+    redirect(`/api/auth/signup-invites/accept?${query.toString()}`);
+  }
   // The optional password sign-in lives on its own views so the usual sign-in stays as it was.
-  const passwordView = method === "password" || method === "reset" ? method : null;
+  const passwordAccounts = passwordAccountsEnabled();
+  const passwordView = method === "password" || method === "reset" || (method === "register" && passwordAccounts) ? method : null;
+  // Email-code sign-in needs a mail transport, so it is offered only when one is set up.
+  const emailCode = await emailCodeAvailable();
+  const emailCodeView = method === "email-code" && emailCode;
   const hackClub = hackClubConfigured();
+  const oidc = oidcConfigured();
+  const oidcName = config().AUTH_OIDC_NAME;
   const local = localModeEnabled();
   const localHasPassword = local ? await localPasswordConfigured() : false;
   const localReset = local && localHasPassword && localFlow === "reset";
   const dev = config().DEV_LOGIN && process.env.NODE_ENV !== "production";
   // When sign-in is not set up, the note below already says so.
-  const showError = error && !(error === "not_configured" && !hackClub && !local);
+  const showError = error && !(error === "not_configured" && !hackClub && !oidc && !passwordAccounts && !local && !emailCode);
 
   return (
     <main className={cn(pixel.variable, shell)}>
@@ -112,6 +125,26 @@ async function LoginContent({
 
           {passwordView === "reset" ? (
             <PasswordResetForm />
+          ) : emailCodeView ? (
+            <EmailCodeForm />
+          ) : passwordView === "register" ? (
+            <form action="/api/auth/register" method="post">
+              <label htmlFor="register-name" className="mb-1.5 block text-[13px] text-muted-foreground">Name</label>
+              <Input id="register-name" name="name" type="text" autoComplete="name" required maxLength={80} className="mb-3" />
+              <label htmlFor="register-email" className="mb-1.5 block text-[13px] text-muted-foreground">Email</label>
+              <Input id="register-email" name="email" type="email" autoComplete="email" required className="mb-3" />
+              <label htmlFor="register-password" className="mb-1.5 block text-[13px] text-muted-foreground">Password (12 characters minimum)</label>
+              <Input id="register-password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required className="mb-3" />
+              <label htmlFor="register-confirm" className="mb-1.5 block text-[13px] text-muted-foreground">Confirm password</label>
+              <Input id="register-confirm" name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={256} required className="mb-3" />
+              <Button type="submit" size="lg" className="w-full">Create account</Button>
+              <p className="mt-3 text-[13px] text-muted-foreground">
+                You will get a recovery key once. It is the only way back in if you forget the password.
+              </p>
+              <p className="mt-2 text-[13px] text-muted-foreground">
+                <Link href="/login" className="link">Back to sign in</Link>
+              </p>
+            </form>
           ) : passwordView === "password" ? (
             <form action="/api/auth/password" method="post">
               <label htmlFor="password-email" className="mb-1.5 block text-[13px] text-muted-foreground">
@@ -182,17 +215,34 @@ async function LoginContent({
             >
               Continue with Hack Club
             </a>
-          ) : local ? null : (
+          ) : null}
+          {oidc ? (
+            <a
+              href="/api/auth/oidc/login"
+              className={cn(buttonVariants({ size: "lg", variant: hackClub ? "outline" : "default" }), "w-full", hackClub && "mt-3")}
+            >
+              Continue with {oidcName}
+            </a>
+          ) : null}
+          {emailCode ? (
+            <Link
+              href="/login?method=email-code"
+              className={cn(buttonVariants({ size: "lg", variant: hackClub || oidc ? "outline" : "default" }), "w-full", (hackClub || oidc) && "mt-3")}
+            >
+              Email me a sign-in code
+            </Link>
+          ) : null}
+          {!hackClub && !oidc && !local && !passwordAccounts && !emailCode ? (
             <>
               <Button size="lg" className="w-full" disabled aria-describedby="login-unavailable">
-                Continue with Hack Club
+                Sign in
               </Button>
               <Notice tone="note" className="mt-4">
                 <span id="login-unavailable">{LOGIN_ERRORS.not_configured}</span>
               </Notice>
             </>
-          )}
-          {hackClub || !local ? (
+          ) : null}
+          {hackClub ? (
             <p className="mt-4 text-center text-[13px] text-muted-foreground">
               Hack Club Auth only confirms who you are. It doesn&apos;t give Egg access to your
               server.
@@ -201,6 +251,12 @@ async function LoginContent({
 
           <p className="mt-4 text-[13px] text-muted-foreground">
             <Link href="/login?method=password" className="link">Sign in with a password</Link>
+            {passwordAccounts ? (
+              <>
+                {" · "}
+                <Link href="/login?method=register" className="link">Create an account</Link>
+              </>
+            ) : null}
           </p>
 
           {dev ? (
@@ -258,7 +314,7 @@ function LoginSkeleton() {
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; local?: string; method?: string; invite?: string }>;
 }) {
   return (
     <Suspense fallback={<LoginSkeleton />}>

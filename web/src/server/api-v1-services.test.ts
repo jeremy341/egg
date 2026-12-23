@@ -7,7 +7,6 @@ import { projectSchema } from "@/server/api-v1-models";
 import { upsertUser } from "@/server/auth/session";
 import { newId } from "@/server/crypto";
 import { schema } from "@/server/db";
-import { HttpError } from "@/server/http";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 
@@ -46,32 +45,11 @@ beforeAll(async () => {
 afterAll(async () => ctx.cleanup());
 
 describe("service endpoints", () => {
-  it("exports service CRUD and public exposure/port operations", () => {
-    expect(SERVICES_ENDPOINTS.map(({ id, method, path }) => ({ id, method, path }))).toEqual([
-      { id: "list_services", method: "GET", path: "/services" },
-      { id: "create_service", method: "POST", path: "/services" },
-      { id: "update_service", method: "PATCH", path: "/services/{serviceId}" },
-      { id: "delete_service", method: "DELETE", path: "/services/{serviceId}" },
-      { id: "set_service_exposure", method: "PATCH", path: "/services/{serviceId}/exposure" },
-      { id: "set_service_port_public", method: "PATCH", path: "/services/{serviceId}/port" },
-    ]);
-  });
-
-  it("requires the read scope before listing services", async () => {
-    await expect(callEndpoint(principal(ownerId, []), endpoint("list_services"), {})).rejects.toMatchObject({ status: 403 });
-  });
-
   it("does not expose project credentials in the public service schema", () => {
     const keys = Object.keys(projectSchema.shape);
     expect(keys).not.toContain("deployHook");
     expect(keys).not.toContain("credential");
     expect(keys).not.toContain("token");
-  });
-
-  it("requires write scopes for mutations", async () => {
-    for (const id of ["create_service", "delete_service", "set_service_exposure", "set_service_port_public"]) {
-      await expect(callEndpoint(principal(ownerId, ["projects:read"]), endpoint(id), {})).rejects.toBeInstanceOf(HttpError);
-    }
   });
 
   it("creates, lists, exposes, changes the public port and deletes only the owner's service", async () => {

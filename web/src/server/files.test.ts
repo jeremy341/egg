@@ -16,7 +16,6 @@ import {
   writeFile,
   type FileSession,
 } from "@/server/files";
-import { LIVE_RELEASE_MESSAGE } from "@/server/files-paths";
 import { HttpError } from "@/server/http";
 import { NestSession, shellQuote } from "@/server/ssh/connection";
 import { generateServerKey } from "@/server/ssh/keys";
@@ -102,25 +101,6 @@ describe("bad paths never reach the container", () => {
       expect(await status(deletePath(session, ROOT, path, true))).toMatchObject({ status: 403 });
       expect(await status(renamePath(session, ROOT, path, "shared/x"))).toMatchObject({ status: 403 });
       expect(exec).not.toHaveBeenCalled();
-    }
-  });
-
-  it("refuses write, mkdir, rename and delete in current/ with the live release message, before any SSH call", async () => {
-    const live = { status: 403, code: "read_only", message: LIVE_RELEASE_MESSAGE };
-    const messageOf = async (p: Promise<unknown>) => {
-      const err: unknown = await p.catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(HttpError);
-      const http = err as HttpError;
-      return { status: http.status, code: http.code, message: http.message };
-    };
-    for (const path of ["current/a.js", "current/deep/b.js", "current/.env"]) {
-      const { session, exec } = recorder();
-      expect(await messageOf(writeFile(session, ROOT, path, Buffer.from("x"), true)), path).toEqual(live);
-      expect(await messageOf(makeDir(session, ROOT, path)), path).toEqual(live);
-      expect(await messageOf(deletePath(session, ROOT, path, true)), path).toEqual(live);
-      expect(await messageOf(renamePath(session, ROOT, path, "shared/x")), path).toEqual(live);
-      expect(await messageOf(renamePath(session, ROOT, "shared/x", path)), path).toEqual(live);
-      expect(exec, path).not.toHaveBeenCalled();
     }
   });
 

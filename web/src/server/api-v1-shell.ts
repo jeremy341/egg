@@ -20,25 +20,9 @@ import { isSecretFile, SECRET_FILE_CODE } from "@/server/secret-files";
 import { isSessionId, terminals, TERMINAL_LIMITS, type SessionInfo } from "@/server/terminal";
 
 /**
- * The terminal and the file manager over the API, for the two scopes that are
- * allowed to use them. These are the sharpest endpoints in the API, so they are
- * tight on purpose:
- *
- *  - a token with `terminal:use` or `files:write` lives at most 7 days (api-tokens.ts);
- *  - the owner's per-server switch (terminal, file changes) must be on, checked
- *    through `requireProjectFeature` before any SSH work, exactly as in the browser;
- *  - writes only land in a project's shared/ folder, never the live release
- *    (current/): the same path rules the browser uses run before anything is sent;
- *  - Egg's own `.env` files (where environment values are written on the
- *    container) are refused for reading, so values stay write-only;
- *  - terminal input and output, and file contents, are never logged or audited;
- *  - opening and closing a terminal and every file change are audited with the token's id.
- *
- * Not here and not reachable with a token: removing leftovers, the permission
- * switches, sessions, accounts and token management.
- *
- * The browser needs a recent Hack Club sign-in to turn these switches ON. A token
- * never turns one on: it can only use a switch the owner already turned on.
+ * Terminal/file access requires a token capped at 7 days and an owner-enabled switch, checked before SSH; only a recent browser sign-in can enable it.
+ * Writes stay under `shared/`; `.env` files cannot be read. Contents are never logged; terminal sessions and file changes are audited.
+ * Tokens cannot enable switches or reach account, session, permission or leftover-management controls.
  */
 
 const projectId = projectIdInput;

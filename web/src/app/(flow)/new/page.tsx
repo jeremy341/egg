@@ -47,7 +47,7 @@ async function NewProjectContent({ searchParams }: Props) {
 
   return (
     <NewProjectFlow
-      servers={servers.map((s) => ({ id: s.id, nestUsername: s.nestUsername, status: s.status }))}
+      servers={servers.map((s) => ({ id: s.id, host: s.host, nestUsername: s.nestUsername, status: s.status }))}
       github={github}
       defaultBranch={prefs.defaultBranch ?? "main"}
     />

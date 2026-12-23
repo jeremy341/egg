@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: scp.example <backup-file>" >&2
+  exit 2
+fi
+: "${BACKUP_SCP_TARGET:?set BACKUP_SCP_TARGET to user@host:/remote/directory}"
+case "$BACKUP_SCP_TARGET" in
+  -*) echo "BACKUP_SCP_TARGET must not start with a dash." >&2; exit 2 ;;
+esac
+if [ -n "${BACKUP_SCP_IDENTITY_FILE:-}" ]; then
+  exec scp -i "$BACKUP_SCP_IDENTITY_FILE" "$1" "$BACKUP_SCP_TARGET/"
+fi
+exec scp "$1" "$BACKUP_SCP_TARGET/"

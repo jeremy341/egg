@@ -1,16 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
-import { config, hackClubConfigured, localModeEnabled } from "@/server/config";
+import { config, emailCodeSigninEnabled, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
 import { newId } from "@/server/crypto";
 import { hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-password";
 import { revokeOtherSessions } from "@/server/account";
+import { mailConfigured } from "@/server/mail";
 
-/**
- * Optional password sign-in. Each person turns it on for their own account; it is
- * off until then. Only a salted scrypt hash of the password and of the recovery
- * key is stored. The credential row is the switch: no row means off.
- */
+/** Password sign-in is opt-in per account; only salted scrypt hashes are stored. */
 
 /** The one message for a wrong password or recovery key, known or unknown account. */
 export const PASSWORD_AUTH_ERROR = "That password or recovery key is not right.";
@@ -47,32 +44,33 @@ export function normalizeEmail(input: unknown): string {
 
 export type SignInEnvironment = {
   hackClubConfigured: boolean;
+  oidcConfigured: boolean;
   devLogin: boolean;
   production: boolean;
   localMode: boolean;
+  /** Sign-in by emailed code is on and a mail transport is set in the environment. Optional: absent means off. */
+  emailCode?: boolean;
 };
 
 export function signInEnvironment(): SignInEnvironment {
   return {
     hackClubConfigured: hackClubConfigured(),
+    oidcConfigured: oidcConfigured(),
     devLogin: config().DEV_LOGIN,
     production: process.env.NODE_ENV === "production",
     localMode: localModeEnabled(),
+    // The SMTP settings live in the database, so this check only counts the environment transport.
+    // An instance that relies on SMTP alone therefore cannot turn a password off for an `em:` account,
+    // which fails safe.
+    emailCode: emailCodeSigninEnabled() && mailConfigured(),
   };
 }
 
-/**
- * The lockout rule. A password may be turned off only while the account has
- * another way to sign in:
- * - a Hack Club account (any id that is not `dev:` or `local:`) needs Hack Club
- *   sign-in to be set up on this installation;
- * - a development account (`dev:`) needs the development sign-in, which exists
- *   only with DEV_LOGIN, outside production, and with local mode off (local
- *   mode puts a password in front of it);
- * - the local-mode owner (`local:`) has no other way, so it is never allowed.
- */
+/** A password can be disabled only when another configured sign-in method remains available. */
 export function hasOtherSignIn(user: { hackClubId: string }, env: SignInEnvironment): boolean {
-  if (user.hackClubId.startsWith("local:")) return false;
+  if (user.hackClubId.startsWith("local:") || user.hackClubId.startsWith("pw:")) return false;
+  if (user.hackClubId.startsWith("em:")) return env.emailCode === true;
+  if (user.hackClubId.startsWith("oidc:")) return env.oidcConfigured;
   if (user.hackClubId.startsWith("dev:")) return env.devLogin && !env.production && !env.localMode;
   return env.hackClubConfigured;
 }
@@ -193,18 +191,14 @@ export async function revokeAllSessions(userId: string): Promise<number> {
 }
 
 let dummyHash: Promise<string> | null = null;
-/** A real hash nobody can match, so an unknown account costs the same time as a known one. */
-function decoyHash(): Promise<string> {
+/** A real hash nobody can match, so an unavailable credential costs the same time as a known one. */
+export function decoyPasswordHash(): Promise<string> {
   return (dummyHash ??= hashLocalPassword(randomBytes(18).toString("base64url")));
 }
 
 export type PasswordAccount = { userId: string; credential: PasswordCredential };
 
-/**
- * Find the account whose email matches and whose password or recovery key
- * checks out. Unknown email, no password turned on, and a wrong secret all give
- * null after the same hashing work, so the result does not reveal which it was.
- */
+/** Unknown accounts and wrong secrets return the same result after the same hashing work. */
 export async function authenticatePasswordAccount(
   email: string,
   proof: { password?: string; recoveryKey?: string }
@@ -220,7 +214,7 @@ export async function authenticatePasswordAccount(
           .where(sql`lower(${schema.users.email}) = ${email}`)
           .limit(3);
   if (candidates.length === 0) {
-    const decoy = await decoyHash();
+    const decoy = await decoyPasswordHash();
     await credentialAccepts({ passwordHash: decoy, recoveryKeyHash: decoy }, proof);
     return null;
   }

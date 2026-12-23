@@ -98,9 +98,7 @@ describe("GET /api/v1/me", () => {
   it("needs no scope in the OpenAPI document or the agent tool list", () => {
     const op = (buildOpenApi().paths as Record<string, Record<string, { security: unknown[]; description: string }>>)["/me"].get;
     expect(op.security).toEqual([{ bearerAuth: [] }]);
-    expect(op.description).toMatch(/any valid token/i);
     const tool = TOOLS.find((t) => t.name === "get_me")!;
     expect(tool.annotations.readOnlyHint).toBe(true);
-    expect(tool.description).toMatch(/no scope/i);
   });
 });

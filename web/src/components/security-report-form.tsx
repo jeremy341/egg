@@ -13,6 +13,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SafeReportMarkdown } from "@/components/safe-report-markdown";
+import {
+  checkSecurityReportAvailability,
+  type SecurityReportAvailability,
+} from "@/components/security-report-availability";
 import { cn } from "@/lib/utils";
 
 type Evidence = {
@@ -35,7 +39,9 @@ const hintClass = "text-caption font-normal text-muted-foreground";
 const checkRow = "flex cursor-pointer items-start gap-3 text-label max-sm:min-h-10";
 
 export function SecurityReportForm() {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [availability, setAvailability] = useState<
+    "checking" | SecurityReportAvailability
+  >("checking");
   const [form, setForm] = useState(initial);
   const [anonymous, setAnonymous] = useState(true);
   const [evidence, setEvidence] = useState<Evidence[]>([]);
@@ -48,13 +54,11 @@ export function SecurityReportForm() {
   const [reference, setReference] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    api<{ enabled: boolean }>("/api/security-reports")
-      .then((r) => {
-        if (live) setEnabled(r.enabled);
-      })
-      .catch(() => {
-        if (live) setEnabled(false);
-      });
+    async function checkAvailability() {
+      const result = await checkSecurityReportAvailability();
+      if (live) setAvailability(result);
+    }
+    void checkAvailability();
     return () => {
       live = false;
     };
@@ -117,17 +121,22 @@ export function SecurityReportForm() {
       setBusy(false);
     }
   }
-  if (enabled === null)
+  if (availability === "checking")
     return (
       <p role="status" className="text-label text-muted-foreground">
         Checking the private inbox…
       </p>
     );
-  if (!enabled)
+  if (availability === "error")
+    return (
+      <Alert tone="error" role="alert" className="text-label">
+        Could not check the private inbox. Reload this page to try again.
+      </Alert>
+    );
+  if (availability === "disabled")
     return (
       <Alert tone="note" className="text-label">
-        The operator has not enabled the private inbox on this instance. Please
-        use the private advisory link above.
+        Private inbox isn&apos;t enabled. Use the private advisory link above.
       </Alert>
     );
   if (reference)

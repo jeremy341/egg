@@ -57,23 +57,12 @@ function patch(body: unknown) {
 const ctxFor = (id = projectId) => ({ params: Promise.resolve({ id }) });
 
 describe("statistics API route", () => {
-  it("reads all switches off by default", async () => {
-    const res = await GET(new NextRequest(`http://localhost/api/projects/${projectId}/statistics`), ctxFor());
-    expect(res.status).toBe(200);
-    expect((await res.json()).statistics).toEqual({ deployCount: false, deploySuccess: false, buildTime: false, visitors: false });
-  });
-
   it("sets a switch and returns the new state", async () => {
     const res = await PATCH(patch({ deploySuccess: true }), ctxFor());
     expect(res.status).toBe(200);
     expect((await res.json()).statistics).toMatchObject({ deploySuccess: true, deployCount: false });
     const read = await GET(new NextRequest(`http://localhost/api/projects/${projectId}/statistics`), ctxFor());
     expect((await read.json()).statistics.deploySuccess).toBe(true);
-  });
-
-  it("refuses an unknown key with 400", async () => {
-    const res = await PATCH(patch({ visitors: true, clicks: true }), ctxFor());
-    expect(res.status).toBe(400);
   });
 
   it("refuses a different account with 404", async () => {

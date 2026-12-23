@@ -11,11 +11,7 @@ const body = z.object({
   ids: z.array(z.string().max(200)).min(1).max(50),
 });
 
-/**
- * Stop and remove orphaned Egg services and delete orphaned folders.
- * Returns one result per id. Anything that belongs to a project is refused.
- * 403 when the owner has leftover removal off; 429 past 10 requests a minute.
- */
+/** Removes only orphaned services and folders; project-owned resources are refused. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

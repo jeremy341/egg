@@ -41,6 +41,5 @@ describe("fetchRuntimeLogs when the container cannot be reached", () => {
     const message = (err as Error).message;
     // The raw socket error stays out of what the person reads.
     expect(message).not.toMatch(/ECONNREFUSED|127\.0\.0\.1|SSH error/i);
-    expect(message).toMatch(/logs/i);
   });
 });

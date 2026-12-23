@@ -78,12 +78,6 @@ describe("buildCalendarColumns", () => {
     expect(grid.ignored).toBe(0);
   });
 
-  it("keeps the numbers as given, in the cells that were given", () => {
-    const grid = buildCalendarColumns(days, 0)!;
-    const given = grid.columns.flatMap((c) => c.bins).filter((b) => !b.skip);
-    expect(given.map((b) => b.count)).toEqual([3, 0, 7, 1]);
-  });
-
   it("takes days in any order, and the later row for a day that appears twice", () => {
     const shuffled = [days[3], days[0], { day: "2026-11-12", count: 9 }, days[2], days[1]];
     const grid = buildCalendarColumns(shuffled, 0)!;

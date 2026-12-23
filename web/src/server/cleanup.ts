@@ -14,6 +14,7 @@ import { parseProbe, PROBE_SCRIPT } from "@/server/ssh/probe";
 import type { NestSession } from "@/server/ssh/connection";
 import { cleanupBlockingStates } from "@/server/cleanup-guards";
 import { moveProjectToTrash } from "@/server/project-trash";
+import { serverAddress } from "@/lib/site";
 
 export const CLEANUP_DRAIN_MS = 5 * 60_000;
 const CLEANUP_LEASE_MS = 2 * 60_000;
@@ -122,7 +123,7 @@ export async function requestProjectCleanup(userId: string, projectId: string) {
         serverId: project.serverId,
         name: project.name,
         slug: project.slug,
-        serverLabel: `${server.nestUsername}.hackclub.app`,
+        serverLabel: serverAddress(server),
       }], now));
     });
   } catch (err) {
@@ -154,6 +155,7 @@ export async function requestAccountCleanup(userId: string, userName: string, ty
       name: schema.projects.name,
       slug: schema.projects.slug,
       nestUsername: schema.servers.nestUsername,
+      serverHost: schema.servers.host,
       serverStatus: schema.servers.status,
     }).from(schema.projects).innerJoin(schema.servers, eq(schema.servers.id, schema.projects.serverId))
       .where(eq(schema.projects.userId, userId));
@@ -166,7 +168,7 @@ export async function requestAccountCleanup(userId: string, userName: string, ty
         serverId: p.serverId,
         name: p.name,
         slug: p.slug,
-        serverLabel: `${p.nestUsername}.hackclub.app`,
+        serverLabel: serverAddress({ host: p.serverHost, nestUsername: p.nestUsername }),
       })), now));
     }
   });
@@ -230,7 +232,7 @@ export async function retryCleanup(userId: string, cleanupId: string, confirmIdl
   if (!job) throw notFound("Cleanup request not found");
   const expired = job.state === "running" && !!job.leaseUntil && job.leaseUntil.getTime() < Date.now();
   if (job.state !== "failed" && !expired) throw new HttpError(409, "Only a failed or interrupted cleanup can be retried.", "conflict");
-  if (expired && !confirmIdle) throw new HttpError(409, "The prior cleanup worker did not confirm completion. Verify that it and its remote commands have stopped before confirming retry.", "cleanup_remote_session");
+  if (expired && !confirmIdle) throw new HttpError(409, "The previous cleanup worker did not finish. Verify that it and its remote commands have stopped before retrying.", "cleanup_remote_session");
   const staleCutoff = new Date(Date.now() - REMOTE_SESSION_STALE_MS);
   const targetServers = job.scope === "account"
     ? await db.select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.userId, userId))
@@ -241,7 +243,7 @@ export async function retryCleanup(userId: string, cleanupId: string, confirmIdl
       .where(and(inArray(schema.cleanupOperations.serverId, serverIds), lt(schema.cleanupOperations.openedAt, staleCutoff)))
     : [];
   if (staleOps.length > 0 && !confirmIdle) {
-    throw new HttpError(409, "An SSH session did not confirm that it closed. Check that no Egg terminal or remote action is still running, then retry with that confirmation.", "cleanup_remote_session");
+    throw new HttpError(409, "An SSH session may still be open. Make sure no Egg terminal or remote action is running before retrying.", "cleanup_remote_session");
   }
   await db.transaction(async (tx) => {
     if (staleOps.length > 0) {
@@ -262,15 +264,8 @@ export async function retryCleanup(userId: string, cleanupId: string, confirmIdl
   return getCleanupStatus(userId, job.id);
 }
 
-/**
- * A drain can be canceled before the executor has started any remote step, and
- * a failed job can always be dropped: its remote step has stopped, and leaving
- * the row in place would block account deletion forever. Dropping a failed job
- * discards the only record of projects that may still have units on their
- * server — and account deletion later takes the SSH key too — so the not-done
- * projects are named once, an audit entry keeps the leader's lead until the
- * account itself goes, and the caller must explicitly confirm going ahead.
- */
+/** Dropping failed cleanup can erase the only record of remote resources, along with the SSH key needed
+ * to remove them. Keep unfinished project names and require explicit confirmation. */
 export async function cancelCleanup(
   userId: string,
   cleanupId: string,
@@ -294,7 +289,7 @@ export async function cancelCleanup(
       if (input.acknowledgeOrphans !== true) {
         throw new HttpError(
           409,
-          `This cleanup failed and ${orphans.length} project step${orphans.length === 1 ? "" : "s"} may not be finished on the server: ${names.join(", ")}. Canceling deletes this record, and account deletion later removes the SSH key too, so check the server's ~/.egg folder by hand first. Confirm the acknowledgment to cancel anyway.`,
+          `Cleanup failed; ${orphans.length} project step${orphans.length === 1 ? " may" : "s may"} remain on the server: ${names.join(", ")}. Canceling deletes this record, and account deletion removes the SSH key. Check ~/.egg on the server before confirming.`,
           "confirm_orphans"
         );
       }
@@ -373,7 +368,7 @@ async function cleanItem(userId: string, itemId: string, deps: CleanupDeps, now:
   if (running) return { wait: true, step: "waiting_for_deployments" as const };
   const remoteOps = await waitForRemoteOperations(userId, item.serverId, deps, now);
   if (remoteOps === "wait") return { wait: true, step: "waiting_for_remote_sessions" as const };
-  if (remoteOps === "stale") throw new Error("An SSH session did not confirm that it closed. Check that no Egg terminal or remote action is still running, then retry with that confirmation.");
+  if (remoteOps === "stale") throw new Error("An SSH session may still be open. Make sure no Egg terminal or remote action is running before retrying.");
 
   const project = await db.select().from(schema.projects).where(and(eq(schema.projects.id, item.projectId), eq(schema.projects.userId, userId))).get();
   const server = await db.select().from(schema.servers).where(and(eq(schema.servers.id, item.serverId), eq(schema.servers.userId, userId))).get();
@@ -507,7 +502,7 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
       const serverIds = (await db.select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.userId, job.userId))).map((s) => s.id);
       const ops = serverIds.length ? await db.select().from(schema.cleanupOperations).where(inArray(schema.cleanupOperations.serverId, serverIds)) : [];
       if (ops.length) {
-        if (ops.some((op) => now.getTime() - op.openedAt.getTime() >= REMOTE_SESSION_STALE_MS)) throw new Error("An SSH session did not confirm that it closed. Verify the affected server before retrying.");
+        if (ops.some((op) => now.getTime() - op.openedAt.getTime() >= REMOTE_SESSION_STALE_MS)) throw new Error("An SSH session may still be open. Verify the server before retrying.");
         await setJobWait(job.id, workerId, "waiting_for_remote_sessions", now);
         return job.id;
       }

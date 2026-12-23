@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import { upsertUser } from "@/server/auth/session";
+import { HttpError } from "@/server/http";
 import { createProject, enqueueDeployment, updateProject, type ProjectRow } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -30,8 +32,13 @@ function image(name: string, extra: Record<string, unknown> = {}) {
   return createProject(userId, { serverId, name, deploymentMode: "image", imageRef: "nginx:1.27", repoUrl: "", port: nextPort++, ...extra });
 }
 
-async function rejects(promise: Promise<unknown>, pattern: RegExp) {
-  await expect(promise).rejects.toThrow(pattern);
+/** A validation refusal: a 400 from the app layer, or a schema error. */
+async function refused(promise: Promise<unknown>) {
+  const err = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(err instanceof HttpError ? err.status : err instanceof ZodError ? 400 : null).toBe(400);
 }
 
 describe("image apps: create and reference checks", () => {
@@ -45,22 +52,17 @@ describe("image apps: create and reference checks", () => {
     expect(p.autoDeploy).toBe(false);
   });
 
-  it("keeps a port the user chose", async () => {
-    const p = await image("Image Port", { port: 8080 });
-    expect(p.port).toBe(8080);
-  });
-
   it("refuses a missing image reference", async () => {
-    await rejects(createProject(userId, { serverId, name: "No Ref", deploymentMode: "image", repoUrl: "" }), /needs an image reference/);
+    await refused(createProject(userId, { serverId, name: "No Ref", deploymentMode: "image", repoUrl: "" }));
   });
 
   it("refuses a malformed reference and a bad registry host", async () => {
-    await rejects(image("Bad Ref", { imageRef: "ghcr.io/Owner/app" }), /lowercase/);
-    await rejects(image("Bad Host", { imageRef: "https://ghcr.io/owner/app" }), /no spaces and no scheme/);
+    await refused(image("Bad Ref", { imageRef: "ghcr.io/Owner/app" }));
+    await refused(image("Bad Host", { imageRef: "https://ghcr.io/owner/app" }));
   });
 
   it("refuses a source port below 1024, while an image app may use any port it names", async () => {
-    await rejects(createProject(userId, { ...base, serverId, name: "Low Port", port: 80 }), /Ports below 1024/);
+    await refused(createProject(userId, { ...base, serverId, name: "Low Port", port: 80 }));
     const p = await createProject(userId, { serverId, name: "Image Low", deploymentMode: "image", imageRef: "nginx:1.27", repoUrl: "", port: 8088 });
     expect(p.port).toBe(8088);
   });
@@ -81,9 +83,9 @@ describe("pull policy is stored per app", () => {
   });
 
   it("refuses a pull policy on a source app", async () => {
-    await rejects(createProject(userId, { ...base, serverId, name: "Source Pull", port: 3801, pullPolicy: "always" }), /apply only to image apps/);
+    await refused(createProject(userId, { ...base, serverId, name: "Source Pull", port: 3801, pullPolicy: "always" }));
     const src = await createProject(userId, { ...base, serverId, name: "Source Pull Ok", port: 3802 });
-    await rejects(updateProject(userId, src.id, { pullPolicy: "always" }), /apply only to image apps/);
+    await refused(updateProject(userId, src.id, { pullPolicy: "always" }));
   });
 });
 
@@ -92,16 +94,16 @@ describe("image apps: update and deploy", () => {
     const p = await image("Ref Change");
     const updated = await updateProject(userId, p.id, { imageRef: "ghcr.io/owner/app:2.0.0" });
     expect(updated.imageRef).toBe("ghcr.io/owner/app:2.0.0");
-    await rejects(updateProject(userId, p.id, { imageRef: "ghcr.io/owner/APP" }), /lowercase/);
+    await refused(updateProject(userId, p.id, { imageRef: "ghcr.io/owner/APP" }));
   });
 
   it("refuses auto deploy for an image app", async () => {
     const p = await image("No Auto");
-    await rejects(updateProject(userId, p.id, { autoDeploy: true }), /no push to watch/);
+    await refused(updateProject(userId, p.id, { autoDeploy: true }));
   });
 
   it("does not queue a deployment for an image app yet", async () => {
     const p = await image("Queue Refused");
-    await rejects(enqueueDeployment(p, { env: "production", source: "manual", branch: "main" }), /not available yet/);
+    await refused(enqueueDeployment(p, { env: "production", source: "manual", branch: "main" }));
   });
 });

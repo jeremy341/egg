@@ -6,16 +6,7 @@ import { AgentMarks } from "@/components/agent-marks";
 import { Swap } from "@/components/motion/swap";
 import { toast } from "@/components/ui/toast";
 
-/**
- * Orchard's CopyPromptButton pattern: a row of agent marks and a label that
- * copies a prompt pointing an agent at these docs. The marks are decorative;
- * the label carries the name. The origin is browser state, read with the store
- * hook so there is no setState-in-effect; before hydration the control is
- * disabled. The chevron previews the text and opens the same ask in Claude or
- * ChatGPT.
- *
- * Pass `slug` for a page-specific prompt, or `global` for the whole doc set.
- */
+/** Copies a prompt for the current page or the full docs. */
 export function CopyPromptButton({
   slug,
   global = false,

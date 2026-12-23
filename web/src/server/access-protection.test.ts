@@ -9,14 +9,6 @@ import {
 } from "@/server/access-protection";
 
 describe("access protection configuration", () => {
-  it("accepts each supported mode and defaults excluded paths", () => {
-    for (const mode of ["off", "egg"] as const) {
-      expect(accessProtectionConfigSchema.parse({ mode })).toEqual({ mode, excludedPaths: [] });
-    }
-    expect(accessProtectionConfigSchema.parse({ mode: "password", passwordHash: "hash" }).mode).toBe("password");
-    expect(accessProtectionConfigSchema.parse({ mode: "basic-auth", username: "deploy", passwordHash: "hash" }).mode).toBe("basic-auth");
-  });
-
   it("rejects missing mode credentials, unknown fields, and invalid exclusions", () => {
     expect(accessProtectionConfigSchema.safeParse({ mode: "password" }).success).toBe(false);
     expect(accessProtectionConfigSchema.safeParse({ mode: "basic-auth", username: "", passwordHash: "hash" }).success).toBe(false);

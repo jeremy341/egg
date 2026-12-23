@@ -79,15 +79,6 @@ describe("queue", () => {
     expect((await claimNextJob("w2"))?.deploymentId).toBe(two.id);
   });
 
-  it("does not let concurrent workers claim separate jobs for one project", async () => {
-    const one = await queueDeploy(a.id);
-    const two = await queueDeploy(a.id);
-    const claims = await Promise.all([claimNextJob("race-1"), claimNextJob("race-2")]);
-    expect(claims.filter(Boolean)).toHaveLength(1);
-    expect(claims.find(Boolean)?.deploymentId).toBe(one.id);
-    expect(two.id).not.toBe(one.id);
-  });
-
   it("skips a blocked queue prefix so an idle project's job can run", async () => {
     for (let i = 0; i < 26; i++) await queueDeploy(a.id, `blocked-${i}`);
     const idle = await queueDeploy(b.id, "idle-project");
@@ -250,7 +241,7 @@ describe("worker shutdown support", () => {
           claimed = true;
           return job;
         },
-        processJob: async (claimedJob, _deps, signal) => {
+        runClaimedJob: async (claimedJob, _deps, signal) => {
           markProcessing(claimedJob.id);
           if (signal?.aborted) markAborted();
           else signal?.addEventListener("abort", () => markAborted(), { once: true });

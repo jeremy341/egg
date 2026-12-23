@@ -8,13 +8,7 @@ import { handle, zodToHttp } from "@/server/http";
 
 type Ctx = { params: Promise<{ projectId: string }> };
 
-/**
- * A project's deployment history as CSV, for an access token with
- * deployments:read. Bearer only, like the rest of /api/v1. It answers with CSV,
- * not JSON, so it is a route of its own and not in the endpoint list (and so
- * not in openapi.json or the MCP tools). It reads a long history, so it spends
- * from the small `ssh` allowance.
- */
+/** CSV export uses the v1 bearer auth and spends the SSH allowance for long reads. */
 export const GET = handle<Ctx>(
   async (req, { params }) => {
     const principal = await authenticate(req);

@@ -8,13 +8,7 @@ import { useCurrentDocsPage } from "./docs-nav";
 import { DocsPageList } from "./docs-sidebar";
 import { scanPageHeadings, type PageHeading } from "./use-page-headings";
 
-/**
- * The docs section bar, for screens under 1280px (wider ones have the sidebar). It sticks under the app's top bar and always names the
- * current page; pressing it opens a panel with the list of pages, filterable,
- * grouped in columns on wide screens. On phones the panel also lists the
- * headings of this page ("On this page"), which wide screens show in a rail.
- * It is a button, so Tab, Enter, Space and Escape all work.
- */
+/** Compact docs navigation for small screens. */
 export function DocsSectionNav() {
   const current = useCurrentDocsPage();
   const [open, setOpen] = useState(false);
@@ -27,7 +21,7 @@ export function DocsSectionNav() {
 
   const close = useCallback(() => setOpen(false), []);
 
-  // Read the page's headings when the panel opens, so the list is never stale.
+  // Read live headings whenever the panel opens.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reads the DOM when the panel opens
     setHeadings(open ? scanPageHeadings() : []);

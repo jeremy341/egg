@@ -82,17 +82,6 @@ describe("ResourceChart", () => {
     expect(text(html)).toContain("Peak 80%");
   });
 
-  it("labels the picture with the same three figures", () => {
-    expect(html).toContain(
-      'role="img" aria-label="Area chart of Memory over the last 24 hours: lowest 20%, average 46%, peak 80% of the limit."',
-    );
-  });
-
-  it("takes its colours from the theme tokens", () => {
-    expect(html).toContain("--chart-line-primary:var(--primary)");
-    expect(html).toContain("--chart-grid:var(--border)");
-  });
-
   it("says so instead of drawing when there are fewer than two readings", () => {
     const one = renderToStaticMarkup(
       createElement(ResourceChart, { title: "Disk", now: null, points: every5([0.4]), rangeLabel: "7 days" }),

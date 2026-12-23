@@ -77,4 +77,23 @@ describe("instance administrators", () => {
       .get();
     expect(left).toBeUndefined();
   });
+
+  it("will not remove the last administrator when no account is named in the environment", async () => {
+    const saved = process.env.SECURITY_REPORT_ADMIN_ID;
+    try {
+      await ctx.db.delete(schema.instanceAdmins);
+      await ctx.db.insert(schema.instanceAdmins).values({ userId: alice, grantedBy: null, grantedAt: new Date() });
+      // The acting administrator is alice herself; the only other administrator is the environment account, which we unset.
+      process.env.SECURITY_REPORT_ADMIN_ID = "";
+      await expect(revokeInstanceAdmin(alice, { userId: alice }, true)).rejects.toMatchObject({ status: 400 });
+      expect(await isInstanceAdmin(alice)).toBe(true);
+
+      // With a second administrator, removing one is fine.
+      await ctx.db.insert(schema.instanceAdmins).values({ userId: carol, grantedBy: alice, grantedAt: new Date() });
+      await expect(revokeInstanceAdmin(alice, { userId: carol }, true)).resolves.toMatchObject({ changed: true });
+    } finally {
+      process.env.SECURITY_REPORT_ADMIN_ID = saved;
+      await ctx.db.delete(schema.instanceAdmins);
+    }
+  });
 });

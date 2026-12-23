@@ -192,11 +192,7 @@ export async function buildCredentialInfoForUser(userId: string, projectId: stri
 /** What an upload credential may upload: a build for a production deployment, or for a preview one. */
 export type UploadEnvironment = "production" | "preview";
 
-/**
- * For the upload route: the project the bearer belongs to and which environment its credential is for. Either
- * kind of upload credential is accepted here; the caller must keep the build to that environment.
- * A bad credential gets the same 401 as in `authenticateBuildCredential`.
- */
+/** Resolve the project and environment for an upload bearer; callers must preserve its scope and uniform 401. */
 export async function authenticateUploadCredential(headers: Headers): Promise<{ projectId: string; environment: UploadEnvironment }> {
   const ip = clientIp(headers);
   if (ip) assertRateRoom("badToken", ip);

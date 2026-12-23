@@ -19,6 +19,7 @@ import {
   ListDashesIcon,
   PlusIcon,
   SquaresFourIcon,
+  StackIcon,
   UserCircleIcon,
 } from "@phosphor-icons/react";
 
@@ -62,6 +63,12 @@ const TEAM_ITEMS: NavItem[] = [
     label: "Projects",
     icon: SquaresFourIcon,
     active: (p) => p === "/projects",
+  },
+  {
+    href: "/templates",
+    label: "Templates",
+    icon: StackIcon,
+    active: (p) => p.startsWith("/templates"),
   },
   {
     href: "/grafts",
@@ -133,6 +140,7 @@ const TEAM_ITEMS: NavItem[] = [
 
 const TEAM_TITLES: Record<string, string> = {
   "/projects": "Projects",
+  "/templates": "Templates",
   "/grafts": "Apps",
   "/deployments": "Deployments",
   "/logs": "Logs",

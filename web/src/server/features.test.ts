@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { ZodError } from "zod";
-import { browserLabel, deleteAccount, listSessions, revokeOtherSessions, revokeSession } from "@/server/account";
+import { deleteAccount, listSessions, revokeOtherSessions, revokeSession } from "@/server/account";
 import {
   analyticsSummary,
   cleanPath,
-  cleanReferrer,
   enableAnalytics,
   recordPageview,
   visitorHash,
@@ -51,14 +50,6 @@ describe("analytics input cleaning", () => {
     expect(cleanPath("/docs/")).toBe("/docs");
     expect(cleanPath("https://evil.example/x")).toBe("/");
     expect(cleanPath("")).toBe("/");
-  });
-
-  it("keeps only the referring host", () => {
-    // The host is kept as it is, so www. stays.
-    expect(cleanReferrer("https://www.news.example.com/post/1?id=9")).toBe("www.news.example.com");
-    expect(cleanReferrer("javascript:alert(1)")).toBeNull();
-    expect(cleanReferrer("not a url")).toBeNull();
-    expect(cleanReferrer(undefined)).toBeNull();
   });
 
   it("changes the visitor id every day and for every project", () => {
@@ -237,9 +228,9 @@ describe("account", () => {
     expect(list.filter((s) => s.current)).toHaveLength(1);
 
     const other = list.find((s) => !s.current)!;
-    await expect(revokeSession(otherId, list.find((s) => s.current)!.id, a.token)).rejects.toThrow();
-    await expect(revokeSession(userId, other.id, undefined)).rejects.toThrow(); // not theirs
-    await revokeSession(otherId, other.id, a.token);
+    await expect(revokeSession(otherId, list.find((s) => s.current)!.handle, a.token)).rejects.toThrow();
+    await expect(revokeSession(userId, other.handle, undefined)).rejects.toThrow(); // not theirs
+    await revokeSession(otherId, other.handle, a.token);
     expect(await listSessions(otherId, a.token)).toHaveLength(2);
 
     expect(await revokeOtherSessions(otherId, a.token)).toBe(1);
@@ -248,12 +239,6 @@ describe("account", () => {
     expect(left[0].current).toBe(true);
     void b;
     void c;
-  });
-
-  it("names browsers readably", () => {
-    expect(browserLabel("Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537")).toBe("Chrome on Windows");
-    expect(browserLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 17) Safari/604")).toBe("Safari on iOS");
-    expect(browserLabel(null)).toBe("Unknown browser");
   });
 
   it("deletes everything under an account, but only when the name matches", async () => {

@@ -117,6 +117,8 @@ export const sessions = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     expiresAt: ts("expires_at").notNull(),
     createdAt: ts("created_at").notNull(),
+    /** Null on sessions created before activity tracking; use createdAt for those rows. */
+    lastUsedAt: ts("last_used_at"),
     userAgent: text("user_agent"),
     /** When this session last signed in with Hack Club. Sensitive switches need this to be recent. */
     freshAuthAt: ts("fresh_auth_at"),
@@ -1605,6 +1607,22 @@ export const maintenanceLeases = sqliteTable("maintenance_leases", {
   expiresAt: ts("expires_at").notNull(), updatedAt: ts("updated_at").notNull(),
 });
 
+/** Local and optional remote outcomes for each database backup attempt. */
+export const backupRuns = sqliteTable(
+  "backup_runs",
+  {
+    id: text("id").primaryKey(),
+    startedAt: ts("started_at").notNull(),
+    finishedAt: ts("finished_at"),
+    ok: integer("ok", { mode: "boolean" }).notNull().default(false),
+    remoteOk: integer("remote_ok", { mode: "boolean" }).notNull().default(true),
+    file: text("file"),
+    bytes: integer("bytes").notNull().default(0),
+    error: text("error"),
+  },
+  (t) => [index("backup_runs_started_idx").on(t.startedAt)]
+);
+
 /** Expiring encrypted import plans; only the server owner may confirm a cutover. */
 export const adoptionPlans = sqliteTable("adoption_plans", {
   id: text("id").primaryKey(), userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -2076,3 +2094,76 @@ export const instanceFlags = sqliteTable("instance_flags", {
   updatedAt: ts("updated_at").notNull(),
   updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
 });
+
+/**
+ * One-time codes for sign-in by email. Only a keyed digest of each code is stored, bound to its address.
+ * A new code retires the older ones for the same address; a code is spent when used, or burned after too
+ * many wrong guesses (`used_at` is set in each case).
+ */
+export const emailLoginCodes = sqliteTable(
+  "email_login_codes",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: ts("created_at").notNull(),
+    usedAt: ts("used_at"),
+  },
+  (t) => [index("email_login_codes_email_idx").on(t.email, t.createdAt)]
+);
+
+/** One-time links that let an operator sign an existing account in without its identity provider. */
+export const loginLinks = sqliteTable(
+  "login_links",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** SHA-256 of the token shown once when the link is created. */
+    tokenHash: text("token_hash").notNull(),
+    /** A users.id for an administrator, or host-cli for an operator using the host command. */
+    createdBy: text("created_by").notNull(),
+    createdAt: ts("created_at").notNull(),
+    expiresAt: ts("expires_at").notNull().default(sql`(strftime('%s','now') * 1000 + 900000)`),
+    usedAt: ts("used_at"),
+  },
+  (t) => [
+    uniqueIndex("login_links_token_hash_unique").on(t.tokenHash),
+    index("login_links_user_created_idx").on(t.userId, t.createdAt),
+  ]
+);
+
+/** Fixed-window counters for authentication and administration limits shared across app processes. */
+export const rateLimitHits = sqliteTable(
+  "rate_limit_hits",
+  {
+    bucket: text("bucket").notNull(),
+    keyHash: text("key_hash").notNull(),
+    windowStart: integer("window_start").notNull(),
+    count: integer("count").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.bucket, t.keyHash, t.windowStart] })]
+);
+
+/** One-time links that let an administrator admit a single account in invite-only signup mode. */
+export const signupInvites = sqliteTable(
+  "signup_invites",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    /** SHA-256 of the link token; the raw token is only returned when the invite is created. */
+    tokenHash: text("token_hash").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull(),
+    expiresAt: ts("expires_at").notNull().default(sql`(strftime('%s','now') * 1000 + 604800000)`),
+    usedAt: ts("used_at"),
+    usedBy: text("used_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    uniqueIndex("signup_invites_token_hash_unique").on(t.tokenHash),
+    index("signup_invites_email_created_idx").on(t.email, t.createdAt),
+  ]
+);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  LIVE_RELEASE_MESSAGE,
   PathError,
   assertModifiable,
   assertSimpleName,
@@ -123,7 +122,7 @@ describe("assertModifiable", () => {
     expect(assertModifiable("shared/a/b").liveRelease).toBe(false);
   });
 
-  it("refuses everything inside current/ with 403 read_only and a message about the live release", () => {
+  it("refuses everything inside current/ with 403 read_only", () => {
     for (const bad of ["current", "current/a", "current/a/b/c.js", "current/.env", "current/shared"]) {
       try {
         assertModifiable(bad);
@@ -132,11 +131,8 @@ describe("assertModifiable", () => {
         expect(e, bad).toBeInstanceOf(PathError);
         expect((e as PathError).status).toBe(403);
         expect((e as PathError).code).toBe("read_only");
-        expect((e as PathError).message).toBe(LIVE_RELEASE_MESSAGE);
       }
     }
-    expect(LIVE_RELEASE_MESSAGE).toMatch(/live release/);
-    expect(LIVE_RELEASE_MESSAGE).toMatch(/read only/);
   });
 
   it("does not let traversal reach current/ from shared/", () => {

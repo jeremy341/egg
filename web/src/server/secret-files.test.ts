@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSecretFile, SECRET_FILE_CODE } from "@/server/secret-files";
+import { isSecretFile } from "@/server/secret-files";
 
 describe("isSecretFile", () => {
   it("names the live release's and every release's top-level .env", () => {
@@ -27,7 +27,4 @@ describe("isSecretFile", () => {
     expect(isSecretFile("current/../.env")).toBe(false);
   });
 
-  it("uses the code the API already returns", () => {
-    expect(SECRET_FILE_CODE).toBe("secret_file");
-  });
 });

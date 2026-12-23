@@ -5,15 +5,8 @@ import * as tar from "tar";
 import { BuildError, resolveInside } from "@/server/deploy/build";
 import { selectLockfile, type ProjectFiles } from "@/server/deploy/runtime";
 
-/**
- * Look inside a finished release that GitHub sent, before anything is unpacked anywhere. Every entry
- * is read from the archive's headers and checked; nothing is written to disk. The archive comes from
- * outside Egg, so a bad one is refused with a plain reason and the unpack never starts.
- *
- * Refused: a path that is absolute or has a `..` segment, a symbolic link whose target leaves the
- * release (found by following the archive's own links), a hard link outside it, a device, a pipe or
- * any other special file, more than MAX_ENTRIES entries, and more than MAX_UNPACKED_BYTES once unpacked.
- */
+/** Validate untrusted archive paths and links before extraction; reject special files and entries that
+ * exceed the count or unpacked-size limits. */
 
 export const MAX_ENTRIES = 200_000;
 /** What the release may take on disk when unpacked. The container's build budget is the same figure. */

@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { InfoIcon, WarningCircleIcon } from "@phosphor-icons/react/dist/ssr";
 import { SCOPE_LABEL, SHORT_LIVED_NOTE, holdsShortLivedScope, type Scope } from "@/server/api-tokens";
 import { NestMark } from "@/components/nest-mark";
@@ -35,11 +37,26 @@ function Notice({ children }: { role?: "alert"; children: React.ReactNode }) {
  * simply not granted; nothing can be added here that the client did not ask
  * for in the authorize URL.
  */
-export default async function ConsentPage({
+export default function ConsentPage({
   searchParams,
 }: {
   searchParams: Promise<{ request?: string; error?: string }>;
 }) {
+  // The data reads sit behind a Suspense boundary, as on the sign-in page, so the route can
+  // stream per request instead of failing the static prerender.
+  return (
+    <Suspense fallback={<main className={cn(pixel.variable, shell)} />}>
+      <ConsentBody searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function ConsentBody({
+  searchParams,
+}: {
+  searchParams: Promise<{ request?: string; error?: string }>;
+}) {
+  await connection();
   const { request: requestId = "", error } = await searchParams;
   const user = await getCurrentUser();
   if (!user) redirect("/login");

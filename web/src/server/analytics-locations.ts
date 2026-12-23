@@ -6,14 +6,8 @@ import { getDb, schema } from "@/server/db";
 import { getReadableProject } from "@/server/projects";
 import { roundCount } from "@/server/stats";
 
-/**
- * Visitor countries, an opt-in switch ("Record visitor countries").
- *
- * The address is used for one lookup in the same request and is not kept: only the two-letter
- * country code is stored, and only when the project has the switch on. The lookup is a database
- * bundled with the app (geoip-country, which has country data only: no city, region or
- * coordinates), so nothing is sent to any other service. An unknown, local or private address
- * has no country, and no country is stored for it.
+/** Opt-in country analytics stores only two-letter codes from bundled country-only data.
+ * Addresses are neither stored nor sent elsewhere; private and unknown addresses are skipped.
  */
 
 export const UNKNOWN_COUNTRY = "unknown";

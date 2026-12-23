@@ -10,6 +10,8 @@ import {
   CopyIcon,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
+import { copyToClipboard, pasteFromClipboard } from "@/components/terminal-clipboard";
 import { motionReduced } from "@/lib/motion";
 
 /**
@@ -206,6 +208,7 @@ export default function TerminalScreen(props: TerminalScreenProps) {
             inputBroken = false;
             cb.current.onInputProblem(null);
           }
+          // A malformed expiry hint must not mark accepted input as undelivered.
           reportExpiry(await res.json().catch(() => ({})));
         }
       } catch {
@@ -336,6 +339,26 @@ export default function TerminalScreen(props: TerminalScreenProps) {
       t.open(host);
 
       let lastEscape = 0;
+      const reportClipboardFailure = (action: "copy" | "paste") => {
+        toast.error(`Could not ${action}`, "Allow clipboard access and try again.");
+      };
+      const copySelection = async () => {
+        const text = t.getSelection();
+        if (text) {
+          await copyToClipboard(text, navigator.clipboard, () => reportClipboardFailure("copy"));
+        }
+      };
+      const pasteSelection = async () => {
+        try {
+          await pasteFromClipboard(
+            navigator.clipboard,
+            (text) => t.paste(text),
+            () => reportClipboardFailure("paste"),
+          );
+        } finally {
+          t.focus();
+        }
+      };
       t.attachCustomKeyEventHandler((e) => {
         if (e.type !== "keydown") return true;
         const key = e.key.toLowerCase();
@@ -349,8 +372,7 @@ export default function TerminalScreen(props: TerminalScreenProps) {
         }
         // Copy: Ctrl+Shift+C or Ctrl+Insert. Plain Ctrl+C stays an interrupt.
         if ((e.ctrlKey && e.shiftKey && key === "c") || (e.ctrlKey && e.key === "Insert")) {
-          const text = t.getSelection();
-          if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+          void copySelection();
           e.preventDefault();
           return false;
         }
@@ -390,19 +412,10 @@ export default function TerminalScreen(props: TerminalScreenProps) {
       controls.current = {
         send,
         copy: () => {
-          const text = t.getSelection();
-          if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+          void copySelection();
           t.focus();
         },
-        paste: () => {
-          navigator.clipboard
-            ?.readText()
-            .then((text) => {
-              if (text) t.paste(text);
-            })
-            .catch(() => {})
-            .finally(() => t.focus());
-        },
+        paste: () => { void pasteSelection(); },
         focus: () => t.focus(),
       };
 

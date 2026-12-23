@@ -43,9 +43,14 @@ export function AlertRulesCard({ project }: { project: ProjectView }) {
 
   useEffect(() => {
     let live = true;
-    api<{ rules: Rule[] }>(`/api/projects/${project.id}/alert-rules`)
-      .then((r) => { if (live) setRules(r.rules); })
-      .catch((err) => { if (live) setLoadError(err instanceof Error ? err.message : "Could not load rules"); });
+    void (async () => {
+      try {
+        const response = await api<{ rules: Rule[] }>(`/api/projects/${project.id}/alert-rules`);
+        if (live) setRules(response.rules);
+      } catch (err) {
+        if (live) setLoadError(err instanceof Error ? err.message : "Could not load rules");
+      }
+    })();
     return () => { live = false; };
   }, [project.id]);
 

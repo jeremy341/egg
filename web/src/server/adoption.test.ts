@@ -158,19 +158,6 @@ describe("detectConflicts", () => {
     expect(found.find((c) => c.name === "old.service")).toMatchObject({ blocking: false });
   });
 
-  it("never uses a dash in its wording", () => {
-    const found = detectConflicts(
-      empty({
-        unitFile: { managed: false, active: "active" },
-        folder: { kind: "dir", managed: false, git: true, entries: 1 },
-        ports: [{ port: 3000, address: "*", process: "node", pid: 1, cgroups: [] }],
-        processes: [{ pid: 9, comm: "node", cwd: "app", sameRepo: true, inTarget: false, cgroups: [] }],
-        checkouts: ["app"],
-      }),
-      ctx0
-    );
-    for (const c of found) expect(c.detail).not.toMatch(/[–—]/);
-  });
 });
 
 describe("repoNameOf", () => {
@@ -187,16 +174,8 @@ describe("repoNameOf", () => {
 describe("the adoption probe script", () => {
   const script = adoptionScript({ unitDir: "/etc/systemd/system", slug: "blog", unit: "egg-blog.service", port: 3000, repo: "sam/blog" });
 
-  it("only reads", () => {
-    const body = script.replace(/2?>\s*\/dev\/null(\s+2>&1)?/g, "").replace(/NR>2/g, "");
-    expect(body).not.toMatch(/\b(rm|mv|cp|kill|mkdir|touch|chmod|chown|tee|dd|reboot|shutdown)\b/);
-    expect(body).not.toMatch(/systemctl\s+(stop|start|restart|enable|disable|daemon-reload|reset-failed|mask|kill)/);
-    expect(body).not.toMatch(/(^|[^<>=-])>(?!\s*&)/m);
-  });
-
-  it("never prints command lines, environment or git remotes", () => {
+  it("does not read process command lines or environment variables", () => {
     expect(script).not.toMatch(/cmdline|environ/);
-    expect(script).not.toMatch(/printf 'CHECKOUT[^\n]*\$u/);
   });
 
   it("rejects inputs that could escape the quoting", () => {

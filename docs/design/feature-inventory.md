@@ -9,7 +9,7 @@ Conventions used below:
 - "Label" is the text copied from the source: a button, a heading, or a field label.
 - "Needs" says whether the feature needs a container permission switch, a sign-in, a token scope, or nothing, and the default.
 - "UNCONFIRMED" marks anything the code does not settle, with the reason.
-- "Sign-in" means a Hack Club session cookie (`egg_session`, 30 days, `server/auth/session.ts:5-7`). API calls and the MCP endpoint use a bearer token instead and never read cookies (`server/api-v1-http.ts:6-10`).
+- "Sign-in" means a Hack Club session cookie (`egg_session`, 30 days by default, configurable with `SESSION_MAX_DAYS`). API calls and the MCP endpoint use a bearer token instead and never read cookies (`server/api-v1-http.ts:6-10`).
 - Every browser write route checks that the `Origin` header matches the site (`server/http.ts:79-89`). A request with no `Origin` header passes. The hook, collector, API and MCP routes skip this check on purpose.
 - The three container permission switches are Terminal, File changes and Removing leftovers. All three are off for a new server (`server/db/schema.ts:85-87`).
 
@@ -24,7 +24,7 @@ Shared rate limits (per signed-in user, per minute, in memory, reset on restart)
 - **Label:** page heading "Log in to Egg"; button "Continue with Hack Club" (`app/(auth)/login/page.tsx:96-123`).
 - **What it does:** signs you in with Hack Club Auth (OAuth with PKCE) and creates a session. Hack Club only confirms who you are; the scopes asked for are `openid`, `profile`, `email` (`server/auth/hackclub.ts:12`).
 - **Steps:** open the login page, press Continue with Hack Club, approve at Hack Club, land on Projects (`app/api/auth/callback/route.ts`).
-- **Limits:** session lasts 30 days (`server/auth/session.ts:7`). The sign-in handshake cookie lasts 10 minutes (`app/api/auth/login/route.ts`, `maxAge: 600`). Only a hash of the session token is stored (`session.ts:57-73`). Expired sessions are deleted whenever a new session is created (`session.ts:72`).
+- **Limits:** session lasts 30 days by default (`SESSION_DAYS`), with an absolute lifetime configurable from 1 to 90 days. An optional idle timeout can expire unused sessions, and a per-user cap removes the oldest browser sessions on sign-in. Activity is recorded at most every five minutes. Only a hash of the session token is stored. Expired sessions are deleted whenever a new session is created.
 - **Errors (login page text, `login/page.tsx:16-22`):**
   - "Hack Club sign-in is not set up on this installation yet." The button is disabled. Self-hosters must set `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`.
   - "You did not approve the sign-in. Try again when you are ready."

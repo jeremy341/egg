@@ -13,26 +13,8 @@ export const REPORT_CAPACITY = 200;
 export const REPORT_STORAGE_BYTES = 100_000_000;
 export const REPORT_STATUSES = ["new", "reviewing", "resolved"] as const;
 
-/*
- * Admission control for anonymous submissions. It is counted from the inbox
- * itself (createdAt, and the source digests kept in audit_log), so it holds
- * across restarts and across processes. The in-memory limiter in the route is
- * only a cheap first layer against floods.
- *
- * - REPORT_HOURLY_LIMIT / REPORT_DAILY_LIMIT: new reports from anyone, per
- *   rolling hour and day. 12 an hour and 60 a day would fill the 200 slots in
- *   about four days of sustained abuse, which gives the admin time to notice
- *   the warning, while a real reporter (a few a month at most) is never near it.
- * - REPORT_HEADROOM_SHARE: once the inbox is this full (by count or bytes), the
- *   last 20% of capacity is held back for reports that matter. Anonymous
- *   submissions then get only REPORT_HEADROOM_HOURLY_LIMIT per hour, so a flood
- *   cannot take the final slots in minutes. The same share also triggers the
- *   operator warning.
- * - REPORT_SOURCE_SHARE: one reporter may use this share of the remaining
- *   capacity per rolling day (never less than one report). Sources are
- *   identified by a keyed digest of an address or of the reporter's anonymous
- *   cookie token; neither raw value is stored. The route supplies the stable
- *   reporter identity even when no address is trusted.
+/** Persistent quotas use report rows and keyed source digests; the route's in-memory limiter is only the first gate.
+ * Headroom and per-source caps keep one reporter from filling the inbox without storing raw addresses or cookies.
  */
 export const REPORT_HOURLY_LIMIT = 12;
 export const REPORT_DAILY_LIMIT = 60;
@@ -325,14 +307,7 @@ export async function createSecurityReport(
   return id;
 }
 
-/**
- * Webhook deliveries have a 30-day retention policy, but their own pruner only
- * runs after a dispatch finds matching targets - an idle webhook never prunes.
- * instrumentation.ts calls pruneReportSources() from its scheduled maintenance
- * pass, so piggyback there (this module owns that scheduled path). Gate it to at
- * most once an hour and never let a delivery-cleanup failure break the report
- * source cleanup that the privacy notice depends on.
- */
+/** Scheduled maintenance prunes idle webhook queues hourly; delivery cleanup must not block report-source retention. */
 const DELIVERY_PRUNE_INTERVAL_MS = 3_600_000;
 let lastDeliveryPruneAt = 0;
 
@@ -350,10 +325,7 @@ export function resetDeliveryPruneForTests(): void {
   lastDeliveryPruneAt = 0;
 }
 
-/**
- * Delete source digests older than a day. A submission does this too, but the
- * privacy notice promises one day, so it must not depend on another report arriving.
- */
+/** Prune daily source digests even when no new report arrives. */
 export async function pruneReportSources(now = new Date()): Promise<void> {
   const db = await getDb();
   await db
@@ -366,11 +338,7 @@ export async function pruneReportSources(now = new Date()): Promise<void> {
   }
 }
 
-/**
- * Tell the administrator once a day that the inbox is at the headroom share.
- * Written to the audit log under the admin account, so it shows in their
- * activity. Never lets a warning failure reject the report.
- */
+/** Warn at most daily when reserved headroom is reached; warning failures never reject reports. */
 async function warnIfCapacityLow(used: number, bytes: number) {
   const adminId = reportAdminId();
   if (!adminId || !capacityOf(used, bytes).low) return;

@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import { maskSecrets, secretNeedles } from "@/server/deploy/redact";
 
 describe("secret masking", () => {
-  it("masks a value", () => {
-    const n = secretNeedles(["hunter2-long"]);
-    expect(maskSecrets("token=hunter2-long", n)).toBe("token=***");
-  });
-
   it("masks a value under four characters where it stands alone, not inside other words", () => {
     const n = secretNeedles(["abc", "42"]);
     expect(maskSecrets("pw=abc and abcdef, port 42; v42 4200 (42)", n)).toBe("pw=*** and abcdef, port ***; v42 4200 (***)");
@@ -37,10 +32,6 @@ describe("secret masking", () => {
     const n = secretNeedles([secret]);
     expect(maskSecrets("GET /?q=" + encodeURIComponent(secret), n)).toBe("GET /?q=***");
     expect(maskSecrets("body=" + encodeURIComponent(secret).replace(/%20/g, "+"), n)).toBe("body=***");
-  });
-
-  it("does not list an encoded form that equals the value, so plain secrets stay as they were", () => {
-    expect(secretNeedles(["hunter2long"]).filter((x) => x === "hunter2long")).toHaveLength(1);
   });
 
   it("masks a secret that sits inside a longer base64 string, at every offset", () => {

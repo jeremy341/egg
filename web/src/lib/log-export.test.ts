@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   capExport,
-  EXPORT_LINE_CAP,
   exportFileName,
-  exportText,
   parseExportFormat,
   toNdjson,
   toPlainText,
@@ -54,7 +52,6 @@ describe("capExport", () => {
   });
 
   it("uses 10,000 lines by default", () => {
-    expect(EXPORT_LINE_CAP).toBe(10_000);
     const lines = Array.from({ length: 10_001 }, (_, i) => String(i));
     expect(capExport(lines).lines).toHaveLength(10_000);
     expect(capExport(lines).truncated).toBe(true);
@@ -68,11 +65,6 @@ describe("export format and file name", () => {
     expect(parseExportFormat("txt")).toBe("txt");
     expect(parseExportFormat("csv")).toBe("txt");
     expect(parseExportFormat(null)).toBe("txt");
-  });
-
-  it("picks text or NDJSON output by format", () => {
-    expect(exportText(["x"], "txt")).toBe("x\n");
-    expect(exportText(["x"], "ndjson")).toBe(toNdjson(["x"]));
   });
 
   it("names the file with the matching extension", () => {

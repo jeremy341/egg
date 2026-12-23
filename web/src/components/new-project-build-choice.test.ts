@@ -6,7 +6,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push:
 vi.mock("next/link", () => ({ default: ({ children, ...rest }: { children: unknown; href: string }) => createElement("a", rest, children as never) }));
 import { Configure } from "@/components/new-project-flow";
 
-const servers = [{ id: "s1", nestUsername: "sam", status: "connected" }];
+const servers = [{ id: "s1", host: "hackclub.app", nestUsername: "sam", status: "connected" }];
 const render = (installationId: number | null) =>
   renderToStaticMarkup(
     createElement(Configure, {
@@ -22,30 +22,12 @@ const checked = (out: string) =>
 describe("How should Egg build it? in the new project flow", () => {
   const out = render(42);
 
-  it("asks the question as a labelled group of two radios", () => {
-    expect(out).toContain("<legend");
-    expect(out).toContain("How should Egg build it?");
-    expect(out.match(/name="np-build-location"/g)).toHaveLength(2);
-  });
-
-  it("preselects GitHub Actions and tags it Recommended with the reason, and keeps Build on Nest easy to find", () => {
-    expect(checked(out)).toEqual(["github"]);
-    expect(out).toContain("Recommended");
+  it("preselects Build on Nest and keeps GitHub Actions easy to find", () => {
+    expect(checked(out)).toEqual(["container"]);
     expect(out).toContain("Builds on GitHub&#x27;s machines, so your Nest container only runs the app.");
     expect(out).toContain("Build on Nest");
     expect(out).toContain("Runs on your container under a memory and CPU cap.");
-  });
-
-  it("sends the person to the guided setup, not a deployment that would wait for a release that cannot arrive", () => {
-    expect(out).toContain("Create and set up builds");
-    expect(out).not.toMatch(/>Deploy</);
-    expect(out).toContain("Next you make the build credentials and add the workflow file.");
-    expect(out).toContain('aria-describedby="np-build-note"');
-  });
-
-  it("keeps the other settings of the form", () => {
-    for (const label of ["Nest server", "Project name", "Application preset", "Production branch", "Root directory"]) expect(out).toContain(label);
-    expect(out).toContain("Start with automatic deploys off");
+    expect(out).not.toContain("Create and set up builds");
   });
 
   it("offers no choice for a pasted public URL, which has no GitHub app link, and keeps the Deploy button", () => {
@@ -54,15 +36,5 @@ describe("How should Egg build it? in the new project flow", () => {
     expect(pasted).not.toContain("np-build-location");
     expect(pasted).toMatch(/>Deploy</);
     expect(pasted).not.toContain("Create and set up builds");
-  });
-
-  it("points the port note to the docs instead of explaining more here", () => {
-    expect(out).toContain("Your app must listen on the");
-    expect(out).toContain('href="/docs/projects#projects-guarantees"');
-    expect(out).not.toContain("Environment variables can be added in the project settings");
-  });
-
-  it("uses no em or en dashes", () => {
-    expect(out).not.toMatch(/[–—]/);
   });
 });

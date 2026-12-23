@@ -22,10 +22,7 @@ export async function orgRoleOf(userId: string, orgId: string): Promise<OrgRole 
   return row?.role ?? null;
 }
 
-/**
- * Gate for organization actions. Not a member: 404 (the organization is not
- * revealed). A member below `minimum`: 403.
- */
+/** Non-members get 404 to hide the organization; members below the required role get 403. */
 export async function assertOrgRole(userId: string, orgId: string, minimum: OrgRole): Promise<OrgRole> {
   const role = await orgRoleOf(userId, orgId);
   if (role === null) throw notFound("Organization not found");
@@ -187,10 +184,6 @@ async function dropMembership(orgId: string, userId: string): Promise<void> {
   });
 }
 
-/**
- * Remove someone from the organization. Owners can remove anyone. Admins can
- * remove members and guests only. Nobody removes themselves here (use leave).
- */
 export async function removeOrgMember(actorId: string, orgId: string, targetId: string): Promise<void> {
   const actorRole = await assertOrgRole(actorId, orgId, "admin");
   if (targetId === actorId) throw new HttpError(400, "Use leave to remove yourself.", "invalid");
@@ -208,15 +201,10 @@ export async function removeOrgMember(actorId: string, orgId: string, targetId: 
   await audit(actorId, "org.member.remove", targetId, { role: target.role }, { level: "organization", orgId });
 }
 
-/**
- * Leave an organization. Owners cannot leave while they hold the owner role:
- * they make another member an owner (or step down, if another owner remains)
- * first. Owned projects must be handed over before leaving.
- */
 export async function leaveOrganization(userId: string, orgId: string): Promise<void> {
   const member = await memberRow(orgId, userId);
   if (member.role === "owner") {
-    throw new HttpError(409, "Owners must hand over the owner role before leaving. Make another member an owner first.", "conflict");
+    throw new HttpError(409, "Transfer the owner role to another member before leaving.", "conflict");
   }
   if ((await ownedProjectCount(orgId, userId)) > 0) {
     throw new HttpError(409, "You own projects in this organization. Transfer or move them before leaving.", "conflict");

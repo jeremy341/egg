@@ -20,7 +20,7 @@ All three layouts need a deploy target before you can deploy a real app. That ta
 | --- | --- | --- |
 | Node.js | 22.13.0 or newer. The doctor requires `>=22.13.0`. Next.js 16 alone would run on Node 20.9, but the pinned pnpm does not. | `node -v` |
 | pnpm | 11.20.0. The repo pins `pnpm@11.20.0` in `web/package.json`. Corepack enables it. | `pnpm --version` |
-| Git | Any current version. The worker runs `git clone` on the Egg machine. The doctor does not check for Git. | `git --version` |
+| Git | Any current version. The worker runs `git clone` on the Egg machine. The doctor warns when it is missing. | `git --version` |
 | Free disk on the deploy target | At least 2048 MB. Egg keeps releases for rollback, and refuses a deploy below this. | `df -m ~/.egg` on the target |
 | Free disk on the Egg machine | Room for one clone plus a packed source of at most 500 MiB per deployment that runs at once. Under Compose the `egg_work` tmpfs volume is capped at 1 GiB by default. | `df -h`, or `EGG_WORK_SIZE` under Compose |
 | Website port | 3000 [default], free on 127.0.0.1. Use a port above 1024. | `pnpm run doctor` |
@@ -32,6 +32,51 @@ All three layouts need a deploy target before you can deploy a real app. That ta
 You do not need Docker for the laptop or Linux-server layout. The Egg machine never installs or builds your app.
 
 **Caution.** pnpm 11.20.0 refuses to run on Node older than 22.13, so `pnpm install` fails before the doctor can help.
+
+## One-command install (Docker, Linux server)
+
+Use this for the Docker Compose layout on a Linux server you own. The installer checks Docker, writes `.env`, starts the stack and waits for the app. It never installs system packages: if Docker or the Compose plugin is missing, it prints how to install them and stops.
+
+**Not run end to end yet.** The Docker steps have not been run end to end on a real server. The installer is tested by its dry run and by a test with a stand-in for Docker. Run it with `--dry-run` first, read the plan, then run it for real and tell us what happened.
+
+Run it from a checkout of the repository, as root or as a user in the `docker` group:
+
+```bash
+git clone https://github.com/jeremy341/egg.git
+cd egg
+sh deploy/install.sh --domain egg.example.com --signin password
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--domain HOST` | Public host name, without `https://`. Its DNS record must already point at this server. |
+| `--signin METHOD` | `oidc`, `password`, `hackclub` or `local`. The table below lists what each one needs. |
+| `--data-dir PATH` | Database folder. Default `/srv/egg/data`. Run as root, the installer creates it for uid 1000. |
+| `--cron-backup` | Add a daily `deploy/backup.sh` line to your crontab at 03:17. If `crontab` is missing, it prints the line. |
+| `--force` | Replace an existing `.env`. The old file is kept beside it, and its `APP_SECRET` is reused so saved keys stay readable. |
+| `--yes` | Do not ask questions. Every value must come from a flag or the environment. |
+| `--dry-run` | Print every step and change nothing. |
+
+Sign-in values come from the environment, not from flags, so secrets stay out of shell history:
+
+| `--signin` | Needs in the environment | Writes |
+| --- | --- | --- |
+| `password` | nothing | `PASSWORD_ACCOUNTS=1` |
+| `oidc` | `AUTH_OIDC_ISSUER` (https), `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_CLIENT_SECRET`, all three. Optional: `AUTH_OIDC_NAME`, `AUTH_OIDC_ALLOWED_DOMAINS` | the `AUTH_OIDC_` values |
+| `hackclub` | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET` | the Hack Club values |
+| `local` | nothing. Needs `--yes` | `LOCAL_MODE=1` and a generated `LOCAL_MODE_SECRET`. Anyone who reaches the site is the owner, so keep it behind your own access control |
+
+When the stack is healthy, the installer prints the address. If the app has no administrator yet, it tells you how to read the one-time setup token from the log:
+
+```bash
+docker compose logs app | grep -i -A3 "no administrator yet"
+```
+
+Then sign in, open `https://egg.example.com/setup` and enter the token.
+
+**Caution.** Back up `.env` as soon as the installer finishes. It holds `APP_SECRET`. Without it, the saved SSH keys and variables cannot be read.
+
+**Caution.** `--force` on an existing database keeps the old `APP_SECRET` on purpose. A new one would make every saved key and variable unreadable.
 
 ## Install
 
@@ -64,7 +109,7 @@ You do not need Docker for the laptop or Linux-server layout. The Egg machine ne
    pnpm run doctor
    ```
 
-   The doctor checks Node.js, pnpm, `.env.local` and `APP_SECRET`, the port, the data folder, sign-in, the proxy setting, the operating system and the database setting. A cross (`✗`) stops Egg. A warning (`!`) does not. The command exits 1 on a cross. It does not check Git, the network or the deploy target.
+   The doctor checks Node.js, pnpm, Git, `.env.local` and `APP_SECRET`, the port, the data folder, sign-in, the proxy setting, the GitHub App, backups, setting values Egg would refuse, the operating system and the database setting. A cross (`✗`) stops Egg. A warning (`!`) does not. The command exits 1 on a cross. It does not check the network or the deploy target. It reads `web/.env.local`, not the Compose `.env`.
 
    **Caution.** A warning does not stop the start, so Egg can begin without the tool the warning names.
 
@@ -116,7 +161,7 @@ Read each line. Fix every cross. Do not continue until every statement holds.
 
 Then confirm the deploy target on the Projects page. Install the public key Egg shows on the target. Press **Test connection**, compare the fingerprint with the target's own host key, then press **Confirm host key**.
 
-**Caution.** Setting both local mode and Hack Club gives every person with a Hack Club account who can open the site their own account.
+**Caution.** Egg refuses to start with both local mode and Hack Club set.
 
 **Caution.** Confirming an unchecked fingerprint can hand your SSH key to whoever is intercepting the connection.
 

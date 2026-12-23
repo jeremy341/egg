@@ -3,52 +3,104 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
-vi.mock("@/components/api", () => ({ api: vi.fn() }));
+vi.mock("next/link", () => ({ default: ({ children, ...rest }: { children: unknown; href: string }) => createElement("a", rest, children as never) }));
+import { DetectedSummary } from "@/components/env-import";
+import { Configure, resolvePort, resolveSettings } from "@/components/new-project-flow";
+import { detectRepo } from "@/server/repo-detect";
 
-import { NewProjectFlow, type GithubState } from "@/components/new-project-flow";
+const node = detectRepo({
+  "package.json": JSON.stringify({ scripts: { build: "tsc", start: "node ." } }),
+  "package-lock.json": "",
+});
+const python = detectRepo({ "requirements.txt": "flask" });
+const bot = detectRepo({ "package.json": JSON.stringify({ scripts: { start: "node bot.js" }, dependencies: { "discord.js": "14" } }) });
+const site = detectRepo({ "package.json": JSON.stringify({ scripts: { build: "vite build" }, devDependencies: { vite: "7" } }) });
 
-const servers = [{ id: "s1", nestUsername: "sam-r", status: "connected" }];
-
-const flow = (github: GithubState) =>
-  renderToStaticMarkup(
-    createElement(NewProjectFlow, {
-      servers,
-      github,
-      defaultBranch: "main",
-    })
-  );
-
-describe("the new project flow and GitHub setup", () => {
-  it("leads with the Install the GitHub App card when the app is configured but not installed", () => {
-    const html = flow({
-      configured: true,
-      installUrl: "https://github.com/apps/egg/installations/new",
-      installations: [],
-      notice: null,
+describe("settings found in the repository", () => {
+  it("are applied without a button press", () => {
+    expect(resolveSettings(node, {})).toMatchObject({
+      runtime: "node", workloadKind: "web", installCommand: "npm ci", buildCommand: "npm run build", startCommand: "npm start", matchesDetection: true,
     });
-    expect(html).toContain("Install the GitHub App");
-    expect(html).toContain("deploy private ones, and deploy on every push.");
-    // The public repository path stays available beneath the setup card.
-    expect(html).toContain("Or use a public repository URL");
+    expect(resolveSettings(bot, {}).workloadKind).toBe("worker");
+    expect(resolveSettings(site, {})).toMatchObject({ runtime: "static", outputDir: "dist", workloadKind: "web" });
   });
 
-  it("explains the missing repository picker when the installation has no GitHub app, and keeps public repositories", () => {
-    const html = flow({
-      configured: false,
-      installUrl: null,
-      installations: [],
-      notice: null,
-    });
-    expect(html).toContain("Connect GitHub");
-    expect(html).toContain("it is not done here yet, so the repository picker is missing");
-    expect(html).toContain("How GitHub setup works");
-    // The form note says only what the card above does not: push deploys.
-    expect(html).toContain("Pushes do not deploy automatically");
-    expect(html).toContain("Public repository URL");
-    // This state offers no install button, because the user cannot install an app this Egg cannot identify.
-    expect(html).not.toContain("Install the GitHub App");
-    // The bot hint names Slack and Telegram, and promises only the guides that exist.
-    expect(html).toContain("Deploying a Discord, Slack or Telegram bot?");
-    expect(html).toContain("have guides for Discord, Slack and Telegram");
+  it("never overwrite a field the person edited, even when another folder or branch is read", () => {
+    for (const detection of [node, python, null]) {
+      expect(resolveSettings(detection, { startCommand: "node server.js" }).startCommand).toBe("node server.js");
+    }
+    expect(resolveSettings(node, { installCommand: "" })).toMatchObject({ installCommand: "", matchesDetection: false });
+    expect(resolveSettings(bot, { workloadKind: "web" }).workloadKind).toBe("web");
+  });
+
+  it("leave nothing behind when the next read finds something else or nothing", () => {
+    expect(resolveSettings(python, {})).toMatchObject({ runtime: "python", installCommand: "", buildCommand: "", startCommand: "" });
+    expect(resolveSettings(null, {})).toMatchObject({ runtime: "node", installCommand: "", startCommand: "" });
+  });
+
+  it("drop detected commands when the person picks a different preset, and bring them back with it", () => {
+    expect(resolveSettings(node, { runtime: "python" })).toMatchObject({ installCommand: "", buildCommand: "", startCommand: "" });
+    expect(resolveSettings(node, { runtime: "node" }).installCommand).toBe("npm ci");
+  });
+
+  it("keep following a bot suggestion after only the preset was changed", () => {
+    expect(resolveSettings(bot, { runtime: "bun" }).workloadKind).toBe("worker");
+  });
+
+  it("give a web app a port and a bot none until the person types one", () => {
+    expect(resolvePort(null, "web")).toBe("3000");
+    expect(resolvePort(null, "worker")).toBe("");
+    expect(resolvePort("8080", "worker")).toBe("8080");
+    expect(resolvePort("", "web")).toBe("");
+  });
+
+  it("never pair a worker with a static site", () => {
+    expect(resolveSettings(site, { workloadKind: "worker" })).toMatchObject({ runtime: "node", workloadKind: "worker" });
+  });
+});
+
+describe("We found", () => {
+  const summary = (applied: boolean) =>
+    renderToStaticMarkup(createElement(DetectedSummary, { detection: node, applied, onUse() {}, onPickRoot() {} }));
+
+  it("offers to put the found settings back only after they were changed", () => {
+    expect(summary(true)).not.toContain("Use these settings");
+    expect(summary(true)).toContain("Egg filled in the settings for you.");
+    expect(summary(false)).toContain("Use these settings");
+  });
+});
+
+describe("the configure step", () => {
+  const render = (branch: string, github = false) =>
+    renderToStaticMarkup(
+      createElement(Configure, {
+        source: { repoUrl: "https://github.com/sam/recipe-api", repoFullName: github ? "sam/recipe-api" : null, installationId: github ? 42 : null, branch, sourceProvider: github ? "github" : "generic", providerConnectionId: null },
+        servers: [{ id: "s1", host: "hackclub.app", nestUsername: "sam", status: "connected" }],
+        onBack: () => {},
+      })
+    );
+  const deploy = (out: string) => /<button[^>]*data-tour="deploy"[^>]*>/.exec(out)![0];
+
+  it("keeps the technical fields inside a closed Advanced section and leaves Deploy on", () => {
+    const out = render("main");
+    const advanced = out.slice(out.indexOf("<details"), out.indexOf("</details>"));
+    for (const id of ["np-workload", "np-mode", "np-runtime", "np-branch", "np-root", "np-port", "np-install", "np-start", "np-build", "np-adopt"]) {
+      expect(advanced).toContain(`id="${id}"`);
+    }
+    expect(advanced).not.toContain('id="np-name"');
+    expect(advanced).not.toContain('id="np-server"');
+    expect(out).not.toMatch(/<details[^>]*open=""/);
+    expect(deploy(out)).not.toContain('disabled=""');
+  });
+
+  it("opens Advanced by itself when a value inside needs attention", () => {
+    expect(render("")).toMatch(/<details[^>]*open=""/);
+  });
+
+  it("says why Deploy waits while the repository is being read", () => {
+    const out = render("main", true);
+    expect(deploy(out)).toContain('disabled=""');
+    expect(deploy(out)).toContain('aria-describedby="np-why"');
+    expect(out).toContain("Wait a moment while Egg reads your code.");
   });
 });

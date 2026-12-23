@@ -65,6 +65,8 @@ export type ProjectView = {
   notify: { kind: "discord" | "slack"; on: "all" | "failures" } | null;
   serverId: string;
   nestUsername: string;
+  /** The SSH host of the server, so a screen can show `name.hackclub.app` for Nest and `user@host` for any other server. */
+  serverHost: string;
   domains: string[];
   /** State of the most recent deployment, or null if never deployed. */
   state: UiState | null;
@@ -153,7 +155,7 @@ function toDeploymentView(
 async function loadProjectViews(userId: string): Promise<ProjectView[]> {
   const db = await getDb();
   const projects = await db
-    .select({ p: schema.projects, nest: schema.servers.nestUsername })
+    .select({ p: schema.projects, nest: schema.servers.nestUsername, host: schema.servers.host })
     .from(schema.projects)
     .innerJoin(schema.servers, eq(schema.servers.id, schema.projects.serverId))
     .where(projectReadableBy(userId))
@@ -182,7 +184,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
     domainsByProject.set(domain.projectId, list);
   }
 
-  return projects.map(({ p, nest }) => {
+  return projects.map(({ p, nest, host }) => {
     const d = latest.get(p.id);
     return {
       id: p.id,
@@ -218,6 +220,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       notify: notifySummary(p),
       serverId: p.serverId,
       nestUsername: nest,
+      serverHost: host,
       domains: domainsByProject.get(p.id) ?? [],
       state: d ? uiState(d.state) : null,
       lastCommit: d?.commitMessage ?? null,

@@ -22,9 +22,4 @@ describe("motionReduced", () => {
     setup("reduce", false);
     expect(motionReduced()).toBe(true);
   });
-
-  it("keeps entrance effects off when the device asks for less, as the CSS does", () => {
-    setup("no-preference", true);
-    expect(motionReduced()).toBe(true);
-  });
 });

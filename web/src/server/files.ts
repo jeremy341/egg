@@ -18,17 +18,8 @@ import { isSecretFile, SECRET_FILE_CODE } from "@/server/secret-files";
 import { getServerForUser, withServerSession } from "@/server/servers";
 import { SshError, shellQuote, type ExecOptions, type ExecResult } from "@/server/ssh/connection";
 
-/**
- * The remote half of the file manager. Every operation is one `bash -c` run
- * over SSH. The script text is a constant; the only variable parts are
- * positional arguments, each passed through shellQuote, so a file name can
- * never become shell syntax. Every script re-checks, on the container, that
- * the real path (symlinks resolved with `readlink -f`) stays inside the
- * project folder, so a link cannot lead out of it.
- *
- * File contents travel base64 on stdout (the SSH helper decodes output as
- * text) and raw on stdin. Contents are never logged.
- */
+/** SSH scripts receive paths as quoted positional arguments and resolve symlinks before enforcing
+ * the project boundary. File contents travel on stdin/stdout and are never logged. */
 
 export { READ_LIMIT, DOWNLOAD_LIMIT, UPLOAD_LIMIT };
 export const LIST_LIMIT = 3000;
@@ -41,21 +32,8 @@ export type FileSession = {
 // ---------------------------------------------------------------------------
 // Remote scripts
 
-/**
- * Shared prelude. $1 is the project folder (absolute). `rl` resolves a path
- * with `readlink -f` into RL, keeping a trailing newline in a name intact.
- * `drain` is for scripts that read stdin: on failure they swallow it first so
- * the client is never left writing into a closed channel.
- * Exit codes are mapped in EXIT_ERRORS below.
- *
- * `secret` is true for a release's top-level .env, a file in env/ (where runtime variables live) or an incoming build-env file
- * once every link is resolved, so the refusal also holds through a link.
- *
- * `wr_ok` is the one place that decides where a change may land, after every
- * link is resolved: inside shared/ only. A release folder (where `current`
- * points) is deliberately not allowed, so neither current/ nor a link planted
- * in shared/ can be used to rewrite the code the app runs.
- */
+/** Shared SSH helpers resolve links before checking paths; writes are limited to `shared/` and
+ * environment files are refused, including when reached through a symlink. */
 function prelude(drain = false): string {
   return `
 set -u

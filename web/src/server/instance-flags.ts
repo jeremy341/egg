@@ -1,8 +1,11 @@
 import { eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
-import { isInstanceAdmin } from "@/server/admin-identity";
+import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
+import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
+import { LOGIN_ERRORS } from "@/lib/login-errors";
+import { consumeSignupInvite, type SignupInviteWriter } from "@/server/signup-invites";
 
 export const INSTANCE_FLAG_KEYS = ["signups_enabled", "servers_enabled", "announcement"] as const;
 export type InstanceFlagKey = (typeof INSTANCE_FLAG_KEYS)[number];
@@ -84,11 +87,43 @@ export async function setFlag(key: string, value: unknown, adminUserId: string):
   return { key, value: normalizedValue };
 }
 
-/** Block only new account provisioning; existing users may continue to sign in. */
-export async function assertSignupsEnabled(): Promise<void> {
-  if ((await getFlag("signups_enabled")) === "false") {
+/** True until an environment-configured or granted administrator exists. */
+export async function instanceUnclaimed(): Promise<boolean> {
+  if (instanceAdminId()) return false;
+  const db = await getDb();
+  const any = await db.select({ userId: schema.instanceAdmins.userId }).from(schema.instanceAdmins).limit(1).get();
+  return !any;
+}
+
+/** Applies signup mode and invite checks; an unclaimed instance admits only the first account needed to claim it. */
+export async function assertSignupsEnabled(context?: {
+  tx?: SignupInviteWriter;
+  email?: string | null;
+  inviteToken?: string | null;
+  userId?: string;
+}): Promise<string | undefined> {
+  const mode = config().SIGNUP_MODE;
+  const closed = mode === "closed" || (await getFlag("signups_enabled")) === "false";
+  if (await instanceUnclaimed()) {
+    // Waiting for its owner: open signups stay open, and a restricted instance lets exactly the first
+    // account in so that someone can claim it. Nobody else gets in on the strength of "unclaimed".
+    if (!closed && mode !== "invite_only") return;
+    const db = await getDb();
+    const existing = await db.select({ id: schema.users.id }).from(schema.users).limit(1).get();
+    if (!existing) return;
+  }
+  if (closed) {
     throw new HttpError(403, "Signups are disabled on this Egg instance.", "forbidden");
   }
+  if (mode !== "invite_only") return;
+
+  const inviteId = context?.tx && context.email && context.inviteToken && context.userId
+    ? await consumeSignupInvite(context.tx, context.email, context.inviteToken, context.userId)
+    : null;
+  if (!inviteId) {
+    throw new HttpError(403, LOGIN_ERRORS.signup_invite_invalid, "signup_invite_invalid");
+  }
+  return inviteId;
 }
 
 /** Block new server connections while preserving all existing server actions. */

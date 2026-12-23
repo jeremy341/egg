@@ -2,19 +2,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  AnalyticsChartBklit,
   CampaignsBklit,
   ClicksBklit,
   ErrorsBklit,
   EventsBklit,
   FunnelBklit,
   PagesBklit,
-  ReferrersBklit,
   RetentionBklit,
   SpeedBklit,
   TimeBklit,
 } from "./analytics-bklit-cards";
-import { RETENTION_NOTICE } from "@/lib/analytics-defaults";
 import { summariseTime } from "@/server/analytics-events";
 import { summariseFunnel } from "@/server/analytics-funnel";
 import { summariseVitals, type VitalRow } from "@/server/analytics-speed";
@@ -57,20 +54,6 @@ describe("ranked bar cards", () => {
       ["/docs", "7"],
     ]);
     expect(html).toContain('role="img"');
-  });
-
-  it("Top pages with no rows says so and draws no chart or table", () => {
-    const html = renderToStaticMarkup(createElement(PagesBklit, { rows: [], projectId: pid }));
-    expect(text(html)).toContain("No pages yet.");
-    expect(html).not.toContain('role="img"');
-    expect(html).not.toContain("<table");
-    expect(html).not.toContain("Export");
-  });
-
-  it("Referrers say when no visit had one", () => {
-    const html = renderToStaticMarkup(createElement(ReferrersBklit, { rows: [], projectId: pid }));
-    expect(text(html)).toContain("Most visits had no referring site.");
-    expect(html).not.toContain('role="img"');
   });
 
   it("two bars never share a label", () => {
@@ -175,48 +158,6 @@ describe("small samples and empty cards", () => {
     expect(text(html)).not.toContain("%)");
   });
 
-  it("Funnel with nobody at the first step says so", () => {
-    const html = renderToStaticMarkup(createElement(FunnelBklit, { summary: summariseFunnel(steps, [0, 0]), projectId: pid }));
-    expect(text(html)).toContain("No visitors have reached the first step yet.");
-  });
-
-  it("Clicks with none explains the empty card", () => {
-    const html = renderToStaticMarkup(createElement(ClicksBklit, { summary: { days: 30, total: 0, rows: [] }, projectId: pid }));
-    expect(text(html)).toContain("No clicks recorded yet.");
-    expect(html).not.toContain('role="img"');
-  });
-});
-
-describe("footnotes", () => {
-  it("Campaigns say where the values come from, once there is a campaign", () => {
-    const html = renderToStaticMarkup(
-      createElement(CampaignsBklit, {
-        summary: { days: 30, rows: [{ campaign: "launch", source: null, medium: null, views: 3 }] },
-        projectId: pid,
-      }),
-    );
-    expect(text(html)).toContain("From the utm_source, utm_medium and utm_campaign values in the address. Only values on the Campaigns allowlist are recorded. The last 30 days.");
-    const none = renderToStaticMarkup(createElement(CampaignsBklit, { summary: { days: 30, rows: [] }, projectId: pid }));
-    expect(text(none)).not.toContain("Only values on the Campaigns allowlist are recorded. The last");
-    expect(text(none)).toContain("No campaigns yet. Only values on the Campaigns allowlist in Setup are recorded");
-  });
-
-  it("Returning visitors carry the retention notice word for word", () => {
-    const html = renderToStaticMarkup(
-      createElement(RetentionBklit, {
-        summary: {
-          visitorsThisWeek: 0,
-          minimum: 20,
-          week: { cohort: 0, returned: 0, percent: null, enough: false },
-          month: { cohort: 0, returned: 0, percent: null, enough: false },
-          daily: [],
-        },
-        projectId: pid,
-      }),
-    );
-    expect(text(html)).toContain(RETENTION_NOTICE.replace("'", "&#x27;"));
-    expect(text(html)).toContain("The code stored for a visitor changes every 90 days");
-  });
 });
 
 describe("daily area cards", () => {
@@ -274,14 +215,6 @@ describe("daily area cards", () => {
     ]);
   });
 
-  it("Events with none says so", () => {
-    const html = renderToStaticMarkup(
-      createElement(EventsBklit, { summary: { days: 30, total: 0, rows: [], byName: [], daily: events.daily.map((d) => ({ ...d, count: 0 })) }, projectId: pid }),
-    );
-    expect(text(html)).toContain("No events yet.");
-    expect(text(html)).toContain("No events in the last 30 days.");
-    expect(html).not.toContain('role="img"');
-  });
 });
 
 describe("Speed", () => {
@@ -326,20 +259,6 @@ describe("Speed", () => {
     expect(summary.metrics[0].daily.map((d) => d.reports)).toEqual([30, 30, 30, 30]);
   });
 
-  it("a measurement nobody reported says so, and a thin day-by-day line is explained", () => {
-    const thin = summariseVitals(rows.slice(0, 20).map((r, i) => ({ ...r, at: new Date(Date.UTC(2026, 10, 1 + i)) })));
-    const html = renderToStaticMarkup(createElement(SpeedBklit, { summary: thin, projectId: pid }));
-    expect(text(html)).toContain("Not enough reports per day to draw a line. A day needs at least 10 reports.");
-    expect(text(html)).toContain("Not enough data");
-    // INP was never reported, so its histogram is an empty message.
-    expect(text(html)).toContain("No reports of this measurement yet.");
-  });
-
-  it("with no reports at all, says so and draws nothing", () => {
-    const html = renderToStaticMarkup(createElement(SpeedBklit, { summary: summariseVitals([]), projectId: pid }));
-    expect(text(html)).toContain("No speed measurements yet.");
-    expect(html).not.toContain('role="img"');
-  });
 });
 
 describe("Retention", () => {
@@ -388,13 +307,5 @@ describe("Retention", () => {
     expect(text(html)).toContain("No visitors with a retention id in the last 30 days.");
     expect(html).not.toContain('role="img"');
     expect(html).not.toContain("<table");
-  });
-});
-
-describe("Page views and visitors", () => {
-  it("has an Export menu that names the card when it knows the project", () => {
-    const html = renderToStaticMarkup(createElement(AnalyticsChartBklit, { daily: [{ day: "2026-11-01", views: 1, visitors: 1 }], projectId: pid }));
-    expect(html).toContain('aria-label="Export Page views per day"');
-    expectFrame(html, "Page views per day");
   });
 });

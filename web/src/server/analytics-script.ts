@@ -1,15 +1,5 @@
-/**
- * The analytics snippet, built per project. With every opt-in off it is the
- * page view script and nothing more; each switch adds only its own few lines.
- *
- * Rules the script keeps:
- *  - it sends nothing, and adds no listener, when the browser sends Do Not Track
- *    or Global Privacy Control, and on localhost;
- *  - it sets no cookie. It stores one random id in localStorage only while the
- *    owner has retention on, and removes that id when retention is off;
- *  - route details default to `/`; only a site-declared route template is sent;
- *  - it sends the referrer's host only, never the address or the query string;
- *  - every listener, observer and timer it adds is removed when the page is left for good.
+/** Per-project snippet: opt-ins add code only when enabled. It honors DNT/GPC and localhost,
+ * avoids cookies, sends declared routes and approved campaign labels, and removes listeners on exit.
  */
 
 export type ScriptFeatures = {
@@ -65,8 +55,7 @@ const HEAD = `(function () {
   }
 `;
 
-// A random id kept in localStorage, never a cookie. Only a project with retention
-// on makes one. Without it, an id left by an earlier setting is removed.
+// Store the retention id in localStorage only while retention is enabled.
 const ID_ON = `  var id = "";
   try {
     id = localStorage.getItem("_egg_id") || "";
@@ -83,8 +72,7 @@ const ID_ON = `  var id = "";
 const ID_OFF = `  try { localStorage.removeItem("_egg_id"); } catch (e) {}
 `;
 
-// The referrer's host from the first page of a visit only. A link inside the
-// site is not a referrer, and the address is never sent.
+// Send only the external referrer host, once per visit.
 const REFERRERS = `    if (first) {
       try {
         var h = new URL(document.referrer).hostname;
@@ -93,8 +81,7 @@ const REFERRERS = `    if (first) {
     }
 `;
 
-// Query values can carry identifiers or secrets. Even with campaigns enabled,
-// only the owner's exact approved static labels ever leave the visitor's page.
+// Query values can contain secrets; send only campaign labels the owner approved.
 const CAMPAIGNS = `    if (first) {
       var q = new URLSearchParams(location.search);
       var u = { us: ["utm_source", @SOURCE@], um: ["utm_medium", @MEDIUM@], uc: ["utm_campaign", @CAMPAIGN@] };
@@ -123,8 +110,7 @@ const VIEW = `  function send() {
   on(window, "popstate", send);
 `;
 
-// Only explicitly named elements are measured. Accessible names and visible
-// text can contain personal data, so analytics never reads them.
+// Track explicit labels only; visible text may contain personal data.
 const CLICKS = `  on(document, "click", function (e) {
     var t = e.target;
     var el = t && t.closest && t.closest("[data-egg-track]");
@@ -135,8 +121,7 @@ const CLICKS = `  on(document, "click", function (e) {
 @SEND@  }, true);
 `;
 
-// Visible time only: the clock is two timestamps, not a timer, so a hidden tab
-// adds nothing and nothing keeps running.
+// Accumulate visible time from timestamps; hidden tabs add nothing and need no timer.
 const TIME = `  var acc = 0;
   var since = document.hidden ? 0 : Date.now();
   function flush() {
@@ -163,9 +148,7 @@ const TIME = `  var acc = 0;
   });
 `;
 
-// Speed: the browser's own PerformanceObserver, no library. One summary for the
-// page load, sent once when the page is hidden, each number rounded. Exception
-// messages are intentionally not collected because they can contain secrets.
+// Send rounded browser vitals once; exception messages can contain secrets.
 const VITALS = `  var vit = {};
   var shift = 0;
   var p0 = pagePath();
@@ -186,12 +169,12 @@ const VITALS = `  var vit = {};
     if (sentV) return;
     sentV = 1;
     var o = { e: "vitals", p: p0, pt: 1 };
-    var any = 0;
+    var hasVitals = 0;
     for (var k in vit) {
       o[k] = k === "cls" ? Math.round(vit[k] * 1e3) / 1e3 : Math.round(vit[k]);
-      any = 1;
+      hasVitals = 1;
     }
-    if (any) post(o);
+    if (hasVitals) post(o);
   }
   on(document, "visibilitychange", function () { if (document.hidden) sendVitals(); });
 `;
@@ -219,10 +202,7 @@ function literal(value: string): string {
   return JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
 
-/**
- * Take out what a browser does not need: indentation and whole-line comments.
- * Nothing in the script depends on either, and it shrinks what every page downloads.
- */
+/** Remove indentation and source comments to keep the downloaded snippet small. */
 function squeeze(code: string): string {
   return code
     .split("\n")

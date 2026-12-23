@@ -13,11 +13,7 @@ const MAX_BODY_BYTES = 8 * TERMINAL_LIMITS.inputBytes;
 
 const input = z.object({ data: z.string().min(1).max(TERMINAL_LIMITS.inputBytes) });
 
-/**
- * Keystrokes from the browser. Same-origin only (the handle wrapper), owner
- * only, at most 8 KB per request and 300 requests a minute per user. Counts as activity for the idle timer.
- * The body is never logged.
- */
+/** Owner-only input is rate-limited and never logged. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id, sessionId } = await params;

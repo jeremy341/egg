@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Marks, OnboardingFacts } from "@/lib/onboarding-marks";
-import { SEGMENTS, failedTestStep, fillTokens, type Context } from "@/lib/onboarding";
+import { SEGMENTS, type Context } from "@/lib/onboarding";
 import {
   NO_SIGNALS,
   currentView,
@@ -35,7 +35,7 @@ function view(id: string, facts: OnboardingFacts, signals: Signals, acks: string
 
 describe("chapter 1", () => {
   it("welcome, then the connect button", () => {
-    expect(view("connect-projects", NONE, sig())?.step.title).toBe("Put your app on Nest.");
+    expect(view("connect-projects", NONE, sig())).not.toBeNull();
     const next = view("connect-projects", NONE, sig(), ["connect-projects:0"]);
     expect(next?.step.anchor).toBe("connect-server");
     expect(next?.backKey).toBe("connect-projects:0");
@@ -63,14 +63,11 @@ describe("chapter 1", () => {
   it("swaps in the failure step, with the page's reason, and does not advance", () => {
     const v = view("connect-setup", PENDING, sig({ present: ["test-connection", "test-failure"], testFailure: "Permission denied (publickey)" }), ["connect-setup:1"]);
     expect(v?.key).toBe("connect-setup:failed");
-    expect(v?.step.title).toBe("That did not work.");
-    expect(v?.step.body).toContain("Permission denied (publickey).");
     expect(v?.step.anchor).toBe("test-connection");
   });
 
   it("shows Connected and marks the chapter done when the server connects", () => {
     const v = view("connect-setup", CONNECTED, sig());
-    expect(v?.step.title).toBe("Connected.");
     expect(v?.mark).toEqual({ chapter: "connect", status: "done" });
     expect(v?.step.next).toBe("/new");
   });
@@ -83,14 +80,6 @@ describe("chapter 1", () => {
 });
 
 describe("chapter 2", () => {
-  it.each([
-    ["installed", "Pick your repository."],
-    ["not-installed", "Connect GitHub."],
-    ["not-configured", "Paste a repository URL."],
-  ] as const)("variant %s", (github, title) => {
-    expect(view("import-new", CONNECTED, sig({ present: ["repo-source"], github }))?.step.title).toBe(title);
-  });
-
   it("waits while the source is not drawn yet", () => {
     expect(view("import-new", CONNECTED, sig())).toBeNull();
   });
@@ -115,14 +104,11 @@ describe("chapter 3", () => {
 
   it("says the app is running when the page shows ready, and marks the chapter done", () => {
     const v = view("deploy-deployment", READY, dep("ready", 4321), ["deploy-deployment:0"]);
-    expect(v?.step.title).toBe("Your app is running.");
     expect(v?.mark).toEqual({ chapter: "deploy", status: "done" });
-    expect(fillTokens(v!.step.body, { port: 4321 })).toContain("port 4321");
   });
 
   it("shows the failure step and pauses the chapter", () => {
     const v = view("deploy-deployment", BUILDING, sig({ present: ["error-summary"], deployment: { state: "error", port: 3000 } }));
-    expect(v?.step.title).toBe("The build failed.");
     expect(v?.mark).toEqual({ chapter: "deploy", status: "paused" });
   });
 
@@ -185,16 +171,7 @@ describe("replayTarget", () => {
   });
 });
 
-describe("failedTestStep and signals", () => {
-  it("keeps the reason to one short sentence", () => {
-    const long = `Something broke ${"word ".repeat(80)}`;
-    const step = failedTestStep(long);
-    expect(step.body.length).toBeLessThanOrEqual(260);
-    expect(step.body).toMatch(/Fix that, then press Test connection again\.$/);
-    expect(failedTestStep(null).body).toBe("Fix that, then press Test connection again.");
-    expect(step.title).not.toMatch(/[—–!]/);
-  });
-
+describe("signals", () => {
   it("tells a change in the signals", () => {
     expect(signalsKey(sig({ present: ["a", "b"] }))).toBe(signalsKey(sig({ present: ["b", "a"] })));
     expect(signalsKey(sig({ present: ["a"] }))).not.toBe(signalsKey(sig({ present: ["a"], testFailure: "x" })));

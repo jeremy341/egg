@@ -2,17 +2,10 @@ import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { maybePruneAuditLog } from "@/server/audit-retention";
 
-/**
- * Who did what. Written next to the change itself and never allowed to break
- * it: if the log cannot be written, the action still goes through.
- */
+/** Audit writes are best-effort so a logging failure cannot block the action. */
 export type AuditLevel = "app" | "organization" | "instance";
 
-/**
- * Which scope an entry belongs to. Defaults to "app". An "organization" entry
- * names its organization in `orgId`. Entries are kept for AUDIT_KEEP_DAYS
- * (audit-retention.ts).
- */
+/** `app` by default; organization entries include `orgId`. */
 export type AuditScope = { level: AuditLevel; orgId?: string | null };
 
 /** A readable, value-free list of environment variable names for an audit row. */
@@ -109,6 +102,20 @@ export const LABELS: Record<string, string> = {
   "admin.maintenance": "Changed maintenance settings",
   "settings.update": "Changed the instance flag",
   "admin.grant": "Made someone an administrator",
+  "host.grant_admin": "Granted instance administration from the host",
+  "host.revoke_admin": "Removed instance administration from the host",
+  "host.set_password": "Set a password from the host",
+  "host.revoke_sessions": "Revoked sessions from the host",
+  "backup.run": "Created a database backup",
+  "backup.failed": "Database backup failed",
+  "host.login_link": "Created a sign-in link from the host",
+  "account.register": "Created an account",
+  "account.session_trimmed": "Removed older sign-in sessions to meet the per-account limit",
+  "signup_invite.create": "Created a sign-up invitation",
+  "signup_invite.list": "Viewed sign-up invitations",
+  "signup_invite.revoke": "Revoked a sign-up invitation",
+  "signup_invite.accept": "Used a sign-up invitation",
+  "instance.claim": "Claimed this instance as its first administrator",
   "admin.ban": "Banned an account",
   "admin.unban": "Lifted a ban on an account",
   "org.create": "Created organization",
@@ -150,6 +157,7 @@ export const LABELS: Record<string, string> = {
   "homepage_feed.disable": "Stopped showing on the Egg homepage the deployments of",
   "account.session_revoke": "Signed out another browser",
   "account.sessions_revoke_all": "Signed out all other browsers",
+  "account.export": "Downloaded account data",
   "monitor.down": "Detected downtime on",
   "monitor.up": "Detected recovery of",
   "alert_rule.update": "Changed an alert rule of",
@@ -167,7 +175,9 @@ export const LABELS: Record<string, string> = {
   "key.create": "Created SSH key",
   "key.revoke": "Revoked SSH key",
   "key.rotate": "Replaced an SSH key for",
-  "auth.reauth": "Confirmed sign-in with Hack Club",
+  "auth.reauth": "Confirmed sign-in",
+  "auth.login_link_create": "Created a one-time sign-in link for",
+  "auth.login_link_use": "Signed in with a one-time link",
   "deploy.trigger": "Started a deployment of",
   "deploy.from_github_url": "Started a deployment from a GitHub URL for",
   "deploy.reconcile": "Recovered a missed GitHub deployment of",

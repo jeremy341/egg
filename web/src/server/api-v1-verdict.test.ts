@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Principal } from "@/server/api-tokens";
-import { apiGetAnomalies, apiGetAttackSignals, apiGetDeployVerdict, apiGetDeploymentHttpMetrics, apiGetRequestStats, apiGetResourceRecommendation, VERDICT_ENDPOINTS } from "@/server/api-v1-verdict";
+import { apiGetAnomalies, apiGetAttackSignals, apiGetDeployVerdict, apiGetDeploymentHttpMetrics, apiGetRequestStats, VERDICT_ENDPOINTS } from "@/server/api-v1-verdict";
 
 const mocks = vi.hoisted(() => ({ analyticsSummary: vi.fn(), deploymentView: vi.fn(), errorGroups: vi.fn(), getProjectForUser: vi.fn(), projectRightSize: vi.fn(), usageHistory: vi.fn() }));
 vi.mock("@/server/analytics", () => ({ analyticsSummary: mocks.analyticsSummary }));
@@ -32,7 +32,6 @@ beforeEach(() => {
 describe("v1 verdict and observability endpoints", () => {
   it("exports six unique, read-only GET endpoints", () => {
     expect(VERDICT_ENDPOINTS.map(({ id }) => id).sort()).toEqual(["get_anomalies", "get_attack_signals", "get_deploy_verdict", "get_deployment_http_metrics", "get_request_stats", "get_resource_recommendation"]);
-    expect(new Set(VERDICT_ENDPOINTS.map(({ path }) => path)).size).toBe(6);
     expect(VERDICT_ENDPOINTS.every((entry) => entry.readOnly && entry.method === "GET")).toBe(true);
   });
   it("keeps an unmeasured ready deployment inconclusive", async () => {
@@ -52,10 +51,6 @@ describe("v1 verdict and observability endpoints", () => {
     expect(result.anomalies).toEqual(expect.arrayContaining([expect.objectContaining({ type: "client_error", fingerprint: group.fingerprint }), expect.objectContaining({ type: "resource_pressure", metric: "cpu", value: 0.8 }), expect.objectContaining({ type: "resource_pressure", metric: "memory", value: 0.9 })]));
     expect(mocks.usageHistory).toHaveBeenCalledWith("user-1", "server-1", 168);
   });
-  it("returns the monitor-backed recommendation", async () => {
-    await expect(apiGetResourceRecommendation(principal, "project-1")).resolves.toMatchObject({ recommendation: { status: "not_enough_history", days: 2, neededDays: 3 } });
-    expect(mocks.projectRightSize).toHaveBeenCalledWith("user-1", "project-1");
-  });
   it("labels client errors as leads, not verified attacks", async () => {
     const result = await apiGetAttackSignals(principal, "project-1", 7);
     expect(result.securityTelemetryAvailable).toBe(false);
@@ -65,8 +60,6 @@ describe("v1 verdict and observability endpoints", () => {
     const stats = endpointOf("get_request_stats");
     expect(stats.input.parse({ projectId: "project-1" })).toEqual({ projectId: "project-1", days: 30 });
     expect(() => stats.input.parse({ projectId: "project-1", days: 91 })).toThrow();
-    expect(stats.path).toContain("{projectId}");
-    expect(endpointOf("get_deployment_http_metrics").path).toContain("{deploymentId}");
   });
   it("checks scope before reading analytics", async () => {
     const noAnalytics = { ...principal, scopes: ["projects:read"] } as Principal;

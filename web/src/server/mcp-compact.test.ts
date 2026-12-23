@@ -1,11 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import { createApiToken, type Scope } from "@/server/api-tokens";
 import { endpointById, ENDPOINTS } from "@/server/api-v1";
 import { upsertUser } from "@/server/auth/session";
-import { capOutput, COMPACT_OUTPUT_LIMIT, COMPACT_TOOLS, searchOperations } from "@/server/mcp-compact";
-import { FULL_VIEW, parseMcpView } from "@/server/mcp-toolsets";
+import { addDomain } from "@/server/domains";
+import { schema } from "@/server/db";
+import { capOutput, COMPACT_OUTPUT_LIMIT, searchOperations } from "@/server/mcp-compact";
+import { FULL_VIEW } from "@/server/mcp-toolsets";
+import { createProject } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
+import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 import { POST } from "@/app/api/mcp/compact/route";
 
@@ -14,6 +19,7 @@ let userId: string;
 let allTok: string;
 let projectsTok: string;
 let readAllTok: string;
+let domainId: string;
 
 const ALL_SCOPES = [...new Set(ENDPOINTS.map((e) => e.scope).filter((s): s is Scope => s !== null))] as Scope[];
 
@@ -21,6 +27,16 @@ beforeAll(async () => {
   ctx = await useFreshDb();
   const me = await upsertUser({ id: "cp-1", name: "Sam", email: null, slackId: null });
   userId = me.id;
+  const serverId = (await createServer(me.id, "compact-mcp")).id;
+  const project = await createProject(me.id, {
+    name: "Compact MCP",
+    slug: "compact-mcp",
+    serverId,
+    repoUrl: "https://github.com/sam/compact-mcp.git",
+    runtime: "node",
+    port: 3900,
+  });
+  domainId = (await addDomain(me.id, { serverId, domain: "compact.example.test", port: 3900, projectId: project.id })).domain.id;
   allTok = (await createApiToken(me.id, { name: "compact-all", scopes: ALL_SCOPES })).secret;
   projectsTok = (await createApiToken(me.id, { name: "compact-projects", scopes: ["projects:read"] })).secret;
   readAllTok = (await createApiToken(me.id, { name: "compact-read", scopes: ALL_SCOPES.filter((s) => s.endsWith(":read")) })).secret;
@@ -121,10 +137,9 @@ describe("describe_operation", () => {
   });
 
   it("says an unknown operation is unknown, and does not describe one the token cannot run", async () => {
-    expect((await call(allTok, "describe_operation", { operationId: "not_a_thing" })).text).toMatch(/Unknown operation/);
+    expect((await call(allTok, "describe_operation", { operationId: "not_a_thing" })).isError).toBe(true);
     const hidden = await call(projectsTok, "describe_operation", { operationId: "deploy_branch" });
     expect(hidden.isError).toBe(true);
-    expect(hidden.text).toMatch(/Unknown operation/);
   });
 });
 
@@ -136,20 +151,20 @@ describe("call_api", () => {
     expect(out.text).toContain('"projects"');
   });
 
-  it("refuses a destructive operation without confirm, and runs it when confirm repeats the id", async () => {
-    expect(endpointById("remove_domain")!.destructive).toBe(true);
-    const refused = await call(allTok, "call_api", { operationId: "remove_domain", arguments: { domainId: "missing-domain" } });
+  it("requires matching confirmation before removing a domain", async () => {
+    const stored = () => ctx.db.select().from(schema.domains).where(eq(schema.domains.id, domainId)).get();
+    expect(await stored()).toBeDefined();
+    const refused = await call(allTok, "call_api", { operationId: "remove_domain", arguments: { domainId } });
     expect(refused.isError).toBe(true);
-    expect(refused.text).toMatch(/has not run/);
-    expect(refused.text).toContain('"remove_domain"');
+    expect(await stored()).toBeDefined();
 
-    const wrong = await call(allTok, "call_api", { operationId: "remove_domain", arguments: { domainId: "missing-domain" }, confirm: "remove_project" });
-    expect(wrong.text).toMatch(/has not run/);
+    const wrong = await call(allTok, "call_api", { operationId: "remove_domain", arguments: { domainId }, confirm: "remove_project" });
+    expect(wrong.isError).toBe(true);
+    expect(await stored()).toBeDefined();
 
-    const ran = await call(allTok, "call_api", { operationId: "remove_domain", arguments: { domainId: "missing-domain" }, confirm: "remove_domain" });
-    expect(ran.isError).toBe(true);
-    expect(ran.text).toMatch(/not_found/);
-    expect(ran.text).not.toMatch(/has not run/);
+    const confirmed = await call(allTok, "call_api", { operationId: "remove_domain", arguments: { domainId }, confirm: "remove_domain" });
+    expect(confirmed.isError).toBe(false);
+    expect(await stored()).toBeUndefined();
   });
 
   it("names the missing scope when the token cannot run the operation, as the full server does", async () => {
@@ -160,7 +175,7 @@ describe("call_api", () => {
 
   it("rejects bad arguments and an unknown operation as tool errors", async () => {
     expect((await call(allTok, "call_api", { operationId: "list_projects", arguments: "nope" })).isError).toBe(true);
-    expect((await call(allTok, "call_api", { operationId: "no_such_op" })).text).toMatch(/Unknown operation/);
+    expect((await call(allTok, "call_api", { operationId: "no_such_op" })).isError).toBe(true);
     expect((await call(allTok, "call_api", {})).isError).toBe(true);
   });
 
@@ -185,33 +200,23 @@ describe("the output cap", () => {
     const out = capOutput(true, huge);
     expect(out.length).toBeLessThanOrEqual(COMPACT_OUTPUT_LIMIT);
     expect(out).toMatch(/<egg-untrusted\|[0-9a-f]{32}>\n/);
-    expect(out).toMatch(/<\/egg-untrusted\|[0-9a-f]{32}>\n\[Output cut at 24,000 characters/);
     const nonce = out.match(/<egg-untrusted\|([0-9a-f]{32})>/)![1];
     expect(out).toContain(`</egg-untrusted|${nonce}>`);
   });
 
-  it("leaves a short result exactly as it is", () => {
+  it("leaves an unframed short result exactly as it is", () => {
     expect(capOutput(false, "short")).toBe("short");
-    expect(capOutput(true, "short")).toMatch(/^The JSON between/);
   });
 
   it("caps a payload that is just under the limit once framed", () => {
-    for (const n of [0, 1, 500, 23_000, 23_900, 24_000, 30_000]) {
+    for (const n of [0, COMPACT_OUTPUT_LIMIT - 1, COMPACT_OUTPUT_LIMIT, COMPACT_OUTPUT_LIMIT + 1]) {
       expect(capOutput(true, "y".repeat(n)).length, String(n)).toBeLessThanOrEqual(COMPACT_OUTPUT_LIMIT);
     }
   });
 
-  it("is declared as the output limit of 24,000 characters", () => {
-    expect(COMPACT_OUTPUT_LIMIT).toBe(24_000);
-    expect(COMPACT_TOOLS).toHaveLength(3);
-  });
 });
 
 describe("the connection view", () => {
-  it("parses the same query as /api/mcp, so the compact server narrows the same way", () => {
-    expect(parseMcpView(new URL("http://x/api/mcp/compact?toolsets=logs&scope=read")).level).toBe("read");
-  });
-
   it("reads through a read-only connection: search_api does not list deploys", async () => {
     const out = await call(allTok, "search_api", { query: "deploy", limit: 50 }, "?scope=read");
     const parsed = JSON.parse(stripFrame(out.text));

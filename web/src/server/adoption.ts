@@ -11,16 +11,8 @@ import {
   type AdoptionRaw,
 } from "@/server/ssh/adoption-probe";
 
-/**
- * What already lives on a container where a project is about to go, and
- * whether it is in the way. Everything here only reads: nothing is stopped,
- * moved or deleted, and the answer never includes command lines, environment
- * or file contents.
- *
- * Marker rule: a service or folder is Egg's only when it carries our
- * marker (see deploy/layout.ts). Without one it is the user's, and a deploy
- * refuses rather than overwrite it.
- */
+/** Inspect target resources without changing them. Only Egg-marked services and folders are ours;
+ * unmarked resources are left alone, and command, environment, and file contents stay private. */
 
 export type ConflictKind = "unit" | "folder" | "port" | "process" | "checkout";
 
@@ -288,11 +280,7 @@ function upstream(err: unknown): never {
   throw err;
 }
 
-/**
- * Look at the user's container for anything that would be in the way of a new
- * project. The server must belong to the user (404 otherwise); nothing on the
- * container is changed.
- */
+/** Check an owned container for project conflicts without changing remote resources. */
 export async function checkProjectConflicts(
   userId: string,
   serverId: string,

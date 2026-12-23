@@ -9,10 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
-import { findTargets } from "@/lib/nav";
 import { useAccount } from "@/components/account-context";
+import { paletteItems, searchPalette, type PaletteItem } from "@/components/find-actions";
+import { useThemeChoice } from "@/components/use-theme-choice";
 import { PixelAvatar } from "@/components/ui/pixel-avatar";
 import { cn } from "@/lib/utils";
 
@@ -89,17 +90,16 @@ function Palette({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const { resolvedTheme, setTheme } = useThemeChoice();
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   const { projects } = useAccount();
-  const targets = useMemo(() => findTargets(projects), [projects]);
-  const q = query.trim().toLowerCase();
-  const results = q
-    ? targets.filter((t) => t.label.toLowerCase().includes(q))
-    : targets;
+  const items = useMemo(() => paletteItems(projects, resolvedTheme), [projects, resolvedTheme]);
+  const results = searchPalette(items, query, pathname);
   const active = Math.min(index, Math.max(results.length - 1, 0));
 
   useEffect(() => {
@@ -118,13 +118,18 @@ function Palette({
       ?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  function go(href: string) {
+  function run(item: PaletteItem) {
     onClose();
-    router.push(href);
+    if (item.theme) setTheme(item.theme);
+    else router.push(item.href);
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "Escape") {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      // The same keys close it again, rather than reaching the browser's own search.
+      e.preventDefault();
+      onClose();
+    } else if (e.key === "Escape") {
       e.preventDefault();
       onClose();
     } else if (e.key === "Tab") {
@@ -138,11 +143,17 @@ function Palette({
       setIndex(Math.max(active - 1, 0));
     } else if (e.key === "Enter" && results[active]) {
       e.preventDefault();
-      go(results[active].href);
+      run(results[active]);
     }
   }
 
-  let lastGroup = "";
+  // Results arrive with each group together; `i` is the option's place in the whole list.
+  const groups: { name: string; rows: { item: PaletteItem; i: number }[] }[] = [];
+  results.forEach((item, i) => {
+    const last = groups[groups.length - 1];
+    if (last?.name === item.group) last.rows.push({ item, i });
+    else groups.push({ name: item.group, rows: [{ item, i }] });
+  });
 
   return (
     <div
@@ -183,8 +194,8 @@ function Palette({
             aria-activedescendant={
               results[active] ? `find-opt-${active}` : undefined
             }
-            aria-label="Find pages and projects"
-            placeholder="Find pages and projects…"
+            aria-label="Find actions, pages and projects"
+            placeholder="Find actions, pages and projects…"
             className="h-12 w-full bg-transparent text-base outline-none placeholder:text-subtle-foreground sm:text-[15px]"
           />
           <Kbd>Esc</Kbd>
@@ -197,48 +208,50 @@ function Palette({
           className="max-h-[360px] overflow-y-auto p-2"
         >
           {results.length === 0 ? (
-            <li className="px-3 py-8 text-center text-muted-foreground">
-              No page or project called “{query}”.
+            <li role="presentation" className="px-3 py-8 text-center text-muted-foreground">
+              Nothing called “{query}”.
             </li>
           ) : (
-            results.map((t, i) => {
-              const header = t.group !== lastGroup;
-              lastGroup = t.group;
-              const Icon = t.icon;
-              return (
-                <li key={t.href} role="presentation">
-                  {header ? (
-                    <p className="px-3 pt-2 pb-1 text-[12px] text-subtle-foreground">
-                      {t.group}
-                    </p>
-                  ) : null}
-                  <div
-                    id={`find-opt-${i}`}
-                    role="option"
-                    aria-selected={i === active}
-                    onMouseMove={() => setIndex(i)}
-                    onClick={() => go(t.href)}
-                    className={cn(
-                      "flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-3 font-medium tracking-[-0.02em] max-sm:h-11",
-                      i === active && "bg-[var(--ds-gray-200)]"
-                    )}
-                  >
-                    {Icon ? (
-                      <Icon
-                        aria-hidden="true"
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                    ) : t.seed ? (
-                      <PixelAvatar seed={t.seed} size={16} />
-                    ) : null}
-                    <span className="min-w-0 flex-1 truncate">{t.label}</span>
-                    {i === active ? <Kbd>↵</Kbd> : null}
-                  </div>
-                </li>
-              );
-            })
+            groups.map((group, g) => (
+              <li key={group.name} role="group" aria-labelledby={`find-group-${g}`}>
+                <p id={`find-group-${g}`} className="px-3 pt-2 pb-1 text-[12px] text-subtle-foreground">
+                  {group.name}
+                </p>
+                {group.rows.map(({ item, i }) => {
+                  const Icon = item.icon;
+                  return (
+                    <div
+                      key={item.id}
+                      id={`find-opt-${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      onMouseMove={() => setIndex(i)}
+                      onClick={() => run(item)}
+                      className={cn(
+                        "flex h-9 cursor-pointer items-center gap-2.5 rounded-md px-3 font-medium tracking-[-0.02em] max-sm:h-11",
+                        i === active && "bg-[var(--ds-gray-200)]"
+                      )}
+                    >
+                      {Icon ? (
+                        <Icon
+                          aria-hidden="true"
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                      ) : item.seed ? (
+                        <PixelAvatar seed={item.seed} size={16} />
+                      ) : null}
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {i === active ? <Kbd>↵</Kbd> : null}
+                    </div>
+                  );
+                })}
+              </li>
+            ))
           )}
         </ul>
+        <p role="status" className="sr-only">
+          {results.length === 0 ? "No results" : ""}
+        </p>
         <div className="hidden h-9 items-center gap-4 border-t px-3 text-caption text-muted-foreground sm:flex">
           <span className="inline-flex items-center gap-1.5">
             <Kbd>↑</Kbd>
@@ -247,7 +260,7 @@ function Palette({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Kbd>↵</Kbd>
-            Open
+            Select
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Kbd>Esc</Kbd>

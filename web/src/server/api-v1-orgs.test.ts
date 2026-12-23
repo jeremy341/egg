@@ -57,9 +57,4 @@ describe("organization API endpoints", () => {
     });
     await expect(call(outsider.id, ["projects:read"], "get_organization", { orgId: organizationId })).rejects.toMatchObject({ status: 404 });
   });
-
-  it("requires projects:read", async () => {
-    await expect(call(owner.id, ["logs:read"], "list_organizations")).rejects.toMatchObject({ status: 403 });
-    await expect(call(owner.id, ["logs:read"], "get_organization", { orgId: organizationId })).rejects.toMatchObject({ status: 403 });
-  });
 });

@@ -10,6 +10,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { PixelLoader } from "@/components/ui/pixel-loader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IdleSkeleton } from "@/components/terminal-skeleton";
+import {
+  isTerminalOffMessage,
+  terminalSessionCheckFailure,
+} from "@/components/terminal-session-state";
 import type { ScreenEnd } from "@/components/terminal-screen";
 import { OFF_MESSAGES, PERMISSIONS_HREF } from "@/lib/container-permissions";
 import { cn } from "@/lib/utils";
@@ -41,9 +45,6 @@ type Phase =
   | { kind: "ended"; reason: ScreenEnd }
   | { kind: "error"; message: string }
   | { kind: "off" };
-
-/** The server answers 403 with a plain message when the owner has turned the terminal off. */
-const isOffMessage = (message: string) => /turned off/i.test(message);
 
 const END_TEXT: Record<ScreenEnd, { title: string; body: string }> = {
   idle: {
@@ -146,19 +147,18 @@ function TerminalSession({
   const closeRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  // Is a terminal already open from an earlier visit or a reload?
   useEffect(() => {
     let cancelled = false;
-    api<{ session: Session | null }>(base)
-      .then((r) => {
-        if (!cancelled) setPhase({ kind: "idle", resume: r.session });
-      })
-      .catch((e: unknown) => {
+    async function loadSession() {
+      try {
+        const { session } = await api<{ session: Session | null }>(base);
+        if (!cancelled) setPhase({ kind: "idle", resume: session });
+      } catch (error) {
         if (cancelled) return;
-        // Turned off in another tab since this page loaded.
-        if (e instanceof Error && isOffMessage(e.message)) setPhase({ kind: "off" });
-        else setPhase({ kind: "idle", resume: null });
-      });
+        setPhase(terminalSessionCheckFailure(error));
+      }
+    }
+    void loadSession();
     return () => {
       cancelled = true;
     };
@@ -181,7 +181,7 @@ function TerminalSession({
       startSession(await api<Session>(base, { method: "POST", body: {} }));
     } catch (e) {
       const text = e instanceof Error ? e.message : "Could not open a terminal.";
-      setPhase(isOffMessage(text) ? { kind: "off" } : { kind: "error", message: text });
+      setPhase(isTerminalOffMessage(text) ? { kind: "off" } : { kind: "error", message: text });
     }
   }, [base, startSession]);
 

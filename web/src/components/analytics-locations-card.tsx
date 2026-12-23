@@ -18,13 +18,7 @@ const ATTRIBUTION = "This product includes GeoLite2 data created by MaxMind, ava
 const KEPT =
   "Only the visitor's country is kept, as two letters. The IP address is looked up in the same request using a database that ships with Egg, and is never stored, logged or sent anywhere. Countries with fewer than 10 page views are shown as fewer than 10.";
 
-/**
- * A world map of page views by country, drawn with the Bklit choropleth chart in the same card as
- * the other analytics charts: header, one-sentence summary, key, footnote and a table of the same
- * numbers. Shades come from the Bklit sequential scale variables, so they follow every theme in
- * light and dark. `summary` is null when the project does not record countries. A country with no
- * recorded views is no data (a faded neutral), never a zero.
- */
+// Missing country data stays neutral; it must not read as zero.
 export function LocationsBklit({ summary, shapes }: { summary: LocationsSummary | null; shapes: CountryCollection }) {
 
   if (!summary) {
