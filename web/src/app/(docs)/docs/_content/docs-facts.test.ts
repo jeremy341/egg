@@ -969,3 +969,30 @@ describe("new deployment and account documentation facts", () => {
     expect(status).toContain("last successful production deploy");
   });
 });
+
+describe("self-hosted database backup and restore instructions", () => {
+  const guide = read("docs/selfhost/README.md");
+  const production = read("docs/selfhost/PRODUCTION.md");
+
+  it("documents remote backup options and protection of the instance secrets", () => {
+    for (const phrase of [
+      "BACKUP_REMOTE_HOOK",
+      "BACKUP_RCLONE_REMOTE",
+      "deploy/backup-hooks/rclone.example",
+      "deploy/backup-hooks/scp.example",
+      "encrypt",
+      "APP_SECRET",
+    ]) {
+      expect(guide, phrase).toContain(phrase);
+    }
+  });
+
+  it("documents restore verification, dry runs, and the production backup steps", () => {
+    for (const phrase of ["deploy/restore.sh", "--dry-run", "--skip-verify", "docker compose up -d", "/login"]) {
+      expect(guide, phrase).toContain(phrase);
+      expect(production, phrase).toContain(phrase);
+    }
+    expect(production).toContain("BACKUP_REMOTE_HOOK");
+    expect(production).toContain("BACKUP_RCLONE_REMOTE");
+  });
+});

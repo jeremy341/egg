@@ -512,6 +512,13 @@
       "when": 1797000400000,
       "tag": "0080_email_login_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "6",
+      "when": 1797000500000,
+      "tag": "0081_signup_invites",
+      "breakpoints": true
     }
   ]
 }

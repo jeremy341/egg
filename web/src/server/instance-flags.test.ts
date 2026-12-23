@@ -4,6 +4,7 @@ import { apiGetInstanceFlags, apiSetInstanceFlag } from "@/server/api-v1-instanc
 import { endpointById } from "@/server/api-v1";
 import type { Principal } from "@/server/api-tokens";
 import { resetConfigForTests } from "@/server/config";
+import { LOGIN_ERRORS } from "@/lib/login-errors";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import {
@@ -194,6 +195,17 @@ describe("unclaimed instance and signups", () => {
     });
   });
 
+  it("requires an invite for new accounts when SIGNUP_MODE is invite_only on a claimed instance", async () => {
+    setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
+    setEnv("SIGNUP_MODE", "invite_only");
+
+    await expect(assertSignupsEnabled()).rejects.toMatchObject({
+      status: 403,
+      code: "signup_invite_invalid",
+      message: LOGIN_ERRORS.signup_invite_invalid,
+    });
+  });
+
   it("refuses signups when the signups_enabled flag is false on a claimed instance", async () => {
     setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
     await setFlag("signups_enabled", "false", adminId);
@@ -205,6 +217,12 @@ describe("unclaimed instance and signups", () => {
 
   it("allows signups when SIGNUP_MODE is closed but the instance is unclaimed", async () => {
     setEnv("SIGNUP_MODE", "closed");
+    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
+  });
+
+  it("allows invite-only signup while an instance is unclaimed", async () => {
+    setEnv("SIGNUP_MODE", "invite_only");
+    expect(await instanceUnclaimed()).toBe(true);
     await expect(assertSignupsEnabled()).resolves.toBeUndefined();
   });
 

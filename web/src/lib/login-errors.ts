@@ -13,6 +13,7 @@ export const LOGIN_ERRORS: Record<string, string> = {
   password_mismatch: "The two passwords do not match.",
   password_weak: "Use a password at least 12 characters long and no more than 256 bytes.",
   signups_closed: "New accounts are closed on this instance. Ask whoever runs it for access.",
+  signup_invite_invalid: "That invitation link is invalid, expired, or already used. Ask whoever runs this instance for a new one.",
   email_taken: "An account already uses that email address. Sign in instead.",
   rate_limited: "Too many sign-in attempts. Wait a minute and try again.",
   password_invalid: "That password or recovery key is not right.",

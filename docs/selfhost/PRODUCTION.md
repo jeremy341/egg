@@ -70,7 +70,7 @@ Commands below run from the repository root, next to `compose.yaml`, unless a st
 ### 8. Check the administrator list
 
 - **Set.** Nothing new.
-- **Check.** Open `/admin`. The Administrators section shows the configured administrator, if `SECURITY_REPORT_ADMIN_ID` is set. It also lists the administrators that were granted in the app. Every name should be a person you know. You can remove a granted administrator from this list. The configured one cannot be removed there.
+- **Check.** Open `/admin`. The Administrators section shows the configured administrator, if `SECURITY_REPORT_ADMIN_ID` is set. It also lists the administrators that were granted in the app. Every name should be a person you know. You can remove a granted administrator from this list. The configured one cannot be removed there. If nobody can sign in to repair the list, use the host recovery commands in [INDEPENDENCE.md](INDEPENDENCE.md#recover-access-from-the-host).
 - **If you skip it.** An administrator you do not know can change instance settings and open the administrator area. The [self-hosting guide](README.md#more-than-one-person) says `/admin` belongs to the account named in `SECURITY_REPORT_ADMIN_ID`. If you use that variable instead of the claim, check the id with `/api/me` while signed in.
 
 ### 9. Set up email, if you need it
@@ -82,28 +82,21 @@ Commands below run from the repository root, next to `compose.yaml`, unless a st
 
 ### 10. Back up with deploy/backup.sh
 
-- **Set.** Nothing new. Run `sh deploy/backup.sh` from the repository root while the stack runs. The script takes a consistent copy with SQLite's own backup, gzips it into `backups/`, and keeps the newest 14. Change the count with `BACKUP_KEEP`. Egg does not schedule the script. The script's comments mention cron, so you can run it from cron yourself.
-- **Check.** Run `ls -l backups/`. A new file named `egg-<time>.db.gz` appears, and its size is more than zero. The script sets the folder to mode 700.
-- **If you skip it.** Without a backup, a lost disk loses every project, server and deployment record. The copy is useless without `APP_SECRET` (step 2). The script writes only to the local `backups/` folder, so copy the file somewhere else yourself. The copy holds sealed keys and should be treated as secret.
-- **What the backup covers.** Only Egg's database. It does not include `.env`, the releases or the `shared/` folders on your deploy targets ([self-hosting guide](README.md#backups)).
+- **Set.** Run **sh deploy/backup.sh** from the repository root while the stack runs. It makes a consistent SQLite copy, compresses it into **backups/**, sets the folder to mode 700 and keeps the newest 14; set **BACKUP_KEEP** to change the count. Egg does not schedule backups, so arrange a scheduler.
+- **Send it off-server.** Set **BACKUP_RCLONE_REMOTE=encrypted:egg-backups** to use rclone directly, or set **BACKUP_REMOTE_HOOK=/path/to/executable-script**. The hook receives the new file path as its only argument. Example hooks are in **deploy/backup-hooks/**. Set **BACKUP_VERIFY=1** to verify the new copy when Node.js and **web/node_modules** are available.
+- **Check.** Confirm a non-empty new file appears in **backups/** and that the remote copy is present. If remote upload fails, the command exits non-zero and keeps the local file. Protect the remote with encryption in transit and at rest. The backup holds sealed values; keep the matching **APP_SECRET** elsewhere.
+- **If you skip it.** A lost disk can lose every project, server and deployment record. The backup covers the database only, not **.env**, releases or deployed **shared/** folders ([self-hosting guide](README.md#backups)).
 
-### 11. Test a restore by hand
+### 11. Test a restore on a spare instance
 
-Egg has no automatic restore check. There is no restore script. A backup you have not restored is not proven to work, so test one yourself on a schedule you choose.
+A restore replaces the database path configured for Egg. Test it on a spare self-hosted instance before relying on the procedure.
 
-- **Set.** Nothing new. For part one, use a new empty folder outside the live data folder. In the commands below, `<EGG_DATA_DIR>` means the folder set in `.env`.
-- **Check, part one (the file).**
-  1. Make a new folder, for example `restore-test`. Write the newest backup into it: `gunzip -c backups/egg-<time>.db.gz > restore-test/egg.db`.
-  2. Run `sqlite3 restore-test/egg.db "PRAGMA integrity_check;"`. The answer should be `ok`.
-  3. Run `sqlite3 restore-test/egg.db "SELECT count(*) FROM projects;"`. The count should match what you expect.
-  4. Or run the checker from the [self-hosting guide](README.md#check-a-backup). It does steps 2 and 3 for you and also confirms that `APP_SECRET` opens a sealed key. Run it from `web/`: `node --env-file-if-exists=../.env scripts/verify-backup.mjs ../backups/egg-<time>.db.gz --app-secret-env`. It exits 0 only when every required check passes.
-- **Check, part two (a full restore, on a spare copy of the server).**
-  1. Run `docker compose stop app worker`.
-  2. Keep the current database file. Copy `<EGG_DATA_DIR>/egg.db` to a safe name.
-  3. Write the backup over it: `gunzip -c backups/egg-<time>.db.gz > <EGG_DATA_DIR>/egg.db`. Give the file to uid 1000, the container user: `sudo chown 1000:1000 <EGG_DATA_DIR>/egg.db`.
-  4. Use the `.env` that belongs with that backup. Its `APP_SECRET` must match the one that sealed the keys.
-  5. Run `docker compose up -d`. Sign in and check that a project and a server appear.
-- **If you skip it.** A backup that cannot be restored gives no protection. Restoring an older database over a newer one can lose the newer rows. Keep the backup from before an upgrade, and do not run older code against a newer database ([self-hosting guide](README.md#updating)).
+- **Set.** Use a spare server copy with the **.env** and **APP_SECRET** that belong with the backup. Stop the app and worker first: **docker compose stop app worker**.
+- **Database path.** If **DATABASE_URL** is not the default, set **EGG_DB** to that same database file for backup and restore.
+- **Preview.** From the repository root, run **sh deploy/restore.sh backups/egg-<time>.db.gz --dry-run**. The helper verifies the backup first when Node.js is available. If verification fails, restore stops; **--skip-verify** is an explicit override.
+- **Restore.** Run **sh deploy/restore.sh backups/egg-<time>.db.gz**. The helper refuses if **docker compose ps** shows the app container running. If Docker is unavailable, stop Egg yourself and pass **--yes**. It moves the old database to **egg.db.before-restore-<UTC>**, preserves any old SQLite sidecars next to it, installs the backup and removes stale **-wal**/**-shm** files.
+- **Check.** Run **docker compose up -d**, open the Egg address and check **/login**, then confirm the projects and servers you expect appear.
+- **What the backup covers.** Only Egg's database. It does not include **.env**, releases or the **shared/** folders on your deploy targets ([self-hosting guide](README.md#backups)).
 
 ### 12. Upgrade with deploy/upgrade.sh
 

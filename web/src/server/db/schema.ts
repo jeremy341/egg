@@ -2095,3 +2095,23 @@ export const emailLoginCodes = sqliteTable(
   },
   (t) => [index("email_login_codes_email_idx").on(t.email, t.createdAt)]
 );
+
+/** One-time links that let an administrator admit a single account in invite-only signup mode. */
+export const signupInvites = sqliteTable(
+  "signup_invites",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    /** SHA-256 of the link token; the raw token is only returned when the invite is created. */
+    tokenHash: text("token_hash").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull(),
+    expiresAt: ts("expires_at").notNull().default(sql`(strftime('%s','now') * 1000 + 604800000)`),
+    usedAt: ts("used_at"),
+    usedBy: text("used_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    uniqueIndex("signup_invites_token_hash_unique").on(t.tokenHash),
+    index("signup_invites_email_created_idx").on(t.email, t.createdAt),
+  ]
+);

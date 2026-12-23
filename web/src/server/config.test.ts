@@ -107,6 +107,13 @@ describe("isLoopbackHost", () => {
   });
 });
 
+describe("signup mode configuration", () => {
+  it("accepts invite_only as a signup mode", () => {
+    env({ SIGNUP_MODE: "invite_only" });
+    expect(config().SIGNUP_MODE).toBe("invite_only");
+  });
+});
+
 describe("email code sign-in flag", () => {
   it("is off unless EMAIL_CODE_SIGNIN is 1 or true", () => {
     env({ EMAIL_CODE_SIGNIN: undefined });

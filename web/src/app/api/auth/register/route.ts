@@ -6,11 +6,12 @@ import { generateRecoveryKey, normalizeEmail, normalizeRecoveryKey } from "@/ser
 import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/auth/session";
 import { config, passwordAccountsEnabled } from "@/server/config";
 import { newId, sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError, handle } from "@/server/http";
 import { readTextLimited } from "@/server/body-limit";
 import { assertSignupsEnabled } from "@/server/instance-flags";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,13 +50,6 @@ export const POST = handle(async (req: NextRequest) => {
   if (!EMAIL.test(email) || !name) return back("invalid_details");
   if (password !== (form.get("confirmPassword") ?? "")) return back("password_mismatch");
   if (localPasswordProblem(password)) return back("password_weak");
-  try {
-    await assertSignupsEnabled();
-  } catch (err) {
-    if (err instanceof HttpError && err.status === 403) return back("signups_closed");
-    throw err;
-  }
-
   const recoveryKey = generateRecoveryKey();
   const [passwordHash, recoveryKeyHash] = await Promise.all([
     hashLocalPassword(password),
@@ -64,22 +58,37 @@ export const POST = handle(async (req: NextRequest) => {
   const db = await getDb();
   const userId = newId();
   const now = new Date();
-  const created = await db.transaction(async (tx) => {
-    // Sign-in finds an account by email, so one address belongs to one account.
-    const taken = await tx
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(sql`lower(${schema.users.email}) = ${email}`)
-      .limit(1)
-      .get();
-    if (taken) return false;
-    await tx.insert(schema.users).values({ id: userId, hackClubId: `pw:${userId}`, name, email, emailVerified: false, createdAt: now });
-    await tx.insert(schema.localAuthCredentials).values({ id: newId(), userId, passwordHash, recoveryKeyHash, createdAt: now, updatedAt: now });
-    return true;
-  });
+  let consumedInviteId: string | undefined;
+  let created: boolean;
+  try {
+    created = await withLockRetry(() => db.transaction(async (tx) => {
+      // Sign-in finds an account by email, so one address belongs to one account.
+      const taken = await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(sql`lower(${schema.users.email}) = ${email}`)
+        .limit(1)
+        .get();
+      if (taken) return false;
+      await tx.insert(schema.users).values({ id: userId, hackClubId: `pw:${userId}`, name, email, emailVerified: false, createdAt: now });
+      consumedInviteId = await assertSignupsEnabled({
+        tx,
+        email,
+        inviteToken: req.cookies.get(SIGNUP_INVITE_COOKIE)?.value,
+        userId,
+      });
+      await tx.insert(schema.localAuthCredentials).values({ id: newId(), userId, passwordHash, recoveryKeyHash, createdAt: now, updatedAt: now });
+      return true;
+    }));
+  } catch (err) {
+    if (err instanceof HttpError && err.code === "signup_invite_invalid") return back("signup_invite_invalid");
+    if (err instanceof HttpError && err.code === "forbidden") return back("signups_closed");
+    throw err;
+  }
   if (!created) return back("email_taken");
 
   await audit(userId, "account.register");
+  if (consumedInviteId) await audit(userId, "signup_invite.accept", consumedInviteId, undefined, { level: "instance" });
   const session = await createSession(userId, req.headers.get("user-agent"), req.cookies.get(SESSION_COOKIE)?.value, { freshAuth: true });
   const res = page(recoveryKey);
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));

@@ -150,7 +150,7 @@ Egg has several ways to sign in. Which ones you see depends on the settings. To 
 | Method | Turned on by | Who can use it |
 | --- | --- | --- |
 | **OpenID Connect provider** | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_CLIENT_SECRET`, all set | Anyone your provider lets in. Optionally limited by `AUTH_OIDC_ALLOWED_DOMAINS`. |
-| **Password accounts** | `PASSWORD_ACCOUNTS=1` | Anyone who creates an account with an email and a password. `SIGNUP_MODE=closed` stops new accounts. |
+| **Password accounts** | `PASSWORD_ACCOUNTS=1` | Anyone who creates an account with an email and a password. `SIGNUP_MODE=invite_only` requires an email-matched invitation; `closed` stops new accounts. |
 | **Email code** | `EMAIL_CODE_SIGNIN=1`, with `EMAIL_WEBHOOK_URL` or SMTP settings | Anyone who can read the mail for an address they type. Each sign-in uses a new six-digit code. |
 | **Hack Club** | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`, both set | Anyone with a Hack Club account who can open your site. |
 | **Local password** (local mode) | `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` | One account, called "Owner". |
@@ -452,7 +452,7 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `DEV_LOGIN` | `0` | `1` shows a fake sign-in with a name field. Works only with `pnpm dev`; ignored in a production build. | Developing Egg only. |
 | `PASSWORD_ACCOUNTS` | `0` | `1` lets people create accounts with an email and a password. Cannot be combined with `LOCAL_MODE`. See [INDEPENDENCE.md](INDEPENDENCE.md). | Several people, without Hack Club or an identity provider. |
 | `EMAIL_CODE_SIGNIN` | `0` | `1` lets people sign in with a six-digit code sent to their email address. It works only with mail set up: `EMAIL_WEBHOOK_URL` or the SMTP settings. Codes last 10 minutes and work once. See [INDEPENDENCE.md](INDEPENDENCE.md#email-code-sign-in). | Several people, without a password or an identity provider. |
-| `SIGNUP_MODE` | `open` | `closed` stops new accounts from every sign-in method. People who already have an account keep signing in. While nobody administers the instance, sign-up stays open so the first person can claim it. | You want to stop new people joining. |
+| `SIGNUP_MODE` | `open` | `invite_only` requires a valid single-use invitation for the account email; invitations expire after 7 days by default. `closed` stops new accounts from every sign-in method. Existing people keep signing in. While nobody administers the instance, sign-up stays open so the first person can claim it. | You want to control who can join or stop new people joining. |
 | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID`, `AUTH_OIDC_CLIENT_SECRET` | empty | An OpenID Connect provider. All three must be set together. | You sign in through your own identity provider. |
 | `AUTH_OIDC_NAME` | `your identity provider` | The name on the login button: "Continue with {name}". | You use OpenID Connect. |
 | `AUTH_OIDC_SCOPES` | `openid profile email` | The scopes Egg asks for. `openid` is always added. | Your provider needs different scopes. |
@@ -522,17 +522,32 @@ To use Egg from a terminal or a script, make an access token on the Developer pa
 
 ## Backups
 
-Everything Egg stores is in one SQLite file, by default `web/data/egg.db`. That includes users, servers, sealed SSH keys, projects, deployments and logs.
+Everything Egg stores is in one SQLite file, by default **web/data/egg.db**. That includes users, servers, sealed SSH keys, projects, deployments and logs.
 
-1. Stop Egg. Copying a database while it is being written can give you a broken copy.
-2. Copy `web/data/egg.db` to somewhere safe. If files named `egg.db-wal` or `egg.db-shm` sit next to it, copy those too.
-3. Copy `web/.env.local` separately. The SSH keys in the database can only be opened with the `APP_SECRET` inside it, so the two belong together. Do not store them in the same place if the backup leaves your machine.
+Run **sh deploy/backup.sh** from the repository root while Egg is running. It asks SQLite for a consistent copy, compresses it into **backups/**, sets that folder to mode 700, and keeps the newest 14 local files. Change that count with **BACKUP_KEEP**. Egg does not schedule backups; arrange a cron job or another scheduler yourself.
 
-To restore, stop Egg, put the file back at the same path and start Egg again. There is no restore script: check that the `.env`/`.env.local` you start with is the one that belongs to the copy, because its `APP_SECRET` and other keys are not in the database.
+The local copy is on the same machine and disk. To send each new backup off-server, choose one of these:
 
-These backups cover the Egg database only. They do not copy `web/.env.local` (setup A) or `.env` (setup B), so back up `APP_SECRET`, `LOCAL_MODE_SECRET` and the GitHub App private key separately; a database copy on its own cannot be restored into a working instance. They also do not copy deployed releases or the `shared/` folders on your deploy targets, so persistent data your apps write there is outside this backup and restore flow; arrange that with your own backups.
+- Set **BACKUP_RCLONE_REMOTE** to an rclone directory. For example, **BACKUP_RCLONE_REMOTE=encrypted:egg-backups sh deploy/backup.sh** runs **rclone copyto** with the backup file and its original name. If rclone is missing or the copy fails, the command exits non-zero and keeps the local file.
+- Set **BACKUP_REMOTE_HOOK** to an executable script. The script receives the new backup file path as its only argument ($1). For rclone, copy **deploy/backup-hooks/rclone.example** and set **BACKUP_HOOK_RCLONE_REMOTE**. For SCP, copy **deploy/backup-hooks/scp.example** and set **BACKUP_SCP_TARGET**; **BACKUP_SCP_IDENTITY_FILE** is optional. Make the copied script executable and keep its configuration in the environment used by the scheduler. A hook failure also exits non-zero while keeping the local file.
 
-If you changed `DATABASE_URL`, back up that path instead. On a server, `sh deploy/backup.sh` makes the copy while Egg runs (see below).
+Do not pass a shell command string: the hook is executed directly, without eval. Set either **BACKUP_REMOTE_HOOK** or **BACKUP_RCLONE_REMOTE**, not both. **BACKUP_VERIFY=1** asks the script to run **web/scripts/verify-backup.mjs** on the new file when Node.js and **web/node_modules** are available. It prints a skip message if either is missing; a failed check exits non-zero but leaves the local copy in place.
+
+The backup contains sealed SSH keys and environment values. Protect the remote with encryption in transit and at rest (for rclone, use an encrypted remote or provider-side encryption). Keep **APP_SECRET** somewhere separate from the backup; without the matching secret, sealed values cannot be opened.
+
+To restore, use the helper from the repository root. First preview the paths and actions:
+
+    sh deploy/restore.sh backups/egg-<time>.db.gz --dry-run
+
+Stop Egg before restoring. When Docker is available, the helper checks **docker compose ps** and refuses while the app container is running. If Docker is unavailable, stop Egg yourself and pass **--yes**. When Node.js is available, the helper runs **web/scripts/verify-backup.mjs** first and refuses on failure. Use **--skip-verify** only when you have chosen to proceed without that check.
+
+    sh deploy/restore.sh backups/egg-<time>.db.gz
+
+The helper moves the current database to **egg.db.before-restore-<UTC>** and preserves any current **-wal** or **-shm** sidecars beside it. It decompresses the backup into the configured database path, removes stale sidecars for the restored database, and prints the next steps: start Egg and check **/login**.
+
+These backups cover the Egg database only. They do not copy **web/.env.local** (setup A) or **.env** (setup B), so back up **APP_SECRET**, **LOCAL_MODE_SECRET** and the GitHub App private key separately; a database copy on its own cannot be restored into a working instance. They also do not copy deployed releases or the **shared/** folders on your deploy targets, so persistent data your apps write there is outside this backup and restore flow; arrange that with your own backups.
+
+If you changed **DATABASE_URL**, set **EGG_DB** to that database file for both backup and restore. On a server, **sh deploy/backup.sh** makes the copy while Egg runs (see below).
 
 ### Check a backup
 

@@ -157,21 +157,26 @@ The claim is refused when:
 
 Claiming is a single database step. Two people claiming at the same time cannot both succeed.
 
+## Recover access from the host
+
+If nobody can sign in, an operator with shell access can run `pnpm run admin -- list-users` from `web/`, then use `grant-admin <email-or-id>`, `set-password <email-or-id>` or `revoke-sessions <email-or-id>`. The tool reads `DATABASE_URL` from `web/.env.local`, defaulting to `file:./data/egg.db`; pass `--db <path>` for another database file. Passwords come from `EGG_NEW_PASSWORD` or a hidden terminal prompt, and setting one ends that account's sessions. Every change is recorded in the audit log as `host-cli`. `revoke-admin` protects the configured `SECURITY_REPORT_ADMIN_ID` and the last administrator unless you pass `--force`.
+
 ## Signup modes
 
-Two controls decide whether new accounts can be made. Either one closes sign-up.
+The environment chooses whether sign-up is open, invitation-only, or closed. The administrator switch can also close sign-up.
 
 | Control | Where | Effect |
 | --- | --- | --- |
 | `SIGNUP_MODE=open` | Environment (default) | New accounts are allowed. |
+| `SIGNUP_MODE=invite_only` | Environment | New accounts need a valid, unused invitation addressed to the same email. Invitations expire after 7 days by default. |
 | `SIGNUP_MODE=closed` | Environment | No new accounts from any sign-in method. Existing people keep signing in. |
 | `signups_enabled` | Administrator settings | Closes new accounts when set to `false`. |
 
-An instance with no administrator always allows new accounts, even when sign-up is closed. This lets the owner make the account they need to claim the instance.
+An instance with no administrator always allows new accounts, even when sign-up is invitation-only or closed. This lets the owner make the account they need to claim the instance.
 
 The first administrator is not affected by closing sign-up.
 
-With an OpenID Connect provider, closing sign-up also stops the provider from creating accounts on first sign-in. Existing accounts are unaffected.
+With Hack Club or an OpenID Connect provider, invitation-only mode checks the provider's email before creating an account. Closing sign-up stops the provider from creating accounts on first sign-in. Existing accounts are unaffected.
 
 ## Confirming again (fresh sign-in)
 

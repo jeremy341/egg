@@ -4,6 +4,8 @@ import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
 import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
+import { LOGIN_ERRORS } from "@/lib/login-errors";
+import { consumeSignupInvite, type SignupInviteWriter } from "@/server/signup-invites";
 
 export const INSTANCE_FLAG_KEYS = ["signups_enabled", "servers_enabled", "announcement"] as const;
 export type InstanceFlagKey = (typeof INSTANCE_FLAG_KEYS)[number];
@@ -97,15 +99,31 @@ export async function instanceUnclaimed(): Promise<boolean> {
 }
 
 /**
- * Block only new account provisioning; existing users may continue to sign in.
- * SIGNUP_MODE=closed (environment) and the administrator's `signups_enabled` switch both close it.
- * An unclaimed instance always lets an account be made, because the owner needs one to claim it.
+ * Block new account provisioning when closed, or consume an email-matched invite in invite-only mode.
+ * The administrator's `signups_enabled` switch also closes it. An unclaimed instance always lets its
+ * owner create the first account needed to claim it.
  */
-export async function assertSignupsEnabled(): Promise<void> {
-  const closed = config().SIGNUP_MODE === "closed" || (await getFlag("signups_enabled")) === "false";
-  if (closed && !(await instanceUnclaimed())) {
+export async function assertSignupsEnabled(context?: {
+  tx?: SignupInviteWriter;
+  email?: string | null;
+  inviteToken?: string | null;
+  userId?: string;
+}): Promise<string | undefined> {
+  const mode = config().SIGNUP_MODE;
+  const closed = mode === "closed" || (await getFlag("signups_enabled")) === "false";
+  if (await instanceUnclaimed()) return;
+  if (closed) {
     throw new HttpError(403, "Signups are disabled on this Egg instance.", "forbidden");
   }
+  if (mode !== "invite_only") return;
+
+  const inviteId = context?.tx && context.email && context.inviteToken && context.userId
+    ? await consumeSignupInvite(context.tx, context.email, context.inviteToken, context.userId)
+    : null;
+  if (!inviteId) {
+    throw new HttpError(403, LOGIN_ERRORS.signup_invite_invalid, "signup_invite_invalid");
+  }
+  return inviteId;
 }
 
 /** Block new server connections while preserving all existing server actions. */

@@ -4,8 +4,10 @@ import {
   SESSION_COOKIE,
   createSession,
   sessionCookieOptions,
-  upsertUser,
 } from "@/server/auth/session";
+import type { SessionUser } from "@/server/auth/session";
+import { provisionUser } from "@/server/auth/provision-user";
+import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { config, localModeEnabled } from "@/server/config";
 import { HttpError, handle } from "@/server/http";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
@@ -48,7 +50,7 @@ export const POST = handle(async (req: NextRequest) => {
   const flow = form.get("flow") ?? "login";
   const current = await localCredential();
   let verifiedHash: string | null = null;
-  let owner: Awaited<ReturnType<typeof upsertUser>> | null = null;
+  let owner: SessionUser | null = null;
   if (flow === "setup" || flow === "reset") {
     const recoveryKey = form.get("recoveryKey") ?? "";
     if (!c.LOCAL_MODE_SECRET || !matchesLocalSecret(c.LOCAL_MODE_SECRET, recoveryKey, c.APP_SECRET)) {
@@ -78,7 +80,10 @@ export const POST = handle(async (req: NextRequest) => {
       if (!(await replaceLocalCredential(current.passwordHash, passwordHash))) {
         return signInError(c, "local_password_conflict");
       }
-      owner = await upsertUser({ id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null });
+      owner = await provisionUser(
+        { id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null },
+        req.cookies.get(SIGNUP_INVITE_COOKIE)?.value,
+      );
       await revokeOtherSessions(owner.id, undefined);
       verifiedHash = passwordHash;
     }
@@ -91,7 +96,10 @@ export const POST = handle(async (req: NextRequest) => {
   } else {
     return signInError(c, "local_password_conflict");
   }
-  const user = owner ?? await upsertUser({ id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null });
+  const user = owner ?? await provisionUser(
+    { id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null },
+    req.cookies.get(SIGNUP_INVITE_COOKIE)?.value,
+  );
   // The session this browser already has ends only once the sign-in is certain,
   // so a raced sign-in that fails never loses it.
   const oldToken = req.cookies.get(SESSION_COOKIE)?.value;

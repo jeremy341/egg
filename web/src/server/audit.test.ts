@@ -88,6 +88,15 @@ describe("audit labels", () => {
     expect(missing).toEqual([]);
   });
 
+  it("labels host-side admin actions", () => {
+    expect(LABELS).toMatchObject({
+      "host.grant_admin": "Granted instance administration from the host",
+      "host.revoke_admin": "Removed instance administration from the host",
+      "host.set_password": "Set a password from the host",
+      "host.revoke_sessions": "Revoked sessions from the host",
+    });
+  });
+
   it("never shows a raw action name", () => {
     for (const action of actions.keys()) {
       expect(describeAction(action)).not.toBe(action);

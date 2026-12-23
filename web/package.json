@@ -13,6 +13,7 @@
     "setup": "node scripts/setup.mjs",
     "egg": "node scripts/egg-cli.mjs",
     "doctor": "node scripts/doctor.mjs",
+    "admin": "node scripts/egg-admin.mjs",
     "service:install": "node scripts/service/install.mjs install",
     "service:remove": "node scripts/service/install.mjs remove",
     "worker": "tsx --env-file-if-exists=.env.local --tsconfig tsconfig.json worker/index.ts",

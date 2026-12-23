@@ -61,12 +61,12 @@ const schema = z
     HACKCLUB_CLIENT_SECRET: z.string().optional(),
 
     /**
-     * Who may create a new account. `open` is how Egg has always behaved (the admin switch
-     * `signups_enabled` can still close it). `closed` refuses every new account, whichever
-     * sign-in method is used; people who already have an account keep signing in. The first
-     * administrator of an empty instance is claimed with the setup token and is not affected.
+     * Who may create a new account. `open` allows anyone to sign up (the admin switch
+     * `signups_enabled` can still close it). `invite_only` requires an email-bound invite;
+     * `closed` refuses every new account. Existing people keep signing in, and an unclaimed
+     * instance stays open so its owner can create the first administrator.
      */
-    SIGNUP_MODE: z.preprocess(blankIsUnset, z.enum(["open", "closed"]).default("open")),
+    SIGNUP_MODE: z.preprocess(blankIsUnset, z.enum(["open", "invite_only", "closed"]).default("open")),
     /**
      * Let people make an account with an email address and a password, with no outside
      * identity provider. Off unless set. Accounts made this way use the `pw:` id prefix.

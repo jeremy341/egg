@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: rclone.example <backup-file>" >&2
+  exit 2
+fi
+: "${BACKUP_HOOK_RCLONE_REMOTE:?set BACKUP_HOOK_RCLONE_REMOTE to an rclone destination}"
+remote_dir=${BACKUP_HOOK_RCLONE_REMOTE%/}
+destination=$remote_dir/$(basename "$1")
+exec rclone copyto "$1" "$destination"

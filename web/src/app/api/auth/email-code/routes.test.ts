@@ -1,11 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { resetConfigForTests } from "@/server/config";
+import { config, resetConfigForTests } from "@/server/config";
 import { isFreshAuth, SESSION_COOKIE, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { setMailSenderForTests, type MailMessage } from "@/server/mail";
 import { rateLimiter } from "@/server/rate-limit";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
+import { createSignupInvite } from "@/server/signup-invites";
+import { instanceUnclaimed } from "@/server/instance-flags";
 import { POST as requestCode } from "@/app/api/auth/email-code/request/route";
 import { POST as verifyCode } from "@/app/api/auth/email-code/verify/route";
 
@@ -36,6 +38,7 @@ beforeEach(async () => {
   setMailSenderForTests(async (message) => {
     sent.push(message);
   });
+  await ctx.db.delete(schema.signupInvites);
   await ctx.db.delete(schema.emailLoginCodes);
   await ctx.db.delete(schema.sessions);
   await ctx.db.delete(schema.users);
@@ -55,8 +58,16 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
 
 const requestFor = (email: string, headers?: Record<string, string>) =>
   requestCode(post("/api/auth/email-code/request", { email }, headers), undefined);
-const verifyFor = (email: string, code: string, extra: Record<string, unknown> = {}) =>
-  verifyCode(post("/api/auth/email-code/verify", { email, code, ...extra }), undefined);
+const verifyFor = (email: string, code: string, extra: Record<string, unknown> = {}, inviteToken?: string) =>
+  verifyCode(post("/api/auth/email-code/verify", { email, code, ...extra }, inviteToken ? { cookie: `egg_invite=${inviteToken}` } : {}), undefined);
+
+async function claimedAdmin() {
+  const admin = await upsertUser({ id: "email-code-admin", name: "Admin", email: "admin@example.com", slackId: null });
+  vi.stubEnv("SECURITY_REPORT_ADMIN_ID", admin.id);
+  vi.stubEnv("SIGNUP_MODE", "invite_only");
+  resetConfigForTests();
+  return admin;
+}
 
 function codeFromMail(): string {
   const match = sent.at(-1)?.text.match(/sign-in code is (\d{6})\./);
@@ -164,6 +175,51 @@ describe("verifying a code", () => {
     expect(res.status).toBe(403);
     expect(res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBeUndefined();
   }, 60_000);
+
+  it("requires an invite to create an email-code account in invite-only mode", async () => {
+    await claimedAdmin();
+    expect(config().SIGNUP_MODE).toBe("invite_only");
+    expect(await instanceUnclaimed()).toBe(false);
+    await requestFor("new@example.com");
+    const response = await verifyFor("new@example.com", codeFromMail());
+
+    expect(response.status).toBe(403);
+    expect(await errorCode(response)).toBe("signup_invite_invalid");
+    expect(await ctx.db.select().from(schema.users)).toHaveLength(1);
+  });
+
+  it("consumes an invite that matches the verified email-code address", async () => {
+    const admin = await claimedAdmin();
+    const invite = await createSignupInvite(admin.id, { email: "new@example.com" });
+    const token = new URL(invite.url).searchParams.get("invite")!;
+    await requestFor("new@example.com");
+    const response = await verifyFor("new@example.com", codeFromMail(), {}, token);
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).signedIn).toBe(true);
+    const [row] = await ctx.db.select().from(schema.signupInvites);
+    expect(row.usedAt).toBeInstanceOf(Date);
+    expect(row.usedBy).toBeTruthy();
+  });
+
+  it("lets an existing email-code account sign in without an invite", async () => {
+    vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "email-code-claimed");
+    vi.stubEnv("SIGNUP_MODE", "invite_only");
+    resetConfigForTests();
+    await ctx.db.insert(schema.users).values({
+      id: "em-existing",
+      hackClubId: "em:em-existing",
+      name: "Existing",
+      email: "existing@example.com",
+      emailVerified: true,
+      createdAt: new Date(),
+    });
+    await requestFor("existing@example.com");
+    const response = await verifyFor("existing@example.com", codeFromMail());
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).signedIn).toBe(true);
+  });
 
   it("is refused with 404 when the flag is off", async () => {
     vi.stubEnv("EMAIL_CODE_SIGNIN", "0");

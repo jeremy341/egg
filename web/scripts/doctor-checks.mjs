@@ -302,7 +302,7 @@ const isSet = (env, key) => String(env?.[key] ?? "").trim() !== "";
 const OIDC_KEYS = ["AUTH_OIDC_ISSUER", "AUTH_OIDC_CLIENT_ID", "AUTH_OIDC_CLIENT_SECRET"];
 const oidcComplete = (env) => OIDC_KEYS.every((key) => isSet(env, key));
 /** Password accounts or OpenID Connect: the two ways a new person can make an account on their own. */
-const selfServiceSignUp = (env) => isOn(env, "PASSWORD_ACCOUNTS") || oidcComplete(env);
+const selfServiceSignUp = (env) => isOn(env, "PASSWORD_ACCOUNTS") || isOn(env, "EMAIL_CODE_SIGNIN") || oidcComplete(env);
 const parseUrl = (text) => {
   try {
     return new URL(String(text ?? "").trim());
@@ -407,14 +407,16 @@ export function checkLocalMode({ env }) {
 }
 
 /**
- * Password accounts and OpenID Connect let anyone make an account while SIGNUP_MODE is open. On a
- * public address anyone who can reach the site can join, so that is a warning. Closing sign-ups
- * once people have joined stops new accounts and leaves existing ones working.
+ * Password and email-code accounts and identity providers can create accounts while SIGNUP_MODE is open. On a
+ * public address anyone who can reach the site can join, so that is a warning. Invite-only mode
+ * requires an email-matched invitation; closed mode stops new accounts and leaves existing ones working.
  */
 export function checkSignupMode({ env }) {
   const name = "Sign-ups";
-  if (!selfServiceSignUp(env)) return result(name, true, "warning", "Nothing to check: no password or OpenID Connect sign-in");
-  if (String(env?.SIGNUP_MODE ?? "").trim().toLowerCase() === "closed") return result(name, true, "warning", "Closed: new accounts are refused");
+  if (!selfServiceSignUp(env)) return result(name, true, "warning", "Nothing to check: no password, email-code, or OpenID Connect sign-in");
+  const mode = String(env?.SIGNUP_MODE ?? "").trim().toLowerCase();
+  if (mode === "closed") return result(name, true, "warning", "Closed: new accounts are refused");
+  if (mode === "invite_only") return result(name, true, "warning", "Invite-only: new accounts need a valid email-matched invitation");
   const url = appUrl(env);
   if (!url) return result(name, true, "warning", "Nothing to check: APP_URL is not a web address");
   if (isLoopbackHost(url.hostname)) return result(name, true, "warning", "Open, on a local address");

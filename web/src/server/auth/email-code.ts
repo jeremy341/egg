@@ -159,10 +159,10 @@ export async function spendEmailCode(rawEmail: string, rawCode: string, now = Da
 }
 
 /**
- * The `em:` account for a verified address. Creates it when none exists and signups are open.
+ * The `em:` account for a verified address. Creates it only when the signup policy allows.
  * An address held by an account of any other kind is refused, never merged.
  */
-export async function emailAccountUserId(email: string): Promise<string> {
+export async function emailAccountUserId(email: string, inviteToken?: string | null): Promise<string> {
   const db = await getDb();
   const sameAddress = sql`lower(${schema.users.email}) = ${email}`;
   const emailAccount = await db
@@ -176,10 +176,9 @@ export async function emailAccountUserId(email: string): Promise<string> {
   const anyAccount = await db.select({ id: schema.users.id }).from(schema.users).where(sameAddress).limit(1).get();
   if (anyAccount) throw new HttpError(409, LOGIN_ERRORS.email_in_use, "email_in_use");
 
-  await assertSignupsEnabled();
   const id = newId();
   const now = new Date();
-  const created = await db.transaction(async (tx) => {
+  const created = await withLockRetry(() => db.transaction(async (tx) => {
     const raced = await tx.select({ id: schema.users.id }).from(schema.users).where(sameAddress).limit(1).get();
     if (raced) return false;
     await tx.insert(schema.users).values({
@@ -190,10 +189,14 @@ export async function emailAccountUserId(email: string): Promise<string> {
       emailVerified: true,
       createdAt: now,
     });
-    return true;
-  });
+    const inviteId = await assertSignupsEnabled({ tx, email, inviteToken, userId: id });
+    return { inviteId };
+  }));
   if (!created) throw new HttpError(409, LOGIN_ERRORS.email_in_use, "email_in_use");
   await audit(id, "account.register");
+  if (created.inviteId) {
+    await audit(id, "signup_invite.accept", created.inviteId, undefined, { level: "instance" });
+  }
   return id;
 }
 
@@ -201,10 +204,15 @@ export async function emailAccountUserId(email: string): Promise<string> {
  * Spend a code and return the account it signs in to. A wrong, expired, burned or reused code gives the
  * same error, so nothing about the address is revealed.
  */
-export async function signInWithEmailCode(rawEmail: string, rawCode: string, now = Date.now()): Promise<string> {
+export async function signInWithEmailCode(
+  rawEmail: string,
+  rawCode: string,
+  now = Date.now(),
+  inviteToken?: string | null,
+): Promise<string> {
   const email = normalizeEmail(rawEmail);
   if (!(await spendEmailCode(email, rawCode, now))) {
     throw new HttpError(400, LOGIN_ERRORS.email_code_invalid, "email_code_invalid");
   }
-  return emailAccountUserId(email);
+  return emailAccountUserId(email, inviteToken);
 }

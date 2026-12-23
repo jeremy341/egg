@@ -11,6 +11,9 @@
 #   EGG_DB       path of the database file   (default: $EGG_DATA_DIR/egg.db from .env, else web/data/egg.db)
 #   BACKUP_DIR   where copies go              (default: ./backups in the repository root)
 #   BACKUP_KEEP  how many copies to keep      (default: 14)
+#   BACKUP_REMOTE_HOOK executable script to copy the new file off-server; called with its path as $1
+#   BACKUP_RCLONE_REMOTE rclone destination directory, used with rclone copyto when set
+#   BACKUP_VERIFY=1  verify the new copy when node and web/node_modules are available
 #   EGG_SKIP_IF_MISSING=1  exit 0 instead of failing when there is no database yet
 #
 # The copy holds sealed SSH keys and variables. It is useless without APP_SECRET, so keep
@@ -183,6 +186,60 @@ if [ -e "$final" ]; then
 fi
 mv "$tmpgz" "$final"
 echo "Saved $final"
+
+backup_file=$(cd "$(dirname "$final")" && pwd)/$(basename "$final")
+
+if [ "${BACKUP_VERIFY:-0}" = 1 ]; then
+  if command -v node >/dev/null 2>&1 && [ -d "$ROOT/web/node_modules" ]; then
+    echo "Verifying $final"
+    if (cd "$ROOT/web" && node scripts/verify-backup.mjs "$backup_file"); then
+      :
+    else
+      verify_status=$?
+      echo "Backup verification failed (exit $verify_status); local backup kept at $final." >&2
+      exit "$verify_status"
+    fi
+  else
+    echo "Skipping backup verification: node or web/node_modules is unavailable."
+  fi
+fi
+
+if [ -n "${BACKUP_REMOTE_HOOK:-}" ] && [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
+  echo "Set only one of BACKUP_REMOTE_HOOK and BACKUP_RCLONE_REMOTE; local backup kept at $final." >&2
+  exit 2
+fi
+
+if [ -n "${BACKUP_REMOTE_HOOK:-}" ]; then
+  remote_hook=$BACKUP_REMOTE_HOOK
+  case "$remote_hook" in
+    /*) ;;
+    *) remote_hook=$ROOT/$remote_hook ;;
+  esac
+  if [ ! -f "$remote_hook" ] || [ ! -x "$remote_hook" ]; then
+    echo "BACKUP_REMOTE_HOOK must name an executable script: $BACKUP_REMOTE_HOOK. Local backup kept at $final." >&2
+    exit 126
+  fi
+  if "$remote_hook" "$backup_file"; then
+    echo "Copied $final with BACKUP_REMOTE_HOOK"
+  else
+    remote_status=$?
+    echo "Remote backup hook failed (exit $remote_status); local backup kept at $final." >&2
+    exit "$remote_status"
+  fi
+elif [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
+  if ! command -v rclone >/dev/null 2>&1; then
+    echo "BACKUP_RCLONE_REMOTE is set but rclone is unavailable; local backup kept at $final." >&2
+    exit 127
+  fi
+  remote_file=${BACKUP_RCLONE_REMOTE%/}/$(basename "$backup_file")
+  if rclone copyto "$backup_file" "$remote_file"; then
+    echo "Copied $final to $remote_file"
+  else
+    remote_status=$?
+    echo "rclone copy failed (exit $remote_status); local backup kept at $final." >&2
+    exit "$remote_status"
+  fi
+fi
 
 # Keep the newest $KEEP copies. The timestamp (then pid/nanoseconds) in the name
 # sorts oldest to newest. Names are egg-<UTCstamp>-<pid>-<nanos>.db.gz; the

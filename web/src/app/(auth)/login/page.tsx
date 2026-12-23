@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { NestMark } from "@/components/nest-mark";
 import { PixelField } from "@/components/pixel-field";
 import { InfoIcon, WarningCircleIcon } from "@phosphor-icons/react/dist/ssr";
@@ -69,9 +70,13 @@ function delay(ms: number): React.CSSProperties {
 async function LoginContent({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; local?: string; method?: string }>;
+  searchParams: Promise<{ error?: string; local?: string; method?: string; invite?: string }>;
 }) {
-  const { error, local: localFlow, method } = await searchParams;
+  const { error, local: localFlow, method, invite } = await searchParams;
+  if (invite) {
+    const query = new URLSearchParams({ token: invite });
+    redirect(`/api/auth/signup-invites/accept?${query.toString()}`);
+  }
   // The optional password sign-in lives on its own views so the usual sign-in stays as it was.
   const passwordAccounts = passwordAccountsEnabled();
   const passwordView = method === "password" || method === "reset" || (method === "register" && passwordAccounts) ? method : null;
@@ -309,7 +314,7 @@ function LoginSkeleton() {
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; local?: string; method?: string; invite?: string }>;
 }) {
   return (
     <Suspense fallback={<LoginSkeleton />}>

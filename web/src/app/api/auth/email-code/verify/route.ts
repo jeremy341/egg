@@ -9,6 +9,7 @@ import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, notFound, readJson } from "@/server/http";
 import { LOGIN_ERRORS } from "@/lib/login-errors";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
+import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 
 const input = z.object({
   email: z.string().max(320),
@@ -33,7 +34,7 @@ export const POST = handle(async (req: NextRequest) => {
   enforceRateLimit("signIn", ip ?? `email-code-verify:${digest}`);
   enforceRateLimit("signIn", `email-code-verify-email:${digest}`);
 
-  const userId = await signInWithEmailCode(email, body.code);
+  const userId = await signInWithEmailCode(email, body.code, Date.now(), req.cookies.get(SIGNUP_INVITE_COOKIE)?.value);
   const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
   const session = await createSession(userId, req.headers.get("user-agent"), oldToken, { freshAuth: true });
   const res = NextResponse.json({ signedIn: true, next: safeNextPath(body.next, "/projects") });

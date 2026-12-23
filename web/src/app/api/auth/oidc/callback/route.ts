@@ -1,22 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
 import { OidcError, completeOidcLogin } from "@/server/auth/oidc";
 import {
   SESSION_COOKIE,
   createSession,
   markFreshAuth,
   sessionCookieOptions,
-  upsertUser,
   userForSessionToken,
 } from "@/server/auth/session";
+import { provisionUser } from "@/server/auth/provision-user";
+import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { HACK_CLUB_STATE_COOKIE, expireOauthCookie, oauthStateCookieName } from "@/server/auth/oauth-cookie";
 import { parseOauthCookie, safeNextPath } from "@/server/auth/redirect";
 import { throttleSignIn } from "@/server/auth/throttle";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { safeEqual, sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
-import { assertSignupsEnabled } from "@/server/instance-flags";
 import { HttpError } from "@/server/http";
 
 function clearCookies(res: NextResponse) {
@@ -73,13 +71,7 @@ export async function GET(req: NextRequest) {
       return res;
     }
 
-    const db = await getDb();
-    const existing = await db.select({ id: schema.users.id })
-      .from(schema.users)
-      .where(eq(schema.users.hackClubId, profile.id))
-      .get();
-    if (!existing) await assertSignupsEnabled();
-    const user = await upsertUser(profile);
+    const user = await provisionUser(profile, req.cookies.get(SIGNUP_INVITE_COOKIE)?.value);
     const session = await createSession(
       user.id,
       req.headers.get("user-agent"),
@@ -92,6 +84,7 @@ export async function GET(req: NextRequest) {
     return res;
   } catch (err) {
     if (err instanceof HttpError) {
+      if (err.code === "signup_invite_invalid") return back("signup_invite_invalid");
       const res = NextResponse.json({ error: { code: err.code, message: err.message } }, { status: err.status, headers: err.headers });
       clearCookies(res);
       return res;

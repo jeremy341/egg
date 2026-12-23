@@ -341,6 +341,20 @@ describe("sign-ups", () => {
     expect(checkSignupMode({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "http://localhost:3000" } }).ok).toBe(true);
     expect(checkSignupMode({ env: { APP_URL: "https://egg.example.com" } }).ok).toBe(true);
   });
+
+  it("passes for invite-only sign-ups on a public address", () => {
+    const result = checkSignupMode({
+      env: { PASSWORD_ACCOUNTS: "1", SIGNUP_MODE: "invite_only", APP_URL: "https://egg.example.com" },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain("Invite-only");
+  });
+
+  it("checks email-code signup mode on a public address", () => {
+    expect(checkSignupMode({
+      env: { EMAIL_CODE_SIGNIN: "1", APP_URL: "https://egg.example.com" },
+    }).ok).toBe(false);
+  });
 });
 
 describe("plain http", () => {

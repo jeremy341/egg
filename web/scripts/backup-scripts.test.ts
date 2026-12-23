@@ -1,0 +1,233 @@
+import { spawnSync } from "node:child_process";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+
+const repo = path.resolve("..");
+const hasSh = spawnSync("sh", ["-c", "exit 0"]).status === 0;
+
+type Fixture = { temp: string; root: string; bin: string };
+
+async function writeExecutable(file: string, lines: string[]) {
+  await writeFile(file, lines.join("\n") + "\n", "utf8");
+  await chmod(file, 0o755);
+}
+
+async function makeFixture(): Promise<Fixture> {
+  const temp = await mkdtemp(path.join(tmpdir(), "egg-backup-scripts-"));
+  const root = path.join(temp, "repo");
+  const bin = path.join(root, "test-bin");
+  await mkdir(path.join(root, "deploy"), { recursive: true });
+  await mkdir(path.join(root, "web", "scripts"), { recursive: true });
+  await mkdir(path.join(root, "data"), { recursive: true });
+  await mkdir(path.join(root, "backups"), { recursive: true });
+  await mkdir(bin, { recursive: true });
+  await copyFile(path.join(repo, "deploy", "backup.sh"), path.join(root, "deploy", "backup.sh"));
+  const restoreScript = path.join(repo, "deploy", "restore.sh");
+  if (existsSync(restoreScript)) await copyFile(restoreScript, path.join(root, "deploy", "restore.sh"));
+  await copyFile(path.join(repo, "web", "scripts", "verify-backup.mjs"), path.join(root, "web", "scripts", "verify-backup.mjs"));
+  await writeFile(path.join(root, "data", "egg.db"), "current database", "utf8");
+
+  await writeExecutable(path.join(bin, "sqlite3"), [
+    "#!/bin/sh",
+    "set -e",
+    "last=",
+    "for arg do last=$arg; done",
+    "target=$(printf '%s' \"$last\" | sed \"s/^\\.backup '//;s/'$//\")",
+    "cp \"$FAKE_SQLITE_SOURCE\" \"$target\"",
+  ]);
+  await writeExecutable(path.join(bin, "docker"), [
+    "#!/bin/sh",
+    "set -e",
+    "[ \"$1\" = compose ] && [ \"$2\" = ps ] && [ \"$3\" = -q ] && [ \"$4\" = app ] || exit 92",
+    "if [ -n \"$FAKE_APP_ID\" ]; then printf '%s\\n' \"$FAKE_APP_ID\"; fi",
+  ]);
+  await writeExecutable(path.join(bin, "flock"), ["#!/bin/sh", "exit 0"]);
+  return { temp, root, bin };
+}
+
+async function withFixture(run: (fixture: Fixture) => Promise<void>) {
+  const fixture = await makeFixture();
+  try {
+    await run(fixture);
+  } finally {
+    await rm(fixture.temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+function shellEnv(fixture: Fixture, overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of [
+    "EGG_DB", "EGG_DATA_DIR", "EGG_CONTAINER_DB", "EGG_DATA_MOUNT", "DATABASE_URL", "EGG_SKIP_IF_MISSING",
+    "BACKUP_DIR", "BACKUP_KEEP", "BACKUP_REMOTE_HOOK", "BACKUP_RCLONE_REMOTE", "BACKUP_VERIFY",
+    "FAKE_APP_ID", "FAKE_SQLITE_SOURCE", "HOOK_RECORD", "NODE_RECORD", "RCLONE_RECORD",
+  ]) delete env[key];
+  return {
+    ...env,
+    PATH: fixture.bin + path.delimiter + (process.env.PATH ?? ""),
+    EGG_DB: "data/egg.db",
+    BACKUP_DIR: "backups",
+    FAKE_SQLITE_SOURCE: "data/egg.db",
+    ...overrides,
+  };
+}
+
+function runScript(fixture: Fixture, script: string, args: string[], overrides: Record<string, string> = {}) {
+  return spawnSync("sh", [script, ...args], {
+    cwd: fixture.root,
+    encoding: "utf8",
+    env: shellEnv(fixture, overrides),
+  });
+}
+
+async function writeGzipBackup(fixture: Fixture, contents = "restored database") {
+  const file = path.join(fixture.root, "backups", "restore-point.db.gz");
+  await writeFile(file, gzipSync(Buffer.from(contents, "utf8")));
+  return "backups/restore-point.db.gz";
+}
+
+async function onlyBackup(fixture: Fixture) {
+  const files = (await readdir(path.join(fixture.root, "backups"))).filter((name) => /^egg-.*\.db\.gz$/.test(name));
+  expect(files).toHaveLength(1);
+  return path.join(fixture.root, "backups", files[0]);
+}
+
+describe("self-hosting backup and restore scripts", () => {
+  it.skipIf(!hasSh)("passes the saved backup path to an executable remote hook", async () => {
+    await withFixture(async (fixture) => {
+      await writeExecutable(path.join(fixture.root, "deploy", "record-hook.sh"), [
+        "#!/bin/sh",
+        "set -eu",
+        "printf '%s\\n' \"$1\" > \"$HOOK_RECORD\"",
+      ]);
+
+      const result = runScript(fixture, "deploy/backup.sh", [], {
+        BACKUP_REMOTE_HOOK: "deploy/record-hook.sh",
+        BACKUP_VERIFY: "1",
+        HOOK_RECORD: "hook-argument.txt",
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      const backup = await onlyBackup(fixture);
+      const argument = (await readFile(path.join(fixture.root, "hook-argument.txt"), "utf8")).trim();
+      expect(path.basename(argument)).toBe(path.basename(backup));
+      expect(argument.startsWith("/") || path.isAbsolute(argument)).toBe(true);
+      expect(gunzipSync(await readFile(backup)).toString("utf8")).toBe("current database");
+      expect(result.stdout).toContain("Skipping backup verification");
+    });
+  });
+
+  it.skipIf(!hasSh)("keeps the local backup and propagates a failing remote hook status", async () => {
+    await withFixture(async (fixture) => {
+      await writeExecutable(path.join(fixture.root, "deploy", "fail-hook.sh"), ["#!/bin/sh", "exit 23"]);
+
+      const result = runScript(fixture, "deploy/backup.sh", [], {
+        BACKUP_REMOTE_HOOK: "deploy/fail-hook.sh",
+      });
+
+      expect(result.status).toBe(23);
+      expect(result.stderr).toContain("local backup kept");
+      const backup = await onlyBackup(fixture);
+      expect(gunzipSync(await readFile(backup)).toString("utf8")).toBe("current database");
+    });
+  });
+
+  it.skipIf(!hasSh)("uses rclone copyto for BACKUP_RCLONE_REMOTE", async () => {
+    await withFixture(async (fixture) => {
+      await writeExecutable(path.join(fixture.bin, "rclone"), [
+        "#!/bin/sh",
+        "set -eu",
+        "printf '%s\\n' \"$1\" \"$2\" \"$3\" > \"$RCLONE_RECORD\"",
+      ]);
+
+      const result = runScript(fixture, "deploy/backup.sh", [], {
+        BACKUP_RCLONE_REMOTE: "b2:egg-backups",
+        RCLONE_RECORD: "rclone-arguments.txt",
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      const backup = await onlyBackup(fixture);
+      const args = (await readFile(path.join(fixture.root, "rclone-arguments.txt"), "utf8")).trim().split(/\r?\n/);
+      expect(args[0]).toBe("copyto");
+      expect(path.basename(args[1])).toBe(path.basename(backup));
+      expect(args[2]).toBe("b2:egg-backups/" + path.basename(backup));
+    });
+  });
+
+  it.skipIf(!hasSh)("prints restore steps in a dry run without changing the database", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture);
+
+      const result = runScript(fixture, "deploy/restore.sh", [backup, "--dry-run", "--yes", "--skip-verify"]);
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain("Dry run");
+      expect(result.stdout).toContain("docker compose up -d");
+      expect(result.stdout).toContain("/login");
+      expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("current database");
+      expect((await readdir(path.join(fixture.root, "data"))).some((name) => name.includes("before-restore"))).toBe(false);
+    });
+  });
+
+  it.skipIf(!hasSh)("restores gzip contents, preserves the old database, and removes stale SQLite sidecars", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture, "replacement database");
+      await writeFile(path.join(fixture.root, "data", "egg.db-wal"), "stale wal");
+      await writeFile(path.join(fixture.root, "data", "egg.db-shm"), "stale shm");
+
+      const result = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"]);
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("replacement database");
+      expect(await readFile(path.join(fixture.root, "data", "egg.db-wal")).catch(() => null)).toBeNull();
+      expect(await readFile(path.join(fixture.root, "data", "egg.db-shm")).catch(() => null)).toBeNull();
+      const preserved = (await readdir(path.join(fixture.root, "data"))).filter((name) => name.startsWith("egg.db.before-restore-"));
+      expect(preserved).toHaveLength(3);
+      const savedDb = preserved.find((name) => !name.endsWith("-wal") && !name.endsWith("-shm"));
+      expect(await readFile(path.join(fixture.root, "data", savedDb!), "utf8")).toBe("current database");
+      expect(await readFile(path.join(fixture.root, "data", savedDb! + "-wal"), "utf8")).toBe("stale wal");
+      expect(await readFile(path.join(fixture.root, "data", savedDb! + "-shm"), "utf8")).toBe("stale shm");
+      expect(result.stdout).toContain("/login");
+    });
+  });
+
+  it.skipIf(!hasSh)("requires successful verification unless --skip-verify is given", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture);
+      await writeExecutable(path.join(fixture.bin, "node"), [
+        "#!/bin/sh",
+        "printf '%s\\n' \"$*\" > \"$NODE_RECORD\"",
+        "exit 41",
+      ]);
+
+      const rejected = runScript(fixture, "deploy/restore.sh", [backup], {
+        NODE_RECORD: "../node-called.txt",
+      });
+      expect(rejected.status).toBe(41);
+      expect(rejected.stderr).toContain("verification failed");
+      expect(await readFile(path.join(fixture.root, "node-called.txt"), "utf8")).toContain("verify-backup.mjs");
+      expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("current database");
+
+      const skipped = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"]);
+      expect(skipped.status, skipped.stderr).toBe(0);
+      expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("restored database");
+    });
+  });
+
+  it.skipIf(!hasSh)("refuses to restore while the app container is running", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture);
+
+      const result = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"], {
+        FAKE_APP_ID: "running-container",
+      });
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("app container is running");
+      expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("current database");
+    });
+  });
+});

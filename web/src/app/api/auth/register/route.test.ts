@@ -8,6 +8,7 @@ import { normalizeRecoveryKey } from "@/server/auth/password-signin";
 import { rateLimiter } from "@/server/rate-limit";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
+import { createSignupInvite } from "@/server/signup-invites";
 import { POST } from "@/app/api/auth/register/route";
 
 vi.mock("next/server", async (orig) => ({
@@ -33,6 +34,7 @@ beforeEach(async () => {
   vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "");
   resetConfigForTests();
   rateLimiter().clear();
+  await ctx.db.delete(schema.signupInvites);
   await ctx.db.delete(schema.auditLog);
   await ctx.db.delete(schema.sessions);
   await ctx.db.delete(schema.localAuthCredentials);
@@ -44,11 +46,14 @@ afterEach(() => {
   resetConfigForTests();
 });
 
-const register = (fields: Record<string, string>) =>
+const register = (fields: Record<string, string>, inviteToken?: string) =>
   POST(
     new NextRequest("http://localhost:3000/api/auth/register", {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...(inviteToken ? { cookie: `egg_invite=${inviteToken}` } : {}),
+      },
       body: new URLSearchParams(fields).toString(),
     }),
     undefined
@@ -64,6 +69,14 @@ const good = (over: Record<string, string> = {}) => ({
 
 const errorOf = (res: Response) => new URL(res.headers.get("location") ?? "", "http://localhost").searchParams.get("error");
 const users = () => ctx.db.select().from(schema.users).all();
+
+async function claimedAdmin() {
+  const admin = await upsertUser({ id: "signup-admin", name: "Admin", email: "admin@example.com", slackId: null });
+  vi.stubEnv("SECURITY_REPORT_ADMIN_ID", admin.id);
+  vi.stubEnv("SIGNUP_MODE", "invite_only");
+  resetConfigForTests();
+  return admin;
+}
 
 describe("register with an email and a password", () => {
   it("is refused with registration_off when PASSWORD_ACCOUNTS is off", async () => {
@@ -141,5 +154,65 @@ describe("register with an email and a password", () => {
     const res = await register(good());
     expect(res.status).toBe(200);
     expect(await users()).toHaveLength(1);
+  });
+
+  it("rejects a claimed invite-only signup without an invite", async () => {
+    await claimedAdmin();
+    const res = await register(good());
+
+    expect(errorOf(res)).toBe("signup_invite_invalid");
+    expect(await users()).toHaveLength(1);
+    expect(await ctx.db.select().from(schema.localAuthCredentials)).toHaveLength(0);
+  });
+
+  it("rejects an invite addressed to a different email with the generic invite error", async () => {
+    const admin = await claimedAdmin();
+    const invite = await createSignupInvite(admin.id, { email: "kim@example.com" });
+    const token = new URL(invite.url).searchParams.get("invite")!;
+    const res = await register(good(), token);
+
+    expect(errorOf(res)).toBe("signup_invite_invalid");
+    expect(await users()).toHaveLength(1);
+    const [row] = await ctx.db.select().from(schema.signupInvites).where(eq(schema.signupInvites.id, invite.id));
+    expect(row.usedAt).toBeNull();
+  });
+
+  it("creates a claimed invite-only account and consumes its matching invite", async () => {
+    const admin = await claimedAdmin();
+    const invite = await createSignupInvite(admin.id, { email: "sam@example.com" });
+    const token = new URL(invite.url).searchParams.get("invite")!;
+    const res = await register(good(), token);
+
+    expect(res.status).toBe(200);
+    const [user] = await ctx.db.select().from(schema.users).where(eq(schema.users.email, EMAIL));
+    const [row] = await ctx.db.select().from(schema.signupInvites).where(eq(schema.signupInvites.id, invite.id));
+    expect(row.usedAt).toBeInstanceOf(Date);
+    expect(row.usedBy).toBe(user.id);
+  });
+
+  it("gives the same invite error for an expired token", async () => {
+    const admin = await claimedAdmin();
+    const invite = await createSignupInvite(admin.id, { email: "sam@example.com" });
+    const token = new URL(invite.url).searchParams.get("invite")!;
+    await ctx.db.update(schema.signupInvites)
+      .set({ expiresAt: new Date(Date.now() - 1) })
+      .where(eq(schema.signupInvites.id, invite.id));
+    const res = await register(good(), token);
+
+    expect(errorOf(res)).toBe("signup_invite_invalid");
+    expect(await users()).toHaveLength(1);
+  });
+
+  it("allows only one concurrent password signup to consume the same invite", async () => {
+    const admin = await claimedAdmin();
+    const invite = await createSignupInvite(admin.id, { email: "sam@example.com" });
+    const token = new URL(invite.url).searchParams.get("invite")!;
+    const responses = await Promise.all([register(good(), token), register(good(), token)]);
+
+    expect(responses.filter((res) => res.status === 200)).toHaveLength(1);
+    expect(responses.filter((res) => res.status === 303)).toHaveLength(1);
+    expect(await users()).toHaveLength(2);
+    const [row] = await ctx.db.select().from(schema.signupInvites).where(eq(schema.signupInvites.id, invite.id));
+    expect(row.usedAt).toBeInstanceOf(Date);
   });
 });
