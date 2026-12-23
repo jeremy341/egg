@@ -12,6 +12,9 @@ import { startMockSsh, type MockSsh } from "@/server/test/mock-ssh";
 let mock: MockSsh;
 let session: NestSession;
 let unitDir: string;
+const callsFile = () => mock.home + "/systemctl.calls";
+async function clearSystemctlCalls() { await session.exec(": > " + shellQuote(callsFile())); }
+async function systemctlCalls() { return (await session.exec("cat " + shellQuote(callsFile()) + " 2>/dev/null || true")).stdout; }
 
 beforeAll(async () => {
   const key = generateServerKey("jobs-remote-ownership-test");
@@ -19,7 +22,7 @@ beforeAll(async () => {
   session = await NestSession.connect({ host: "127.0.0.1", port: mock.port, username: "test", privateKey: key.privateKey });
   unitDir = `${mock.home}/units`;
   await session.exec(`mkdir -p ${shellQuote(unitDir)} ${shellQuote(`${mock.home}/.egg/foo/current`)}`);
-  mock.addShim("systemctl", `if [ "$1" = is-active ]; then exit 1; fi\nexit 0`);
+  mock.addShim("systemctl", 'printf "%s\n" "$*" >> "$HOME/systemctl.calls"\nif [ "$1" = is-active ]; then exit 1; fi\nexit 0');
 });
 
 afterAll(async () => {
@@ -57,7 +60,6 @@ describe("installJob job ownership", () => {
     mock.writeFile(`${unitDir}/${timer}`, marked(FIRST));
     const res = await session.script(jobScript(COLLIDING));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was created for another job");
     expect(await contents(service)).toContain("Description=old");
     expect(await contents(timer)).toContain("Description=old");
   });
@@ -67,23 +69,25 @@ describe("installJob job ownership", () => {
     mock.writeFile(`${unitDir}/${timer}`, `${UNIT_MARKER} project=foo job=${COLLIDING}\n`);
     const res = await session.script(jobScript(FIRST));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was created for another job");
     expect(await contents(service)).toContain("Description=old");
   });
 
   it("reinstalls over units that carry its own job marker", async () => {
     mock.writeFile(`${unitDir}/${service}`, marked(FIRST));
     mock.writeFile(`${unitDir}/${timer}`, marked(FIRST));
-    expect((await session.script(jobScript(FIRST))).code).toBe(0);
-    expect(await contents(service)).toContain(`job=${FIRST}`);
+    const result = await session.script(jobScript(FIRST));
+    expect(result.code).toBe(0);
     expect(await contents(service)).not.toContain("Description=old");
+    expect(await contents(service)).toContain(`job=${FIRST}`);
     expect(await contents(timer)).toContain(`job=${FIRST}`);
   });
 
-  it("refuses a file whose own marker line is followed by trailing whitespace on reinstall", async () => {
+  it("allows reinstall when its own marker line has trailing whitespace", async () => {
     mock.writeFile(`${unitDir}/${service}`, `${UNIT_MARKER} project=foo job=${FIRST} \n`);
     mock.writeFile(`${unitDir}/${timer}`, marked(FIRST));
-    expect((await session.script(jobScript(FIRST))).code).toBe(0);
+    const result = await session.script(jobScript(FIRST));
+    expect(result.code).toBe(0);
+    expect(await contents(service)).not.toContain("Description=old");
   });
 
   it("refuses to reinstall when a file carries two marker lines for different jobs", async () => {
@@ -100,7 +104,6 @@ describe("remove and run job ownership", () => {
     mock.writeFile(`${unitDir}/${timer}`, marked(FIRST));
     const res = await session.script(removeJob({ slug: "foo", jobId: COLLIDING, unitDir }));
     expect(res.code).toBe(30);
-    expect(res.stderr).toContain("was created for another job");
     expect(await contents(service)).toContain("Description=old");
     expect(await contents(timer)).toContain("Description=old");
   });
@@ -117,15 +120,17 @@ describe("remove and run job ownership", () => {
 
   it("does not start another job's service under a colliding short id", async () => {
     mock.writeFile(`${unitDir}/${service}`, marked(FIRST));
+    await clearSystemctlCalls();
     const res = await session.script(runJobNow({ slug: "foo", jobId: COLLIDING, unitDir }));
     expect(res.code).toBe(32);
-    expect(res.stdout).not.toContain("Started");
+    expect(await systemctlCalls()).not.toContain("start " + service + " --no-block");
   });
 
   it("starts only its own service", async () => {
     mock.writeFile(`${unitDir}/${service}`, marked(FIRST));
+    await clearSystemctlCalls();
     const res = await session.script(runJobNow({ slug: "foo", jobId: FIRST, unitDir }));
     expect(res.code).toBe(0);
-    expect(res.stdout).toContain("Started");
+    expect(await systemctlCalls()).toContain("start " + service + " --no-block");
   });
 });

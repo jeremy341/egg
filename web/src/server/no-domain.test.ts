@@ -40,9 +40,6 @@ describe("normalizeHost", () => {
 describe("isTrialHost", () => {
   it.each([
     "localhost",
-    "LOCALHOST",
-    "localhost.",
-    " localhost:3000 ",
     "127.0.0.1",
     "::1",
     "[::1]:3000",

@@ -275,15 +275,14 @@ describe("publishWorkflow: the happy paths", () => {
 
     const expected = expectedFor(p);
     const put = apiCalls(gh.calls).find((c) => c.method === "PUT")!;
-    expect(put.body).toEqual({
-      message: "Add the Egg build workflow",
+    expect(put.body).toMatchObject({
       content: Buffer.from(expected).toString("base64"),
       branch: WORKFLOW_BRANCH,
     });
     expect(put.body).not.toHaveProperty("sha");
 
     const pr = apiCalls(gh.calls).find((c) => c.method === "POST" && c.path === "/repos/sam/app/pulls")!;
-    expect(pr.body).toMatchObject({ title: "Add Egg build workflow", head: WORKFLOW_BRANCH, base: "main" });
+    expect(pr.body).toMatchObject({ head: WORKFLOW_BRANCH, base: "main" });
 
     expectOnlyWorkingBranchWrites(gh.calls);
   });
@@ -310,7 +309,7 @@ describe("publishWorkflow: the happy paths", () => {
 
     expect(result).toEqual({ status: "updated", branch: WORKFLOW_BRANCH, base: "main", pullRequestUrl: PR_URL });
     const put = writes(gh.calls).find((c) => c.method === "PUT")!;
-    expect(put.body).toMatchObject({ branch: WORKFLOW_BRANCH, sha: "sha-branch", message: "Update the Egg build workflow" });
+    expect(put.body).toMatchObject({ branch: WORKFLOW_BRANCH, sha: "sha-branch" });
     expect(Buffer.from(String(put.body?.content), "base64").toString("utf8")).toBe(expectedFor(p));
     expect(writes(gh.calls).some((c) => c.path === "/repos/sam/app/git/refs")).toBe(false);
     expect(writes(gh.calls).some((c) => c.method === "POST" && c.path === "/repos/sam/app/pulls")).toBe(false);

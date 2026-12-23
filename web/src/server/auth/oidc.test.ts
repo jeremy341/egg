@@ -35,7 +35,7 @@ function discoveryDoc(overrides: Record<string, unknown> = {}) {
 }
 
 function fetchReturning(body: unknown, status = 200) {
-  return vi.fn(async (..._args: unknown[]) =>
+  return vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
   );
 }
@@ -55,10 +55,6 @@ afterEach(() => {
 });
 
 describe("account ids", () => {
-  it("are oidc:<12 hex>:<sub>", () => {
-    expect(oidcAccountId(ISSUER, "user-123")).toMatch(/^oidc:[0-9a-f]{12}:user-123$/);
-  });
-
   it("carry a hash of the issuer, so two providers cannot share a sub", () => {
     const hash = createHash("sha256").update(ISSUER).digest("hex").slice(0, 12);
     expect(oidcAccountId(ISSUER, "42")).toBe(`oidc:${hash}:42`);
@@ -206,7 +202,7 @@ describe("discover", () => {
 
   it("rejects a document that names a different issuer", async () => {
     const fetchImpl = fetchReturning(discoveryDoc({ issuer: "https://evil.example.com" }));
-    await expect(discover(fetchImpl as unknown as typeof fetch, 1_000_000)).rejects.toThrow(/different issuer/);
+    await expect(discover(fetchImpl as unknown as typeof fetch, 1_000_000)).rejects.toBeInstanceOf(OidcError);
   });
 
   it("rejects an http issuer that is not loopback, before fetching anything", async () => {

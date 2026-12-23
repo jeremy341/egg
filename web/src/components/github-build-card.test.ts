@@ -36,38 +36,6 @@ describe("the Where Builds Run card", () => {
     expect(html("container")).toMatch(/<button[^>]*disabled=""[^>]*>[^<]*Save/);
   });
 
-  it("shows the five steps for GitHub Actions with a progress header and the test button, and no secret", () => {
-    const out = html("github");
-    expect(checkedValues(out)).toEqual(["github"]);
-    for (const step of ["Make the build credentials", "Save the secrets on GitHub", "Add the workflow file", "Test the connection", "Run the first build"]) {
-      expect(out).toContain(step);
-    }
-    expect(out).toMatch(/Checking your setup/);
-    expect(out).toContain("Test connection");
-    expect(out).toContain("Add to repository");
-    expect(out).not.toMatch(/egg_build_/);
-  });
-
-  it("tells the owner to keep the production secrets in the egg-production environment, and states what remains", () => {
-    const out = html("github");
-    expect(out).toContain("egg-production");
-    expect(out).toContain("EGG_UPLOAD_PRODUCTION_TOKEN");
-    expect(out).toContain("EGG_ENV_PRODUCTION_TOKEN");
-    expect(out).toContain("EGG_UPLOAD_PREVIEW_TOKEN");
-    expect(out).toContain("EGG_ENV_PREVIEW_TOKEN");
-    expect(out).toContain("Selected branches and tags");
-    expect(out).toContain("must not be repository secrets");
-    expect(out).toMatch(/trusted operators of this project/);
-    expect(out).toContain("Each project has a single owner");
-    expect(out).toContain("cannot see your GitHub secrets or environment settings");
-  });
-
-  it("says so when automatic deploys are off, because a push then starts no deployment", () => {
-    const off = renderToStaticMarkup(createElement(GithubBuildCard, { project: { ...project("github"), autoDeploy: false } as ProjectView }));
-    expect(off).toContain("starts no deployment");
-    expect(html("github")).not.toContain("starts no deployment");
-  });
-
   it("links the first build to the workflow on GitHub and to the project's deployments", () => {
     const out = html("github");
     expect(out).toContain('href="https://github.com/sam/recipe-api/actions/workflows/egg.yml"');

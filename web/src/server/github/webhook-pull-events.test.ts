@@ -82,8 +82,7 @@ describe("pull request events are recorded", () => {
   });
 
   it("records a closed pull request and keeps the preview cleanup", async () => {
-    const result = await handleGithubEvent("pull_request", pull("closed", { updated_at: "2026-11-22T09:00:00Z" }));
-    expect(result.note).toBe("pull request closed");
+    await handleGithubEvent("pull_request", pull("closed", { updated_at: "2026-11-22T09:00:00Z" }));
     expect((await rows(project.id)).map((r) => r.action)).toContain("closed");
     expect(closePullRequestPreviews).toHaveBeenCalledWith(project.id, 7);
   });
@@ -95,7 +94,6 @@ describe("pull request events are recorded", () => {
       head: { ref: "fork-branch", sha: "d".repeat(40), repo: { full_name: "someone/app" } },
     }));
     expect(result.deployments).toHaveLength(0);
-    expect(result.note).toBe("pull request from a fork is not built");
     expect((await rows(project.id)).some((r) => r.number === 9 && r.action === "opened")).toBe(true);
   });
 

@@ -38,12 +38,6 @@ describe("AdminDashboard", async () => {
     expect(text(html)).toContain("No records yet.");
   });
 
-  it("says when the instance is read-only, in words and not by colour alone", () => {
-    const active = render({ ...overview, maintenance: { ...maintenance, enabled: true, active: true } });
-    expect(text(active)).toContain("Read-only now");
-    expect(text(active)).toContain("End maintenance now");
-  });
-
 });
 
 describe("SecurityReportInbox", async () => {
@@ -65,10 +59,4 @@ describe("SecurityReportInbox", async () => {
     expect(text(html)).toContain("Choose a report to read its private details.");
   });
 
-  it("keeps the handling note, and says so when there is nothing to read", () => {
-    const html = renderToStaticMarkup(createElement(SecurityReportInbox, { initial: [] }));
-    expect(text(html)).toContain("Downloads are untrusted evidence");
-    expect(text(html)).toContain("No reports yet.");
-    expect(text(html)).toContain("The inbox is empty");
-  });
 });

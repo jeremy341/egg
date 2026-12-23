@@ -216,6 +216,7 @@ describe("terminal routes", () => {
       const res = await sendInput(req("/x", "POST", { data: "x" }), ctx("p-alice", s.sessionId));
       expect(res.status).toBe(200);
     }
+    expect(shells[0].written).toHaveLength(RATE_LIMITS.terminalInput.limit);
     const before = shells[0].sizes.length;
     const blocked = await resizeTerminal(req("/x", "POST", { cols: 80, rows: 24 }), ctx("p-alice", s.sessionId));
     expect(blocked.status).toBe(429);

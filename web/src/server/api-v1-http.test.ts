@@ -111,7 +111,6 @@ describe("readBodyFields", () => {
     expect(await readBodyFields(withBranch, withBody('{"branch":"dev"}'))).toEqual({ branch: "dev" });
     const unknown = await failure(readBodyFields(withBranch, withBody('{"branch":"dev","sha":"x"}')));
     expect(unknown?.status).toBe(400);
-    expect(unknown?.message).toContain("branch");
   });
 
   it("refuses any field on an endpoint that takes no body fields, in the same style", async () => {

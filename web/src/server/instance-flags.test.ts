@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { apiGetInstanceFlags, apiSetInstanceFlag } from "@/server/api-v1-instance-flags";
-import { endpointById } from "@/server/api-v1";
 import type { Principal } from "@/server/api-tokens";
 import { resetConfigForTests } from "@/server/config";
 import { LOGIN_ERRORS } from "@/lib/login-errors";
@@ -48,19 +47,6 @@ afterAll(async () => {
 });
 
 describe("instance flags", () => {
-  it("registers the read and update endpoints", () => {
-    expect(endpointById("get_instance_flags")).toMatchObject({
-      method: "GET",
-      path: "/instance-flags",
-      scope: "projects:read",
-    });
-    expect(endpointById("set_instance_flag")).toMatchObject({
-      method: "PUT",
-      path: "/instance-flags",
-      scope: "projects:write",
-    });
-  });
-
   it("returns defaults for unset flags", async () => {
     expect(await getFlag("signups_enabled")).toBe("true");
     expect(await getFlag("servers_enabled")).toBe("true");

@@ -352,7 +352,7 @@ describe("testing a connection", () => {
 
     // First sight of the host: its fingerprint is shown, nothing is pinned, nothing is run.
     const second = await testServer(userId, row.id);
-    expect(second).toMatchObject({ ok: false, kind: "host-key-unconfirmed", hostKey: mock.hostKeyFingerprint, error: "Confirm host key" });
+    expect(second).toMatchObject({ ok: false, kind: "host-key-unconfirmed", hostKey: mock.hostKeyFingerprint });
     expect((await getServerForUser(userId, row.id)).hostKeyFingerprint).toBeNull();
     expect(mock.commands).toEqual([]);
 

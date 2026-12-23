@@ -55,20 +55,18 @@ const credentials = {
 };
 
 describe("org commands", () => {
-  it("lists organizations through the SDK endpoint", async () => {
-    const r = await egg(["orgs", "list", "--json"], {
+  it("lists organizations and resolves an organization by --org", async () => {
+    const listed = await egg(["orgs", "list", "--json"], {
       "GET /api/v1/organizations": reply(200, { organizations: [organization] }),
     });
-    expect(r.code).toBe(0);
-    expect(r.calls).toEqual([{ method: "GET", path: "/api/v1/organizations", body: undefined }]);
-    expect(JSON.parse(r.out).organizations[0]).toMatchObject({ id: "org_1", slug: "acme" });
-  });
+    expect(listed.code).toBe(0);
+    expect(listed.calls).toEqual([{ method: "GET", path: "/api/v1/organizations", body: undefined }]);
+    expect(JSON.parse(listed.out).organizations[0]).toMatchObject({ id: "org_1", slug: "acme" });
 
-  it("gets the organization selected by --org", async () => {
-    const r = await egg(["orgs", "get", "--org", "acme", "--json"], orgRoute);
-    expect(r.code).toBe(0);
-    expect(r.calls).toEqual([{ method: "GET", path: "/api/v1/organizations/acme", body: undefined }]);
-    expect(JSON.parse(r.out)).toMatchObject({ id: "org_1", name: "Acme Org" });
+    const selected = await egg(["orgs", "get", "--org", "acme", "--json"], orgRoute);
+    expect(selected.code).toBe(0);
+    expect(selected.calls).toEqual([{ method: "GET", path: "/api/v1/organizations/acme", body: undefined }]);
+    expect(JSON.parse(selected.out)).toMatchObject({ id: "org_1", name: "Acme Org" });
   });
 });
 
@@ -127,23 +125,20 @@ describe("organization registry commands", () => {
     expect(r.err).not.toContain(secret);
   });
 
-  it("requires the exact registry host confirmation before deleting", async () => {
-    const r = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme"], {
+  it("rejects a missing or incorrect registry host confirmation before deleting", async () => {
+    const missing = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme"], {
       ...orgRoute,
       "GET /api/v1/registry-credentials": reply(200, credentials),
     });
-    expect(r.code).toBe(2);
-    expect(r.calls).toHaveLength(0);
-    expect(r.err).toContain("--confirm");
-  });
+    expect(missing.code).toBe(2);
+    expect(missing.calls).toHaveLength(0);
 
-  it("rejects a confirmation that does not exactly match the registry host", async () => {
-    const r = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme", "--confirm", "acme"], {
+    const wrong = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme", "--confirm", "acme"], {
       ...orgRoute,
       "GET /api/v1/registry-credentials": reply(200, credentials),
     });
-    expect(r.code).toBe(2);
-    expect(r.calls.some(({ method }) => method === "DELETE")).toBe(false);
+    expect(wrong.code).toBe(2);
+    expect(wrong.calls.some(({ method }) => method === "DELETE")).toBe(false);
   });
 
   it("deletes only after matching the registry host confirmation", async () => {

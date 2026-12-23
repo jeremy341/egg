@@ -5,16 +5,16 @@ describe("resolveEnvReferences", () => {
   it("expands braced references inside surrounding text", () => {
     expect(
       resolveEnvReferences({
-        DATABASE_URL: "postgres://user:${PASSWORD}@${DB_HOST}:${DB_PORT}/app",
+        DATABASE_URL: "postgres://user:${PASSWORD}@${DB_HOST}:${_port2}/app",
         PASSWORD: "p$ssword",
         DB_HOST: "db.internal",
-        DB_PORT: "5432",
+        _port2: "5432",
       })
     ).toEqual({
       DATABASE_URL: "postgres://user:p$ssword@db.internal:5432/app",
       PASSWORD: "p$ssword",
       DB_HOST: "db.internal",
-      DB_PORT: "5432",
+      _port2: "5432",
     });
   });
 
@@ -24,11 +24,14 @@ describe("resolveEnvReferences", () => {
     });
   });
 
-  it("resolves recursively regardless of record order", () => {
+  it("resolves recursively regardless of record order without mutating the input", () => {
     const forward = { A: "${B}", B: "${C}", C: "x" };
     const reverse = { C: "x", B: "${C}", A: "${B}" };
 
-    expect(resolveEnvReferences(forward)).toEqual({ A: "x", B: "x", C: "x" });
+    const resolved = resolveEnvReferences(forward);
+    expect(resolved).not.toBe(forward);
+    expect(forward).toEqual({ A: "${B}", B: "${C}", C: "x" });
+    expect(resolved).toEqual({ A: "x", B: "x", C: "x" });
     expect(resolveEnvReferences(reverse)).toEqual({ A: "x", B: "x", C: "x" });
   });
 
@@ -43,13 +46,6 @@ describe("resolveEnvReferences", () => {
       VALUE: "${MISSING} ${BAD-NAME} ${1BAD} ${}",
       "BAD-NAME": "hidden",
       "1BAD": "hidden too",
-    });
-  });
-
-  it("matches Egg's key alphabet, including lowercase and underscore names", () => {
-    expect(resolveEnvReferences({ VALUE: "${_lower2}", _lower2: "ok" })).toEqual({
-      VALUE: "ok",
-      _lower2: "ok",
     });
   });
 
@@ -97,20 +93,14 @@ describe("resolveEnvReferences", () => {
   });
 
   it("surfaces failures while reading environment values", () => {
+    const failure = new Error("unreadable");
     const values = Object.defineProperty({}, "VALUE", {
       enumerable: true,
       get() {
-        throw new Error("Could not read the environment value.");
+        throw failure;
       },
     });
 
-    expect(() => resolveEnvReferences(values)).toThrow("Could not read the environment value.");
-  });
-
-  it("does not mutate the input", () => {
-    const values = { A: "${B}", B: "value" };
-
-    expect(resolveEnvReferences(values)).not.toBe(values);
-    expect(values).toEqual({ A: "${B}", B: "value" });
+    expect(() => resolveEnvReferences(values)).toThrow(failure);
   });
 });

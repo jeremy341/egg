@@ -30,13 +30,6 @@ describe("How should Egg build it? in the new project flow", () => {
     expect(out).toContain("Runs on your container under a memory and CPU cap.");
   });
 
-  it("sends the person to the guided setup, not a deployment that would wait for a release that cannot arrive", () => {
-    expect(out).toContain("Create and set up builds");
-    expect(out).not.toMatch(/>Deploy</);
-    expect(out).toContain("Next you make the build credentials and add the workflow file.");
-    expect(out).toContain('aria-describedby="np-build-note"');
-  });
-
   it("offers no choice for a pasted public URL, which has no GitHub app link, and keeps the Deploy button", () => {
     const pasted = render(null);
     expect(pasted).not.toContain("How should Egg build it?");

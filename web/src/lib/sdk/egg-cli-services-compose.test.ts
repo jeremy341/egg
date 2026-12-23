@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_services_compose_test_token";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -50,61 +50,34 @@ async function egg(argv: string[], table: Routes = {}) {
 }
 
 describe("Egg Compose CLI", () => {
-  it("parses compose list and calls listComposeStacks", async () => {
+  it("lists, shows and redeploys compose stacks through the CLI", async () => {
     const stacks = [{ id: "stk_1", name: "Store" }];
-    expect(parseCli(["compose", "list", "--json"])).toMatchObject({ ok: true, command: "compose list" });
-
-    const r = await egg(["compose", "list", "--json"], {
+    const listed = await egg(["compose", "list", "--json"], {
       "GET /api/v1/compose-stacks": reply(200, { stacks }),
     });
+    expect(listed.code).toBe(0);
+    expect(listed.calls).toMatchObject([{ method: "GET", path: "/api/v1/compose-stacks" }]);
+    expect(JSON.parse(listed.out)).toEqual({ stacks });
 
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "GET", path: "/api/v1/compose-stacks" }]);
-    expect(JSON.parse(r.out)).toEqual({ stacks });
-  });
-
-  it("parses compose show and calls getComposeStack with the stack id", async () => {
     const stack = { id: "stk_1", name: "Store", deployments: [] };
-    expect(parseCli(["compose", "show", "stk_1"])).toMatchObject({
-      ok: true,
-      command: "compose show",
-      args: ["stk_1"],
-    });
-
-    const r = await egg(["compose", "show", "stk_1"], {
+    const shown = await egg(["compose", "show", "stk_1", "--json"], {
       "GET /api/v1/compose-stacks/stk_1": reply(200, { stack }),
     });
+    expect(shown.code).toBe(0);
+    expect(shown.calls).toMatchObject([{ method: "GET", path: "/api/v1/compose-stacks/stk_1" }]);
+    expect(JSON.parse(shown.out)).toEqual({ stack });
 
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "GET", path: "/api/v1/compose-stacks/stk_1" }]);
-    expect(r.out).toContain("Store");
-  });
-
-  it("parses compose redeploy and calls redeployComposeStack with the stack id", async () => {
     const result = { deployment: { id: "dep_2", state: "queued" } };
-    expect(parseCli(["compose", "redeploy", "stk_1"])).toMatchObject({
-      ok: true,
-      command: "compose redeploy",
-      args: ["stk_1"],
-    });
-
-    const r = await egg(["compose", "redeploy", "stk_1"], {
+    const redeployed = await egg(["compose", "redeploy", "stk_1", "--json"], {
       "POST /api/v1/compose-stacks/stk_1/redeploy": reply(202, result),
     });
-
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "POST", path: "/api/v1/compose-stacks/stk_1/redeploy", body: {} }]);
-    expect(r.out).toContain("dep_2");
+    expect(redeployed.code).toBe(0);
+    expect(redeployed.calls).toMatchObject([{ method: "POST", path: "/api/v1/compose-stacks/stk_1/redeploy", body: {} }]);
+    expect(JSON.parse(redeployed.out)).toEqual(result);
   });
 
   it("parses compose delete, requires an exact stack name, and removes its deployments", async () => {
     const stack = { id: "stk_1", name: "Store" };
-    expect(parseCli(["compose", "delete", "stk_1", "--confirm", "Store"])).toMatchObject({
-      ok: true,
-      command: "compose delete",
-      args: ["stk_1"],
-      flags: { confirm: "Store" },
-    });
 
     const missing = await egg(["compose", "delete", "stk_1"]);
     expect(missing.code).toBe(2);

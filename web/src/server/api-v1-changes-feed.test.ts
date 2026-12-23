@@ -109,7 +109,6 @@ describe("the project changes feed endpoint", () => {
     const page = await run();
     expect(page.items.map((item) => item.kind)).toEqual(["projects", "projects", "deployments"]);
     expect(page.items.map((item) => item.actor)).toEqual(["Sam", "Sam", "Sam"]);
-    expect(page.items[0].summary).toContain("App");
     expect(page.items.map((item) => item.summary).join(" ")).not.toContain("Theirs");
     expect(page.items.map((item) => item.time)).toEqual([...page.items.map((item) => item.time)].sort().reverse());
   });

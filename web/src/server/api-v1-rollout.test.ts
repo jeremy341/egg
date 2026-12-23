@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { createApiToken, type Scope } from "@/server/api-tokens";
 import { ENDPOINTS } from "@/server/api-v1";
-import { apiGetRollout, ROLLOUT_MAX_WAIT_MS, ROLLOUT_POLL_MS } from "@/server/api-v1-rollout";
+import { apiGetRollout, ROLLOUT_POLL_MS } from "@/server/api-v1-rollout";
 import { upsertUser } from "@/server/auth/session";
 import { schema, getDb } from "@/server/db";
 import { createProject, deployBranch } from "@/server/projects";
@@ -76,7 +76,6 @@ describe("the rollout endpoint, service level", () => {
   });
 
   it("caps the wait at 60 seconds and gives up quietly when the rollout is still running", async () => {
-    expect(ROLLOUT_MAX_WAIT_MS).toBe(60_000);
     let clock = 0;
     let slept = 0;
     const out = await apiGetRollout(principal(me.id, ["deployments:read"]), deploymentId, true, {

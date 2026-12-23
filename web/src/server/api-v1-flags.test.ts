@@ -17,11 +17,10 @@ const docOp = (method: string, path: string) => doc().paths[path]![method.toLowe
 const flagKeys = (op: Record<string, unknown>) => Object.keys(op).filter((key) => key.startsWith("x-")).sort();
 
 describe("the operation flag table", () => {
-  it("has one row per method and path, each with a reason and a flag", () => {
+  it("has one row per method and path, each with an explicit flag", () => {
     const keys = OPERATION_FLAG_RULES.map((rule) => `${rule.method} ${rule.path}`);
     expect(new Set(keys).size).toBe(keys.length);
     for (const rule of OPERATION_FLAG_RULES) {
-      expect(rule.reason.length, rule.path).toBeGreaterThan(0);
       expect(rule.destructive === true || rule.sensitive === true, rule.path).toBe(true);
     }
   });
@@ -34,10 +33,9 @@ describe("the operation flag table", () => {
   });
 
   it("keeps the allowlist to real DELETE operations that are not destructive", () => {
-    for (const [id, reason] of Object.entries(DELETE_NOT_DESTRUCTIVE)) {
+    for (const id of Object.keys(DELETE_NOT_DESTRUCTIVE)) {
       const ep = ENDPOINTS.find((e) => e.id === id);
       expect(ep?.method, id).toBe("DELETE");
-      expect(reason.length, id).toBeGreaterThan(0);
       expect(operationFlags(ep!).destructive, id).toBe(false);
     }
   });

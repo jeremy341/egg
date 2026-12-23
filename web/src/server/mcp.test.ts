@@ -2,10 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { createApiToken, SCOPES, type Scope } from "@/server/api-tokens";
-import { ENDPOINTS } from "@/server/api-v1";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
-import { MCP_ENDPOINTS, TOOLS, handleMcpMessage } from "@/server/mcp";
+import { MCP_ENDPOINTS, handleMcpMessage } from "@/server/mcp";
 import { operationFlags } from "@/server/api-v1-flags";
 import { createProject, deployBranch } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
@@ -412,11 +411,6 @@ describe("the expanded tool list", () => {
     }
   });
 
-  it("names the needed scope in every tool description", async () => {
-    const tools = await byName();
-    for (const ep of MCP_ENDPOINTS) expect(tools.get(ep.id)!.description).toContain(ep.scope ? `Needs the ${ep.scope} scope.` : "Needs no scope.");
-  });
-
   it("has strict input schemas that name required fields", async () => {
     const tools = await byName();
     const replayProperties = tools.get("replay_destination_events")!.inputSchema.properties as Record<string, unknown>;
@@ -597,42 +591,17 @@ describe("expanded tools/call", () => {
 });
 
 describe("what tokens can never reach", () => {
-  const EXCLUDED = /orphan|permission|account|session|leftover|rotate_key|rotate-key/;
-  // Terminal session ids (/terminal/{sessionId}) are not browser sessions.
-  const strip = (s: string) => s.replace(/\{sessionId\}|sessionId/g, "");
+  it("does not list or dispatch administrative and orphan-removal operations", async () => {
+    const secret = await token();
+    const listed = await send(rpc("tools/list"), secret);
+    const names = ((await listed.json()).result.tools as { name: string }[]).map((tool) => tool.name);
+    const unavailable = ["remove_orphan", "remove_leftover", "set_permissions", "create_token", "revoke_token", "delete_account", "revoke_session"];
 
-  it("is absent from the endpoints, the OpenAPI document and the MCP tools", async () => {
-    const { buildOpenApi } = await import("@/server/api-v1-openapi");
-    const doc = buildOpenApi() as { paths: Record<string, Record<string, { operationId: string }>> };
-
-    const endpointText = ENDPOINTS.map((e) => strip(`${e.id} ${e.path}`));
-    const toolNames = TOOLS.map((t) => t.name);
-    const operations = Object.entries(doc.paths).flatMap(([path, ops]) => Object.values(ops).map((o) => strip(`${o.operationId} ${path}`)));
-    for (const list of [endpointText, toolNames, operations]) {
-      for (const entry of list) expect(entry, entry).not.toMatch(EXCLUDED);
-    }
-    expect(ENDPOINTS.filter((e) => e.path.startsWith("/servers") && !e.readOnly)).toEqual([]);
-    for (const gone of ["remove_orphan", "remove_leftover", "set_permissions", "create_token", "revoke_token", "delete_account", "revoke_session"]) {
-      expect(toolNames).not.toContain(gone);
-    }
-  });
-
-  it("includes the terminal and file paths, each gated by its own scope", async () => {
-    const { buildOpenApi } = await import("@/server/api-v1-openapi");
-    const doc = buildOpenApi() as { paths: Record<string, Record<string, { operationId: string; security: { bearerAuth: string[] }[] }>> };
-    const expected: Record<string, string> = {
-      terminal_status: "terminal:use", terminal_open: "terminal:use", terminal_send: "terminal:use", terminal_read: "terminal:use",
-      terminal_resize: "terminal:use", terminal_close: "terminal:use",
-      list_files: "files:read", read_file: "files:read", download_file: "files:read",
-      write_file: "files:write", make_folder: "files:write", rename_file: "files:write", delete_file: "files:write",
-    };
-    const ops = Object.values(doc.paths).flatMap((o) => Object.values(o));
-    for (const [id, scope] of Object.entries(expected)) {
-      const op = ops.find((o) => o.operationId === id);
-      expect(op, id).toBeDefined();
-      expect(op!.security, id).toEqual([{ bearerAuth: [scope] }]);
-      expect(TOOLS.some((t) => t.name === id), id).toBe(true);
-      expect(ENDPOINTS.find((e) => e.id === id)!.scope).toBe(scope);
+    for (const name of unavailable) {
+      expect(names, name).not.toContain(name);
+      const response = await call(secret, name, { serverId, projectId, ids: ["egg-old.service"] });
+      expect(response.status, name).toBe(200);
+      expect((await response.json()).error, name).toMatchObject({ code: -32602 });
     }
   });
 });

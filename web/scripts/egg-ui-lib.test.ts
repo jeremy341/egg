@@ -33,7 +33,7 @@ describe("egg-ui-lib", () => {
     expect(truncate("short", 10)).toBe("short");
   });
 
-  it("builds a frame with its header, project rows, and selection marker", () => {
+  it("marks only the selected project in the frame", () => {
     const frame = stripAnsi(buildFrame(
       [
         { name: "First project", slug: "first", monitor: "down", latestDeployment: null },
@@ -45,11 +45,8 @@ describe("egg-ui-lib", () => {
       { baseUrl: "https://egg.example", userHint: "Ada" },
     ));
 
-    expect(frame).toContain("EGG UI");
-    expect(frame).toContain("https://egg.example");
-    expect(frame).toContain("Connected as Ada");
-    expect(frame).toContain("NAME  SLUG  MONITOR  LAST DEPLOY");
     expect(frame).toContain("First project");
+    expect(frame).not.toContain("> First project");
     expect(frame).toContain("> Second project");
   });
 

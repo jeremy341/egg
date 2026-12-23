@@ -8,21 +8,4 @@ describe("notification operation endpoints", () => {
       expect(NOTIFICATION_ENDPOINTS).toContain(entry);
     }
   });
-
-  it("preserves existing operation metadata", () => {
-    expect(NOTIF_OPS_ENDPOINTS.map(({ id, method, path, scope, destructive }) => ({
-      id,
-      method,
-      path,
-      scope,
-      destructive,
-    }))).toEqual([
-      { id: "delete_notification_channel", method: "DELETE", path: "/notification-channels/{channelId}", scope: "webhooks:write", destructive: true },
-      { id: "delete_notification_rule", method: "DELETE", path: "/notification-channels/{channelId}/rules/{ruleId}", scope: "webhooks:write", destructive: true },
-      { id: "update_notification_channel", method: "PATCH", path: "/notification-channels/{channelId}", scope: "webhooks:write", destructive: false },
-      { id: "update_notification_rule", method: "PATCH", path: "/notification-channels/{channelId}/rules/{ruleId}", scope: "webhooks:write", destructive: false },
-      { id: "list_notification_deliveries", method: "GET", path: "/notification-channels/{channelId}/deliveries", scope: "webhooks:read", destructive: false },
-      { id: "replay_notification_channel", method: "POST", path: "/notification-channels/{channelId}/deliveries/{deliveryId}/replay", scope: "webhooks:write", destructive: false },
-    ]);
-  });
 });

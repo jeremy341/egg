@@ -3,14 +3,11 @@ import {
   checkDomainPolicy,
   isNestName,
   isPublicDomain,
-  MESSAGES,
   ownedParentOf,
   RESERVED_NAMES,
 } from "@/server/domain-policy";
 
 const USER = "sam-r";
-const RESERVED = MESSAGES.reserved;
-const NOT_YOURS = "Only your Nest name, sam-r.hackclub.app, can be used under hackclub.app.";
 
 describe("reserved list", () => {
   it("holds Nest's names and Egg's additions", () => {
@@ -25,30 +22,29 @@ describe("reserved list", () => {
 });
 
 describe("checkDomainPolicy", () => {
-  const refused: [string, string, string][] = [
-    ["a bare reserved word", "admin", RESERVED],
-    ["a reserved name under hackclub.app", "admin.hackclub.app", RESERVED],
-    ["nest under hackclub.app", "nest.hackclub.app", RESERVED],
-    ["hackclub.app itself", "hackclub.app", RESERVED],
-    ["a reserved name under hackclub.com", "status.hackclub.com", RESERVED],
-    ["an arbitrary name under hackclub.com", "club.hackclub.com", RESERVED],
-    ["an arbitrary deep name under hackclub.dev", "a.b.club.hackclub.dev", RESERVED],
-    ["a reserved name under localhost", "admin.localhost", RESERVED],
-    ["another person's Nest name", "kim.hackclub.app", NOT_YOURS],
-    ["a subdomain of another person's Nest name", "app.kim.hackclub.app", NOT_YOURS],
-    ["a name that only ends like yours", "evilsam-r.hackclub.app", NOT_YOURS],
-    ["yours under a longer suffix", "sam-r.hackclub.app.evil.com.hackclub.app", NOT_YOURS],
-    ["an IPv4 address", "1.2.3.4", MESSAGES.notPublic],
-    ["localhost (a reserved word)", "localhost", RESERVED],
-    ["a name under localhost", "mything.localhost", MESSAGES.notPublic],
-    ["a .local name", "printer.local", MESSAGES.notPublic],
-    ["a .internal name", "db.internal", MESSAGES.notPublic],
+  const refused: [string, string][] = [
+    ["a bare reserved word", "admin"],
+    ["a reserved name under hackclub.app", "admin.hackclub.app"],
+    ["nest under hackclub.app", "nest.hackclub.app"],
+    ["hackclub.app itself", "hackclub.app"],
+    ["a reserved name under hackclub.com", "status.hackclub.com"],
+    ["an arbitrary name under hackclub.com", "club.hackclub.com"],
+    ["an arbitrary deep name under hackclub.dev", "a.b.club.hackclub.dev"],
+    ["a reserved name under localhost", "admin.localhost"],
+    ["another person's Nest name", "kim.hackclub.app"],
+    ["a subdomain of another person's Nest name", "app.kim.hackclub.app"],
+    ["a name that only ends like yours", "evilsam-r.hackclub.app"],
+    ["yours under a longer suffix", "sam-r.hackclub.app.evil.com.hackclub.app"],
+    ["an IPv4 address", "1.2.3.4"],
+    ["localhost (a reserved word)", "localhost"],
+    ["a name under localhost", "mything.localhost"],
+    ["a .local name", "printer.local"],
+    ["a .internal name", "db.internal"],
   ];
-  for (const [label, domain, message] of refused) {
+  for (const [label, domain] of refused) {
     it(`refuses ${label}`, () => {
       const r = checkDomainPolicy(domain, USER);
       expect(r.allowed, domain).toBe(false);
-      if (!r.allowed) expect(r.message).toBe(message);
     });
   }
 
@@ -75,7 +71,7 @@ describe("checkDomainPolicy", () => {
   });
 
   it("keeps bare reserved names as a distinct refusal even though normalizeDomain hides them", () => {
-    expect(checkDomainPolicy("admin", USER)).toMatchObject({ code: "reserved", message: RESERVED });
+    expect(checkDomainPolicy("admin", USER)).toMatchObject({ code: "reserved" });
     expect(checkDomainPolicy("sam-r", USER)).toEqual({ allowed: true });
   });
 

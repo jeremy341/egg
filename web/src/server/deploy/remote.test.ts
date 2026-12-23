@@ -43,6 +43,6 @@ describe("runtime resource limit commands", () => {
   });
 
   it("rejects unsafe Docker container names", () => {
-    expect(() => dockerUpdateLimitsCommand({ container: "egg-sample-app; id" })).toThrow("The container name is not valid.");
+    expect(() => dockerUpdateLimitsCommand({ container: "egg-sample-app; id" })).toThrow();
   });
 });

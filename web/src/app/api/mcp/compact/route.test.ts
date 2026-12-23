@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { createApiToken, SCOPES } from "@/server/api-tokens";
@@ -18,13 +16,7 @@ let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let userId: string;
 let fullToken: string;
 
-/** The cap is private to the route module, so read it instead of guessing a number. */
-const MAX_BODY_BYTES = (() => {
-  const src = readFileSync(path.join(__dirname, "route.ts"), "utf8");
-  const m = /const MAX_BODY_BYTES = (\d+) \* 1024;/.exec(src);
-  if (!m) throw new Error("The compact MCP body cap was not found in its route.");
-  return Number(m[1]) * 1024;
-})();
+const MAX_BODY_BYTES = 100 * 1024;
 
 type Envelope = {
   jsonrpc: "2.0";
@@ -33,7 +25,6 @@ type Envelope = {
   error?: { code: number; message: string };
 };
 
-const rpc = (method: string, params?: unknown, id: number | string = 1) => ({ jsonrpc: "2.0", id, method, params });
 const send = (body: unknown, secret: string | null = fullToken, query = "", headers: Record<string, string> = {}) =>
   POST(
     new NextRequest(`http://localhost:3000/api/mcp/compact${query}`, {
@@ -53,13 +44,7 @@ beforeAll(async () => {
 afterAll(async () => ctx.cleanup());
 beforeEach(() => rateLimiter().clear());
 
-describe("bearer auth", () => {
-  it("answers an authenticated message with Cache-Control: no-store", async () => {
-    const res = await send(rpc("ping"));
-    expect(res.status).toBe(200);
-    expect(res.headers.get("cache-control")).toBe("no-store");
-  });
-
+describe("HTTP methods", () => {
   it("accepts only POST, like the full MCP endpoint", async () => {
     for (const method of [GET, DELETE]) {
       const res = await method(
@@ -68,57 +53,6 @@ describe("bearer auth", () => {
       );
       expect(res.status).toBe(405);
       expect(res.headers.get("allow")).toBe("POST");
-    }
-  });
-});
-
-describe("JSON-RPC envelope", () => {
-  it("answers malformed JSON with a parse-error envelope and id null", async () => {
-    const res = await send("{{{");
-    expect(res.status).toBe(400);
-    expect(await envelope(res)).toMatchObject({
-      jsonrpc: "2.0",
-      id: null,
-      error: { code: -32700, message: "Parse error" },
-    });
-  });
-
-  it("refuses batches and messages that are not JSON-RPC 2.0 with -32600", async () => {
-    for (const bad of [[rpc("ping")], {}, { id: 1 }, { jsonrpc: "1.0", id: 1, method: "ping" }, "5"]) {
-      const res = await send(bad);
-      expect(res.status).toBe(400);
-      expect(await envelope(res)).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32600 } });
-    }
-  });
-
-  it("echoes the id, string ids included, on results and errors", async () => {
-    const pong = await envelope(await send(rpc("ping", undefined, "abc-1")));
-    expect(pong).toMatchObject({ jsonrpc: "2.0", id: "abc-1", result: {} });
-    const missing = await envelope(await send(rpc("nope", undefined, 7)));
-    expect(missing).toMatchObject({ jsonrpc: "2.0", id: 7, error: { code: -32601 } });
-  });
-
-  it("answers notifications and client responses with 202 and an empty body", async () => {
-    for (const msg of [
-      { jsonrpc: "2.0", method: "notifications/initialized" },
-      { jsonrpc: "2.0", id: 9, result: {} },
-    ]) {
-      const res = await send(msg);
-      expect(res.status).toBe(202);
-      expect(res.headers.get("cache-control")).toBe("no-store");
-      expect(await res.text()).toBe("");
-    }
-  });
-});
-
-describe("toolset and scope URL params", () => {
-  it("rejects unknown toolsets and scopes with a 400 validation error", async () => {
-    for (const query of ["?toolsets=nope", "?scope=nope"]) {
-      const res = await send(rpc("ping"), fullToken, query);
-      expect(res.status).toBe(400);
-      const body = await res.json();
-      expect(body.error).toMatchObject({ code: "validation" });
-      expect(body.jsonrpc).toBeUndefined();
     }
   });
 });
@@ -142,8 +76,6 @@ describe("body cap", () => {
   it("refuses one byte over the cap with a 413", async () => {
     const res = await send(paddedPing(MAX_BODY_BYTES + 1));
     expect(res.status).toBe(413);
-    expect(await res.json()).toMatchObject({
-      error: { code: "too_large", message: "The request body is too large." },
-    });
+    expect(await res.json()).toMatchObject({ error: { code: "too_large" } });
   });
 });

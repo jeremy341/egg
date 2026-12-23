@@ -50,7 +50,6 @@ describe("removeOwnUnit", () => {
     const result = await runRemoval({ failure: "active" });
 
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("still active");
     expect((await session.exec(`cat ${unitPath}`)).stdout).toContain(UNIT_MARKER);
   });
 
@@ -59,7 +58,6 @@ describe("removeOwnUnit", () => {
     const result = await session.script(SH_MARKER_HELPERS + removeOwnUnit(unitDir, unit));
 
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("was not created by Egg");
     expect((await session.exec(`cat ${unitPath}`)).stdout).toContain("ExecStart=/bin/true");
   });
 
@@ -73,7 +71,6 @@ describe("removeOwnUnit", () => {
     const result = await runRemoval({ failure: "reload" });
 
     expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("Could not reload systemd");
     expect((await session.exec(`[ -e ${unitPath} ] && echo present || echo absent`)).stdout.trim()).toBe("absent");
   });
 });

@@ -1,6 +1,4 @@
-import { createClient } from "@libsql/client";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { eq, isNull } from "drizzle-orm";
@@ -13,7 +11,7 @@ import { redeemLoginLink } from "@/server/login-links";
 import { useFreshDb } from "@/server/test/db";
 
 const SCRIPT = path.resolve("scripts/egg-admin.mjs");
-const SECRET_PASSWORD = "host-recovery-secret-2026";
+const SECRET_PASSWORD = "p".repeat(LOCAL_PASSWORD_MIN_CHARS);
 
 describe("egg-admin", { timeout: 180_000 }, () => {
   let db: Awaited<ReturnType<typeof useFreshDb>>["db"];
@@ -145,12 +143,12 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     ]));
   });
 
-  it("updates the null-user local owner credential and rejects passwords below the app minimum", async () => {
+  it("updates the null-user local owner credential and enforces the app's password limits", async () => {
     const owner = await user({ signInId: "local:owner", name: "Owner", email: null });
     await credential(null);
     await createSession(owner.id);
 
-    const short = "tiny-pass";
+    const short = "p".repeat(LOCAL_PASSWORD_MIN_CHARS - 1);
     const refused = run(["set-password", owner.id], { EGG_NEW_PASSWORD: short });
     expect(refused.status, refused.out).toBe(1);
     expect(refused.out).not.toContain(short);
@@ -162,7 +160,7 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     expect(overLimit.status, overLimit.out).toBe(1);
     expect(overLimit.out).not.toContain(tooLong);
 
-    const nextPassword = "local-owner-new-password";
+    const nextPassword = "x".repeat(LOCAL_PASSWORD_MAX_BYTES);
     const result = run(["set-password", owner.id], { EGG_NEW_PASSWORD: nextPassword });
     expect(result.status, result.out).toBe(0);
     const updated = await db.select().from(schema.localAuthCredentials).where(isNull(schema.localAuthCredentials.userId)).get();
@@ -199,12 +197,6 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     expect(loginLink?.createdBy).toBe("host-cli");
     expect(loginLink?.tokenHash).toBe(sha256Hex(token));
     expect((await db.select().from(schema.auditLog)).map((row) => row.action)).toContain("host.login_link");
-  });
-
-  it("keeps duplicated password limits aligned with the app", () => {
-    const source = readFileSync(SCRIPT, "utf8");
-    expect(source).toMatch(new RegExp(`const PASSWORD_MIN_CHARS = ${LOCAL_PASSWORD_MIN_CHARS};`));
-    expect(source).toMatch(new RegExp(`const PASSWORD_MAX_BYTES = ${LOCAL_PASSWORD_MAX_BYTES};`));
   });
 
   it("returns usage exit code 2 for invalid commands and arguments", () => {

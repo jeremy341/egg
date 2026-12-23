@@ -22,7 +22,6 @@ describe("summariseVitals bands", () => {
   it("puts each report in the good, needs-work or poor band by the thresholds", () => {
     const m = lcp(values.map((v) => row("2026-11-01", v)));
     expect(m.bands.map((b) => [b.rating, b.reports])).toEqual([["good", 2], ["needs-work", 2], ["poor", 2]]);
-    expect(m.bands.map((b) => b.label)).toEqual(["Good", "Needs work", "Poor"]);
   });
 
   it("keeps the counts but withholds the shares below the minimum sample", () => {

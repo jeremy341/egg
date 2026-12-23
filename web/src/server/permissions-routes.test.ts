@@ -247,14 +247,13 @@ describe("permissions API", () => {
     await ctx.db.delete(schema.servers).where(eq(schema.servers.id, legacy));
   });
 
-  it("matches the schema: every container switch defaults to off", () => {
-    expect(schema.servers.allowTerminal.default).toBe(false);
-    expect(schema.servers.allowFileWrites.default).toBe(false);
-    expect(schema.servers.allowOrphanRemoval.default).toBe(false);
-  });
-
   it("keeps file changes off for a new server, and every change route refuses with 403 disabled before SSH", async () => {
     const fresh = (await createServer(sam.id, "sam-p4")).id;
+    expect((await bodyOf(await getPermissionsRoute(json("/x", "GET"), idCtx(fresh)))).permissions).toEqual({
+      terminal: false,
+      fileWrites: false,
+      orphanRemoval: false,
+    });
     const base = { repoUrl: "https://github.com/sam/app.git", runtime: "node" as const };
     const project = (await createProject(sam.id, { ...base, serverId: fresh, name: "Fresh", slug: "fresh", port: 3010 })).id;
     const c = () => idCtx(project);
@@ -481,26 +480,6 @@ describe("enforcement", () => {
 });
 
 describe("rate limits", () => {
-  it("limits terminal input to 300 requests a minute per user, with Retry-After", async () => {
-    await setPermissions(sam.id, samServer, { terminal: true });
-    const opened = await bodyOf(await openTerminal(json("/x", "POST", {}), termCtx(samProject)));
-    const id = opened.sessionId as string;
-    for (let i = 0; i < RATE_LIMITS.terminalInput.limit; i++) {
-      const res = await sendInput(json("/x", "POST", { data: "a" }), termCtx(samProject, id));
-      expect(res.status).toBe(200);
-    }
-    const res = await sendInput(json("/x", "POST", { data: "a" }), termCtx(samProject, id));
-    expect(res.status).toBe(429);
-    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
-    expect((await bodyOf(res)).error?.code).toBe("rate_limited");
-    expect(shells[0].written).toHaveLength(RATE_LIMITS.terminalInput.limit);
-    // Another user is not affected: their own switch is on, so the request reaches the session lookup.
-    await setPermissions(kim.id, kimServer, { terminal: true });
-    vi.mocked(getCurrentUser).mockResolvedValue(kim as never);
-    const other = await sendInput(json("/x", "POST", { data: "a" }), termCtx(kimProject, "A".repeat(22)));
-    expect(other.status).toBe(404);
-  });
-
   it("limits file writes to 60 requests a minute per user across all four routes", async () => {
     for (let i = 0; i < RATE_LIMITS.fileWrite.limit; i++) {
       const res = await mkdir(json("/x", "POST", { path: `shared/d${i}` }), idCtx(samProject));
@@ -674,5 +653,25 @@ describe("turning sensitive switches on needs a recent Hack Club sign-in", () =>
       idCtx(target)
     );
     expect(res.status).toBe(403);
+  });
+
+  it("limits terminal input to 300 requests a minute per user, with Retry-After", async () => {
+    await setPermissions(sam.id, samServer, { terminal: true });
+    const opened = await bodyOf(await openTerminal(json("/x", "POST", {}), termCtx(samProject)));
+    const id = opened.sessionId as string;
+    for (let i = 0; i < RATE_LIMITS.terminalInput.limit; i++) {
+      const res = await sendInput(json("/x", "POST", { data: "a" }), termCtx(samProject, id));
+      expect(res.status).toBe(200);
+    }
+    const res = await sendInput(json("/x", "POST", { data: "a" }), termCtx(samProject, id));
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect((await bodyOf(res)).error?.code).toBe("rate_limited");
+    expect(shells[0].written).toHaveLength(RATE_LIMITS.terminalInput.limit);
+    // Another user is not affected: their own switch is on, so the request reaches the session lookup.
+    await setPermissions(kim.id, kimServer, { terminal: true });
+    vi.mocked(getCurrentUser).mockResolvedValue(kim as never);
+    const other = await sendInput(json("/x", "POST", { data: "a" }), termCtx(kimProject, "A".repeat(22)));
+    expect(other.status).toBe(404);
   });
 });

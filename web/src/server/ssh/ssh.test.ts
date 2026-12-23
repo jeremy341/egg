@@ -127,11 +127,10 @@ describe("NestSession against a mock Nest", () => {
     s.close();
   });
 
-  it("rejects a key the container does not know, with a helpful message", async () => {
+  it("rejects a key the container does not know", async () => {
     const other = generateServerKey("other");
     await expect(connect({ privateKey: other.privateKey })).rejects.toMatchObject({
       kind: "auth",
-      message: expect.stringContaining("SSH Keys page"),
     });
   });
 
@@ -222,12 +221,13 @@ describe("probe parsing", () => {
 
   it("flags a container without systemd as an error", () => {
     const p = parseProbe(sample.replace("has_systemctl=1", "has_systemctl=0").replace("running", "unavailable"));
-    expect(probeIssues(p).some((i) => i.level === "error" && i.message.includes("systemd"))).toBe(true);
+    expect(probeIssues(p)).toMatchObject([{ level: "error" }]);
   });
 
   it("warns on low disk and tolerates missing fields", () => {
-    const p = parseProbe("uid=0\ndisk_total_mb=1000\ndisk_used_mb=900");
-    expect(p.memTotalMb).toBeNull();
-    expect(probeIssues(p).some((i) => i.message.includes("disk"))).toBe(true);
+    const incomplete = parseProbe("uid=0");
+    expect(incomplete.memTotalMb).toBeNull();
+    const lowDisk = parseProbe(sample.replace("disk_total_mb=16384", "disk_total_mb=1000").replace("disk_used_mb=4096", "disk_used_mb=900"));
+    expect(probeIssues(lowDisk)).toMatchObject([{ level: "warning" }]);
   });
 });

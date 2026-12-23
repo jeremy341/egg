@@ -56,7 +56,7 @@ function request(path: string, method: string) {
 }
 
 describe("one-time login-link route", () => {
-  it("GET redirects to a confirmation page, whose POST form does not redeem by itself", async () => {
+  it("GET redirects to a confirmation page without redeeming the token", async () => {
     const account = await user();
     const token = await createLoginLink(account.id, { createdBy: account.id });
 
@@ -67,9 +67,7 @@ describe("one-time login-link route", () => {
     expect(destination.searchParams.get("token")).toBe(token);
 
     const page = await LoginLinkPage({ searchParams: Promise.resolve({ token, next: "/account" }) });
-    const html = renderToStaticMarkup(page);
-    expect(html).toContain('method="post"');
-    expect(html).toContain("Sign in");
+    expect(renderToStaticMarkup(page)).toContain('method="post"');
     expect((await ctx.db.select().from(schema.loginLinks).where(eq(schema.loginLinks.userId, account.id)).get())?.usedAt).toBeNull();
   });
 

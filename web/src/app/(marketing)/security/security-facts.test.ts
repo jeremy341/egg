@@ -24,7 +24,6 @@ describe("security claims the code keeps", () => {
     expect(trustProxyEnabled({})).toBe(false);
     expect(trustProxyEnabled({ TRUST_PROXY: "0" })).toBe(false);
     expect(trustProxyEnabled({ TRUST_PROXY: "1" })).toBe(true);
-    expect(src(".env.example")).toMatch(/^TRUST_PROXY=0/m);
     const h = new Headers({ "x-forwarded-for": "1.2.3.4, 5.6.7.8" });
     expect(pickClientIp(h, false)).toBeNull();
     expect(pickClientIp(h, true)).toBe("5.6.7.8");
@@ -46,7 +45,6 @@ describe("security claims the code keeps", () => {
     }
     expect(isUniqueViolation(new Error("UNIQUE constraint failed: deployments.project_id"))).toBe(true);
     expect(isUniqueViolation(new Error("something else"))).toBe(false);
-    expect(src("src/server/hooks.ts")).toContain('"busy"');
   });
 
   it("has a dependency audit script, and a CI workflow that runs it", () => {

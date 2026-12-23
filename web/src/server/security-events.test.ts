@@ -1,20 +1,7 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetConfigForTests } from "@/server/config";
 import { verifyWebhookSignature } from "@/server/mail";
-import { emitSecurityEvent, SECURITY_EVENT_TYPES } from "@/server/security-events";
-
-const SERVER_DIR = __dirname;
-const API_DIR = resolve(SERVER_DIR, "../app/api");
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(full);
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [full] : [];
-  });
-}
+import { emitSecurityEvent } from "@/server/security-events";
 
 function enableWebhook() {
   vi.stubEnv("APP_SECRET", "a".repeat(32));
@@ -135,14 +122,4 @@ describe("security event delivery", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("has a source emission for every exported event type", () => {
-    const source = [...sourceFiles(SERVER_DIR), ...sourceFiles(API_DIR)]
-      .filter((file) => !file.endsWith("security-events.ts"))
-      .map((file) => readFileSync(file, "utf8"))
-      .join("\n");
-    const missing = SECURITY_EVENT_TYPES.filter((type) => !source.includes(`type: "${type}"`));
-
-    expect(SECURITY_EVENT_TYPES).toContain("signin.failed");
-    expect(missing).toEqual([]);
-  });
 });

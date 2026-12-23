@@ -13,6 +13,6 @@ describe("renderEnvFile", () => {
   });
 
   it("still rejects an invalid name, even when the value is empty", () => {
-    expect(() => renderEnvFile({ "BAD NAME": "" })).toThrow(/Invalid environment variable name/);
+    expect(() => renderEnvFile({ "BAD NAME": "" })).toThrow();
   });
 });

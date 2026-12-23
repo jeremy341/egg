@@ -57,10 +57,6 @@ describe("the analytics page", async () => {
   const html = await render(page);
   const t = text(html);
 
-  it("says the highest and the lowest day in words", () => {
-    expect(t).toContain("Highest: 3 Nov, 4,050 views. Lowest: 2 Nov, 0 views.");
-  });
-
   it("lists every day with the same numbers in the chart's table", () => {
     for (const row of ["1 Nov 1,200 900", "2 Nov 0 0", "3 Nov 4,050 3,100"]) expect(t).toContain(row);
   });

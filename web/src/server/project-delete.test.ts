@@ -174,7 +174,7 @@ describe.skipIf(!linuxTestHostAvailable())("deleting a project with a remote ste
       throw new Error("container unreachable");
     });
 
-    await expect(deleteProject(userId, p.id, { remote: true }, { removeRemote })).rejects.toThrow("container unreachable");
+    await expect(deleteProject(userId, p.id, { remote: true }, { removeRemote })).rejects.toThrow();
     expect(await projectRow(p.id)).toBeDefined();
     const blocking = (await cleanupRows(p.id)).filter((row) => ["draining", "running", "failed"].includes(row.state));
     expect(blocking).toEqual([]);

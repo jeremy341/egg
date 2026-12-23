@@ -12,8 +12,8 @@ const one = (value: unknown) =>
   toCsv([{ a: value }], [{ header: "H", value: (r: Row) => r.a as never }]).split("\r\n")[1];
 
 describe("toCsv", () => {
-  it("quotes every field, header included, and ends each record with CRLF", () => {
-    expect(toCsv([{ a: "x", b: 2 }], cols)).toBe('"First","Second"\r\n"x","2"\r\n');
+  it("quotes headers and Unicode rows in input order with CRLF endings", () => {
+    expect(toCsv([{ a: "x", b: 2 }, { a: "café 東京 🚀", b: 1 }], cols)).toBe('"First","Second"\r\n"x","2"\r\n"café 東京 🚀","1"\r\n');
   });
 
   it("writes only the header for no rows", () => {
@@ -24,13 +24,9 @@ describe("toCsv", () => {
     expect(toCsv([{ a: 1 }], [])).toBe("");
   });
 
-  it("doubles quotes inside a field", () => {
-    expect(one('say "hi"')).toBe('"say ""hi"""');
-  });
-
-  it("keeps commas and newlines inside the quoted field", () => {
-    const csv = toCsv([{ a: "one, two\nthree\r\nfour" }], [{ header: "H", value: (r: Row) => r.a as never }]);
-    expect(csv).toBe('"H"\r\n"one, two\nthree\r\nfour"\r\n');
+  it("escapes quotes and keeps commas and newlines inside a field", () => {
+    const csv = toCsv([{ a: 'one, "two"\nthree\r\nfour' }], [{ header: "H", value: (r: Row) => r.a as never }]);
+    expect(csv).toBe('"H"\r\n"one, ""two""\nthree\r\nfour"\r\n');
   });
 
   it("writes null and undefined as an empty field, booleans and numbers as text", () => {
@@ -60,15 +56,6 @@ describe("toCsv", () => {
     expect(one("a=b")).toBe('"a=b"');
     expect(one("main-2")).toBe('"main-2"');
     expect(one("user@example.com")).toBe('"user@example.com"');
-  });
-
-  it("passes unicode through unchanged", () => {
-    expect(one("café 東京 🚀 Ünïcødé")).toBe('"café 東京 🚀 Ünïcødé"');
-  });
-
-  it("writes rows in the order given", () => {
-    const csv = toCsv([{ a: 1 }, { a: 2 }, { a: 3 }], [{ header: "n", value: (r: Row) => r.a as never }]);
-    expect(csv).toBe('"n"\r\n"1"\r\n"2"\r\n"3"\r\n');
   });
 });
 

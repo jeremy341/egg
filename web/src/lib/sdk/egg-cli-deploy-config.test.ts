@@ -181,50 +181,42 @@ describe("deploy-config CLI commands", () => {
     });
   });
 
-  it("sets the deployment update strategy", async () => {
-    const r = await egg(["deploy", "strategy", "set", "dep_1", "--type", "rolling"], {
-      "PATCH /api/v1/deployments/dep_1/strategy": reply(200, { type: "rolling" }),
-    });
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/strategy", body: { type: "rolling" } }]);
-  });
-
-  it("sets the deployment image pull policy", async () => {
-    const r = await egg(["deploy", "pull-policy", "set", "dep_1", "--policy", "always"], {
-      "PATCH /api/v1/deployments/dep_1/pull-policy": reply(200, { policy: "always" }),
-    });
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/pull-policy", body: { policy: "always" } }]);
-  });
-
-  it("updates the supported health-check path", async () => {
-    const r = await egg(["deploy", "health-check", "set", "dep_1", "--path", "/health"], {
-      "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { path: "/health" }),
-    });
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/health-check", body: { path: "/health" } }]);
-  });
-
-  it("sets the supported deployment build-root configuration", async () => {
-    const r = await egg(["deploy", "build-root", "set", "dep_1", "on", "--depot", "--persistent-cache"], {
+  it("maps deployment option flags to resource, strategy, health and build requests", async () => {
+    const root = await egg(["deploy", "build-root", "set", "dep_1", "on", "--depot", "--persistent-cache"], {
       "PATCH /api/v1/deployments/dep_1/build-config": reply(200, { mode: "on", depot: true, persistentCache: true }),
     });
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([
+    expect(root.code).toBe(0);
+    expect(root.calls).toMatchObject([
       { method: "PATCH", path: "/api/v1/deployments/dep_1/build-config", body: { mode: "on", depot: true, persistentCache: true } },
     ]);
-  });
 
-  it("updates supported build configuration fields", async () => {
-    const r = await egg([
+    const strategy = await egg(["deploy", "strategy", "set", "dep_1", "--type", "rolling"], {
+      "PATCH /api/v1/deployments/dep_1/strategy": reply(200, { type: "rolling" }),
+    });
+    expect(strategy.code).toBe(0);
+    expect(strategy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/strategy", body: { type: "rolling" } }]);
+
+    const pullPolicy = await egg(["deploy", "pull-policy", "set", "dep_1", "--policy", "always"], {
+      "PATCH /api/v1/deployments/dep_1/pull-policy": reply(200, { policy: "always" }),
+    });
+    expect(pullPolicy.code).toBe(0);
+    expect(pullPolicy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/pull-policy", body: { policy: "always" } }]);
+
+    const health = await egg(["deploy", "health-check", "set", "dep_1", "--path", "/health"], {
+      "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { path: "/health" }),
+    });
+    expect(health.code).toBe(0);
+    expect(health.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/health-check", body: { path: "/health" } }]);
+
+    const build = await egg([
       "deploy", "build-config", "set", "dep_1",
       "--start-cmd", "node server.js", "--root", "app", "--install-cmd", "pnpm install",
       "--build-cmd", "pnpm build", "--output-dir", "dist",
     ], {
       "PATCH /api/v1/deployments/dep_1/build-config": reply(200, { updated: true }),
     });
-    expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([
+    expect(build.code).toBe(0);
+    expect(build.calls).toMatchObject([
       {
         method: "PATCH",
         path: "/api/v1/deployments/dep_1/build-config",

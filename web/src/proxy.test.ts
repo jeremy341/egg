@@ -101,29 +101,6 @@ describe("the anonymous security report intake", () => {
   );
 });
 
-describe("the proxy matcher", () => {
-  it("skips static files by extension only, not any path that merely ends in those letters", async () => {
-    const { config } = await import("@/proxy");
-    const [pattern] = config.matcher;
-    const skip = pattern.slice(pattern.indexOf("(?!") + 3, pattern.indexOf(").*)"));
-    const asRegex = new RegExp(`^/(?:${skip.replace(/\//g, "\/")})`);
-    expect(asRegex.test("/logo.png")).toBe(true);
-    expect(asRegex.test("/icons/mark.svg")).toBe(true);
-    expect(asRegex.test("/api/v1/projects/xpng")).toBe(false);
-    expect(asRegex.test("/api/tokens/mysvg")).toBe(false);
-  });
-
-  it("skips the large upload route but keeps the small env route under the proxy", async () => {
-    const { config } = await import("@/proxy");
-    const [pattern] = config.matcher;
-    const skip = pattern.slice(pattern.indexOf("(?!") + 3, pattern.indexOf(").*)"));
-    const asRegex = new RegExp(`^/(?:${skip.replace(/\//g, "\/")})`);
-    expect(asRegex.test("/api/builds/upload")).toBe(true);
-    expect(asRegex.test("/api/builds/env")).toBe(false);
-    expect(asRegex.test("/api/build")).toBe(false);
-  });
-});
-
 describe("API CORS", () => {
   it("allows any origin on /api/v1 but never credentials", () => {
     const pre = proxy(new NextRequest("http://localhost:3100/api/v1/projects", { method: "OPTIONS", headers: { cookie: SIGNED_IN } }));

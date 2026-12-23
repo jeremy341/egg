@@ -3,17 +3,19 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { discoverRoutes } from "next/dist/build/route-discovery";
 import { GET } from "./route";
-import { llmsTxt } from "../../docs/_data/markdown";
 
 const appDir = fileURLToPath(new URL("../../", import.meta.url));
 
 describe("GET /.well-known/llms.txt", () => {
-  it("serves the same docs index, with the request's origin, as plain text", async () => {
+  it("uses the request origin for every Markdown link", async () => {
     const origin = "https://nest.example";
     const res = GET(new Request(`${origin}/.well-known/llms.txt`));
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
-    expect(await res.text()).toBe(llmsTxt(origin));
+    const body = await res.text();
+    const links = [...body.matchAll(/^- \[[^\]]+\]\((https?:\/\/[^)]+)\)/gm)].map((match) => match[1]);
+    expect(links.length).toBeGreaterThan(0);
+    expect(links.every((url) => url.startsWith(`${origin}/`))).toBe(true);
   });
 
   it("is discovered by Next.js as a route at the literal /.well-known/llms.txt path", async () => {

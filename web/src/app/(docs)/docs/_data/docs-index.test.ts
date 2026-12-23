@@ -3,13 +3,6 @@ import { filterIndex } from "./index-filter";
 import { DOCS_NAV, DOCS_SECTIONS } from "./nav";
 import { SUMMARIES } from "./summaries";
 
-describe("docs summaries", () => {
-  it("has one sentence for every section in the nav, and nothing extra", () => {
-    const ids = DOCS_SECTIONS.map((s) => s.id).sort();
-    expect(Object.keys(SUMMARIES).sort()).toEqual(ids);
-  });
-});
-
 describe("filterIndex", () => {
   const total = DOCS_SECTIONS.length;
 

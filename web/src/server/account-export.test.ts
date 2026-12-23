@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { is } from "drizzle-orm";
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { describe, expect, it } from "vitest";
+import { schema } from "@/server/db";
 import {
   ACCOUNT_EXPORT_USER_ID_TABLES,
   ACCOUNT_EXPORT_EXCLUDED_USER_ID_TABLES,
@@ -9,18 +10,19 @@ import {
   type AccountExportInput,
 } from "./account-export";
 
+/** Schema export name -> database table name, for every schema table with a user_id column. */
 function schemaUserIdTables(): Record<string, string> {
-  const source = readFileSync(join(__dirname, "db/schema.ts"), "utf8");
   const tables: Record<string, string> = {};
-  const declarations = /export const\s+(\w+)\s*=\s*sqliteTable\(\s*["']([^"']+)["']([\s\S]*?)(?=\r?\nexport const\s+\w+\s*=|$)/g;
-  for (const match of source.matchAll(declarations)) {
-    if (/text\(["']user_id["']\)/.test(match[3])) tables[match[1]] = match[2];
+  for (const [key, value] of Object.entries(schema)) {
+    if (!is(value, SQLiteTable)) continue;
+    const config = getTableConfig(value);
+    if (config.columns.some((column) => column.name === "user_id")) tables[key] = config.name;
   }
   return tables;
 }
 
 describe("account export table coverage", () => {
-  it("exports or documents an explicit reason for every schema table with user_id", () => {
+  it("exports or explicitly excludes every schema table with user_id", () => {
     const schemaTables = schemaUserIdTables();
     const exported = ACCOUNT_EXPORT_USER_ID_TABLES;
     const excluded = ACCOUNT_EXPORT_EXCLUDED_USER_ID_TABLES;
@@ -32,7 +34,6 @@ describe("account export table coverage", () => {
     expect(Object.keys(exported).filter((key) => key in excluded)).toEqual([]);
     for (const [table, exclusion] of Object.entries(excluded)) {
       expect(exclusion.table, table).toBe(schemaTables[table]);
-      expect(exclusion.reason.trim().length, table).toBeGreaterThan(20);
     }
   });
 

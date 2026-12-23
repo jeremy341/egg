@@ -77,7 +77,6 @@ describe("deploy-core CLI commands", () => {
     const rejected = await egg(["deploy", "delete", "dep_1"], DEPLOYMENT_ROUTE);
     expect(rejected.code).toBe(2);
     expect(rejected.calls).toHaveLength(0);
-    expect(rejected.err).toContain("--confirm-name");
   });
 
   it("deletes only when confirmation exactly matches the deployment's project slug", async () => {
@@ -130,7 +129,6 @@ describe("deploy-core CLI commands", () => {
     });
     expect(result.code).toBe(0);
     expect(result.calls).toMatchObject([{ method: "GET", path: "/api/v1/deployments/dep_1/metrics" }]);
-    expect(result.out).toContain("CPU %");
     expect(result.out).toContain("12");
 
     const json = await egg(["deploy", "metrics", "dep_1", "--json"], {

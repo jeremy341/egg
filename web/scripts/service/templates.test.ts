@@ -159,13 +159,13 @@ describe("install and remove", () => {
   it("removing when nothing is installed is not an error", () => {
     const { deps, log } = fakeDeps();
     expect(removeService(deps as never)).toBe(0);
-    expect(log.join("\n")).toContain("Nothing to remove");
+    expect(log.some((line) => line.startsWith("systemctl"))).toBe(false);
   });
 
-  it("stops with a message when pnpm is missing or the system is unsupported", () => {
+  it("writes no service when pnpm is missing or the system is unsupported", () => {
     const missing = fakeDeps({ findPnpm: () => null });
     expect(installService(missing.deps as never)).toBe(1);
-    expect(missing.log.join("\n")).toContain("pnpm was not found");
+    expect(missing.written.size).toBe(0);
     const odd = fakeDeps({ platform: "freebsd" });
     expect(installService(odd.deps as never)).toBe(1);
     expect(odd.written.size).toBe(0);

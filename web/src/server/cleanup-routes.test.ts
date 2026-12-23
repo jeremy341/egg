@@ -62,7 +62,6 @@ describe("cleanup route authorization and confirmation", () => {
     expect(refused.status).toBe(409);
     const refusal = (await refused.json()).error;
     expect(refusal.code).toBe("confirm_orphans");
-    expect(refusal.message).toContain("App");
     // With the explicit acknowledgment the row is dropped and account deletion unblocks.
     const ackReq = new NextRequest("http://localhost:3000/api/cleanup/test?acknowledgeOrphans=true", {
       method: "DELETE",

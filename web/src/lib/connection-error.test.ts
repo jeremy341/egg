@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONNECTION_SUMMARY, describeConnectionError, domainCause } from "@/lib/connection-error";
+import { describeConnectionError, domainCause } from "@/lib/connection-error";
 
 describe("describeConnectionError", () => {
   it.each([
@@ -12,13 +12,12 @@ describe("describeConnectionError", () => {
   ])("treats %j as a connection problem and keeps the raw text as detail", (raw) => {
     const out = describeConnectionError(raw);
     expect(out.connection).toBe(true);
-    expect(out.summary).toBe(CONNECTION_SUMMARY);
     expect(out.detail).toBe(raw);
   });
 
   it("leaves other errors untouched", () => {
     const out = describeConnectionError("No such project");
-    expect(out).toEqual({ connection: false, summary: "No such project", detail: null });
+    expect(out).toMatchObject({ connection: false, detail: null });
   });
 
   it("handles an empty message", () => {

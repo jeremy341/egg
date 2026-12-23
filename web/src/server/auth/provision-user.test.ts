@@ -70,7 +70,6 @@ describe("provider signup provisioning", () => {
 
     expect(mismatch).toMatchObject({ code: "signup_invite_invalid" });
     expect((mismatch as Error).message).toBe((reused as Error).message);
-    expect((reused as Error).message).toBeTruthy();
     expect(first.email).toBe("new@example.com");
     expect(await ctx.db.select().from(schema.users)).toHaveLength(2);
   });

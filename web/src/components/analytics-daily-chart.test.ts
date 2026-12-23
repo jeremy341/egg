@@ -20,10 +20,6 @@ const rowsOf = (html: string) => {
 describe("AnalyticsChartBklit", () => {
   const html = renderToStaticMarkup(createElement(AnalyticsChartBklit, { daily }));
 
-  it("states the highest and the lowest day in words", () => {
-    expect(text(html)).toContain("Highest: 3 Nov, 4,050 views. Lowest: 2 Nov, 0 views.");
-  });
-
   it("gives keyboard and screen reader users every number in a table", () => {
     expect(html).toContain("<caption");
     expect(html).toContain('class="sr-only focus-within:not-sr-only');

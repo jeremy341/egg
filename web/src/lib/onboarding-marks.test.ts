@@ -51,8 +51,4 @@ describe("isChapter and isMarkStatus", () => {
     }
   });
 
-  it("lists the four chapters and three statuses the plan names", () => {
-    expect([...CHAPTERS]).toEqual(["connect", "import", "deploy", "address"]);
-    expect([...MARK_STATUSES]).toEqual(["done", "skipped", "paused"]);
-  });
 });

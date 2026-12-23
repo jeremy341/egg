@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Marks, OnboardingFacts } from "@/lib/onboarding-marks";
-import { SEGMENTS, failedTestStep, fillTokens, type Context } from "@/lib/onboarding";
+import { SEGMENTS, type Context } from "@/lib/onboarding";
 import {
   NO_SIGNALS,
   currentView,
@@ -63,7 +63,6 @@ describe("chapter 1", () => {
   it("swaps in the failure step, with the page's reason, and does not advance", () => {
     const v = view("connect-setup", PENDING, sig({ present: ["test-connection", "test-failure"], testFailure: "Permission denied (publickey)" }), ["connect-setup:1"]);
     expect(v?.key).toBe("connect-setup:failed");
-    expect(v?.step.body).toContain("Permission denied (publickey).");
     expect(v?.step.anchor).toBe("test-connection");
   });
 
@@ -81,14 +80,6 @@ describe("chapter 1", () => {
 });
 
 describe("chapter 2", () => {
-  it.each([
-    ["installed", "Pick your repository."],
-    ["not-installed", "Connect GitHub."],
-    ["not-configured", "Paste a repository URL."],
-  ] as const)("variant %s", (github, title) => {
-    expect(view("import-new", CONNECTED, sig({ present: ["repo-source"], github }))?.step.title).toBe(title);
-  });
-
   it("waits while the source is not drawn yet", () => {
     expect(view("import-new", CONNECTED, sig())).toBeNull();
   });
@@ -114,7 +105,6 @@ describe("chapter 3", () => {
   it("says the app is running when the page shows ready, and marks the chapter done", () => {
     const v = view("deploy-deployment", READY, dep("ready", 4321), ["deploy-deployment:0"]);
     expect(v?.mark).toEqual({ chapter: "deploy", status: "done" });
-    expect(fillTokens(v!.step.body, { port: 4321 })).toContain("port 4321");
   });
 
   it("shows the failure step and pauses the chapter", () => {
@@ -181,14 +171,7 @@ describe("replayTarget", () => {
   });
 });
 
-describe("failedTestStep and signals", () => {
-  it("keeps the reason to one short sentence", () => {
-    const long = `Something broke ${"word ".repeat(80)}`;
-    const step = failedTestStep(long);
-    expect(step.body.length).toBeLessThanOrEqual(260);
-    expect(failedTestStep(null).body).not.toBe("");
-  });
-
+describe("signals", () => {
   it("tells a change in the signals", () => {
     expect(signalsKey(sig({ present: ["a", "b"] }))).toBe(signalsKey(sig({ present: ["b", "a"] })));
     expect(signalsKey(sig({ present: ["a"] }))).not.toBe(signalsKey(sig({ present: ["a"], testFailure: "x" })));

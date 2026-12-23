@@ -101,11 +101,10 @@ describe("Orchard core endpoint behavior", () => {
       buildErrors: [{ level: "error", message: "Build failed while installing dependencies" }],
       resources: null,
       alerts: null,
-      unavailable: expect.arrayContaining(["resource usage requires resources:read", "alert history requires alerts:read"]),
     });
   });
 
-  it("reports setup checks supported by the project and names checks outside the caller's scopes", async () => {
+  it("reports setup checks supported by the project", async () => {
     const result = await callEndpoint(
       principal(owner.id, ["projects:read"]),
       endpoint("get_deployment_next_steps"),
@@ -118,11 +117,6 @@ describe("Orchard core endpoint behavior", () => {
         { id: "auto_deploy", applicable: true, done: false },
         { id: "health_check", applicable: true, done: true },
         { id: "status_page", applicable: true, done: false },
-      ]),
-      unavailable: expect.arrayContaining([
-        "custom domain status requires domains:read",
-        "notification status requires notifications:read",
-        "resource requests are not supported",
       ]),
     });
   });

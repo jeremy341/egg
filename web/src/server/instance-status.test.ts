@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { resetConfigForTests } from "@/server/config";
+import { createApiToken, type Principal } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { createProject, deployBranch } from "@/server/projects";
@@ -9,10 +11,9 @@ import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 import { appSecretCheck, backupCheck, instanceStatus } from "@/server/instance-status";
 import { saveSmtpSettings } from "@/server/smtp";
-import { ENDPOINTS } from "@/server/api-v1";
 import { apiGetInstanceStatus } from "@/server/api-v1-instance-status";
-import type { Principal } from "@/server/api-tokens";
-import { MCP_ENDPOINTS } from "@/server/mcp";
+import { v1Route } from "@/server/api-v1-http";
+import { handleMcpMessage } from "@/server/mcp";
 
 const APP_SECRET_VALUE = "instance-health-app-secret-value-for-tests";
 const LOCAL_SECRET_VALUE = "instance-health-local-mode-secret-for-tests";
@@ -303,20 +304,38 @@ describe("instance status", () => {
     }
   });
 
-  it("registers the administrator read operation in API v1 and MCP", () => {
-    expect(ENDPOINTS.find((entry) => entry.id === "get_instance_status")).toMatchObject({
-      method: "GET",
-      scope: "projects:read",
-      readOnly: true,
-    });
-    expect(MCP_ENDPOINTS.some((entry) => entry.id === "get_instance_status")).toBe(true);
-  });
+  it("serves the instance health operation through API v1 and the MCP protocol", async () => {
+    const adminUser = await upsertUser({ id: "health-test-admin", name: "Health Admin", email: null, slackId: null });
+    const otherUser = await upsertUser({ id: "health-test-other", name: "Health Other", email: null, slackId: null });
+    vi.stubEnv("SECURITY_REPORT_ADMIN_ID", adminUser.id);
+    resetConfigForTests();
+    const token = (await createApiToken(adminUser.id, { name: "health-status", scopes: ["projects:read"] })).secret;
+    const principal: Principal = { userId: adminUser.id, tokenId: "health-status", scopes: ["projects:read"] };
 
-  it("keeps the API v1 health operation instance-admin only", async () => {
-    const admin: Principal = { userId: "health-test-admin", tokenId: "health-token", scopes: ["projects:read"] };
-    const other: Principal = { userId: "ordinary-user", tokenId: "ordinary-token", scopes: ["projects:read"] };
-    expect((await apiGetInstanceStatus(admin)).checks.map((entry) => entry.id)).toContain("database-migrations");
-    await expect(apiGetInstanceStatus(other)).rejects.toMatchObject({ status: 403 });
+    const response = await v1Route("get_instance_status")(
+      new NextRequest("http://localhost:3000/api/v1/instance-status", { headers: { authorization: `Bearer ${token}` } }),
+      { params: Promise.resolve({}) }
+    );
+    expect(response.status).toBe(200);
+    expect((await response.json()).checks.map((entry: { id: string }) => entry.id)).toContain("database-migrations");
+
+    const listed = await handleMcpMessage(principal, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    if (listed.kind !== "response" || !("result" in listed.body)) throw new Error("MCP tools/list did not return a result");
+    const names = (listed.body.result as { tools: { name: string }[] }).tools.map((tool) => tool.name);
+    expect(names).toContain("get_instance_status");
+
+    const called = await handleMcpMessage(principal, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "get_instance_status", arguments: {} },
+    });
+    if (called.kind !== "response" || !("result" in called.body)) throw new Error("MCP tools/call did not return a result");
+    expect(called.body.result).toMatchObject({ isError: false });
+
+    await expect(
+      apiGetInstanceStatus({ userId: otherUser.id, tokenId: "health-other", scopes: ["projects:read"] })
+    ).rejects.toMatchObject({ status: 403 });
   });
 
   it("does not add the backup schedule check when it is absent from runtime config", async () => {

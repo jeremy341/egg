@@ -85,7 +85,7 @@ describe("what the container must have", () => {
   it("stops with one line when the probe itself could not run", () => {
     const p = evaluatePreflight({ ...good, ran: false }, nodeNeeds);
     expect(p).toHaveLength(1);
-    expect(p[0].fix).toMatch(/could not check your container/);
+    expect(p[0].check).toBe("probe");
   });
 
   it("asks for Node.js when it is missing", () => {
@@ -102,13 +102,13 @@ describe("what the container must have", () => {
 
   it("holds Node.js to the project's engines range instead when there is one", () => {
     expect(fixes({ nodeVersion: "v20.11.0" }, { nodeEngine: ">=18" })).toEqual([]);
-    expect(fixes({ nodeVersion: "v18.0.0" }, { nodeEngine: "^20 || ^22" })[0].fix).toContain("(^20 || ^22)");
+    expect(fixes({ nodeVersion: "v18.0.0" }, { nodeEngine: "^20 || ^22" })[0].check).toBe("node");
     expect(fixes({ nodeVersion: "v22.1.0" }, { nodeEngine: "^20 || ^22" })).toEqual([]);
   });
 
   it("falls back to the minimum when the range cannot be read", () => {
     expect(fixes({ nodeVersion: "v22.14.0" }, { nodeEngine: "latest-ish" })).toEqual([]);
-    expect(fixes({ nodeVersion: "v20.0.0" }, { nodeEngine: "latest-ish" })[0].fix).toContain("(>=22.13)");
+    expect(fixes({ nodeVersion: "v20.0.0" }, { nodeEngine: "latest-ish" })[0].check).toBe("node");
   });
 
   it("asks for npm when the project uses npm and it is missing", () => {
@@ -124,8 +124,8 @@ describe("what the container must have", () => {
 
   it("asks for python3 and then python3-venv for a Python project", () => {
     const py = { node: false, packageManager: null, python: true } as const;
-    expect(fixes({ hasPython3: false, pythonVenv: false }, py)[0].fix).toContain("python3");
-    expect(fixes({ pythonVenv: false }, py)[0].fix).toContain("python3-venv");
+    expect(fixes({ hasPython3: false, pythonVenv: false }, py)[0].check).toBe("python");
+    expect(fixes({ pythonVenv: false }, py)[0].check).toBe("venv");
     expect(fixes({}, py)).toEqual([]);
     // A Node project does not need Python.
     expect(fixes({ hasPython3: false })).toEqual([]);

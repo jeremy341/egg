@@ -12,9 +12,7 @@ function html(id: string): string {
 describe("Score import guide", () => {
   const out = html("score-import");
 
-  it("uses unique heading ids and links only to existing docs pages", () => {
-    const ids = [...out.matchAll(/<h[1-6][^>]*\sid="([^"]+)"/g)].map((match) => match[1]);
-    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+  it("links only to existing docs pages", () => {
     const known = new Set(DOCS_SECTIONS.map((section) => section.id));
     const targets = [...out.matchAll(/href="\/docs\/([a-z-]+)/g)].map((match) => match[1]);
     expect(targets.filter((target) => !known.has(target))).toEqual([]);

@@ -343,7 +343,13 @@ describe("token routes", () => {
 
       const after = await principalFor(secret);
       expect(after?.scopes).toEqual(["projects:read"]);
-      expect(() => requireScope(after as NonNullable<typeof after>, "deployments:write")).toThrowError(/deployments:write/);
+      let denied: unknown;
+      try {
+        requireScope(after as NonNullable<typeof after>, "deployments:write");
+      } catch (error) {
+        denied = error;
+      }
+      expect(denied).toMatchObject({ status: 403, code: "forbidden" });
     });
 
     it("changes the expiry from now, so it can extend or shorten", async () => {

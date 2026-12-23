@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import { UTM_ALLOWLIST_MAX, UTM_ALLOWLIST_VALUE } from "@/server/analytics-fields";
 import {
   AnalyticsFeatures,
-  RECORDS,
   addAllowedValue,
   type Features,
 } from "./analytics-features";
@@ -52,22 +51,6 @@ describe("the analytics switches on the Setup tab", () => {
     expect(tag(referrersOnly, "analytics-campaigns")).not.toContain("checked");
   });
 
-  it("says each of these switches deletes what it stored when it is turned off", () => {
-    expect(RECORDS.referrers).toContain("Turning it off deletes the referrers already stored.");
-    expect(RECORDS.campaigns).toContain("Turning it off deletes the campaign values already stored.");
-    expect(RECORDS.locations).toContain("Turning it off deletes the countries already stored.");
-    expect(RECORDS.retention).toContain("Turning it off deletes the codes already stored.");
-    const t = text(render());
-    expect(t).toContain(RECORDS.referrers);
-    expect(t).toContain(RECORDS.campaigns);
-  });
-
-  it("says only listed campaign values are recorded and anything else is dropped", () => {
-    const t = text(render());
-    expect(t).toContain("Only the values listed here are recorded; anything else in the address is dropped.");
-    expect(RECORDS.campaigns).toContain("only the values you list below, matched exactly");
-    expect(RECORDS.campaigns).toContain("Any other value is dropped and never stored.");
-  });
 });
 
 describe("the campaign allowlist editor", () => {

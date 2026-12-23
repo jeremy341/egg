@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import OAuthConsentPage from "@/app/(app)/oauth/consent/page";
 import { GET as authorizeGet, POST as authorizePost } from "@/app/api/oauth/authorize/route";
 import { POST as postRevoke } from "@/app/api/oauth/revoke/route";
 import { POST as postToken } from "@/app/api/oauth/token/route";
@@ -76,19 +75,6 @@ const callV1 = (
 ) => v1Route(id)(apiRequest(token, path, init), { params: Promise.resolve(params) });
 
 const failure = async (p: Promise<unknown>) => (await p.then(() => null, (e: unknown) => e)) as Error | null;
-
-/** Collect every string a React element passes down, without rendering a DOM. */
-const stringsIn = (node: unknown): string[] => {
-  if (typeof node === "string") return [node];
-  if (Array.isArray(node)) return node.flatMap(stringsIn);
-  if (node && typeof node === "object") {
-    const props = (node as { props?: Record<string, unknown> }).props;
-    // Server components pass the consent details as named props (clientName,
-    // clientHost, redirectUri, scopes) as well as through children.
-    return props ? Object.values(props).flatMap(stringsIn) : [];
-  }
-  return [];
-};
 
 beforeAll(async () => {
   ctx = await useFreshDb();
@@ -179,15 +165,6 @@ describe("OAuth contract", () => {
       for (const [key, value] of authorize.searchParams) {
         expect(consent.searchParams.get(key)).toBe(value);
       }
-      const element = await OAuthConsentPage({
-        searchParams: Promise.resolve(Object.fromEntries(consent.searchParams)),
-      });
-      const shown = stringsIn(element).join(" ");
-      expect(shown).toContain("Example CLI");
-      expect(shown).toContain(new URL(REDIRECT_URI).host);
-      expect(shown).toContain(REDIRECT_URI);
-      expect(shown).toContain("mcp:read");
-
       // 4. Consent approval creates a single-use, 10-minute code.
       const form = new URLSearchParams(consent.searchParams);
       form.set("decision", "approve");

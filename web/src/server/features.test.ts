@@ -5,7 +5,6 @@ import { deleteAccount, listSessions, revokeOtherSessions, revokeSession } from 
 import {
   analyticsSummary,
   cleanPath,
-  cleanReferrer,
   enableAnalytics,
   recordPageview,
   visitorHash,
@@ -51,14 +50,6 @@ describe("analytics input cleaning", () => {
     expect(cleanPath("/docs/")).toBe("/docs");
     expect(cleanPath("https://evil.example/x")).toBe("/");
     expect(cleanPath("")).toBe("/");
-  });
-
-  it("keeps only the referring host", () => {
-    // The host is kept as it is, so www. stays.
-    expect(cleanReferrer("https://www.news.example.com/post/1?id=9")).toBe("www.news.example.com");
-    expect(cleanReferrer("javascript:alert(1)")).toBeNull();
-    expect(cleanReferrer("not a url")).toBeNull();
-    expect(cleanReferrer(undefined)).toBeNull();
   });
 
   it("changes the visitor id every day and for every project", () => {

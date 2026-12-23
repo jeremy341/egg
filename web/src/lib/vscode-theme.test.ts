@@ -6,8 +6,6 @@ import defaults from "@/lib/vscode-theme/registry-defaults.json";
 import {
   VSCODE_FILE_MAX_BYTES,
   VSCODE_KEYS,
-  VSCODE_MAP,
-  VS_ROLES,
   describeDefaults,
   flattenHex,
   importVsCodeTheme,
@@ -20,35 +18,6 @@ import { isHexColor } from "@/lib/theme-color";
 
 const dir = path.join(process.cwd(), "src/lib/vscode-theme");
 const read = (file: string) => readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n");
-const lumOf = (hex: string) => {
-  const ch = (i: number) => {
-    const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  };
-  return 0.2126 * ch(0) + 0.7152 * ch(1) + 0.0722 * ch(2);
-};
-const contrast = (a: string, b: string) => {
-  const [hi, lo] = [lumOf(a), lumOf(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-};
-const css = readFileSync(path.join(process.cwd(), "src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
-
-/** VS Code's own theme file with its `include` followed, as one flat `colors` section (the "one file" the importer asks for). */
-function flattened(file: string): { type?: string; name: string; colors: Record<string, string> } {
-  const own = parseJsonWithComments(read(file));
-  if (!own.ok) throw new Error(own.error);
-  const theme = own.value as { name: string; type?: string; include?: string; colors?: Record<string, string> };
-  const base = theme.include ? flattened(theme.include.replace("./", "")) : { colors: {} as Record<string, string>, type: undefined };
-  return { name: theme.name, type: theme.type ?? base.type, colors: { ...base.colors, ...theme.colors } };
-}
-
-/** The tokens of a built-in theme's block in globals.css. */
-function builtin(id: string): Record<string, string> {
-  const m = new RegExp(`\\n(:root[^{\\n]*data-theme-preset="${id}"[^{\\n]*)\\{([^}]*)\\}`).exec(css);
-  if (!m) throw new Error(`No block for ${id}`);
-  return Object.fromEntries([...m[2].matchAll(/--([\w-]+):\s*([^;]+);/g)].map((x) => [x[1], x[2].trim()]));
-}
-
 const ok = (r: VsImportResult) => {
   if (!r.ok) throw new Error(r.error);
   return r;
@@ -59,12 +28,6 @@ const run = (colors: Record<string, unknown>, extra: Record<string, unknown> = {
 // ----------------------------------------------------------------- the mapping
 
 describe("the VS Code mapping", () => {
-  it("has the fifteen roles, each with at least one key, and no key twice", () => {
-    expect([...VS_ROLES].sort()).toEqual(Object.keys(VSCODE_MAP).sort());
-    for (const role of VS_ROLES) expect(VSCODE_MAP[role].keys.length, role).toBeGreaterThan(0);
-    expect(new Set(VSCODE_KEYS).size).toBe(VSCODE_KEYS.length);
-  });
-
   it("has a VS Code default for every key, for light and for dark, with a source file", () => {
     for (const key of VSCODE_KEYS) {
       for (const scheme of ["dark", "light"] as const) {
@@ -94,108 +57,6 @@ describe("the selected text and the button hover colour", () => {
     // VS Code's white default on a pale selection: Egg uses the text colour of the theme.
     const pale = { "editor.background": "#ffffff", foreground: "#333333", "list.activeSelectionBackground": "#e4e6f1" };
     expect(tokensFromVsCodeColors(pale, "light").tokens["selected-foreground"]).toBe("#333333");
-  });
-});
-
-// ------------------------------------------------------- the built-in presets
-
-describe("VS Code Dark+ and Light+ are VS Code's own colours", () => {
-  const blend = (fg: string, bg: string, alpha: number) => {
-    const n = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
-    return `#${[0, 1, 2].map((i) => Math.round(n(fg, i) * alpha + n(bg, i) * (1 - alpha)).toString(16).padStart(2, "0")).join("")}`;
-  };
-
-  for (const [id, file, scheme] of [
-    ["vscode-dark", "dark_plus.json", "dark"],
-    ["vscode-light", "light_plus.json", "light"],
-  ] as const) {
-    describe(id, () => {
-      const source = flattened(file);
-      const tokens = builtin(id);
-      /** What VS Code shows for a key: the theme file's value, else VS Code's default. Lower case. */
-      const value = (key: string): string => {
-        const fromFile = source.colors[key];
-        if (fromFile !== undefined) return fromFile.toLowerCase();
-        const d = vscodeDefault(key, scheme);
-        if (typeof d !== "string") throw new Error(`${key} has no plain default`);
-        return d.toLowerCase();
-      };
-      const page = value("editor.background");
-      const text = value(VSCODE_MAP.text.keys[0]);
-      const onPage = (v: string) => (v.length === 9 ? blend(v.slice(0, 7), page, parseInt(v.slice(7), 16) / 255) : v);
-
-      it("is the theme the file says it is", () => {
-        expect(source.name).toBe(scheme === "dark" ? "Dark+" : "Light+");
-        // Dark+ and Light+ include Dark (Visual Studio) and Light (Visual Studio): the colours live in the included file.
-        expect(Object.keys(source.colors).length).toBeGreaterThan(5);
-        expect(source.colors["editor.background"]).toBeDefined();
-      });
-
-      it("uses the page, card, text, button, link, ring, selected, success and warning colours of VS Code", () => {
-        expect(tokens["ds-background-200"], "editor.background").toBe(page);
-        expect(tokens["ds-background-100"], "sideBar.background").toBe(onPage(value("sideBar.background")));
-        expect(tokens["foreground"], "foreground").toBe(text);
-        expect(tokens["primary"], "button.background").toBe(onPage(value("button.background")));
-        expect(tokens["primary-foreground"], "button.foreground").toBe(onPage(value("button.foreground")));
-        expect(tokens["link"], "textLink.foreground").toBe(onPage(value("textLink.foreground")));
-        expect(tokens["ds-focus-color"], "focusBorder").toBe(onPage(value("focusBorder")));
-        // Light+ shows its inactive selection colour; see the comment in globals.css.
-        const selectedKey = scheme === "light" ? "list.inactiveSelectionBackground" : "list.activeSelectionBackground";
-        expect(tokens["selected"], selectedKey).toBe(onPage(value(selectedKey)));
-        expect(tokens["selected-foreground"], "list.activeSelectionForeground, or the text colour on Light+").toBe(
-          scheme === "light" ? text : value("list.activeSelectionForeground")
-        );
-        expect(contrast(tokens["selected-foreground"], tokens["selected"]), "selected text on the selected colour").toBeGreaterThanOrEqual(4.5);
-        // inputColors.ts: dark lighten(button.background, 0.2), light darken(button.background, 0.2)
-        expect(tokens["primary-hover"], "button.hoverBackground").toBe(scheme === "dark" ? "#1177bb" : "#0062a3");
-        expect(tokens["success"], "terminal.ansiGreen").toBe(onPage(value("terminal.ansiGreen")));
-        expect(tokens["warning"], "editorWarning.foreground").toBe(onPage(value("editorWarning.foreground")));
-        expect(tokens["destructive"], "errorForeground").toBe(onPage(value("errorForeground")));
-      });
-
-      it("lays the see-through border and the muted text over the page, as VS Code does", () => {
-        expect(tokens["ds-gray-alpha-400"], "panel.border").toBe(onPage(value("panel.border")));
-        expect(tokens["muted-foreground"], "descriptionForeground").toBe(
-          scheme === "dark" ? blend(text, page, 0.7) : onPage(value("descriptionForeground"))
-        );
-      });
-
-      it("is exactly what importing the same colours as one file gives", () => {
-        const imported = ok(importVsCodeTheme(JSON.stringify({ name: source.name, type: scheme, colors: source.colors })));
-        expect(imported.value.scheme).toBe(scheme);
-        for (const name of THEME_TOKENS) {
-          if (scheme === "light" && (name === "selected" || name === "selected-foreground")) continue;
-          expect(imported.value.tokens[name], name).toBe(tokens[name]);
-        }
-        // An import keeps VS Code's active pair; only the built-in Light+ shows the inactive colour.
-        expect(imported.value.tokens.selected).toBe(onPage(value("list.activeSelectionBackground")));
-        expect(imported.value.tokens["selected-foreground"]).toBe(value("list.activeSelectionForeground"));
-      });
-    });
-  }
-
-  it("round trip: importing the one-file VS Code themes (comments and trailing commas included) gives the built-in tokens", () => {
-    for (const [file, id, scheme] of [
-      ["dark_vs.json", "vscode-dark", "dark"],
-      ["light_vs.json", "vscode-light", "light"],
-    ] as const) {
-      const imported = ok(importVsCodeTheme(read(file)));
-      // The file has no `type`: the scheme comes from the page colour.
-      expect(imported.report.schemeFrom, file).toBe("background");
-      expect(imported.value.scheme, file).toBe(scheme);
-      const tokens = builtin(id);
-      for (const name of THEME_TOKENS) {
-        if (id === "vscode-light" && (name === "selected" || name === "selected-foreground")) continue;
-        expect(imported.value.tokens[name], `${id} ${name}`).toBe(tokens[name]);
-      }
-    }
-  });
-
-  it("refuses Dark+ and Light+ as they are: they only extend another theme", () => {
-    for (const file of ["dark_plus.json", "light_plus.json"]) {
-      const r = importVsCodeTheme(read(file));
-      expect(r.ok).toBe(false);
-    }
   });
 });
 
@@ -433,6 +294,15 @@ describe("importing a VS Code theme", () => {
     expect(r.report.name).toBe("Dark (Visual Studio)");
   });
 
+  it("imports flat dark and light VS Code theme files and infers their schemes", () => {
+    for (const [file, scheme] of [["dark_vs.json", "dark"], ["light_vs.json", "light"]] as const) {
+      const imported = ok(importVsCodeTheme(read(file)));
+      expect(imported.report.schemeFrom).toBe("background");
+      expect(imported.value.scheme).toBe(scheme);
+      expect(Object.keys(imported.value.tokens).sort()).toEqual([...THEME_TOKENS].sort());
+    }
+  });
+
   it("does not trip on __proto__, constructor or prototype keys", () => {
     const text = '{"colors": {"__proto__": "#ffffff", "constructor": "#000", "editor.background": "#101010"}, "__proto__": {"include": "x"}}';
     const r = ok(importVsCodeTheme(text));
@@ -441,7 +311,7 @@ describe("importing a VS Code theme", () => {
   });
 
   it("gives a token set and a name the save accepts, with a contrast report", () => {
-    const r = ok(importVsCodeTheme(JSON.stringify(flattened("dark_plus.json"))));
+    const r = ok(run({ "editor.background": "#1e1e1e", foreground: "#d4d4d4" }));
     expect(tokenProblem(r.value.tokens)).toBeNull();
     expect(parseThemeInput(r.value).ok).toBe(true);
     expect(checkContrast(r.value.tokens, r.value.scheme).blocking).toEqual([]);

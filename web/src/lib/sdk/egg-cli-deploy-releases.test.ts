@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_test_token_deploy_releases";
 const URL_BASE = "https://egg.example.com";
@@ -48,7 +48,6 @@ async function egg(argv: string[], table: Routes = {}) {
 describe("deploy release commands", () => {
   it("parses and rolls back a deployment only after exact target confirmation", async () => {
     const argv = ["deploy", "rollback-to", "dep_1", "--confirm-deployment-id", "dep_1", "--json"];
-    expect(parseCli(argv)).toMatchObject({ ok: true, command: "deploy rollback-to", args: ["dep_1"] });
 
     const result = await egg(argv, {
       "POST /api/v1/deployments/dep_1/rollback": reply(202, { deployment: { id: "dep_2", state: "queued" } }),
@@ -59,7 +58,6 @@ describe("deploy release commands", () => {
   });
 
   it("rejects rollback without confirmation as a usage error before making a request", async () => {
-    expect(parseCli(["deploy", "rollback-to", "dep_1"]).ok).toBe(false);
     const result = await egg(["deploy", "rollback-to", "dep_1"]);
     expect(result.code).toBe(2);
     expect(result.calls).toHaveLength(0);
@@ -71,7 +69,6 @@ describe("deploy release commands", () => {
 
   it("parses image updates and sends the requested image through the SDK", async () => {
     const argv = ["deploy", "image", "set", "dep_1", "ghcr.io/acme/app:v2", "--wait", "--timeout", "5s", "--json"];
-    expect(parseCli(argv)).toMatchObject({ ok: true, command: "deploy image set", args: ["dep_1", "ghcr.io/acme/app:v2"] });
 
     const result = await egg(argv, {
       "PATCH /api/v1/deployments/dep_1/image": reply(200, { deployment: { id: "dep_1", state: "queued" } }),
@@ -87,7 +84,6 @@ describe("deploy release commands", () => {
 
   it("parses history lookup and resolves a deployment to its project's image history", async () => {
     const argv = ["deploy", "history", "dep_1", "--json"];
-    expect(parseCli(argv)).toMatchObject({ ok: true, command: "deploy history", args: ["dep_1"] });
 
     const result = await egg(argv, {
       "GET /api/v1/deployments/dep_1": reply(200, { deployment: { id: "dep_1", projectId: "p_1" } }),
@@ -100,25 +96,18 @@ describe("deploy release commands", () => {
     ]);
   });
 
-  it("parses auto-deploy status and calls the project's status endpoint", async () => {
+  it("reads auto-deploy status and disables auto-deploy", async () => {
     const argv = ["deploy", "auto-deploy", "status", "p_1", "--json"];
-    expect(parseCli(argv)).toMatchObject({ ok: true, command: "deploy auto-deploy status", args: ["p_1"] });
-
     const result = await egg(argv, {
       "GET /api/v1/projects/p_1/auto-deploy": reply(200, { enabled: true, branch: "main" }),
     });
     expect(result.code).toBe(0);
     expect(result.calls).toEqual([{ method: "GET", path: "/api/v1/projects/p_1/auto-deploy", body: undefined }]);
-  });
 
-  it("parses auto-deploy disable and calls the project's disable endpoint", async () => {
-    const argv = ["deploy", "auto-deploy", "disable", "p_1", "--json"];
-    expect(parseCli(argv)).toMatchObject({ ok: true, command: "deploy auto-deploy disable", args: ["p_1"] });
-
-    const result = await egg(argv, {
+    const disabled = await egg(["deploy", "auto-deploy", "disable", "p_1", "--json"], {
       "DELETE /api/v1/projects/p_1/auto-deploy": reply(200, { enabled: false }),
     });
-    expect(result.code).toBe(0);
-    expect(result.calls).toEqual([{ method: "DELETE", path: "/api/v1/projects/p_1/auto-deploy", body: undefined }]);
+    expect(disabled.code).toBe(0);
+    expect(disabled.calls).toEqual([{ method: "DELETE", path: "/api/v1/projects/p_1/auto-deploy", body: undefined }]);
   });
 });

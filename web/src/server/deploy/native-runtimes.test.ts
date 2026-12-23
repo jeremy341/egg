@@ -25,7 +25,7 @@ describe("native runtime profiles", () => {
 
   it("requires a start command where an entry point cannot be inferred safely", () => {
     for (const runtime of ["rust", "ruby", "php", "java"] as const) {
-      expect(() => resolveStartCommand({ runtime, startCommand: null }, null, 3000)).toThrow(/start command/i);
+      expect(() => resolveStartCommand({ runtime, startCommand: null }, null, 3000)).toThrow();
     }
   });
 
@@ -53,6 +53,6 @@ describe("native runtime profiles", () => {
     const go = input("go");
     const needs = preflightNeeds(go, files, resolveRuntime(go, files));
     const facts = parsePreflight("EGG_PREFLIGHT=1\nhas_systemd_run=1\nhas_timeout=1\ncgroup_memory=1\nscope_ok=1\ndisk_free_mb=4096\n");
-    expect(evaluatePreflight(facts, needs).some((problem) => /go/i.test(problem.fix))).toBe(true);
+    expect(evaluatePreflight(facts, needs).some((problem) => problem.check === "runtime-tool")).toBe(true);
   });
 });

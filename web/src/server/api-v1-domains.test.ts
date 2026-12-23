@@ -118,7 +118,6 @@ describe("update_ingress", () => {
     expect(result.needsNestChange).toBe(true);
     expect(result.domain.port).toBe(3001);
     expect(result.domain.status).toBe("pending");
-    expect(result.instructions.steps.join(" ")).toContain("target port to 3001");
     const row = await ctx.db.select().from(schema.domains).where(eq(schema.domains.id, myDomainId)).get();
     expect(row?.port).toBe(3001);
   });

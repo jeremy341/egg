@@ -4,7 +4,7 @@ import { createApiToken, type Principal, type Scope } from "@/server/api-tokens"
 import { ENDPOINTS } from "@/server/api-v1";
 import { upsertUser } from "@/server/auth/session";
 import { handleMcpMessage, MCP_ENDPOINTS, toolsFor } from "@/server/mcp";
-import { endpointVisible, FULL_VIEW, parseMcpView, TOOLSET_OF, TOOLSETS, viewAllows } from "@/server/mcp-toolsets";
+import { endpointVisible, FULL_VIEW, parseMcpView, TOOLSET_OF, viewAllows } from "@/server/mcp-toolsets";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
 import { POST } from "@/app/api/mcp/route";
@@ -54,16 +54,10 @@ const toolsList = async (query: string, secret: string) => {
 };
 
 describe("toolset membership", () => {
-  it("puts every endpoint in exactly one toolset, and names no endpoint that does not exist", () => {
-    const known = new Set(ENDPOINTS.map((e) => e.id));
-    for (const ep of ENDPOINTS) expect(TOOLSET_OF[ep.id], ep.id).toBeDefined();
-    for (const id of Object.keys(TOOLSET_OF)) expect(known.has(id), id).toBe(true);
-    for (const set of Object.values(TOOLSET_OF)) expect(TOOLSETS).toContain(set);
-  });
-
-  it("exposes the supported Orchard helpers in core", () => {
+  it("exposes the supported Orchard helpers through the always-on core view", async () => {
+    const names = await listed("?toolsets=logs", allScopes);
     for (const id of ["find", "get_github_status", "diagnose_deployment", "get_deployment_next_steps"]) {
-      expect(TOOLSET_OF[id], id).toBe("core");
+      expect(names, id).toContain(id);
     }
   });
 

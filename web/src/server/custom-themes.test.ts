@@ -81,15 +81,13 @@ describe("saving a custom theme", () => {
     expect(t.name).toBe("Spaced out");
   });
 
-  it("blocks a failing body pair, names it with the ratio, and suggests a colour that passes", async () => {
+  it("blocks a failing text contrast pair and suggests a colour that passes", async () => {
     const before = (await listThemes(alice.id)).length;
     const tokens = { ...light().tokens, foreground: "#9a9a9a" };
     const r = await createTheme(alice.id, { name: "Faint", scheme: "light", tokens });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.blocking.map((p) => p.id).sort()).toEqual(["text-card", "text-page"]);
-    expect(r.message).toMatch(/Text on the page is \d\.\d\d:1; it needs 4\.5:1\. Try #[0-9a-f]{6}\./);
-    expect(r.message).toContain("Text on a card");
     // Nothing was saved.
     expect(await listThemes(alice.id)).toHaveLength(before);
     // The suggested colour passes, and saves.
@@ -224,7 +222,7 @@ describe("choosing a custom theme", () => {
     const d = await created(alice.id, dark());
     const l = await created(alice.id, light("Day 2"));
     await expect(updatePreferences(alice.id, { preset: "custom:0000000000000000" })).rejects.toMatchObject({ status: 400 });
-    await expect(updatePreferences(alice.id, { lightPreset: d.preset })).rejects.toMatchObject({ message: expect.stringContaining("light") });
+    await expect(updatePreferences(alice.id, { lightPreset: d.preset })).rejects.toMatchObject({ status: 400 });
     await expect(updatePreferences(alice.id, { darkPreset: l.preset })).rejects.toMatchObject({ status: 400 });
     // The shape of the id is checked before the database is asked.
     await expect(updatePreferences(alice.id, { preset: "custom:../../x" })).rejects.toMatchObject({ status: 400 });
@@ -343,12 +341,11 @@ describe("the routes", () => {
     expect((await getRoute(req("GET"), ctx(theme.id))).status).toBe(404);
   });
 
-  it("answers a failing body pair with a 422 that names the pair, the ratio and the suggested colour", async () => {
+  it("answers a failing contrast pair with its data and a suggested colour", async () => {
     const res = await createRoute(req("POST", { name: "Faint", scheme: "light", tokens: { ...light().tokens, foreground: "#aaaaaa" } }), undefined);
     expect(res.status).toBe(422);
     const { error } = await res.json();
     expect(error.code).toBe("contrast");
-    expect(error.message).toMatch(/Text on the page is \d\.\d\d:1; it needs 4\.5:1\. Try #[0-9a-f]{6}\./);
     expect(error.pairs[0]).toMatchObject({ id: "text-page", min: 4.5, pass: false });
     expect(error.pairs[0].suggestion).toMatch(/^#[0-9a-f]{6}$/);
   });

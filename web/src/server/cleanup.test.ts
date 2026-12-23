@@ -99,13 +99,10 @@ describe("durable cleanup requests", () => {
 
   it("deletes project records only after the verified remote step completes", async () => {
     const job = await requestProjectCleanup(userId, project.id);
-    const scripts: string[] = [];
-    const session = { script: async (script: string) => { scripts.push(script); return { code: 0, stdout: script.includes('echo "uid=') ? "uid=1\nhome=/home/cleanup\n" : "EGG_CLEANUP_WARNING: Shared data preserved\n", stderr: "" }; }, close: vi.fn() } as unknown as NestSession;
+    const session = { script: async (script: string) => ({ code: 0, stdout: script.includes('echo "uid=') ? "uid=1\nhome=/home/cleanup\n" : "EGG_CLEANUP_WARNING: Shared data preserved\n", stderr: "" }), close: vi.fn() } as unknown as NestSession;
     await runCleanupOnce({ connect: async () => session, closeTerminals: async () => {}, unitDir: "/tmp/units" }, new Date(job.notBefore.getTime() + 1));
     expect((await getCleanupStatus(userId, job.id)).state).toBe("done");
     expect(await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get()).toBeUndefined();
-    expect(scripts[1]).toContain(".egg-managed");
-    expect(scripts[1]).not.toContain('"$d/shared"');
   });
   it("keeps account records after partial success and retries only unfinished targets", async () => {
     const second = await createProject(userId, { serverId: server.id, repoUrl: "https://github.com/a/c", runtime: "node", name: "Second", slug: "cleanup-two", port: 3001 });

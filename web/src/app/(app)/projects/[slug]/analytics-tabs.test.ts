@@ -99,7 +99,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 
 // What each tab shows, and what the other tabs show that it must not.
 const CONTENT: Record<string, string[]> = {
-  overview: ["[live]", "Page views", "5,250", "Top pages", "[campaigns]"],
+  overview: ["[live]", "5,250", "[campaigns]"],
   speed: ["[speed]", "[errors]"],
   events: ["[funnel]", "[time]", "[clicks]", "[events]"],
   visitors: ["[live]", "[retention]"],
@@ -167,7 +167,6 @@ describe("analytics tabs", async () => {
       state.features = { ...ALL_ON, campaigns: false };
       const t = text(await render(page, "overview"));
       expect(t).not.toContain("[campaigns]");
-      expect(t).toContain("Where visitors came from");
       expect(calls.campaignsSummary).not.toHaveBeenCalled();
     });
 

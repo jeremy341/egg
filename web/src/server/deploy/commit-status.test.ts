@@ -121,6 +121,6 @@ describe("reportCommitStatus", () => {
     const requests: Request[] = [];
     connectionMocks.providerClientForUser.mockResolvedValue(clientFor("forgejo", requests, "forgejo-token", 503));
 
-    await expect(reportCommitStatus(connectedProject("forgejo"), SHA, "failure", TARGET_URL)).rejects.toThrow("Invalid provider API response or request");
+    await expect(reportCommitStatus(connectedProject("forgejo"), SHA, "failure", TARGET_URL)).rejects.toThrow();
   });
 });

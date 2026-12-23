@@ -336,18 +336,15 @@ describe("request bodies and queries of the newer calls", () => {
     expect(JSON.parse(calls[0].init.body!)).toEqual({ branch: "main" });
   });
 
-  it("sends the channel host as confirmName when deleting a notification channel", async () => {
+  it("sends confirmation names when deleting a channel or service", async () => {
     const { nest, calls } = recorder();
     await nest.deleteNotificationChannel("HOOK", "hooks.example.com");
-    expect(calls[0].init.method).toBe("DELETE");
-    expect(JSON.parse(calls[0].init.body!)).toEqual({ confirmName: "hooks.example.com" });
-  });
-
-  it("sends the service name as confirmName when deleting a service", async () => {
-    const { nest, calls } = recorder();
     await nest.deleteService("SVC", "Public service");
-    expect(calls[0].init.method).toBe("DELETE");
-    expect(JSON.parse(calls[0].init.body!)).toEqual({ confirmName: "Public service" });
+    expect(calls.map((call) => call.init.method)).toEqual(["DELETE", "DELETE"]);
+    expect(calls.map((call) => JSON.parse(call.init.body!))).toEqual([
+      { confirmName: "hooks.example.com" },
+      { confirmName: "Public service" },
+    ]);
   });
 
   it("sends the body of create, update, env and file calls as JSON", async () => {

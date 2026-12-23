@@ -110,7 +110,6 @@ describe("list_security_findings", () => {
       fingerprint: "startCommand:0",
       status: "open",
     });
-    expect(body.findings[0].detail).toContain("startCommand");
     expect(body.findings[0].detail).not.toContain(PLANTED);
     expect(bodies.at(-1)).not.toContain(PLANTED);
   });

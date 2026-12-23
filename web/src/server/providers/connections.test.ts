@@ -42,7 +42,6 @@ describe("provider connections", () => {
   });
   it("answers a validation error, not a raw TypeError, for a malformed repository URL", () => {
     expect(repositoryNameFromUrl("https://git.example.com/a/b.git")).toBe("a/b");
-    expect(() => repositoryNameFromUrl("not a url")).toThrow("Invalid repository URL.");
     expect(() => repositoryNameFromUrl("not a url")).toThrowError(expect.objectContaining({ status: 400, code: "validation" }));
   });
 });

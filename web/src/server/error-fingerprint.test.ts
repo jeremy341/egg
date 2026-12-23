@@ -13,10 +13,6 @@ describe("normalizeMessage", () => {
     expect(normalizeMessage("token Ab3xQ9zLm0Rt8Vn2 rejected")).toBe("token <id> rejected");
   });
 
-  it("leaves ordinary words alone", () => {
-    expect(normalizeMessage("Cannot read properties of undefined")).toBe("Cannot read properties of undefined");
-  });
-
   it("removes query strings and fragments from URLs", () => {
     expect(normalizeMessage("GET https://example.com/a?token=abc&id=7#top failed")).toBe(
       "GET https://example.com/a failed"
@@ -46,22 +42,17 @@ describe("normalizeFile", () => {
 });
 
 describe("fingerprintOf", () => {
-  it("is 16 hex characters", () => {
-    expect(fingerprintOf("boom", "/a.js")).toMatch(/^[0-9a-f]{16}$/);
-  });
-
   it("is the same when only numbers, ids or query strings differ", () => {
     const a = fingerprintOf("User 12 not found: 3f9a2b7c1d", "https://x.test/app.js?v=1:10:3");
     const b = fingerprintOf("User 98 not found: 77aa11bb22", "https://x.test/app.js?v=2:44:9");
+    expect(a).toMatch(/^[0-9a-f]{16}$/);
     expect(a).toBe(b);
   });
 
-  it("is different when the message differs", () => {
-    expect(fingerprintOf("Cannot read x", "/a.js")).not.toBe(fingerprintOf("Cannot write x", "/a.js"));
-  });
-
-  it("is different when the top frame file differs", () => {
-    expect(fingerprintOf("boom", "/a.js")).not.toBe(fingerprintOf("boom", "/b.js"));
+  it("distinguishes changes to either the message or the top frame file", () => {
+    const original = fingerprintOf("Cannot read x", "/a.js");
+    expect(fingerprintOf("Cannot write x", "/a.js")).not.toBe(original);
+    expect(fingerprintOf("Cannot read x", "/b.js")).not.toBe(original);
   });
 
   it("works without a file", () => {

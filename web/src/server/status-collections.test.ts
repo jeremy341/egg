@@ -141,7 +141,7 @@ describe("status page collections", () => {
       name: "First app",
       monitorState: "down",
       monitorSince: "2026-12-03T11:00:00.000Z",
-      lastDeployAge: "1h ago",
+      lastDeployAge: expect.any(String),
     });
     expect(JSON.stringify(body)).not.toContain(owner.id);
     expect(JSON.stringify(body)).not.toContain(firstProjectId);

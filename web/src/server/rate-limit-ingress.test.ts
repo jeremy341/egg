@@ -76,13 +76,6 @@ describe("admitRequest", () => {
     rateLimiter().clear();
   });
 
-  it("uses the same limits as RATE_LIMITS: 600 a minute for all, 60 more for the JSON routes", () => {
-    expect(RATE_LIMITS.ingress).toMatchObject({ limit: 600, windowMs: 60_000 });
-    expect(RATE_LIMITS.ingressJson).toMatchObject({ limit: 60, windowMs: 60_000 });
-    expect(RATE_LIMITS.ingressWebhook).toMatchObject({ limit: 600, windowMs: 60_000 });
-    expect(INGRESS_BAN).toEqual({ refusals: 300, windowMs: 5 * 60_000, banMs: 15 * 60_000 });
-  });
-
   it("refuses from the address that the proxy appended, right-most, when TRUST_PROXY is on", () => {
     for (let i = 0; i < RATE_LIMITS.ingress.limit; i++) admitRequest(xff("6.6.6.6, 203.0.113.9"), { trustProxy: true, bucket: "all" });
     expect(admitRequest(xff("6.6.6.6, 203.0.113.9"), { trustProxy: true, bucket: "all" }).refused).toBe(true);

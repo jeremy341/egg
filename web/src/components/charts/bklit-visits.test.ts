@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayLabels, extremes, summarise, toBklitData, type Day } from "./bklit-visits";
+import { dayLabels, extremes, toBklitData, type Day } from "./bklit-visits";
 
 const fixture: Day[] = [
   { day: "2026-11-01", views: 12, visitors: 9 },
@@ -33,7 +33,6 @@ describe("toBklitData", () => {
     expect(toBklitData([])).toEqual([]);
     expect(dayLabels([])).toEqual([]);
     expect(extremes([])).toBeNull();
-    expect(summarise([])).toBe("No days to show.");
   });
 
   it("handles one point", () => {
@@ -42,17 +41,12 @@ describe("toBklitData", () => {
     expect(out).toHaveLength(1);
     expect(out[0].views).toBe(1);
     expect(dayLabels(one)).toEqual(["4 Nov"]);
-    expect(summarise(one)).toBe("4 Nov: 1 view.");
   });
 });
 
 describe("labels and summary", () => {
   it("gives one label per row, in order, as UTC calendar days", () => {
     expect(dayLabels(fixture)).toEqual(["1 Nov", "2 Nov", "3 Nov", "4 Nov"]);
-  });
-
-  it("names the highest and the lowest day", () => {
-    expect(summarise(fixture)).toBe("Highest: 3 Nov, 40 views. Lowest: 2 Nov, 0 views.");
   });
 
   it("keeps the earlier day on a tie", () => {

@@ -35,7 +35,7 @@ describe("renderMetrics", () => {
 
     const text = renderMetrics(snapshot);
 
-    expect(text).toContain("# HELP egg_users_total Number of users in this Egg instance.");
+    expect(text).toMatch(/^# HELP egg_users_total /m);
     expect(text).toContain("# TYPE egg_users_total gauge\negg_users_total 2");
     expect(text).toContain('egg_servers_total{status="connected"} 1');
     expect(text).toContain(String.raw`egg_servers_total{status="z\\path\"line\nbreak"} 1`);

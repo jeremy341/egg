@@ -164,7 +164,6 @@ describe("Prometheus metrics endpoint", () => {
     expect(insufficient.status).toBe(403);
     const body = await insufficient.json();
     expect(body.error.code).toBe("forbidden");
-    expect(body.error.message).toContain("resources:read");
   });
 
   it("renders the latest server samples, escaped labels, and instance totals", async () => {

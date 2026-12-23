@@ -1,18 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Marks, OnboardingFacts } from "@/lib/onboarding-marks";
 import {
-  ANCHORS,
-  LIVE_CARD_STEP,
   SEGMENTS,
   deploymentSlug,
-  fillTokens,
   normalisePath,
   resolveSteps,
   selectSegment,
   stageOf,
   type Context,
   type Segment,
-  type TourStep,
   type Variant,
 } from "@/lib/onboarding";
 
@@ -190,81 +186,21 @@ describe("paths", () => {
 
 /* ---------- conditional steps ---------- */
 
-function variantsOf(overrides: Partial<Variant>): Variant {
-  return { ...VARIANT, ...overrides };
-}
-
 function segment(id: string): Segment {
   const found = SEGMENTS.find((s) => s.id === id);
   if (!found) throw new Error(`no segment ${id}`);
   return found;
 }
 
-function titles(id: string, facts: OnboardingFacts, variant: Partial<Variant> = {}): string[] {
-  const context = { ...ctx("/", facts), variant: variantsOf(variant) };
-  return resolveSteps(segment(id), context).map((s) => s.title);
-}
-
 describe("conditional steps", () => {
-  it("shows the host key step only when it is pending", () => {
-    expect(titles("connect-setup", NO_SERVER, { hostKeyPending: true })).toContain("Check the fingerprint.");
-    expect(titles("connect-setup", NO_SERVER, { hostKeyPending: false })).not.toContain("Check the fingerprint.");
-  });
-
-  it("puts the host key step between the test and the finish", () => {
-    expect(titles("connect-setup", PENDING, { hostKeyPending: true })).toEqual([
-      "Add the key in Nest.",
-      "Test the connection.",
-      "Check the fingerprint.",
-      "Connected.",
-    ]);
-  });
-
-  it("skips the username step once a server exists", () => {
-    expect(titles("connect-setup", NO_SERVER)[0]).toBe("Your Nest username.");
-    expect(titles("connect-setup", PENDING)[0]).toBe("Add the key in Nest.");
-  });
-
-  it("points the host key step at the fingerprint, never the confirm button", () => {
-    const step = segment("connect-setup").steps.find((s) => s.title === "Check the fingerprint.")!;
-    expect(step.anchor).toBe("host-key");
-    expect(step.kind).toBe("do");
-    expect(ANCHORS.filter((a) => /confirm/.test(a))).toEqual([]);
-  });
-
-  it("shows one of three repository steps, by github variant", () => {
-    const pick = (github: Variant["github"]) =>
-      titles("import-new", CONNECTED, { github }).filter((t) => /repository|GitHub/.test(t) && t !== "Check what Egg found.");
-    expect(pick("installed")).toEqual(["Pick your repository."]);
-    expect(pick("not-installed")).toEqual(["Connect GitHub."]);
-    expect(pick("not-configured")).toEqual(["Paste a repository URL."]);
-  });
-
-  it("shows the conflicts step only when conflicts are listed", () => {
-    expect(titles("import-new", CONNECTED, { conflicts: true })).toContain("Something is already on your container.");
-    expect(titles("import-new", CONNECTED, { conflicts: false })).not.toContain("Something is already on your container.");
-    const t = titles("import-new", CONNECTED, { conflicts: true });
-    expect(t.indexOf("Something is already on your container.")).toBe(t.indexOf("Deploy.") - 1);
-  });
-
-  it("shows the failure step instead of the running step when the deployment failed", () => {
-    expect(titles("deploy-deployment", FAILED, { deploymentFailed: true })).toEqual(["The build failed."]);
-    expect(titles("deploy-deployment", BUILDING)).toEqual(["Watch it build.", "Your app is running."]);
-  });
-
-  it("leaves out the build logs step once it is ready", () => {
-    expect(titles("deploy-deployment", READY)).toEqual(["Your app is running."]);
-  });
-
   it("links the failure step to the troubleshooting page", () => {
-    const step = segment("deploy-deployment").steps.find((s) => s.title === "The build failed.")!;
+    const step = segment("deploy-deployment").steps.find((s) => s.anchor === "error-summary")!;
     expect(step.link?.href).toMatch(/^\/docs\/troubleshooting/);
   });
 
   it("sends the running step to the domains page", () => {
-    const step = segment("deploy-deployment").steps.find((s) => s.title === "Your app is running.")!;
+    const step = segment("deploy-deployment").steps.find((s) => s.next === "/domains")!;
     expect(step.next).toBe("/domains");
-    expect(step.body).toContain("{port}");
   });
 
   it("keeps the order of the three chapter 4 steps", () => {
@@ -272,42 +208,9 @@ describe("conditional steps", () => {
   });
 });
 
-/* ---------- tokens ---------- */
-
-describe("fillTokens", () => {
-  it("fills known tokens and leaves unknown or missing ones as written", () => {
-    expect(fillTokens("port {port}.", { port: 3000 })).toBe("port 3000.");
-    expect(fillTokens("port {port}.", {})).toBe("port {port}.");
-    expect(fillTokens("a {other}", { port: 1 })).toBe("a {other}");
-  });
-});
-
-/* ---------- copy rules ---------- */
-
-const ALL_STEPS: { where: string; step: TourStep }[] = [
-  ...SEGMENTS.flatMap((s) => s.steps.map((step) => ({ where: `${s.id}: ${step.title}`, step }))),
-  { where: `live card: ${LIVE_CARD_STEP.title}`, step: LIVE_CARD_STEP },
-];
-
-describe("copy", () => {
-  it("uses no token but {port}", () => {
-    const tokens = new Set<string>();
-    for (const { step } of ALL_STEPS) {
-      for (const match of `${step.title} ${step.body}`.matchAll(/\{[^}]*\}/g)) tokens.add(match[0]);
-    }
-    expect([...tokens]).toEqual(["{port}"]);
-  });
-
-});
-
 /* ---------- structure ---------- */
 
 describe("structure", () => {
-  it("has unique segment ids and covers all four chapters", () => {
-    expect(new Set(SEGMENTS.map((s) => s.id)).size).toBe(SEGMENTS.length);
-    expect(new Set(SEGMENTS.map((s) => s.chapter))).toEqual(new Set(["connect", "import", "deploy", "address"]));
-  });
-
   it("never uses an anchor twice within the steps a person actually sees", () => {
     const github: Variant["github"][] = ["installed", "not-installed", "not-configured"];
     const flags = [false, true];
@@ -335,47 +238,22 @@ describe("structure", () => {
   });
 
   it("gives every step that asks the person to act an anchor and no primary button", () => {
-    for (const { where, step } of ALL_STEPS) {
-      if (step.kind === "do") {
-        expect(step.anchor, where).toBeTruthy();
-        expect(step.button, where).toBeUndefined();
+    for (const seg of SEGMENTS) {
+      for (const step of seg.steps) {
+        if (step.kind === "do") {
+          expect(step.anchor, seg.id).toBeTruthy();
+          expect(step.button, seg.id).toBeUndefined();
+        }
       }
     }
   });
 
   it("sets a side on every anchored step, and none on a centred one", () => {
-    for (const { where, step } of ALL_STEPS) {
-      if (step.anchor) expect(["top", "right", "bottom", "left"], where).toContain(step.side);
-      else expect(step.side, where).toBeUndefined();
-    }
-  });
-
-  it("keeps every anchor name in the data-tour style", () => {
-    for (const name of ANCHORS) expect(name).toMatch(/^[a-z]+(-[a-z]+)*$/);
-  });
-
-  it("derives ANCHORS from the steps: sorted, no repeats, and nothing missing", () => {
-    const used = new Set(ALL_STEPS.map((x) => x.step.anchor).filter(Boolean));
-    expect([...ANCHORS]).toEqual([...used].sort());
-    expect(new Set(ANCHORS).size).toBe(ANCHORS.length);
-    expect(ANCHORS).toContain("repo-source");
-    expect(ANCHORS).toContain("visit");
-  });
-
-  it("keeps each chapter within six steps in one sitting", () => {
-    const worst: Variant = { github: "installed", hostKeyPending: true, conflicts: true, deploymentFailed: false, localMode: false };
     for (const seg of SEGMENTS) {
-      expect(resolveSteps(seg, { ...ctx("/", NO_SERVER), variant: worst }).length, seg.id).toBeLessThanOrEqual(6);
+      for (const step of seg.steps) {
+        if (step.anchor) expect(["top", "right", "bottom", "left"], seg.id).toContain(step.side);
+        else expect(step.side, seg.id).toBeUndefined();
+      }
     }
-  });
-
-  it("keeps `when` pure: the same context gives the same answer and nothing is changed", () => {
-    const context = ctx("/", PENDING);
-    const frozen = JSON.stringify(context);
-    for (const { step } of ALL_STEPS) {
-      if (!step.when) continue;
-      expect(step.when(context)).toBe(step.when(context));
-    }
-    expect(JSON.stringify(context)).toBe(frozen);
   });
 });

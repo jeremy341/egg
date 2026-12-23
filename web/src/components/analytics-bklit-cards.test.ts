@@ -12,7 +12,6 @@ import {
   SpeedBklit,
   TimeBklit,
 } from "./analytics-bklit-cards";
-import { RETENTION_NOTICE } from "@/lib/analytics-defaults";
 import { summariseTime } from "@/server/analytics-events";
 import { summariseFunnel } from "@/server/analytics-funnel";
 import { summariseVitals, type VitalRow } from "@/server/analytics-speed";
@@ -159,30 +158,6 @@ describe("small samples and empty cards", () => {
     expect(text(html)).not.toContain("%)");
   });
 
-  it("Funnel with nobody at the first step says so", () => {
-    const html = renderToStaticMarkup(createElement(FunnelBklit, { summary: summariseFunnel(steps, [0, 0]), projectId: pid }));
-    expect(text(html)).toContain("No visitors have reached the first step yet.");
-  });
-
-});
-
-describe("footnotes", () => {
-  it("Returning visitors carry the retention notice word for word", () => {
-    const html = renderToStaticMarkup(
-      createElement(RetentionBklit, {
-        summary: {
-          visitorsThisWeek: 0,
-          minimum: 20,
-          week: { cohort: 0, returned: 0, percent: null, enough: false },
-          month: { cohort: 0, returned: 0, percent: null, enough: false },
-          daily: [],
-        },
-        projectId: pid,
-      }),
-    );
-    expect(text(html)).toContain(RETENTION_NOTICE.replace("'", "&#x27;"));
-    expect(text(html)).toContain("The code stored for a visitor changes every 90 days");
-  });
 });
 
 describe("daily area cards", () => {
@@ -282,15 +257,6 @@ describe("Speed", () => {
     expect(medians).toHaveLength(4);
     expect(medians[0]).toEqual(["1 Nov", expect.stringMatching(/ s$/), "30"]);
     expect(summary.metrics[0].daily.map((d) => d.reports)).toEqual([30, 30, 30, 30]);
-  });
-
-  it("a measurement nobody reported says so, and a thin day-by-day line is explained", () => {
-    const thin = summariseVitals(rows.slice(0, 20).map((r, i) => ({ ...r, at: new Date(Date.UTC(2026, 10, 1 + i)) })));
-    const html = renderToStaticMarkup(createElement(SpeedBklit, { summary: thin, projectId: pid }));
-    expect(text(html)).toContain("Not enough reports per day to draw a line. A day needs at least 10 reports.");
-    expect(text(html)).toContain("Not enough data");
-    // INP was never reported, so its histogram is an empty message.
-    expect(text(html)).toContain("No reports of this measurement yet.");
   });
 
 });

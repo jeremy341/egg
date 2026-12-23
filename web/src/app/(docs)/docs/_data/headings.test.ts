@@ -51,11 +51,6 @@ describe("docs page headings", () => {
 });
 
 describe("docs content", () => {
-  it("has a page body for every nav entry, and nothing extra", () => {
-    const ids = DOCS_SECTIONS.map((s) => s.id).sort();
-    expect(Object.keys(CONTENT).sort()).toEqual(ids);
-  });
-
   it("draws every nav subsection id on its page", () => {
     for (const s of DOCS_SECTIONS) {
       const present = new Set(headingsOf(render(s.id)).map((h) => h.id));

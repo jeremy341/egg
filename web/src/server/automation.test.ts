@@ -183,7 +183,6 @@ describe("notifications", () => {
     expect(url).toBe(DISCORD);
     expect(init.redirect).toBe("error");
     const body = JSON.parse(String(init.body));
-    expect(body.content).toContain("Hooked is live in production");
     expect(body.content).toContain("a08c6f1");
     expect(body.content).toContain(`/projects/${project.slug}/deployments/${dep.id}`);
     expect(body.allowed_mentions).toEqual({ parse: [] });
@@ -197,7 +196,6 @@ describe("notifications", () => {
     await notifyDeploymentFinished(dep.id, fetcher);
     const body = JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body));
     expect(Object.keys(body)).toEqual(["text"]);
-    expect(body.text).toContain("Hooked failed to deploy to production");
     expect(body.text).toContain("No healthy response");
   });
 

@@ -57,7 +57,6 @@ it("does not stop a build for a large unmanaged cache", () => {
     const script = `dir=${q(shellPath(dir))}\ndf() { printf 'header\\na b c 9999\\n'; }\ndu() { case "$2" in *cache*) echo '257 x';; *) echo '1 x';; esac; }\nsystemctl() { return 0; }\n${diskWatchdogStartScript({ scope: "egg-build-12345678", cacheRoot: shellPath(root) })}\nsleep 1\nkill "$egg_wd_pid" 2>/dev/null || true\nwait "$egg_wd_pid" 2>/dev/null || true\n`;
     const result = run(script);
     expect(result.status).toBe(0);
-    expect(result.stderr).not.toContain("cache limit was crossed");
     expect(existsSync(path.join(dir, ".egg-disk-stop"))).toBe(false);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

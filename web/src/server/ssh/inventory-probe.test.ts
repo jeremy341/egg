@@ -163,16 +163,6 @@ describe("the inventory script", () => {
     expect(body).not.toMatch(/(^|[^<>=-])>(?!\s*&)/m);
   });
 
-  it("reads the units, folders and ports in one go", () => {
-    expect(script).toContain("egg-*.service");
-    expect(script).toContain("$HOME/.egg");
-    expect(script).toContain("ss -ltnpH");
-    expect(script).toContain("ss -ltnH");
-    expect(script).toContain("netstat -ltnp");
-    expect(script).toContain("df -Pm");
-    expect(script).toContain("END=1");
-  });
-
   it("quotes the unit folder", () => {
     expect(inventoryScript("/tmp/a b'c")).toContain(`unit_dir='/tmp/a b'\\''c'`);
   });

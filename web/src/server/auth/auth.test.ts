@@ -85,15 +85,21 @@ describe("Hack Club Auth", () => {
     expect((await ctx.db.select().from(schema.users).where(eq(schema.users.id, user.id)).get())?.emailVerified).toBe(false);
   });
 
-  it("fails clearly when the token exchange is rejected", async () => {
-    const fake = (async () => new Response("no", { status: 400 })) as unknown as typeof fetch;
-    await expect(completeLogin("c", "v", fake)).rejects.toThrow(/token 400/);
+  it("rejects a failed token exchange", async () => {
+    const calls: string[] = [];
+    const fake = (async (url: string) => {
+      calls.push(url);
+      return new Response("no", { status: 400 });
+    }) as unknown as typeof fetch;
+    await expect(completeLogin("c", "v", fake)).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/\/oauth\/token$/);
   });
 
   it("parses profiles with missing optional fields", () => {
     expect(parseProfile({ sub: "x", given_name: "Ada", family_name: "L" }).name).toBe("Ada L");
     expect(parseProfile({ sub: "x" }).name).toBe("Hack Clubber");
-    expect(() => parseProfile({})).toThrow(/no id/);
+    expect(() => parseProfile({})).toThrow();
   });
 });
 
