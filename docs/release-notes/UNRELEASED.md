@@ -1,6 +1,6 @@
 # Unreleased
 
-Draft release notes for the work on `feat/selfhost-independent-signin` that is not on `origin/main` yet (72 commits, `git log origin/main..HEAD`). Nothing here has been run against a real Nest container; see [docs/release-readiness.md](../release-readiness.md) before describing any of it as production-ready.
+Draft release notes for the work on `feat/selfhost-independent-signin` that is not on `origin/main` yet. Nothing here has been run against a real Nest container; see [docs/release-readiness.md](../release-readiness.md) before describing any of it as production-ready.
 
 **Proposed version: 0.2.0.** `web/package.json` still says `0.1.0` and this repository records no published release or tag, so the baseline is `origin/main`. The release adds many user-facing features and new database migrations, so it should be a minor bump. It removes no public API or CLI command in this range (see Breaking changes), so it does not need a major bump. The version has not been changed in `package.json`; the release owner should set it when cutting the release.
 

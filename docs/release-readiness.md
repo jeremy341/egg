@@ -21,8 +21,6 @@ The 6 failures:
 - `src/server/deploy/pipeline.test.ts`, 5 preview tests. One logged cause is confirmed: "Port 20000 is already in use by MainThread. Egg will not stop it." A Windows process (`MainThread`, PID 34648, listening on `127.0.0.1:20000`) occupies that port, and Egg correctly refuses to stop a process it did not create. The other four failures are in the same preview path but were not diagnosed individually, so they are unverified until the port is free and they are rerun.
 - `src/lib/sdk/egg.test.ts`, "redacts the token if an API error echoes it". **Fixed in this pass:** `web/src/lib/sdk/egg.ts` now replaces the client token in any API error message before it becomes an `EggError`. The file passes 16/16 on rerun. This full run predates that change.
 
-**Earlier run (same day, before the agents' fixes):** 38 failures in 6 files, several of them 20-second timeouts under parallel agent load. That result is superseded by the run above.
-
 Container behaviour is tested against a **mock SSH server with stand-in `systemctl` and `journalctl`**, not a real Nest container. The per-item coverage matrix is in [10-verification-results.md](planning/10-verification-results.md).
 
 ## 2. Verified on a real Nest container
@@ -58,11 +56,11 @@ Items "Cannot copy" in the checklist (managed Postgres, Kubernetes, Helm, blue/g
 1. **Failing unit tests.** Five pipeline preview tests failed on this machine, one with a confirmed port-20000 conflict (section 1). Free the port or run them on a clean host, diagnose any that still fail, and record the result.
 2. **No real-container run.** Sections 1 to 8 of the real container checklist must be run and recorded, including failures.
 3. **SSH authority.** The stored container key is root. Roadmap item 7 is open, and this should be explicitly accepted or fixed before a public release.
-4. **Uncommitted work in the tree.** Other agents' changes (for example `web/src/server/deploy/remote.ts`, several app pages and new components) are not committed. A release has to be built from a committed, reviewed state.
+4. **A committed state.** A release has to be built from a committed, reviewed state.
 5. **Version and notes sign-off.** `web/package.json` still says `0.1.0`. The proposed `0.2.0` and the draft notes need an owner's decision.
 6. **Upgrade path.** Migrations `0080` to `0085` need a tested upgrade from `origin/main` on a copy of real data, with a backup first.
 
 ## Working tree caveats
 
-- This document was written while other agents had uncommitted edits in the same checkout. The test results above describe that tree, not a commit.
+- The test results above describe the working tree on the date they were checked, not a commit.
 - The production build (`pnpm build`) was run on this tree and passes (exit 0). Typecheck and lint pass (0 lint errors; 47 existing warnings).

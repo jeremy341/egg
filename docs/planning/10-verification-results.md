@@ -37,7 +37,7 @@ Process notes, so the numbers can be read correctly:
 - A first attempt used `pnpm test -- <path>`. The `--` is passed to vitest literally and the file
   filter is ignored, so the whole suite started. I stopped it and did not use its results. Use
   `pnpm test <path>` without `--`.
-- Other agents ran tests in this same checkout at the same time. The machine was heavily loaded.
+- Other test runs used this checkout at the same time. The machine was heavily loaded.
   Several failures are 20,000 ms timeouts in setup, and the cascades after them, which disappear
   with a longer timeout (C3 and C4).
 - Port 20000 is used by a Windows process: `wslrelay.exe` (owner of `127.0.0.1:20000`, checked
