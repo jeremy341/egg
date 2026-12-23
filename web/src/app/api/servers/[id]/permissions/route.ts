@@ -37,7 +37,7 @@ export const PUT = handle<Ctx>(async (req, { params }) => {
   if (turningOn && !(await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), user.id))) {
     throw new HttpError(
       403,
-      `Confirm with Hack Club first. Turning this on needs a sign-in in the last ${Math.round(REAUTH_WINDOW_MS / 60000)} minutes.`,
+      `Confirm your sign-in first. Turning this on needs a sign-in in the last ${Math.round(REAUTH_WINDOW_MS / 60000)} minutes.`,
       "reauth_required",
     );
   }

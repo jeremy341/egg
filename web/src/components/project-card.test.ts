@@ -10,7 +10,7 @@ const worker: ProjectView = {
   prebuiltImage: null,
   dockerTargetStage: null, watchPathsInclude: [], watchPathsExclude: [], buildArgNames: [],
   healthPath: "/", autoDeploy: false, deletionProtected: false, buildLocation: "container", hookActive: false,
-  hookCreatedAt: null, notify: null, serverId: "server-1", nestUsername: "sam",
+  hookCreatedAt: null, notify: null, serverId: "server-1", serverHost: "hackclub.app", nestUsername: "sam",
   lastShaFull: null, latestDeploymentId: null, monitorSince: null, analyticsKey: null,
   statusUrl: null, homepageFeed: false, homepageFeedPossible: false,
   slug: "queue-worker", name: "Queue worker", workloadKind: "worker", listenPort: null,

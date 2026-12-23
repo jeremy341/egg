@@ -110,7 +110,7 @@ export function AdminUsers() {
     <div className="motion-enter space-y-6">
       <PageHeader
         title="Accounts"
-        description="Find an account by name or Hack Club ID. Bans give the account 15 days of normal use, then block its writes. Reads and exports keep working."
+        description="Find an account by name or account ID. Bans give the account 15 days of normal use, then block its writes. Reads and exports keep working."
       />
 
       {error ? (
@@ -132,7 +132,7 @@ export function AdminUsers() {
               id="account-search"
               type="search"
               autoComplete="off"
-              placeholder="Name or Hack Club ID"
+              placeholder="Name or account ID"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />

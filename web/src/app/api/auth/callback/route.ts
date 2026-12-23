@@ -64,6 +64,8 @@ export async function GET(req: NextRequest) {
 
   const saved = parseOauthCookie(raw);
   if (!saved) return back("invalid_request");
+  // A handshake started for another provider must never be finished here.
+  if (saved.k) return back("state_mismatch");
   if (!safeEqual(saved.s, state)) return back("state_mismatch");
 
   try {
@@ -96,7 +98,7 @@ export async function GET(req: NextRequest) {
       user.id,
       req.headers.get("user-agent"),
       req.cookies.get(SESSION_COOKIE)?.value,
-      { freshHackClubAuth: true }
+      { freshAuth: true }
     );
     const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
     res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));

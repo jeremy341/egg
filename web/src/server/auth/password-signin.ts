@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
-import { config, hackClubConfigured, localModeEnabled } from "@/server/config";
+import { config, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
 import { newId } from "@/server/crypto";
 import { hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-password";
 import { revokeOtherSessions } from "@/server/account";
@@ -47,6 +47,7 @@ export function normalizeEmail(input: unknown): string {
 
 export type SignInEnvironment = {
   hackClubConfigured: boolean;
+  oidcConfigured: boolean;
   devLogin: boolean;
   production: boolean;
   localMode: boolean;
@@ -55,6 +56,7 @@ export type SignInEnvironment = {
 export function signInEnvironment(): SignInEnvironment {
   return {
     hackClubConfigured: hackClubConfigured(),
+    oidcConfigured: oidcConfigured(),
     devLogin: config().DEV_LOGIN,
     production: process.env.NODE_ENV === "production",
     localMode: localModeEnabled(),
@@ -64,15 +66,18 @@ export function signInEnvironment(): SignInEnvironment {
 /**
  * The lockout rule. A password may be turned off only while the account has
  * another way to sign in:
- * - a Hack Club account (any id that is not `dev:` or `local:`) needs Hack Club
+ * - a Hack Club account (any id that is not `dev:`, `local:`, `pw:` or `oidc:`) needs Hack Club
  *   sign-in to be set up on this installation;
+ * - an account made with an email and a password (`pw:`) has no other way, so it is never allowed;
+ * - an OpenID Connect account (`oidc:`) needs the provider to be set up on this installation;
  * - a development account (`dev:`) needs the development sign-in, which exists
  *   only with DEV_LOGIN, outside production, and with local mode off (local
  *   mode puts a password in front of it);
  * - the local-mode owner (`local:`) has no other way, so it is never allowed.
  */
 export function hasOtherSignIn(user: { hackClubId: string }, env: SignInEnvironment): boolean {
-  if (user.hackClubId.startsWith("local:")) return false;
+  if (user.hackClubId.startsWith("local:") || user.hackClubId.startsWith("pw:")) return false;
+  if (user.hackClubId.startsWith("oidc:")) return env.oidcConfigured;
   if (user.hackClubId.startsWith("dev:")) return env.devLogin && !env.production && !env.localMode;
   return env.hackClubConfigured;
 }

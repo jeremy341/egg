@@ -14,6 +14,7 @@ import { requireUser } from "@/server/auth/current";
 import { projectResources, serverViews, usageHistory } from "@/server/queries";
 import { cn } from "@/lib/utils";
 import { METRIC_RANGES, metricRange, metricRangeHours, parseMetricRange } from "@/lib/metric-range";
+import { serverAddress } from "@/lib/site";
 
 export const metadata = { title: "Resources" };
 
@@ -95,10 +96,10 @@ async function ResourcesContent({ searchParams }: Props) {
               <FactLine>
                 {busiest.label} is the busiest, at {Math.round(busiest.pct)}%.
               </FactLine>
-              <span className="mt-0.5 block">{server.nestUsername}.hackclub.app</span>
+              <span className="mt-0.5 block">{serverAddress(server)}</span>
             </>
           ) : (
-            `CPU, memory and disk of ${server.nestUsername}.hackclub.app.`
+            `CPU, memory and disk of ${serverAddress(server)}.`
           )
         }
         actions={<DocsLink href="/docs/monitoring" topic="monitoring" className="max-sm:hidden" />}

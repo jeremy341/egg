@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
-import { isInstanceAdmin } from "@/server/admin-identity";
+import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
+import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
 
@@ -84,9 +85,25 @@ export async function setFlag(key: string, value: unknown, adminUserId: string):
   return { key, value: normalizedValue };
 }
 
-/** Block only new account provisioning; existing users may continue to sign in. */
+/**
+ * True while nobody administers this instance: no account named by SECURITY_REPORT_ADMIN_ID and no granted
+ * administrator. Such an instance is waiting for its owner to claim it with the setup token.
+ */
+export async function instanceUnclaimed(): Promise<boolean> {
+  if (instanceAdminId()) return false;
+  const db = await getDb();
+  const any = await db.select({ userId: schema.instanceAdmins.userId }).from(schema.instanceAdmins).limit(1).get();
+  return !any;
+}
+
+/**
+ * Block only new account provisioning; existing users may continue to sign in.
+ * SIGNUP_MODE=closed (environment) and the administrator's `signups_enabled` switch both close it.
+ * An unclaimed instance always lets an account be made, because the owner needs one to claim it.
+ */
 export async function assertSignupsEnabled(): Promise<void> {
-  if ((await getFlag("signups_enabled")) === "false") {
+  const closed = config().SIGNUP_MODE === "closed" || (await getFlag("signups_enabled")) === "false";
+  if (closed && !(await instanceUnclaimed())) {
     throw new HttpError(403, "Signups are disabled on this Egg instance.", "forbidden");
   }
 }

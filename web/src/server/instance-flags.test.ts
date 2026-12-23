@@ -1,14 +1,16 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { apiGetInstanceFlags, apiSetInstanceFlag } from "@/server/api-v1-instance-flags";
 import { endpointById } from "@/server/api-v1";
 import type { Principal } from "@/server/api-tokens";
+import { resetConfigForTests } from "@/server/config";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import {
   assertSignupsEnabled,
   getFlag,
   getInstanceFlags,
+  instanceUnclaimed,
   setFlag,
 } from "@/server/instance-flags";
 import { createServer } from "@/server/servers";
@@ -137,5 +139,81 @@ describe("instance flags", () => {
       code: "forbidden",
       message: "New server connections are disabled on this Egg instance.",
     });
+  });
+});
+
+describe("unclaimed instance and signups", () => {
+  function setEnv(name: string, value: string) {
+    vi.stubEnv(name, value);
+    resetConfigForTests();
+  }
+
+  beforeEach(() => {
+    setEnv("SECURITY_REPORT_ADMIN_ID", "");
+    setEnv("SIGNUP_MODE", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetConfigForTests();
+  });
+
+  async function grantAdmin() {
+    await ctx.db.insert(schema.instanceAdmins).values({
+      userId: grantedAdminId,
+      grantedBy: null,
+      grantedAt: new Date(),
+    });
+  }
+
+  it("is unclaimed with no environment administrator and no granted administrator", async () => {
+    expect(await instanceUnclaimed()).toBe(true);
+  });
+
+  it("is claimed once SECURITY_REPORT_ADMIN_ID is set", async () => {
+    setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
+    expect(await instanceUnclaimed()).toBe(false);
+  });
+
+  it("is claimed once an administrator is granted", async () => {
+    await grantAdmin();
+    expect(await instanceUnclaimed()).toBe(false);
+  });
+
+  it("is open to signups by default", async () => {
+    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
+  });
+
+  it("refuses signups when SIGNUP_MODE is closed on a claimed instance", async () => {
+    setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
+    setEnv("SIGNUP_MODE", "closed");
+    await expect(assertSignupsEnabled()).rejects.toMatchObject({
+      status: 403,
+      code: "forbidden",
+      message: "Signups are disabled on this Egg instance.",
+    });
+  });
+
+  it("refuses signups when the signups_enabled flag is false on a claimed instance", async () => {
+    setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
+    await setFlag("signups_enabled", "false", adminId);
+    setEnv("SECURITY_REPORT_ADMIN_ID", "");
+    // Grant an administrator so the instance is claimed without the environment account.
+    await grantAdmin();
+    await expect(assertSignupsEnabled()).rejects.toMatchObject({ status: 403, code: "forbidden" });
+  });
+
+  it("allows signups when SIGNUP_MODE is closed but the instance is unclaimed", async () => {
+    setEnv("SIGNUP_MODE", "closed");
+    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
+  });
+
+  it("allows signups when signups_enabled is false but the instance is unclaimed", async () => {
+    // Set the flag while the environment administrator exists, then leave the instance unclaimed.
+    setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
+    await setFlag("signups_enabled", "false", adminId);
+    setEnv("SECURITY_REPORT_ADMIN_ID", "");
+    expect(await instanceUnclaimed()).toBe(true);
+    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
   });
 });

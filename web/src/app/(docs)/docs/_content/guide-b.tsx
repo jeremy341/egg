@@ -117,7 +117,7 @@ const SWITCH_OFF: [string, ReactNode][] = [
     "403. Turn on Removing leftovers. Leftovers stay listed while it is off.",
   ],
   [
-    "Confirm with Hack Club first. Turning this on needs a sign-in in the last 5 minutes.",
+    "Confirm your sign-in first. Turning this on needs a sign-in in the last 5 minutes.",
     "403. Flip the switch again. It sends you through Hack Club and back to Account, where the switch is applied.",
   ],
 ];
@@ -1078,8 +1078,8 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       <P>
         Hack Club is the way to sign in until you add another. The <B>Sign in with a password</B> card on Account
         can also turn on sign-in with your email and a password. It is off until you turn it on. You can turn it on
-        only within 5 minutes of a Hack Club sign-in. If your last one is older, Egg answers “Confirm with Hack Club
-        first. Turning on password sign-in needs a sign-in in the last 5 minutes.” Sign in with Hack Club again, then
+        only within 5 minutes of a sign-in. If your last one is older, Egg answers “Confirm your sign-in
+        first. Turning on password sign-in needs a sign-in in the last 5 minutes.” Sign in again, then
         retry. The account must share an email address with Egg, the password needs at least 12 characters, and Egg
         shows a recovery key during setup, which you confirm you saved before the password is accepted. You cannot turn it
         off if it would leave you with no way to sign in.

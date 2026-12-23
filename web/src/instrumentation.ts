@@ -16,6 +16,13 @@ function workerConcurrency(): number {
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
 
+  // While nobody administers this instance, print the one-time setup token so the owner can claim it.
+  const claimState = globalThis as unknown as { __eggClaimAnnounced?: boolean };
+  if (!claimState.__eggClaimAnnounced) {
+    claimState.__eggClaimAnnounced = true;
+    void import("@/server/setup-claim").then((m) => m.announceSetupToken());
+  }
+
   const cleanupState = globalThis as unknown as { __eggCleanupWorker?: unknown };
   if (!cleanupState.__eggCleanupWorker) {
     const { startCleanupWorker } = await import("@/server/cleanup");

@@ -19,6 +19,9 @@ const bool = z
   .default("0")
   .transform((v) => v === "1" || v === "true");
 
+/** An environment line left empty (`NAME=`) counts as not set, which is how compose files disable an option. */
+const blankIsUnset = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
+
 /**
  * Whether to believe the proxy headers (X-Forwarded-For, X-Real-IP) for client addresses.
  * Off unless TRUST_PROXY is 1 or true. Turn it on only when every request reaches Egg
@@ -56,6 +59,39 @@ const schema = z
 
     HACKCLUB_CLIENT_ID: z.string().optional(),
     HACKCLUB_CLIENT_SECRET: z.string().optional(),
+
+    /**
+     * Who may create a new account. `open` is how Egg has always behaved (the admin switch
+     * `signups_enabled` can still close it). `closed` refuses every new account, whichever
+     * sign-in method is used; people who already have an account keep signing in. The first
+     * administrator of an empty instance is claimed with the setup token and is not affected.
+     */
+    SIGNUP_MODE: z.preprocess(blankIsUnset, z.enum(["open", "closed"]).default("open")),
+    /**
+     * Let people make an account with an email address and a password, with no outside
+     * identity provider. Off unless set. Accounts made this way use the `pw:` id prefix.
+     */
+    PASSWORD_ACCOUNTS: bool,
+    /**
+     * Any OpenID Connect provider (Keycloak, Authentik, Google, Dex, Zitadel, Okta, ...).
+     * Set the issuer, client id and client secret together; Egg finds the endpoints from
+     * `<issuer>/.well-known/openid-configuration`. Accounts use the `oidc:` id prefix.
+     */
+    AUTH_OIDC_ISSUER: z.preprocess(blankIsUnset, z.string().trim().url().optional()),
+    AUTH_OIDC_CLIENT_ID: z.preprocess(blankIsUnset, z.string().trim().optional()),
+    AUTH_OIDC_CLIENT_SECRET: z.preprocess(blankIsUnset, z.string().optional()),
+    /** Button text: "Continue with <name>". */
+    AUTH_OIDC_NAME: z.preprocess(blankIsUnset, z.string().trim().min(1).max(40).default("your identity provider")),
+    AUTH_OIDC_SCOPES: z.preprocess(blankIsUnset, z.string().trim().default("openid profile email")),
+    /** Believe the provider's email even when it does not send `email_verified`. */
+    AUTH_OIDC_TRUST_EMAIL: bool,
+    /** Comma-separated email domains allowed to sign in. Empty means any account at the provider. */
+    AUTH_OIDC_ALLOWED_DOMAINS: z.preprocess(blankIsUnset, z.string().optional()),
+    /**
+     * Lets the first person claim an empty instance as its administrator. If unset, Egg makes
+     * one when it starts with no administrator and prints it to the server log. 16+ characters.
+     */
+    SETUP_TOKEN: z.preprocess(blankIsUnset, z.string().trim().min(16, "SETUP_TOKEN must be at least 16 characters").optional()),
     /** Local development only: sign in as a fake user without Hack Club Auth. */
     DEV_LOGIN: bool,
     /**
@@ -108,6 +144,23 @@ const schema = z
           "LOCAL_MODE cannot be combined with Hack Club credentials. " +
           "Unset HACKCLUB_CLIENT_ID and HACKCLUB_CLIENT_SECRET, or turn LOCAL_MODE off, " +
           "so local sign-in cannot drift into OAuth.",
+      });
+    }
+    const oidc = [c.AUTH_OIDC_ISSUER, c.AUTH_OIDC_CLIENT_ID, c.AUTH_OIDC_CLIENT_SECRET].filter(Boolean).length;
+    if (oidc !== 0 && oidc !== 3) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["AUTH_OIDC_ISSUER"],
+        message: "Set AUTH_OIDC_ISSUER, AUTH_OIDC_CLIENT_ID and AUTH_OIDC_CLIENT_SECRET together, or none of them.",
+      });
+    }
+    if (c.LOCAL_MODE && (oidc === 3 || c.PASSWORD_ACCOUNTS)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["LOCAL_MODE"],
+        message:
+          "LOCAL_MODE is the one-person setup and cannot be combined with an OpenID Connect provider or PASSWORD_ACCOUNTS. " +
+          "Turn LOCAL_MODE off to run an instance with several accounts.",
       });
     }
     if (!c.LOCAL_MODE || c.LOCAL_MODE_ALLOW_REMOTE) return;
@@ -167,6 +220,30 @@ export function localModeEnabled() {
 export function hackClubConfigured() {
   const c = config();
   return Boolean(c.HACKCLUB_CLIENT_ID && c.HACKCLUB_CLIENT_SECRET);
+}
+
+/** True when a generic OpenID Connect provider is fully configured. */
+export function oidcConfigured() {
+  const c = config();
+  return Boolean(c.AUTH_OIDC_ISSUER && c.AUTH_OIDC_CLIENT_ID && c.AUTH_OIDC_CLIENT_SECRET);
+}
+
+/** True when people can make an account with an email and a password. */
+export function passwordAccountsEnabled() {
+  return config().PASSWORD_ACCOUNTS;
+}
+
+/**
+ * Every way someone can sign in on this instance. Used by the login page, the sign-in lockout
+ * rule and the doctor, so they cannot disagree about what is available.
+ */
+export function signInMethods() {
+  return {
+    hackClub: hackClubConfigured(),
+    oidc: oidcConfigured(),
+    passwordAccounts: passwordAccountsEnabled(),
+    local: localModeEnabled(),
+  };
 }
 
 export function githubConfigured() {

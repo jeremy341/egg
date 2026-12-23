@@ -34,6 +34,7 @@ import { AlertRulesCard } from "@/components/alert-rules-card";
 import { ProjectMembersCard } from "@/components/project-members-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
+import { serverAddress } from "@/lib/site";
 
 type EnvVar = { id: string; key: string; target: "all" | "production" | "preview" };
 
@@ -253,7 +254,7 @@ export function ProjectSettings({
       <PageHeader
         leading={<PixelAvatar seed={project.slug} size={40} />}
         title="Settings"
-        description={`${project.name} on ${project.nestUsername}.hackclub.app`}
+        description={`${project.name} on ${serverAddress({ host: project.serverHost, nestUsername: project.nestUsername })}`}
       />
       <div className="grid gap-10 lg:grid-cols-[176px_minmax(0,720px)]">
         <SettingsNav />
@@ -555,7 +556,7 @@ export function ProjectSettings({
                 checked={removeRemote}
                 onChange={(e) => setRemoteRemoval(e.target.checked)}
               />
-              Also stop the service and delete releases on {project.nestUsername}.hackclub.app
+              Also stop the service and delete releases on {serverAddress({ host: project.serverHost, nestUsername: project.nestUsername })}
             </label>
             <div className="mb-4 grid gap-3 text-[13px] sm:grid-cols-2">
               <div>

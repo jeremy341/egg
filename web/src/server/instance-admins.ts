@@ -18,7 +18,7 @@ export async function requireAdmin(actorId: string, freshSignIn: boolean): Promi
     throw new HttpError(403, "Only an instance administrator can change administrators.", "forbidden");
   }
   if (!freshSignIn) {
-    throw new HttpError(403, "Sign in with Hack Club again to change administrators.", "reauth_required");
+    throw new HttpError(403, "Sign in again to change administrators.", "reauth_required");
   }
 }
 

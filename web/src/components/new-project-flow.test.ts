@@ -7,7 +7,7 @@ vi.mock("@/components/api", () => ({ api: vi.fn() }));
 
 import { NewProjectFlow, type GithubState } from "@/components/new-project-flow";
 
-const servers = [{ id: "s1", nestUsername: "sam-r", status: "connected" }];
+const servers = [{ id: "s1", host: "hackclub.app", nestUsername: "sam-r", status: "connected" }];
 
 const flow = (github: GithubState) =>
   renderToStaticMarkup(

@@ -57,7 +57,7 @@ async function requireFreshSignIn(req: NextRequest, userId: string) {
   if (!(await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), userId))) {
     throw new HttpError(
       403,
-      `Confirm with Hack Club first. Turning on password sign-in needs a sign-in in the last ${Math.round(REAUTH_WINDOW_MS / 60000)} minutes.`,
+      `Confirm your sign-in first. Turning on password sign-in needs a sign-in in the last ${Math.round(REAUTH_WINDOW_MS / 60000)} minutes.`,
       "reauth_required"
     );
   }

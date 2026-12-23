@@ -7,12 +7,17 @@ import {
   checkDatabaseUrl,
   checkDataFolder,
   checkEnvFile,
+  checkLocalMode,
   checkNode,
+  checkOidc,
   checkOs,
+  checkPlainHttp,
   checkPnpm,
   checkPort,
   checkProxy,
+  checkSetupToken,
   checkSignIn,
+  checkSignupMode,
   dataDirFromDatabaseUrl,
   formatResults,
   hasBlocker,
@@ -255,6 +260,123 @@ describe("sign-in", () => {
   it("counts DEV_LOGIN only in development", () => {
     expect(checkSignIn({ env: { DEV_LOGIN: "1" }, dev: true }).ok).toBe(true);
     expect(checkSignIn({ env: { DEV_LOGIN: "1" }, dev: false }).ok).toBe(false);
+  });
+});
+
+const OIDC_FULL = {
+  AUTH_OIDC_ISSUER: "https://login.example.com/realms/egg",
+  AUTH_OIDC_CLIENT_ID: "egg",
+  AUTH_OIDC_CLIENT_SECRET: "S".repeat(40),
+};
+
+describe("sign-in methods", () => {
+  it("warns when no way to sign in is configured, and says what to add", () => {
+    const r = checkSignIn({ env: {}, dev: false });
+    expect(r).toMatchObject({ ok: false, severity: "warning", message: "No way to sign in is set up" });
+    expect(r.fix).toContain("PASSWORD_ACCOUNTS=1");
+  });
+
+  it("passes with password accounts or a complete OpenID Connect setup, and not with a partial one", () => {
+    expect(checkSignIn({ env: { PASSWORD_ACCOUNTS: "1" }, dev: false }).ok).toBe(true);
+    expect(checkSignIn({ env: OIDC_FULL, dev: false }).ok).toBe(true);
+    expect(checkSignIn({ env: { AUTH_OIDC_ISSUER: "https://login.example.com" }, dev: false }).ok).toBe(false);
+  });
+});
+
+describe("OpenID Connect", () => {
+  it("is optional when none of its values are set", () => {
+    expect(checkOidc({ env: {} })).toMatchObject({ ok: true, name: "OpenID Connect" });
+  });
+
+  it("fails and names the missing values when only some are set", () => {
+    const r = checkOidc({ env: { AUTH_OIDC_ISSUER: "https://login.example.com", AUTH_OIDC_CLIENT_ID: "egg" } });
+    expect(r).toMatchObject({ ok: false, severity: "blocker" });
+    expect(r.message).toContain("AUTH_OIDC_CLIENT_SECRET");
+    expect(r.message).not.toContain("AUTH_OIDC_CLIENT_ID");
+    expect(r.fix).toContain("remove all three");
+  });
+
+  it("passes with all three over https and never prints the secret", () => {
+    const r = checkOidc({ env: OIDC_FULL });
+    expect(r).toMatchObject({ ok: true, message: "Set up with https://login.example.com" });
+    expect(JSON.stringify(r)).not.toContain("S".repeat(40));
+  });
+
+  it("needs https for the issuer, except for a local address", () => {
+    const remote = checkOidc({ env: { ...OIDC_FULL, AUTH_OIDC_ISSUER: "http://login.example.com" } });
+    expect(remote).toMatchObject({ ok: false, severity: "blocker" });
+    expect(remote.message).toContain("must use https");
+    expect(checkOidc({ env: { ...OIDC_FULL, AUTH_OIDC_ISSUER: "http://localhost:8080/realms/egg" } }).ok).toBe(true);
+    expect(checkOidc({ env: { ...OIDC_FULL, AUTH_OIDC_ISSUER: "http://127.0.0.1:8080" } }).ok).toBe(true);
+  });
+});
+
+describe("LOCAL_MODE next to other sign-in settings", () => {
+  it("passes with LOCAL_MODE on its own, and with the others off", () => {
+    expect(checkLocalMode({ env: { LOCAL_MODE: "1" } }).ok).toBe(true);
+    expect(checkLocalMode({ env: { PASSWORD_ACCOUNTS: "1" } }).ok).toBe(true);
+  });
+
+  it("fails with password accounts or OpenID Connect", () => {
+    const withPasswords = checkLocalMode({ env: { LOCAL_MODE: "1", PASSWORD_ACCOUNTS: "1" } });
+    expect(withPasswords).toMatchObject({ ok: false, severity: "blocker" });
+    expect(withPasswords.message).toContain("PASSWORD_ACCOUNTS=1");
+    const withOidc = checkLocalMode({ env: { LOCAL_MODE: "1", ...OIDC_FULL } });
+    expect(withOidc.ok).toBe(false);
+    expect(withOidc.message).toContain("AUTH_OIDC_*");
+  });
+});
+
+describe("sign-ups", () => {
+  it("warns when anyone can make an account on a public address", () => {
+    const r = checkSignupMode({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "https://egg.example.com" } });
+    expect(r).toMatchObject({ ok: false, severity: "warning" });
+    expect(r.message).toContain("Anyone who can reach this site can make an account");
+    expect(r.fix).toContain("SIGNUP_MODE=closed");
+    expect(checkSignupMode({ env: { ...OIDC_FULL, APP_URL: "https://egg.example.com" } }).ok).toBe(false);
+  });
+
+  it("passes when sign-ups are closed, the address is local, or no self-service sign-in is on", () => {
+    expect(checkSignupMode({ env: { PASSWORD_ACCOUNTS: "1", SIGNUP_MODE: "closed", APP_URL: "https://egg.example.com" } }).ok).toBe(true);
+    expect(checkSignupMode({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "http://localhost:3000" } }).ok).toBe(true);
+    expect(checkSignupMode({ env: { APP_URL: "https://egg.example.com" } }).ok).toBe(true);
+  });
+});
+
+describe("plain http", () => {
+  it("warns for password or OpenID Connect sign-in on a public http address", () => {
+    const r = checkPlainHttp({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "http://egg.example.com" } });
+    expect(r).toMatchObject({ ok: false, severity: "warning" });
+    expect(r.message).toContain("clear text");
+    expect(r.fix).toContain("https");
+    expect(checkPlainHttp({ env: { ...OIDC_FULL, APP_URL: "http://egg.example.com" } }).ok).toBe(false);
+  });
+
+  it("passes on https, on localhost, and without password or OpenID Connect sign-in", () => {
+    expect(checkPlainHttp({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "https://egg.example.com" } }).ok).toBe(true);
+    expect(checkPlainHttp({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "http://localhost:3000" } }).ok).toBe(true);
+    expect(checkPlainHttp({ env: { APP_URL: "http://egg.example.com" } }).ok).toBe(true);
+  });
+});
+
+describe("setup token", () => {
+  it("is optional, and blank counts as not set", () => {
+    expect(checkSetupToken({ env: {} }).ok).toBe(true);
+    expect(checkSetupToken({ env: { SETUP_TOKEN: "   " } }).ok).toBe(true);
+  });
+
+  it("fails when shorter than 16 characters, ignoring spaces around it", () => {
+    const r = checkSetupToken({ env: { SETUP_TOKEN: "x".repeat(15) } });
+    expect(r).toMatchObject({ ok: false, severity: "blocker" });
+    expect(r.message).toContain("15 characters");
+    expect(checkSetupToken({ env: { SETUP_TOKEN: "  abc  " } }).message).toContain("3 characters");
+  });
+
+  it("passes with 16 characters and never prints the token", () => {
+    const token = "t".repeat(16);
+    const r = checkSetupToken({ env: { SETUP_TOKEN: token } });
+    expect(r.ok).toBe(true);
+    expect(JSON.stringify(r)).not.toContain(token);
   });
 });
 

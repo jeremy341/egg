@@ -21,7 +21,7 @@ describe("the homepage opt-in card", () => {
       expect(out, t).toContain(t);
     }
     expect(out).toContain("Never build logs, your server, ports, or environment variables");
-    expect(out).toContain("Never your Hack Club name or email");
+    expect(out).toContain("Never your name or email");
     expect(out).toContain("Someone");
     expect(out).toContain("Public GitHub repositories only");
     expect(out).toContain("separate from the public status page");

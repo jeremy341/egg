@@ -6,7 +6,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push:
 vi.mock("next/link", () => ({ default: ({ children, ...rest }: { children: unknown; href: string }) => createElement("a", rest, children as never) }));
 import { Configure } from "@/components/new-project-flow";
 
-const servers = [{ id: "s1", nestUsername: "sam", status: "connected" }];
+const servers = [{ id: "s1", host: "hackclub.app", nestUsername: "sam", status: "connected" }];
 const render = (installationId: number | null) =>
   renderToStaticMarkup(
     createElement(Configure, {

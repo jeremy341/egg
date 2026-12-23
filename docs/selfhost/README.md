@@ -20,7 +20,7 @@ To change the name, colours, ports or build memory, see [customising.md](customi
 | --- | --- | --- | --- |
 | **A. On this computer** (local mode) | One person, using Egg privately on a laptop or desktop. | A local password. You set it on your first visit, with a recovery key from `.env.local`. No outside account. | `pnpm egg start` |
 | **B. On your own server** (Docker Compose and Caddy) | One person, or a small group you trust, who want Egg reachable at a domain with HTTPS. | Hack Club, if you set `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`. Or local mode for one owner, if you set `LOCAL_MODE_ALLOW_REMOTE=1` and keep the site behind your own access control. | `docker compose up -d --build` |
-| **C. A shared instance with sign-in** (several people) | A group where each person has their own account, projects and servers. | Hack Club only. Without Hack Club there is exactly one account (see "More than one person"). | Same as B, with the Hack Club values set |
+| **C. A shared instance with sign-in** (several people) | A group where each person has their own account, projects and servers. | Any OpenID Connect provider (`AUTH_OIDC_*`), password accounts (`PASSWORD_ACCOUNTS=1`), or Hack Club. Hack Club is optional. See [INDEPENDENCE.md](INDEPENDENCE.md). | Same as B, with one of those sign-in methods set |
 | **D. A trial with a stand-in server** | You want to see a deploy work with no Nest account and no server. | Any of the above. | `pnpm fake-nest`, next to A |
 
 Where your apps run is a separate choice:
@@ -145,10 +145,12 @@ To undo it, run `pnpm run service:remove`. It stops the service and deletes the 
 
 ## How sign-in works
 
-Egg has four ways to sign in. Which ones you see depends on the settings.
+Egg has several ways to sign in. Which ones you see depends on the settings. To run without Hack Club, see [INDEPENDENCE.md](INDEPENDENCE.md).
 
 | Method | Turned on by | Who can use it |
 | --- | --- | --- |
+| **OpenID Connect provider** | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_CLIENT_SECRET`, all set | Anyone your provider lets in. Optionally limited by `AUTH_OIDC_ALLOWED_DOMAINS`. |
+| **Password accounts** | `PASSWORD_ACCOUNTS=1` | Anyone who creates an account with an email and a password. `SIGNUP_MODE=closed` stops new accounts. |
 | **Hack Club** | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`, both set | Anyone with a Hack Club account who can open your site. |
 | **Local password** (local mode) | `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` | One account, called "Owner". |
 | **Email and password** | The person turns it on in Account | Only an account that already has an email address. See "Password sign-in needs Hack Club". |
@@ -160,7 +162,7 @@ The login page changes with the settings.
 
 | Settings | What you see |
 | --- | --- |
-| Nothing set up | A disabled **Continue with Hack Club** button and the note "Hack Club sign-in is not set up on this installation yet." |
+| Nothing set up | A disabled **Continue with Hack Club** button and the note "Sign-in is not set up on this installation yet." |
 | Local mode only | The local form. No Hack Club button. |
 | Hack Club only | **Continue with Hack Club**, and a line that says Hack Club only confirms who you are. |
 | Both | The local form above the **Continue with Hack Club** button. |
@@ -168,7 +170,7 @@ The login page changes with the settings.
 
 Every version also has a **Sign in with a password** link. It opens an email and password form. In local mode no account can use that form, because the local owner has no email address (see below).
 
-If Hack Club is not set up and someone opens `/api/auth/login`, Egg sends them back to the login page with the same message.
+If no sign-in method is set up and someone opens `/api/auth/login`, Egg sends them back to the login page with the same message.
 
 ### Run without Hack Club
 
@@ -203,6 +205,8 @@ How Egg gets the fresh sign-in depends on the settings:
 
 | Settings | What happens when you turn on Terminal or File changes |
 | --- | --- |
+| Your account is a password account | Egg shows a page that asks for your password again. |
+| Your account came from an OpenID Connect provider | Egg sends you to the provider to sign in again, and asks it for a login from the last 5 minutes. It must be the same provider account. If the provider cannot be reached, Egg returns to Account with `?reauth=provider_unreachable`. |
 | Hack Club set up | Egg sends you to Hack Club to sign in again. It must be the same Hack Club account. |
 | Hack Club not set up, `LOCAL_MODE=1` | Local mode has no re-prompt at all: there is no second password entry to confirm with. Egg marks the session freshly signed in and returns straight to the switch. |
 | Hack Club not set up, `DEV_LOGIN=1` outside production | The same: no prompt. |
@@ -225,9 +229,9 @@ So **without Hack Club, email and password sign-in cannot be turned on.** The on
 
 ### More than one person
 
-- Egg has no sign-up form and no invitation to join an instance. A person gets an account by signing in.
+- Egg has no invitation to join an instance. A person gets an account by signing in, or by creating one on the login page when `PASSWORD_ACCOUNTS=1` is set.
 - With Hack Club set up, anyone with a Hack Club account who can open your site gets their own account. Nothing in the code limits who. If the site is public, put it behind your own access control, or do not share the address.
-- Without Hack Club, a production instance has exactly one account, the local owner. There is no other way to create one. Run one Egg per person, or set up Hack Club Auth.
+- Without an outside provider, a production instance has exactly one account, the local owner, unless you set `PASSWORD_ACCOUNTS=1` or an OpenID Connect provider. Local mode cannot be combined with either. See [INDEPENDENCE.md](INDEPENDENCE.md).
 - Nobody has special rights from being first. The `/admin` dashboard belongs to the account whose id you put in `SECURITY_REPORT_ADMIN_ID` (see "Security notes"). To find an id, sign in and open `/api/me`.
 - Servers and projects belong to the account that created them.
 
@@ -445,8 +449,16 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `LOCAL_MODE_ALLOW_REMOTE` | `0` | `1` lets `LOCAL_MODE` run when `APP_URL` is not local. Does nothing when `LOCAL_MODE` is off. | Local mode on a server, behind your own access control. |
 | `HACKCLUB_CLIENT_ID`, `HACKCLUB_CLIENT_SECRET` | empty | Hack Club Auth app credentials. Both must be set for the Hack Club button to work. | You want Hack Club sign-in, or more than one account. |
 | `DEV_LOGIN` | `0` | `1` shows a fake sign-in with a name field. Works only with `pnpm dev`; ignored in a production build. | Developing Egg only. |
+| `PASSWORD_ACCOUNTS` | `0` | `1` lets people create accounts with an email and a password. Cannot be combined with `LOCAL_MODE`. See [INDEPENDENCE.md](INDEPENDENCE.md). | Several people, without Hack Club or an identity provider. |
+| `SIGNUP_MODE` | `open` | `closed` stops new accounts from every sign-in method. People who already have an account keep signing in. While nobody administers the instance, sign-up stays open so the first person can claim it. | You want to stop new people joining. |
+| `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID`, `AUTH_OIDC_CLIENT_SECRET` | empty | An OpenID Connect provider. All three must be set together. | You sign in through your own identity provider. |
+| `AUTH_OIDC_NAME` | `your identity provider` | The name on the login button: "Continue with {name}". | You use OpenID Connect. |
+| `AUTH_OIDC_SCOPES` | `openid profile email` | The scopes Egg asks for. `openid` is always added. | Your provider needs different scopes. |
+| `AUTH_OIDC_TRUST_EMAIL` | `0` | `1` accepts the provider's email address as verified even when the provider does not say so. Accounts are never merged by email. | Your provider does not send `email_verified`. |
+| `AUTH_OIDC_ALLOWED_DOMAINS` | empty | A comma-separated list of email domains that may sign in. | You want to limit sign-in to some domains. |
+| `SETUP_TOKEN` | derived from `APP_SECRET` | At least 16 characters. The token that claims an instance with no administrator, shown in the server log while the instance is unclaimed. | You want to choose the claim token yourself. |
 | `SECURITY_REPORT_ADMIN_ID` | empty | The exact database id of the instance administrator. Turns on `/admin` and the private report inbox for that account. | You want an administrator account. |
-| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives sign-in and security events. Egg sends a signed POST; a failed delivery is dropped, so do not rely on it for alerts. | You want an external event sink. |
+| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives each organization invitation email as a JSON POST (`to`, `subject`, `text`). The request is not signed and a failed delivery is dropped; without it, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
 
 ### Behind a proxy
 
@@ -783,7 +795,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 | `<version> is too old (needs >=22.13.0)` | Node.js is too old. | Install a newer Node.js. |
 | `.env.local is missing` | No settings file. | Run `pnpm run setup`. |
 | "pnpm was not found on the PATH" (a warning) | pnpm is not installed. | Run `corepack enable`, or install pnpm. |
-| `No way to sign in is set up` (a warning) | No `LOCAL_MODE=1` and no Hack Club keys. The doctor counts `DEV_LOGIN` only with `--dev`. | Add `LOCAL_MODE=1` to `.env.local`, or set the Hack Club keys. |
+| `No way to sign in is set up` (a warning) | No `LOCAL_MODE=1`, no Hack Club keys, no `AUTH_OIDC_*` values and no `PASSWORD_ACCOUNTS=1`. The doctor counts `DEV_LOGIN` only with `--dev`. | Add `LOCAL_MODE=1` to `.env.local`, or set one of the others. |
 | Deployments stay Queued | No worker is running. | Set `RUN_WORKER=1` and restart, or run `pnpm worker`. With Compose, run `docker compose ps` and `docker compose logs worker`. |
 | A deployment stays Building/Deploying and its job lease is old | The worker stopped renewing its lease. Egg leaves the job blocking because a remote SSH command may continue after its worker disconnects. | Follow **Recovering a stale deployment** below. |
 
@@ -791,7 +803,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 
 | You see | Why | Fix |
 | --- | --- | --- |
-| "Hack Club sign-in is not set up on this installation yet." | The Hack Club keys are not set. | Set them, or use local mode. |
+| "Sign-in is not set up on this installation yet." | No sign-in method is set. | Set the Hack Club keys, the `AUTH_OIDC_*` values or `PASSWORD_ACCOUNTS=1`, or use local mode. |
 | No local form at all, only the disabled Hack Club button | `LOCAL_MODE` is not `1` or `true`, or Egg was not restarted after the change. | Edit `.env.local` and restart. |
 | The form asks for a recovery key and a new password, not for a password | No local password has been set yet, or you opened **Reset with the recovery key**. | Paste `LOCAL_MODE_SECRET` and choose a password. |
 | "The recovery key is incorrect. Check the private .env.local file." | The key you pasted is not `LOCAL_MODE_SECRET`. | Copy the value from `.env.local`. |

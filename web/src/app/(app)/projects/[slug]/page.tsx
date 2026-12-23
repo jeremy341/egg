@@ -29,6 +29,7 @@ import { requireUser } from "@/server/auth/current";
 import { currentProblems } from "@/server/current-problems";
 import { projectDailyActivity } from "@/server/heatmap";
 import { deploymentViews, projectMetrics, projectRightSize, projectViews, serverViews } from "@/server/queries";
+import { serverAddress } from "@/lib/site";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -273,7 +274,7 @@ async function ProjectContent({ params }: Props) {
             <p className="mx-auto mt-1 max-w-[46ch] text-muted-foreground">
               Press Deploy and Egg builds{" "}
               <span className="font-mono text-[13px]">{project.branch}</span> and starts it on{" "}
-              {project.nestUsername}.hackclub.app. The build log opens as it runs.
+              {serverAddress({ host: project.serverHost, nestUsername: project.nestUsername })}. The build log opens as it runs.
             </p>
           </div>
         )}

@@ -20,6 +20,7 @@ import { LocalPasswordCard } from "@/components/local-password-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { PasswordSignInCard } from "@/components/password-signin-card";
 import { hasOtherSignIn, passwordCredential, signInEnvironment } from "@/server/auth/password-signin";
+import { serverAddress } from "@/lib/site";
 
 export const metadata = { title: "Account" };
 
@@ -55,7 +56,7 @@ export default async function AccountPage() {
         <Card
           id="profile-heading"
           title="Profile"
-          description="Your Hack Club details come from your Hack Club account. Change them there."
+          description="Your name and email come from the account you sign in with. Change them there."
         >
           <dl className="hairline-y overflow-hidden rounded-md shadow-border-base">
             <Row label="Shown as">
@@ -65,7 +66,7 @@ export default async function AccountPage() {
                 Change in Settings
               </Link>
             </Row>
-            <Row label="Hack Club name">{user.name}</Row>
+            <Row label="Name">{user.name}</Row>
             <Row label="Email">{user.email ?? "Not shared"}</Row>
           </dl>
         </Card>
@@ -102,7 +103,7 @@ export default async function AccountPage() {
         <ContainerPermissionsSection
           servers={servers.map((s) => ({
             id: s.id,
-            label: s.host === "hackclub.app" ? `${s.nestUsername}.hackclub.app` : s.host,
+            label: serverAddress(s),
             nestUsername: s.nestUsername,
             // Anything missing falls back to the defaults, so the terminal is never shown as on by mistake.
             permissions: normalizePermissions(permissionsOf(s)),

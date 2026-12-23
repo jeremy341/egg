@@ -76,7 +76,7 @@ export async function createSession(
   userId: string,
   userAgent?: string | null,
   replacing?: string,
-  options: { freshHackClubAuth?: boolean } = {}
+  options: { freshAuth?: boolean; /** @deprecated use `freshAuth` */ freshHackClubAuth?: boolean } = {}
 ): Promise<{ token: string; expiresAt: Date }> {
   const db = await getDb();
   if (replacing) await db.delete(schema.sessions).where(eq(schema.sessions.id, sha256Hex(replacing)));
@@ -88,7 +88,7 @@ export async function createSession(
     expiresAt,
     createdAt: new Date(),
     userAgent: userAgent?.slice(0, 200) ?? null,
-    freshAuthAt: options.freshHackClubAuth ? new Date() : null,
+    freshAuthAt: options.freshAuth || options.freshHackClubAuth ? new Date() : null,
   });
   // Opportunistic cleanup keeps the table small without a cron job.
   await db.delete(schema.sessions).where(lt(schema.sessions.expiresAt, new Date()));
@@ -135,10 +135,10 @@ export function sessionCookieOptions(expires: Date) {
   };
 }
 
-/** How long a Hack Club sign-in counts as "just now" for sensitive switches. */
+/** How long a sign-in counts as "just now" for sensitive switches, whichever method confirmed it. */
 export const REAUTH_WINDOW_MS = 5 * 60 * 1000;
 
-/** Record a fresh Hack Club sign-in on this session. Only ever for the session's own user. */
+/** Record a fresh sign-in on this session. Only ever for the session's own user. */
 export async function markFreshAuth(token: string, now = new Date()): Promise<void> {
   const db = await getDb();
   await db
@@ -148,7 +148,8 @@ export async function markFreshAuth(token: string, now = new Date()): Promise<vo
 }
 
 /**
- * True when this session confirmed with Hack Club within the window.
+ * True when this session confirmed its sign-in within the window (by Hack Club, the OpenID Connect
+ * provider, or the account's password, whichever applies to the account).
  * Pass `userId` at every authorization call site so a fresh session belonging
  * to another account can never satisfy someone else's step-up check.
  */

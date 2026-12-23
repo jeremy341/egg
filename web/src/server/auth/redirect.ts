@@ -25,6 +25,10 @@ const oauthCookie = z.object({
   n: z.string().optional(),
   /** Hash of the session token that started a reauth; required for reauth by the callback. */
   r: z.string().optional(),
+  /** Which provider started this: absent for Hack Club, `oidc` for a generic OpenID Connect provider. */
+  k: z.literal("oidc").optional(),
+  /** The OpenID Connect nonce the ID token must echo. */
+  x: z.string().optional(),
 });
 export type OauthCookie = z.infer<typeof oauthCookie>;
 

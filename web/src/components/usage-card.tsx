@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRightIcon } from "@phosphor-icons/react/dist/ssr";
 import { PixelMeter } from "@/components/pixel-kit";
 import type { ServerView } from "@/server/queries";
+import { serverAddress } from "@/lib/site";
 
 type Row = { label: string; used: number; total: number; display: string };
 
@@ -49,7 +50,7 @@ export function UsageCard({ server }: { server: ServerView | undefined }) {
             Container usage
           </h2>
           <p className="mt-0.5 truncate text-label text-muted-foreground">
-            {server ? `${server.nestUsername}.hackclub.app` : "No server connected"}
+            {server ? serverAddress(server) : "No server connected"}
           </p>
         </div>
         {server ? (

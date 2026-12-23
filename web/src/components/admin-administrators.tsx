@@ -90,7 +90,7 @@ export function AdminAdministrators() {
     <Card
       id="administrators-heading"
       title="Administrators"
-      description="Administrators can open the security inbox, this page and maintenance settings. Granting needs a verified email and a fresh Hack Club sign-in."
+      description="Administrators can open the security inbox, this page and maintenance settings. Granting needs a verified email and a fresh sign-in."
     >
       {listing ? (
         <ul className="hairline-y overflow-hidden rounded-md shadow-border-base">

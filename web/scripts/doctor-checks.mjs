@@ -19,6 +19,7 @@ export const DEFAULT_DATABASE_URL = "file:./data/egg.db";
 /** The port `next start` uses when APP_URL does not name one. */
 export const DEFAULT_PORT = 3000;
 export const MIN_SECRET_LENGTH = 32;
+export const MIN_SETUP_TOKEN_LENGTH = 16;
 
 const result = (name, ok, severity, message, fix = "") => ({ ok, name, message, fix: ok ? "" : fix, severity });
 
@@ -293,6 +294,28 @@ export function checkDatabaseUrl({ url }) {
   return result(name, false, "warning", "DATABASE_URL is not a file: URL, so this check cannot test saving to disk", "Use DATABASE_URL=file:./data/egg.db for a database on this computer.");
 }
 
+// ------------------------------------------------------------ sign-in options
+
+const isOn = (env, key) => ["1", "true"].includes(String(env?.[key] ?? "").trim().toLowerCase());
+const isSet = (env, key) => String(env?.[key] ?? "").trim() !== "";
+/** The three values that switch on a generic OpenID Connect provider. config.ts takes all three or none. */
+const OIDC_KEYS = ["AUTH_OIDC_ISSUER", "AUTH_OIDC_CLIENT_ID", "AUTH_OIDC_CLIENT_SECRET"];
+const oidcComplete = (env) => OIDC_KEYS.every((key) => isSet(env, key));
+/** Password accounts or OpenID Connect: the two ways a new person can make an account on their own. */
+const selfServiceSignUp = (env) => isOn(env, "PASSWORD_ACCOUNTS") || oidcComplete(env);
+const parseUrl = (text) => {
+  try {
+    return new URL(String(text ?? "").trim());
+  } catch {
+    return null;
+  }
+};
+/** APP_URL as a URL object, or null when it is not a web address (the Port check reports that). */
+const appUrl = (env) => {
+  const server = resolveServer(env?.APP_URL);
+  return server.ok ? new URL(server.url) : null;
+};
+
 /**
  * Can anyone sign in? A production build ignores DEV_LOGIN, so a fresh `pnpm run setup` file
  * alone gives no way in. `dev` is true when started with --dev.
@@ -302,7 +325,7 @@ export function checkDatabaseUrl({ url }) {
  */
 export function checkSignIn({ env, dev }) {
   const name = "Sign-in";
-  const on = (key) => ["1", "true"].includes(String(env?.[key] ?? "").trim());
+  const on = (key) => ["1", "true"].includes(String(env?.[key] ?? "").trim().toLowerCase());
   const set = (key) => String(env?.[key] ?? "").trim() !== "";
   if (on("LOCAL_MODE")) {
     if (String(env?.LOCAL_MODE_SECRET ?? "").length < MIN_SECRET_LENGTH) {
@@ -321,8 +344,10 @@ export function checkSignIn({ env, dev }) {
     return result(name, true, "warning", "LOCAL_MODE is on: sign in on this computer");
   }
   if (set("HACKCLUB_CLIENT_ID") && set("HACKCLUB_CLIENT_SECRET")) return result(name, true, "warning", "Sign-in with Hack Club Auth is set up");
+  if (oidcComplete(env)) return result(name, true, "warning", "Sign-in with OpenID Connect is set up");
+  if (on("PASSWORD_ACCOUNTS")) return result(name, true, "warning", "Email and password sign-in is on");
   if (dev && on("DEV_LOGIN")) return result(name, true, "warning", "DEV_LOGIN=1 (development sign-in)");
-  return result(name, false, "warning", "No way to sign in is set up", "Add LOCAL_MODE=1 to .env.local to sign in on this computer, or set the Hack Club Auth keys.");
+  return result(name, false, "warning", "No way to sign in is set up", "Add LOCAL_MODE=1 for one person on this computer, or set PASSWORD_ACCOUNTS=1, the AUTH_OIDC_* values, or the Hack Club Auth keys.");
 }
 
 /**
@@ -340,6 +365,76 @@ export function checkProxy({ env }) {
     "TRUST_PROXY is off: sign-in and token guesses are not limited per address",
     "Set TRUST_PROXY=1 only if a reverse proxy in front of Egg sets X-Forwarded-For. Otherwise leave it off."
   );
+}
+
+// ------------------------------------------------------- sign-in settings
+
+/**
+ * OpenID Connect (AUTH_OIDC_*). A partial setup is refused by config.ts, so it is a blocker. The
+ * issuer must be https; plain http is allowed only for a local address used while testing.
+ */
+export function checkOidc({ env }) {
+  const name = "OpenID Connect";
+  const missing = OIDC_KEYS.filter((key) => !isSet(env, key));
+  if (missing.length === OIDC_KEYS.length) return result(name, true, "blocker", "Not set up");
+  if (missing.length > 0) {
+    return result(name, false, "blocker", `Partly set up, missing ${missing.join(", ")}`, `Set ${OIDC_KEYS.join(", ")} together in .env.local, or remove all three.`);
+  }
+  const issuer = parseUrl(env.AUTH_OIDC_ISSUER);
+  if (!issuer) {
+    return result(name, false, "blocker", "AUTH_OIDC_ISSUER is not a web address", "Set AUTH_OIDC_ISSUER to the provider's address, for example https://login.example.com");
+  }
+  const secure = issuer.protocol === "https:" || (issuer.protocol === "http:" && isLoopbackHost(issuer.hostname));
+  if (!secure) {
+    return result(name, false, "blocker", "AUTH_OIDC_ISSUER must use https", "Use an https:// address. Plain http is accepted only for localhost while testing.");
+  }
+  return result(name, true, "blocker", `Set up with ${issuer.origin}`);
+}
+
+/** LOCAL_MODE is the one-person setup. config.ts refuses it next to OpenID Connect or password accounts. */
+export function checkLocalMode({ env }) {
+  const name = "Local mode";
+  if (!isOn(env, "LOCAL_MODE")) return result(name, true, "blocker", "Off");
+  const others = [];
+  if (oidcComplete(env)) others.push("AUTH_OIDC_*");
+  if (isOn(env, "PASSWORD_ACCOUNTS")) others.push("PASSWORD_ACCOUNTS=1");
+  if (others.length === 0) return result(name, true, "blocker", "On, with no other sign-in settings");
+  return result(name, false, "blocker", `LOCAL_MODE cannot be combined with ${others.join(" or ")}`, "Turn LOCAL_MODE off to run an instance with several accounts, or remove the other sign-in settings.");
+}
+
+/**
+ * Password accounts and OpenID Connect let anyone make an account while SIGNUP_MODE is open. On a
+ * public address anyone who can reach the site can join, so that is a warning. Closing sign-ups
+ * once people have joined stops new accounts and leaves existing ones working.
+ */
+export function checkSignupMode({ env }) {
+  const name = "Sign-ups";
+  if (!selfServiceSignUp(env)) return result(name, true, "warning", "Nothing to check: no password or OpenID Connect sign-in");
+  if (String(env?.SIGNUP_MODE ?? "").trim().toLowerCase() === "closed") return result(name, true, "warning", "Closed: new accounts are refused");
+  const url = appUrl(env);
+  if (!url) return result(name, true, "warning", "Nothing to check: APP_URL is not a web address");
+  if (isLoopbackHost(url.hostname)) return result(name, true, "warning", "Open, on a local address");
+  return result(name, false, "warning", "Anyone who can reach this site can make an account (SIGNUP_MODE is open)", "Set SIGNUP_MODE=closed once your people have joined.");
+}
+
+/** Passwords and sign-in cookies sent over plain http can be read on the network. Local addresses are exempt. */
+export function checkPlainHttp({ env }) {
+  const name = "Connection";
+  const url = appUrl(env);
+  const risky = url !== null && url.protocol === "http:" && !isLoopbackHost(url.hostname) && selfServiceSignUp(env);
+  if (!risky) return result(name, true, "warning", "Nothing to warn about");
+  return result(name, false, "warning", "Passwords and sign-in cookies travel in clear text over http", "Serve Egg over https and set APP_URL to the https:// address.");
+}
+
+/** SETUP_TOKEN is optional. When it is set, config.ts needs at least 16 characters. */
+export function checkSetupToken({ env }) {
+  const name = "Setup token";
+  const token = String(env?.SETUP_TOKEN ?? "").trim();
+  if (token === "") return result(name, true, "blocker", "Not set: Egg prints a one-time code in the server log if there is no administrator");
+  if (token.length < MIN_SETUP_TOKEN_LENGTH) {
+    return result(name, false, "blocker", `SETUP_TOKEN is ${token.length} characters (needs at least ${MIN_SETUP_TOKEN_LENGTH})`, "Use a longer SETUP_TOKEN, or delete the line to get a code in the server log instead.");
+  }
+  return result(name, true, "blocker", "SETUP_TOKEN is set");
 }
 
 // --------------------------------------------------------------------- output

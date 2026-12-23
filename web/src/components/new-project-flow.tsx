@@ -39,6 +39,7 @@ import {
   SkeletonText,
   skeletonWidth,
 } from "@/components/ui/skeleton";
+import { serverAddress } from "@/lib/site";
 
 type Repo = {
   id: number;
@@ -65,7 +66,7 @@ export type GithubState = {
   notice: string | null;
 };
 
-type Server = { id: string; nestUsername: string; status: string };
+type Server = { id: string; host: string; nestUsername: string; status: string };
 
 const RUNTIMES = RUNTIME_OPTIONS;
 
@@ -397,7 +398,7 @@ export function Configure({
           <NativeSelect id="np-server" value={serverId} onChange={(e) => setServerId(e.target.value)}>
             {servers.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.nestUsername}.hackclub.app
+                {serverAddress(s)}
               </option>
             ))}
           </NativeSelect>

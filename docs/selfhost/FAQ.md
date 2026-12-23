@@ -6,7 +6,7 @@ To change the name, colours, ports or build limits of that copy, see [customisin
 
 ## Is Egg single-user?
 
-Without Hack Club, yes. A production instance has exactly one account: the local owner, `local:owner`, shown as "Owner". There is no sign-up form and no invitation; the only other ways to create a user are Hack Club sign-in and development sign-in, which is ignored in a production build. If several people want their own projects and servers, run one Egg per person or set up Hack Club Auth.
+Without Hack Club, yes. A production instance has exactly one account: the local owner, `local:owner`, shown as "Owner". There is no sign-up form and no invitation; the only other ways to create a user are Hack Club sign-in and development sign-in, which is ignored in a production build. If several people want their own projects and servers, set up an OpenID Connect provider or `PASSWORD_ACCOUNTS=1`, or run one Egg per person. Hack Club is not needed; see [Run Egg without Hack Club](INDEPENDENCE.md).
 
 With Hack Club set up, anyone with a Hack Club account who can open your site gets their own account. Servers and projects belong to the account that created them, and project sharing (members, invitations and roles) was removed, so there is no team view inside a project. Nobody gets special rights by being first: the `/admin` dashboard belongs only to the account id in `SECURITY_REPORT_ADMIN_ID`.
 
@@ -28,7 +28,7 @@ Related: [What is Nest specific](README.md#what-is-nest-specific) · [Protecting
 
 Local mode exists so you can run Egg without an outside account. `pnpm run setup` writes `LOCAL_MODE=1` and a private `LOCAL_MODE_SECRET`; on your first visit you paste that recovery key and choose a password. Every local sign-in is the same owner, and Egg stores only a salted hash of the password. `APP_URL` must stay at `localhost`, `127.0.0.1` or `[::1]` unless you deliberately opt in with `LOCAL_MODE_ALLOW_REMOTE=1` behind your own access control.
 
-Hack Club sign-in is optional, not missing. It needs an app registered at [Hack Club Auth](https://auth.hackclub.com/developer/apps) with client id and secret and a redirect URI of `<APP_URL>/api/auth/callback`. Do not set those values alongside local mode: anyone with a Hack Club account who can reach the site then gets an account, and the local owner cannot complete the fresh sign-in needed to turn on Terminal or File changes. The login page and the guide both warn about that mix.
+Hack Club sign-in is optional, not missing (see [INDEPENDENCE.md](INDEPENDENCE.md) for the other sign-in methods). It needs an app registered at [Hack Club Auth](https://auth.hackclub.com/developer/apps) with client id and secret and a redirect URI of `<APP_URL>/api/auth/callback`. Do not set those values alongside local mode: anyone with a Hack Club account who can reach the site then gets an account, and the local owner cannot complete the fresh sign-in needed to turn on Terminal or File changes. The login page and the guide both warn about that mix.
 
 Email and password sign-in cannot be turned on locally either. It needs an account that already has an email address and a fresh Hack Club sign-in; the local owner has neither, and the card is not shown. Development sign-in is another way in, but only under `pnpm dev` outside a production build. None of this affects deployments: sign-in decides who can use your Egg, not how apps reach your server.
 

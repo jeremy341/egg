@@ -9,6 +9,7 @@ import { assertDeletable, assertProjectIdle, getProjectAtLevel, type ProjectRow 
 import { moveProjectToTrash, trashProject } from "@/server/project-trash";
 import { removeProjectFromServer } from "@/server/runtime-info";
 import { getServerForUser } from "@/server/servers";
+import { serverAddress } from "@/lib/site";
 
 /** Long enough for one remote removal. A crash leaves the row to expire into the cleanup recovery path. */
 const RESERVATION_LEASE_MS = 10 * 60_000;
@@ -112,7 +113,7 @@ async function reserveProject(userId: string, project: ProjectRow): Promise<Rese
           serverId: project.serverId,
           projectName: project.name,
           projectSlug: project.slug,
-          serverLabel: `${server.nestUsername}.hackclub.app`,
+          serverLabel: serverAddress(server),
           state: "running",
           attempts: 1,
           step: "deleting",

@@ -14,6 +14,7 @@ import { parseProbe, PROBE_SCRIPT } from "@/server/ssh/probe";
 import type { NestSession } from "@/server/ssh/connection";
 import { cleanupBlockingStates } from "@/server/cleanup-guards";
 import { moveProjectToTrash } from "@/server/project-trash";
+import { serverAddress } from "@/lib/site";
 
 export const CLEANUP_DRAIN_MS = 5 * 60_000;
 const CLEANUP_LEASE_MS = 2 * 60_000;
@@ -122,7 +123,7 @@ export async function requestProjectCleanup(userId: string, projectId: string) {
         serverId: project.serverId,
         name: project.name,
         slug: project.slug,
-        serverLabel: `${server.nestUsername}.hackclub.app`,
+        serverLabel: serverAddress(server),
       }], now));
     });
   } catch (err) {
@@ -154,6 +155,7 @@ export async function requestAccountCleanup(userId: string, userName: string, ty
       name: schema.projects.name,
       slug: schema.projects.slug,
       nestUsername: schema.servers.nestUsername,
+      serverHost: schema.servers.host,
       serverStatus: schema.servers.status,
     }).from(schema.projects).innerJoin(schema.servers, eq(schema.servers.id, schema.projects.serverId))
       .where(eq(schema.projects.userId, userId));
@@ -166,7 +168,7 @@ export async function requestAccountCleanup(userId: string, userName: string, ty
         serverId: p.serverId,
         name: p.name,
         slug: p.slug,
-        serverLabel: `${p.nestUsername}.hackclub.app`,
+        serverLabel: serverAddress({ host: p.serverHost, nestUsername: p.nestUsername }),
       })), now));
     }
   });

@@ -7,6 +7,7 @@ import { connectToServer, getServerForUser } from "@/server/servers";
 import { SshError } from "@/server/ssh/connection";
 import { probeSession } from "@/server/ssh/probe";
 import type { ShellHandle } from "@/server/ssh/shell";
+import { serverAddress } from "@/lib/site";
 
 /**
  * Terminal sessions: an interactive shell on a user's container, held in this
@@ -632,7 +633,7 @@ async function connectToContainer(
       "conflict"
     );
   }
-  const host = `${server.nestUsername}.hackclub.app`;
+  const host = serverAddress(server);
 
   let session;
   try {

@@ -549,7 +549,8 @@ describe("Run Egg yourself and the self-hosting guide", () => {
   it("describes how the confirmation behaves with and without Hack Club, as the routes do", () => {
     const reauth = read("web/src/app/api/auth/reauth/route.ts");
     // Without Hack Club, local mode and the development sign-in skip the prompt; otherwise it is "not_configured".
-    expect(reauth).toMatch(/if \(!hackClubConfigured\(\)\) \{[\s\S]*localModeEnabled\(\)[\s\S]*markFreshAuth[\s\S]*reauth=not_configured/);
+    expect(reauth).toMatch(/if \(!hackClubConfigured\(\)\) \{[\s\S]*localModeEnabled\(\)[\s\S]*markFreshAuth/);
+    expect(reauth).toContain("reauth=not_configured");
     // With Hack Club set up, the callback only accepts the same Hack Club account, so the local owner gets "mismatch".
     expect(read("web/src/app/api/auth/callback/route.ts")).toContain('back("mismatch", "/account")');
     expect(guide).toContain("?reauth=not_configured");
@@ -560,7 +561,7 @@ describe("Run Egg yourself and the self-hosting guide", () => {
 
   it("says email and password sign-in cannot be turned on without Hack Club, because of these rules", () => {
     const route = read("web/src/app/api/account/password/route.ts");
-    expect(route).toContain("Confirm with Hack Club first. Turning on password sign-in needs a sign-in in the last");
+    expect(route).toContain("Confirm your sign-in first. Turning on password sign-in needs a sign-in in the last");
     expect(route).toContain('user.hackClubId.startsWith("local:")');
     expect(route).toContain("Your account does not share an email address, so a password cannot be used to sign in.");
     expect(guide).toContain("Your account does not share an email address, so a password cannot be used to sign in.");

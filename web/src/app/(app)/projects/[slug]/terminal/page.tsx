@@ -7,6 +7,7 @@ import { permissionsOrDefault } from "@/lib/container-permissions";
 import { requireUser } from "@/server/auth/current";
 import { getPermissions } from "@/server/permissions";
 import { projectViews } from "@/server/queries";
+import { serverAddress } from "@/lib/site";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -33,7 +34,7 @@ async function Content({ params }: Props) {
       <TerminalView
         projectId={project.id}
         projectName={project.name}
-        host={`${project.nestUsername}.hackclub.app`}
+        host={serverAddress({ host: project.serverHost, nestUsername: project.nestUsername })}
         enabled={permissions.terminal}
       />
     </div>

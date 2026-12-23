@@ -51,7 +51,7 @@ export function HomepageFeedCard({ project }: { project: ProjectView }) {
           Preview, the time, the owner&apos;s name as you set it in Settings (Someone if you have turned that off), and the repository name ({project.repo ?? "owner/name"}). Each row links to the commit on GitHub.
         </li>
         <li>
-          Never build logs, your server, ports, or environment variables. Never your Hack Club name or email.
+          Never build logs, your server, ports, or environment variables. Never your name or email.
         </li>
         <li>
           Public GitHub repositories only. Egg asks GitHub whether the repository is public when you turn this on and again each

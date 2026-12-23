@@ -220,7 +220,7 @@ describe("the 7 day rule in the form", () => {
       expect(scopeBadge(id), id).toBeNull();
     }
     expect(scopeNote("terminal:use")).toMatch(/7 days/);
-    expect(scopeNote("terminal:use")).toMatch(/recent Hack Club sign-in/);
+    expect(scopeNote("terminal:use")).toMatch(/recent sign-in/);
     expect(scopeNote("files:write")).toContain("shared/");
     expect(scopeNote("projects:read")).toBeNull();
   });

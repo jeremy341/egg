@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { serverAddress } from "@/lib/site";
 
 /** The Nest server picker. Plays the role of Vercel's team switcher. */
 export function ServerSwitcher({ className }: { className?: string }) {
@@ -50,7 +51,7 @@ export function ServerSwitcher({ className }: { className?: string }) {
             servers.map((s, i) => (
               <DropdownMenuItem key={s.id} render={<Link href="/connect" />}>
                 <PixelAvatar seed={s.nestUsername} size={20} />
-                <span className="truncate">{s.host === "hackclub.app" ? `${s.nestUsername}.hackclub.app` : s.host}</span>
+                <span className="truncate">{serverAddress(s)}</span>
                 {i === 0 ? <CheckIcon className="ml-auto" /> : null}
               </DropdownMenuItem>
             ))

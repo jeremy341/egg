@@ -31,7 +31,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | 9. Self-hosting and operations | 5 | 5 | 13 | 5 | 0 |
 | **Total** | **63** | **31** | **36** | **25** | **7** |
 
-**The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in only works through Hack Club, (2) there is no one-command host install, and (3) nothing has been proven on a real container.
+**The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in used to work only through Hack Club (it now also has a generic OpenID Connect provider and password accounts, see section 9), (2) there is no one-command host install, and (3) nothing has been proven on a real container.
 
 ---
 
@@ -139,7 +139,7 @@ What Egg offers instead: a connection string you set as an environment variable,
 | Audit logs (app, organization, instance) | **Have** | `audit_log`, retention setting, activity feed with filters. |
 | Quotas per organization and member | **Part** | Resource quota API exists (`api-v1-resource-quota.ts`). Per-member allowances not confirmed. |
 | Usage by project and workload | **Have** | Usage rollup and usage advisor. |
-| SSO: OIDC or SAML per organization | **Gap** | Egg is not an OIDC client at all today. See the self-hosting plan. |
+| SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. It is one provider per instance, not per organization, and SAML is not built. Per-organization SSO and SAML remain gaps. See `docs/selfhost/INDEPENDENCE.md`. |
 | Require SSO, domain verification, group mapping | **Gap** | |
 | SCIM | **Gap** | |
 | Registry credentials shared across projects | **Part** | `registry_credentials` and `project_registry_credentials`. |
@@ -190,7 +190,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
-| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, local password, optional second password. **No email code, no passkey, no generic identity provider, no one-time link.** See the self-hosting plan. |
+| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, any OpenID Connect provider (`web/src/server/auth/oidc.ts`), password accounts with email and password (`web/src/app/api/auth/register/route.ts`, `PASSWORD_ACCOUNTS`), the local owner password, and an optional second password on an existing account. **No email code, no passkey, no one-time link.** See `docs/selfhost/INDEPENDENCE.md`. |
 | Passkeys (WebAuthn) | **Gap** | |
 | Device and session list, sign out one or all | **Have** | `/api/account/sessions`; sign out others. |
 | API tokens: scopes, expiry, project scoping, rename, revoke | **Have** | `api_tokens` with scopes and `project_ids`. |
@@ -212,9 +212,9 @@ This is where the two products differ most, and where the user asked for the lar
 | Helm chart for an existing cluster | **N/A** | |
 | Try it on a laptop | **Have** | `pnpm quickstart`, local mode. |
 | Installer modes: public, tunnel, lan | **Gap** | Egg has "try without a domain" docs only. |
-| Claim the instance (first admin) | **Gap** | Admin comes from `SECURITY_REPORT_ADMIN_ID`, an environment variable holding a database id. |
-| Signup modes: open, invite only, closed | **Part** | One flag, `signups_enabled`. No invite-only mode for instance accounts. |
-| Instance identity: Hack Club, generic OIDC, none | **Gap** | **Hack Club or a single local owner. This is the core of the self-hosting work.** |
+| Claim the instance (first admin) | **Have** | Setup token (`SETUP_TOKEN`, or derived from `APP_SECRET` and printed at start-up), claimed at `/setup`: `web/src/server/setup-claim.ts`, `web/src/app/(app)/setup/page.tsx`, `web/src/app/api/setup/claim/route.ts`. Refused when `SECURITY_REPORT_ADMIN_ID` is set or an administrator exists. |
+| Signup modes: open, invite only, closed | **Part** | `SIGNUP_MODE=open` or `closed` (environment) and the `signups_enabled` admin switch, both enforced by `assertSignupsEnabled` in `web/src/server/instance-flags.ts`. An unclaimed instance always allows an account. **No invite-only mode for instance accounts.** |
+| Instance identity: Hack Club, generic OIDC, none | **Have** | Hack Club (`HACKCLUB_*`), any OpenID Connect provider (`AUTH_OIDC_*`), password accounts (`PASSWORD_ACCOUNTS`) or the local owner (`LOCAL_MODE`), chosen in `web/src/server/config.ts` (`signInMethods()`). See `docs/selfhost/INDEPENDENCE.md`. |
 | Email (SMTP) for invitations and sign-in codes | **Part** | `smtp_settings` and `server/smtp.ts` exist for notifications; not used for sign-in. |
 | Set-up checklist on the admin overview | **Gap** | |
 | `orchard doctor` (20 checks) | **Part** | `pnpm doctor` (`scripts/doctor-checks.mjs`) checks Node, pnpm, env and the rate-limit warning. It does not check secrets strength, signup mode, cookie flags or backups. |
@@ -251,7 +251,7 @@ This is where the two products differ most, and where the user asked for the lar
 
 ## 11. What to build next, ranked
 
-1. **Sign-in that does not need Hack Club** (generic OIDC, password accounts, first-admin claim, signup modes, fresh sign-in by any method). This is the self-hosting blocker and is in progress; see `docs/selfhost/INDEPENDENCE.md`.
+1. **Sign-in that does not need Hack Club.** Built: generic OIDC (`web/src/server/auth/oidc.ts`), password accounts (`web/src/app/api/auth/register/route.ts`), first-admin claim (`web/src/server/setup-claim.ts`), `SIGNUP_MODE`, and fresh sign-in per account type (`web/src/app/api/auth/reauth/route.ts`). See `docs/selfhost/INDEPENDENCE.md`. Still open: per-organization SSO and SAML, invite-only signup, and the email-code, passkey and one-time-link sign-in methods.
 2. **Deploy targets that are not Nest**: labels, the Domains rules and the connect flow should stop saying `hackclub.app` when the host is something else.
 3. **`rollout?wait=1`** and `x-destructive` / `x-sensitive` flags in the agent spec. Small, and they make every agent integration better.
 4. **Real-container validation** (`docs/nest-test-checklist.md`), and a second validation on a plain Debian or Ubuntu VPS.
@@ -269,4 +269,4 @@ These were found while writing this file and have been fixed in the files named.
 - `orchard-feature-checklist.md` row "Organizations and project roles" said **Missing**. Egg has organizations, four organization roles, three project roles, invitations and ownership transfer (`server/organizations.ts`, `server/project-members.ts`, landed 2026-11-26).
 - The same file's rows "Grafts and extensions" and "Greenhouse agent workspaces" said Egg has no graft loader. Egg has a compiled-in graft registry with three first-party grafts. Greenhouse in Egg is a notes board and does not run agents.
 - `08-roadmap-status.md` (the 2026-12-14 update) listed "organizations and project roles" as a real gap. It is not.
-- `server/project-roles.ts` still says collaboration "has been removed", and `selfhost/README.md` says each shared instance is "Hack Club only". Both predate the current code and should be read with this file.
+- `server/project-roles.ts` still says collaboration "has been removed" (not re-checked in this pass). `selfhost/README.md` said each shared instance is "Hack Club only"; that sentence is corrected now, and the README points to `docs/selfhost/INDEPENDENCE.md` for the other sign-in methods.

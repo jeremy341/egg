@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ServerView } from "@/server/queries";
 import { cn } from "@/lib/utils";
+import { NEST_BASTION_HOST, serverAddress } from "@/lib/site";
 
 type TestResponse = {
   result:
@@ -138,7 +139,7 @@ function ServerCard({ initial }: { initial: ServerView }) {
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 p-5">
         <div className="min-w-0">
           <h2 id={headingId} className="truncate text-title-2">
-            {server.nestUsername}.hackclub.app
+            {serverAddress(server)}
           </h2>
           <div className="mt-0.5 text-muted-foreground">
             <StatusIndicator
@@ -239,7 +240,7 @@ function ServerCard({ initial }: { initial: ServerView }) {
         <div className="space-y-3 border-t p-5">
           <p className="font-medium">Confirm host key</p>
           <p className="text-muted-foreground">
-            Check that this fingerprint matches the one Nest shows for {server.nestUsername}.hackclub.app, then confirm.
+            Check that this fingerprint matches the one {server.host === NEST_BASTION_HOST ? "Nest shows" : "your server reports"} for {serverAddress(server)}, then confirm.
             Egg sends nothing to the server until you do.
           </p>
           <p
