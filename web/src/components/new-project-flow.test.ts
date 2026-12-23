@@ -100,7 +100,7 @@ describe("the configure step", () => {
   it("says why Deploy waits while the repository is being read", () => {
     const out = render("main", true);
     expect(deploy(out)).toContain('disabled=""');
-    expect(deploy(out)).toContain('aria-describedby="np-why np-next-step"');
+    expect(deploy(out)).toContain('aria-describedby="np-why"');
     expect(out).toContain("Wait a moment while Egg reads your code.");
   });
 });

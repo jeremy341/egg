@@ -241,7 +241,7 @@ export function Configure({
   const [capabilityState, setCapabilityState] = useState<{ serverId: string; capabilities: TargetCapabilities | null; error: string | null } | null>(null);
   const [rootDir, setRootDir] = useState(".");
   const [branch, setBranch] = useState(source.branch);
-  const [buildLocation, setBuildLocation] = useState<BuildLocation>("github");
+  const [buildLocation, setBuildLocation] = useState<BuildLocation>("container");
   // Only a project linked through the GitHub app on a native target can build on GitHub: the app opens the pull
   // request and receives the release. A pasted public URL has no link, and container modes build on the server.
   const canChooseBuild = source.installationId !== null && deploymentMode === "native";

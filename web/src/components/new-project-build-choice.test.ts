@@ -22,12 +22,12 @@ const checked = (out: string) =>
 describe("How should Egg build it? in the new project flow", () => {
   const out = render(42);
 
-  it("preselects GitHub Actions and tags it Recommended with the reason, and keeps Build on Nest easy to find", () => {
-    expect(checked(out)).toEqual(["github"]);
-    expect(out).toContain("Recommended");
+  it("preselects Build on Nest and keeps GitHub Actions easy to find", () => {
+    expect(checked(out)).toEqual(["container"]);
     expect(out).toContain("Builds on GitHub&#x27;s machines, so your Nest container only runs the app.");
     expect(out).toContain("Build on Nest");
     expect(out).toContain("Runs on your container under a memory and CPU cap.");
+    expect(out).not.toContain("Create and set up builds");
   });
 
   it("offers no choice for a pasted public URL, which has no GitHub app link, and keeps the Deploy button", () => {

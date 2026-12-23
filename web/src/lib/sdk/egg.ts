@@ -960,7 +960,7 @@ function errorFrom(res: FetchResponse, text: string, secret: string): EggError {
         res.status,
         typeof apiError.code === "string" ? apiError.code : "http_error",
         // An API error may echo the request back; never let the token reach the message.
-        secret ? apiError.message.split(secret).join("[token redacted]") : apiError.message,
+        secret ? apiError.message.split(secret).join("[hidden]") : apiError.message,
         wait,
       );
     }
