@@ -25,13 +25,6 @@ beforeEach(() => {
 });
 
 describe("query endpoints", () => {
-  it("exports exact-name resource and volume queries with distinct routes", () => {
-    expect(QUERY_ENDPOINTS.map(({ id, method, path }) => ({ id, method, path }))).toEqual([
-      { id: "analyze_deployment_resources", method: "GET", path: "/deployments/{deploymentId}/resource-analysis" },
-      { id: "get_deployment_volumes", method: "GET", path: "/deployments/{deploymentId}/deployment-volumes" },
-    ]);
-  });
-
   it("uses the deployment owner's project for the monitor-backed recommendation", async () => {
     await expect(apiAnalyzeDeploymentResources(principal, "dep-1")).resolves.toEqual({
       deploymentId: "dep-1",

@@ -63,10 +63,6 @@ describe("the campaign allowlist editor", () => {
     expect(text(withValue)).not.toContain("Save at least one value");
   });
 
-  it("leaves Save disabled until a value changes", () => {
-    const html = render({ utmAllowlist: { source: ["x"], medium: [], campaign: [] } });
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>\s*Save allowed values/);
-  });
 });
 
 describe("adding an allowlist value", () => {

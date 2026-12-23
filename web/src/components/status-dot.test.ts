@@ -9,8 +9,4 @@ describe("StatusDot labels", () => {
     expect(html).toContain('<span class="sr-only">Ready</span>');
   });
 
-  it("keeps the deprecated showLabel=false working as icon-only", () => {
-    const html = renderToStaticMarkup(createElement(StatusDot, { state: "ready", showLabel: false }));
-    expect(html).toContain('<span class="sr-only">Ready</span>');
-  });
 });

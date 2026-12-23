@@ -744,12 +744,16 @@ export function dockerDiscardRelease(a: { container: string; candidate: string; 
 export function dockerTeardownLines(slug: string, scope?: string) {
   const name = `egg-${scopedSlug(slug, scope)}`;
   if (!DOCKER_NAME.test(name)) throw new Error("The container name is not valid.");
+  // The name is already validated above. It is still quoted for the shell, and its dots are escaped
+  // so grep matches the literal name rather than any character.
+  const pattern = name.replace(/\./g, "\\.");
+  const composeFilter = shellQuote(`label=com.docker.compose.project=${name}`);
   return (
     `if command -v docker >/dev/null 2>&1; then\n` +
-    `  for c in $(docker ps -aq --filter label=com.docker.compose.project=${name} 2>/dev/null); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
-    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E '^${name}(-pv-[0-9a-f]{8})?$' || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
-    `  for i in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E '^${name}:' || true); do docker rmi -- "$i" >/dev/null 2>&1 || true; done\n` +
-    `  docker network rm -- ${name}_default >/dev/null 2>&1 || true\n` +
+    `  for c in $(docker ps -aq --filter ${composeFilter} 2>/dev/null); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
+    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}(-pv-[0-9a-f]{8})?$`)} || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
+    `  for i in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}:`)} || true); do docker rmi -- "$i" >/dev/null 2>&1 || true; done\n` +
+    `  docker network rm -- ${shellQuote(`${name}_default`)} >/dev/null 2>&1 || true\n` +
     `  echo "EGG_CLEANUP_WARNING: Docker volumes of this project were preserved. Remove them manually only after making a backup."\n` +
     `fi\n`
   );

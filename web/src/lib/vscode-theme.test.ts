@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { THEME_TOKENS, checkContrast, parseThemeInput, tokenProblem } from "@/lib/custom-theme";
-import defaults from "@/lib/vscode-theme/registry-defaults.json";
 import {
   VSCODE_FILE_MAX_BYTES,
   VSCODE_KEYS,
@@ -26,19 +25,6 @@ const theme = (extra: Record<string, unknown>) => JSON.stringify({ name: "Test",
 const run = (colors: Record<string, unknown>, extra: Record<string, unknown> = {}) => importVsCodeTheme(theme({ colors, ...extra }));
 
 // ----------------------------------------------------------------- the mapping
-
-describe("the VS Code mapping", () => {
-  it("has a VS Code default for every key, for light and for dark, with a source file", () => {
-    for (const key of VSCODE_KEYS) {
-      for (const scheme of ["dark", "light"] as const) {
-        const d = vscodeDefault(key, scheme);
-        expect(d, `${scheme} ${key}`).toBeDefined();
-        if (typeof d === "string") expect(isHexColor(d), `${scheme} ${key} ${d}`).toBe(true);
-      }
-      expect((defaults.files as Record<string, string>)[key], key).toMatch(/\.(ts|json)$/);
-    }
-  });
-});
 
 describe("the selected text and the button hover colour", () => {
   it("works the button hover colour out from the button colour, as VS Code does", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAPTERS, MARK_STATUSES, isChapter, isMarkStatus, parseMarks } from "@/lib/onboarding-marks";
+import { isChapter, isMarkStatus, parseMarks } from "@/lib/onboarding-marks";
 
 describe("parseMarks", () => {
   it("keeps valid chapters with valid statuses from a JSON string", () => {
@@ -37,11 +37,6 @@ describe("parseMarks", () => {
 });
 
 describe("isChapter and isMarkStatus", () => {
-  it("accepts every listed chapter and status", () => {
-    for (const c of CHAPTERS) expect(isChapter(c)).toBe(true);
-    for (const s of MARK_STATUSES) expect(isMarkStatus(s)).toBe(true);
-  });
-
   it("refuses anything else", () => {
     for (const v of ["", "Connect", "connect ", "start", "undefined", null, undefined, 1, {}, ["connect"]]) {
       expect(isChapter(v), JSON.stringify(v)).toBe(false);

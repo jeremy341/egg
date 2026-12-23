@@ -4,14 +4,11 @@ import { newId } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 
-export const FORUM_CATEGORIES = [
-  { id: "bug", label: "Bug report" },
-  { id: "feature", label: "Feature idea" },
-  { id: "question", label: "Question" },
-  { id: "discussion", label: "Discussion" },
-] as const;
+// The category list lives in a client-safe module so client components can import
+// it without pulling this server module (db, http, auth) into the browser bundle.
+export { FORUM_CATEGORIES, type ForumCategory } from "@/lib/forum-categories";
+import type { ForumCategory } from "@/lib/forum-categories";
 
-export type ForumCategory = (typeof FORUM_CATEGORIES)[number]["id"];
 export const createThreadInput = z.object({
   category: z.enum(schema.GRAFT_FORUM_CATEGORIES),
   title: z.string().trim().min(4).max(140),

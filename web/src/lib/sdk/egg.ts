@@ -951,7 +951,7 @@ function retryAfter(res: FetchResponse): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function errorFrom(res: FetchResponse, text: string): EggError {
+function errorFrom(res: FetchResponse, text: string, secret: string): EggError {
   const wait = retryAfter(res);
   try {
     const apiError = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
@@ -959,7 +959,8 @@ function errorFrom(res: FetchResponse, text: string): EggError {
       return new EggError(
         res.status,
         typeof apiError.code === "string" ? apiError.code : "http_error",
-        apiError.message,
+        // An API error may echo the request back; never let the token reach the message.
+        secret ? apiError.message.split(secret).join("[token redacted]") : apiError.message,
         wait,
       );
     }
@@ -1020,7 +1021,7 @@ export class Egg {
       if (timer) clearTimeout(timer);
     }
 
-    if (!res.ok) throw errorFrom(res, text);
+    if (!res.ok) throw errorFrom(res, text, this.token);
     try {
       return JSON.parse(text) as T;
     } catch {

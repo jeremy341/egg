@@ -3,15 +3,16 @@ import { DOCS_NAV, DOCS_SECTIONS } from "@/app/(docs)/docs/_data/nav";
 import { buildDocsMarkdown, buildLlmsTxt, docsMarkdownPath } from "@/server/docs-export";
 
 describe("docs Markdown export", () => {
-  it("renders the in-app React content as Markdown with headings and code blocks", () => {
-    const markdown = buildDocsMarkdown("api");
+  it("renders the in-app React content as Markdown with headings and code blocks", async () => {
+    const markdown = await buildDocsMarkdown("api");
     expect(markdown).not.toBeNull();
     expect(markdown).toMatch(/^# /m);
     expect(markdown).toMatch(/^## /m);
     expect(markdown).toMatch(/^```/m);
-  });
+    // The first call compiles react-dom/server and the docs content, which can exceed the default 20 s.
+  }, 120_000);
 
-  it("maps every navigation page and lists each live Markdown URL once", () => {
+  it("maps every navigation page and lists each live Markdown URL once", async () => {
     const index = buildLlmsTxt();
     const navSections = DOCS_NAV.flatMap((group) => group.sections);
     const linkedPaths = [...index.matchAll(/\]\((\/api\/docs\/[^)]+\/md)\)/g)].map((match) => match[1]);
@@ -21,7 +22,7 @@ describe("docs Markdown export", () => {
     expect(new Set(linkedPaths).size).toBe(navSections.length);
 
     for (const section of navSections) {
-      expect(buildDocsMarkdown(section.id), section.id).not.toBeNull();
+      expect(await buildDocsMarkdown(section.id), section.id).not.toBeNull();
       expect(linkedPaths).toContain(docsMarkdownPath(section.id));
     }
   });
@@ -33,7 +34,7 @@ describe("docs Markdown export", () => {
     expect(index).toContain("tools/list");
   });
 
-  it("returns null for an unknown slug", () => {
-    expect(buildDocsMarkdown("does-not-exist")).toBeNull();
+  it("returns null for an unknown slug", async () => {
+    expect(await buildDocsMarkdown("does-not-exist")).toBeNull();
   });
 });

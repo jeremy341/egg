@@ -8,3 +8,6 @@ node_modules/
 
 # Local-only captures of Vercel's dashboard (not ours to redistribute)
 reference/
+
+# Agent worktrees
+.claude/worktrees/

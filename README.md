@@ -4,6 +4,8 @@ Deploy GitHub projects to a [Hack Club Nest](https://guides.hackclub.app/) conta
 
 Egg is an independent project by a Hack Club member. It is not operated by Hack Club or the Nest team.
 
+**Status: pre-release (0.1.0).** The production build passes, but Egg has not yet been verified end to end on a real Nest container and some roadmap items are open. See [release readiness](docs/release-readiness.md) for the current verdict and blockers, and the [changelog](CHANGELOG.md) for what is coming.
+
 ![Egg homepage with links to deploy a project and read the docs](docs/images/home.png)
 
 ## Deploy a project
@@ -59,3 +61,14 @@ Egg isn't an Orchard distribution and doesn't require it to run. Orchard manages
 - [Backend configuration, security, and API](docs/backend-setup.md)
 - [Repo layout and development commands](web/README.md)
 - [Design decisions](docs/decisions.md) and [Nest research](docs/nest-research.md)
+- [Release readiness](docs/release-readiness.md), [changelog](CHANGELOG.md) and the [Orchard feature checklist](docs/design/orchard-feature-checklist.md)
+
+## Security
+
+What Egg can reach on your container, how it stores keys, what it limits and logs, and how to remove it is written up on the site's `/security` page. To report a vulnerability, use the repository's private security advisory form (Security tab, "Report a vulnerability"), not a public issue.
+
+## License
+
+Egg is released under the [MIT License](LICENSE). Copyright (c) 2026 jeremy341.
+
+Egg was inspired by [Hack Club Orchard](https://github.com/hackclub/orchard), which is licensed separately under the AGPL-3.0. Orchard is credited as inspiration only. Third-party dependencies keep their own licenses.

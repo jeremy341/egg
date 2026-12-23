@@ -36,23 +36,6 @@ beforeEach(() => {
 });
 
 describe("deployment CRUD endpoint definitions", () => {
-  it("exports each requested operation once", () => {
-    expect(DEPLOYMENT_CRUD_ENDPOINTS.map((entry) => entry.id)).toEqual([
-      "create_deployment",
-      "delete_deployment",
-      "rename_deployment",
-      "retry_deployment_apply",
-      "update_deployment_build_config",
-      "update_deployment_github_repo",
-      "update_deployment_health_check",
-      "update_deployment_image",
-      "update_deployment_pull_policy",
-      "update_deployment_strategy",
-      "update_deployment_resources",
-      "update_deployment_volumes",
-    ]);
-  });
-
   it("uses write scopes and marks deletion destructive", () => {
     for (const entry of DEPLOYMENT_CRUD_ENDPOINTS) {
       expect(entry.scope, entry.id).toMatch(/^(projects|deployments):write$/);

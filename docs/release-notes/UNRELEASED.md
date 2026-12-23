@@ -1,0 +1,44 @@
+# Unreleased
+
+Draft release notes for the work on `feat/selfhost-independent-signin` that is not on `origin/main` yet (72 commits, `git log origin/main..HEAD`). Nothing here has been run against a real Nest container; see [docs/release-readiness.md](../release-readiness.md) before describing any of it as production-ready.
+
+**Proposed version: 0.2.0.** `web/package.json` still says `0.1.0` and this repository records no published release or tag, so the baseline is `origin/main`. The release adds many user-facing features and new database migrations, so it should be a minor bump. It removes no public API or CLI command in this range (see Breaking changes), so it does not need a major bump. The version has not been changed in `package.json`; the release owner should set it when cutting the release.
+
+## Headlines
+
+- **Self-hosting without Hack Club.** Sign-in can use OIDC or a local password. A first-admin claim and host-neutral labels support installs that do not use Hack Club accounts.
+- **Email-code and one-time login links** for sign-in, with guessing limits on email codes.
+- **Invite-only signup mode** for instances that should not accept new accounts by default.
+- **Host admin recovery CLI** for an operator who has lost admin access.
+- **Scheduled database backups**, a remote backup script, and a safe restore path; instance health reports whether automatic backups are on and recent.
+- **Instance health report** and a database-backed health endpoint.
+- **Prometheus metrics endpoint** for self-hosted monitoring.
+- **Session management**: list and revoke sessions, browser session policy, and an admin audit export.
+- **Personal data export** from the account page.
+- **Signed security event webhooks** for instance-level security notices.
+- **Per-server container contents dashboard**, showing what is running on each Nest container.
+- **CLI commands for existing API features**: `egg projects import-score` (Score v1b1 to a project), `egg projects security [scan]` (configuration findings), `egg projects usage`, `egg projects recommendations` (advisory right-sizing; nothing is changed) and `egg usage` (account-wide; `--window 24h|7d|30d`). Import prints the Compose path to commit and variable names only, never values. The API behind these is not new in this range.
+- **Security review fixes**: one-time login links, email-code guessing limits, protection for unclaimed signups and the last admin, and webhook keys.
+- **Persisted rate limits** for security-sensitive actions, so a limit survives a restart.
+
+## Breaking changes
+
+None found in this range. Checked by:
+
+- Database migrations `0080` to `0085` only add tables and indexes (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`). No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
+- No `web/src/app/api/v1` endpoint or `web/src/server/api-v1.ts` entry is removed in this range.
+- The CLI still runs every existing command; the new commands are additions.
+- Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.
+
+## Operator notes
+
+- Take a backup (`pnpm backup`) before upgrading, and follow the self-host guide in `docs/selfhost/`.
+- `APP_SECRET` is stored separately from the database backup (see the [feature checklist](../design/orchard-feature-checklist.md), platform backup row), so back it up deliberately too.
+- Nothing in this release has been deployed to a real Nest container. The container paths are covered by tests against a mock SSH server.
+
+## Known limits (not fixed in this release)
+
+- Real-container validation is pending: [docs/planning/09-real-container-verification.md](../planning/09-real-container-verification.md).
+- Guided UI for importing a running app, the missed-GitHub-events button, the stuck-work screen, the restore check and templates have no dashboard screens yet ([roadmap status](../planning/08-roadmap-status.md)).
+- Less SSH authority (a restricted deploy user) is not started.
+- Attack-attempt findings, SSO/SCIM and a Terraform provider are not built ([feature checklist](../design/orchard-feature-checklist.md)).

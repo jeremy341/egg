@@ -10,7 +10,8 @@
  *   - PRAGMA foreign_key_check finds no violations
  *   - the Drizzle migrations table exists, and its row count is compared with the *.sql
  *     files in web/drizzle (a newer backup fails; an older one is reported and passes)
- *   - the users, servers and projects tables exist, and their row counts are printed
+ *   - the core tables exist (users, servers, projects, deployments, domains, env_vars, jobs),
+ *     and their row counts are printed; a missing table fails the check
  *   - one sealed value opens with APP_SECRET from the environment (see web/src/server/crypto.ts)
  *
  * Without --app-secret-env, the sealed-value check is skipped when APP_SECRET is not set.
@@ -225,7 +226,8 @@ async function main(argv) {
     });
 
     await attempt("row counts", async () => {
-      const tables = ["users", "servers", "projects"];
+      // Every table a restore must have. A backup missing one of these is not a usable Egg database.
+      const tables = ["users", "servers", "projects", "deployments", "domains", "env_vars", "jobs"];
       const missing = [];
       const counts = [];
       for (const table of tables) {
