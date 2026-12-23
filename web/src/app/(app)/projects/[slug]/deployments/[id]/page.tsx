@@ -8,6 +8,7 @@ import {
 import { BuildLogs } from "@/components/build-logs";
 import { CommitLink } from "@/components/commit-link";
 import { DeploymentActions } from "@/components/deployment-actions";
+import { DeploymentLifecycleCard } from "@/components/deployment-lifecycle-card";
 import { DeploymentTimeline } from "@/components/deployment-timeline";
 import { PageHeader } from "@/components/page-header";
 import { DeploymentSkeleton } from "@/components/skeletons/deployment";
@@ -221,6 +222,10 @@ async function Content({ params }: Props) {
           </div>
         </dl>
       </section>
+
+      {d.env === "production" && d.isCurrent && d.rawState === "ready" ? (
+        <DeploymentLifecycleCard deploymentId={d.id} />
+      ) : null}
 
       <BuildLogs
         key={`${d.id}-${d.rawState}`}

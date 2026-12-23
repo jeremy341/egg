@@ -44,6 +44,9 @@ function sessionExpiry(value: Date): string {
   })} UTC`;
 }
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function AccountPage() {
   const user = await requireUser();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;

@@ -11,7 +11,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   }
 
   const { slug } = await params;
-  const markdown = buildDocsMarkdown(slug);
+  const markdown = await buildDocsMarkdown(slug);
   if (markdown === null) {
     return new Response("Not found\n", {
       status: 404,

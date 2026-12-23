@@ -11,6 +11,9 @@ export const metadata = { title: "Organization" };
 
 type Props = { params: Promise<{ id: string }> };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function OrganizationPage({ params }: Props) {
   const { id } = await params;
   const user = await requireUser();

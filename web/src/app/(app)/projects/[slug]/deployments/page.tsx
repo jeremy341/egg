@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { DeploymentsView } from "@/components/deployments-view";
+import { RepositoryDriftCard } from "@/components/repository-drift-card";
 import { PageHeader } from "@/components/page-header";
 import { FactLine, toneOf } from "@/components/pixel-kit";
 import { DeploymentsSkeleton } from "@/components/skeletons/deployments";
@@ -61,6 +62,11 @@ async function Content({ params }: Props) {
           )
         }
       />
+      {project.repo ? (
+        <div className="mb-6">
+          <RepositoryDriftCard projectId={project.id} slug={slug} />
+        </div>
+      ) : null}
       <DeploymentsView
         deployments={deployments}
         showProject={false}

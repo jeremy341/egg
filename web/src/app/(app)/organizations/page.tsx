@@ -5,6 +5,9 @@ import { listOrganizationsFor } from "@/server/organizations";
 
 export const metadata = { title: "Organizations" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function OrganizationsPage() {
   const user = await requireUser();
   const organizations = await listOrganizationsFor(user.id);

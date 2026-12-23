@@ -8,6 +8,9 @@ import { instanceUnclaimed } from "@/server/instance-flags";
 
 export const metadata = { title: "Set up this instance" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function SetupPage() {
   const user = await requireUser();
   const [unclaimed, admin] = await Promise.all([instanceUnclaimed(), isInstanceAdmin(user.id)]);

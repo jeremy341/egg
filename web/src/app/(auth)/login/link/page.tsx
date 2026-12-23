@@ -11,6 +11,9 @@ type SearchParams = Promise<{
   next?: string | string[];
 }>;
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function LoginLinkPage({ searchParams }: { searchParams: SearchParams }) {
   const params = await searchParams;
   const token = typeof params.token === "string" && params.token.length <= 200 ? params.token : "";

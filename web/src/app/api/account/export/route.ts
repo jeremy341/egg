@@ -5,8 +5,6 @@ import { loadAccountExportInput } from "@/server/account-export-data";
 import { authed, handle, HttpError } from "@/server/http";
 import { enforceExportRate } from "@/server/export-csv-data";
 
-export const dynamic = "force-dynamic";
-
 /** Stream the signed-in user's safe personal data as one versioned JSON document. */
 export const GET = handle(async (req) => {
   const user = await authed();

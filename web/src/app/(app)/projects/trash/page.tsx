@@ -5,6 +5,9 @@ import { listTrashedProjects } from "@/server/project-trash";
 
 export const metadata = { title: "Recently deleted" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function TrashPage() {
   const user = await requireUser();
   const rows = await listTrashedProjects(user.id);

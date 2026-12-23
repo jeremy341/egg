@@ -8,6 +8,9 @@ import { Card } from "@/components/ui/card";
 
 export const metadata = { title: "Apps · Egg" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function GraftsPage() {
   const user = await requireUser();
   const [grafts, admin] = await Promise.all([listGrafts(), isInstanceAdmin(user.id)]);

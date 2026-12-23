@@ -7,6 +7,9 @@ import { notFound } from "next/navigation";
 
 export const metadata = { title: "Workspace · Greenhouse · Egg" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function GreenhouseWorkspacePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
   if (!(await graftIsEnabled("greenhouse"))) notFound();

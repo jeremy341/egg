@@ -25,6 +25,9 @@ function EmailCodeConfirm({ email, next }: { email: string; next: string }) {
 }
 
 /** Type the account or local owner's password again before a sensitive step. */
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function ConfirmPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
   const user = await requireUser();
   const { next, error } = await searchParams;

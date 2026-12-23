@@ -7,6 +7,9 @@ import { notFound } from "next/navigation";
 
 export const metadata = { title: "Announcements · Egg" };
 
+// Reads the signed-in user or request data: render per request, never prerender.
+export const instant = false;
+
 export default async function AnnouncementsPage() {
   const user = await requireUser();
   if (!(await graftIsEnabled("announcements"))) notFound();
