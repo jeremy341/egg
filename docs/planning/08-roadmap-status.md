@@ -4,6 +4,34 @@ Written 2026-11-13, after a read-only review of the working tree proposed a road
 
 Priority levels as the review used them: **P0** protect running apps and data, **P1** needed for a dependable first release, **P2** valuable after that, **P3** later or optional.
 
+## Update 2026-12-14
+
+Rechecked against `main` at `4798861d` (the merge of PR #11). The sections below keep their original dates; this section is the current picture.
+
+**Where it stands.** The feature work is broad. Against Orchard, the checklist in `docs/design/orchard-feature-checklist.md` (dated 2026-12-05) rates 81 features: 21 present, 30 partial, 22 missing and 8 that depend on operator setup. Of the 22 missing, 17 are marked "Cannot copy" because they need a managed database, a Kubernetes control plane or a gateway Egg does not own. The real gaps that could be built are attack-attempt findings, SSO and SCIM, and a Terraform provider. (Organizations, roles and invitations exist; an earlier version of the checklist wrongly listed them as missing. See `docs/design/orchard-full-comparison.md` for the corrected, code-checked comparison.)
+
+**Landed since 2026-11-22.**
+
+- The full `egg` CLI (2026-11-26), with one module per command group and a coverage ratchet against the Orchard CLI checklist.
+- On 2026-12-05 and 2026-12-06: an OAuth authorization server for agents and CLIs, named environment variable sets at account and project scope, scheduled jobs with ordered steps and time zones, deployment metrics and rollout stages, GitHub archive and upload builds, push webhooks from GitLab, Gitea, Forgejo and generic hosts, per-project CPU and memory limits, `${NAME}` environment references, usage rollup, security findings, status collections, and the v1 API expansion (registry credentials, templates, Score import, crash events, alert rules, notification destinations with replay, SMTP).
+- A keys page (`/keys`) for every SSH key, with its API.
+- In-app guides for all of the above.
+
+**Still open, rechecked in the code.**
+
+| Item | State on 2026-12-14 |
+| --- | --- |
+| Guided UI for importing a running app | Not built. The new-project flow only shows adoption conflicts (`project-conflicts.tsx`); nothing calls the import plan or confirm routes. |
+| Missed-GitHub-events button | Not built. No component calls `/api/projects/[id]/reconcile`. |
+| Operator screen for stuck work | Not built. No component calls `/api/admin/recovery`. |
+| Less SSH authority | Not started. No restricted deploy user or Nest deploy API is used. |
+| Backup restore check | Not built. `deploy/backup.sh` writes backups (sqlite3 `.backup` or a copy from the container) but nothing restores one to verify it. |
+| Templates | API only: `server/templates.ts` and `api-v1-templates.ts`. No page offers them. |
+| Staging environments | Not built. Production and preview are the only environments. |
+| Validation on a real Nest container | Not done. `docs/nest-test-checklist.md` has never been run end to end, and the limits listed under "Known limits" below still apply to everything above. |
+
+**Suggested order.** Run the Nest test checklist first, because every later change depends on knowing what really works on a container. Then the three missing dashboard screens (import, reconcile, recovery), since their servers and tests already exist, then the backup restore check.
+
 ## Done on 2026-11-13
 
 | Item | Level | What changed |

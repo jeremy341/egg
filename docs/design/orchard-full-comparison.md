@@ -1,0 +1,272 @@
+# Orchard and Egg: full feature comparison
+
+**Checked:** 2026-12-14, against Egg `main` at `4798861d` and the whole Orchard documentation set (133 pages, taken from `llms-full.txt` on `docs.orchard.hackclub.com`).
+
+**Why this exists.** `orchard-feature-checklist.md` compares 81 headline features. This file goes page by page through every Orchard doc section, including the AI and agent surfaces, the account pages and the operator pages, and records what Egg has. Where the two documents disagree, this one was checked against the code and the other was not (see [Corrections to earlier documents](#corrections-to-earlier-documents)).
+
+**What this is not.** It is a read of the code, not a test run. "Have" means the code, route or screen exists on `main`. Almost nothing here has been run against a real Nest container (see `docs/nest-test-checklist.md`).
+
+| Mark | Meaning |
+| --- | --- |
+| **Have** | Egg provides the user outcome. |
+| **Part** | Egg provides part of it. The gap is named. |
+| **Gap** | Nothing equivalent found, and it could be built. |
+| **N/A** | Orchard depends on a Kubernetes control plane, managed Postgres or a gateway that Egg does not own. Building it would mean simulating something Egg cannot enforce. |
+| **Egg+** | Egg has it and Orchard does not. |
+
+## Scoreboard
+
+Counted from the tables below (a row can be a group of closely related features).
+
+| Area | Have | Part | Gap | N/A | Egg+ |
+| --- | --- | --- | --- | --- | --- |
+| 1. Deploy and build | 12 | 5 | 4 | 4 | 3 |
+| 2. Run and configure | 10 | 7 | 4 | 4 | 1 |
+| 3. Databases | 0 | 0 | 0 | 10 | 0 |
+| 4. Observe and secure | 8 | 3 | 1 | 2 | 2 |
+| 5. Teams and identity | 7 | 3 | 3 | 0 | 0 |
+| 6. AI and agents | 11 | 2 | 4 | 0 | 1 |
+| 7. Interfaces and extensions | 6 | 4 | 2 | 0 | 0 |
+| 8. Your account | 4 | 2 | 5 | 0 | 0 |
+| 9. Self-hosting and operations | 5 | 5 | 13 | 5 | 0 |
+| **Total** | **63** | **31** | **36** | **25** | **7** |
+
+**The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in only works through Hack Club, (2) there is no one-command host install, and (3) nothing has been proven on a real container.
+
+---
+
+## 1. Deploy and build
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Deploy from GitHub, auto-deploy on push, GitHub App | **Have** | `github_installations`, `github_webhook_events`, `pull_request_events`; preview per pull request. |
+| Path filters for auto-deploy | **Have** | Watch paths (commit `930c4240`). |
+| GitLab, Gitea, Forgejo, Codeberg with auto-deploy | **Have** | `server/providers/` (gitlab, gitea, forgejo, codeberg, generic); push webhooks with commit pinning (`4dc10711`). |
+| Bitbucket Cloud | **Gap** | No Bitbucket code found. |
+| Replace a departed member's provider link | **Part** | Provider connections are per account (`provider_connections`). No "replace the owner's link" flow found. |
+| Deploy a local folder (`orchard up`) | **Have** | `egg up <project>` (alias `egg upload`), `docs/developers/cli.md`; upload routes and archive deploys. Orchard needs S3; Egg does not. |
+| Import a GitHub repo from the terminal (`orchard import`) | **Have** | `egg projects create`, `egg import` group. |
+| Deploy a container image from any registry | **Part** | Compose pulls use per-project registry credentials. There is no "run this image" project type. |
+| Builds without a Dockerfile | **Have** | Runtime presets: Node.js, Bun, Python, Go, Rust, Ruby, PHP, Java, static, custom. |
+| Dockerfile builds, build arguments | **Have** | Build args sealed at rest. Dockerfile and Compose modes only appear when the capability probe allows them. |
+| Build steps, queue, per-build logs | **Have** | One build at a time per container (`build_lock_*`), streamed logs, deployment timeline. |
+| Build cache control and pruning | **Gap** | No cache pruning screen. Builds run on the user's own container, so disk is the user's. |
+| Fast builder (Firecracker microVMs) | **N/A** | Egg builds on the target under `systemd-run` with a memory cap. |
+| Private submodules | **Gap** | Not found. |
+| Compose stacks (each service its own app) | **Part** | A validated subset: one primary Egg service plus supporting services. Not one app per service. |
+| Templates (Orchard: more than 90) | **Part** | `server/templates.ts` and `/api/v1/templates` create a project from a template repo. The built-in set is small, and no page offers them. |
+| Publish templates to a community registry | **Gap** | Not found. |
+| `score.yaml` | **Part** | `POST /api/v1/projects/import-score` translates Score v1b1. It is not read on every push. |
+| Game servers (TCP/UDP, world storage) | **N/A** | Egg's model is a web or worker service with one HTTP-oriented port. |
+| Health-checked deploy, automatic revert | **Have** | The new release must answer before promotion; the old one is kept and restored on failure. |
+| Rolling, recreate, blue/green strategies | **N/A** | No replica set or traffic controller. |
+| Rollback to an earlier build | **Have** | Deployments tab; env values restored with the release. |
+| Database restore during rollback | **N/A** | Egg has no managed database. |
+| Restart an app | **Have** | `egg projects restart`, MCP `restart_service`. |
+| Deploy hook / webhook to restart or update from CI | **Have** | Deploy hooks (hash stored, URL shown once). |
+| Deployment comparison | **Egg+** | `deployment-compare.tsx`. |
+| Preflight before upload | **Egg+** | `deploy/container-probe.ts` checks tools, disk, memory cap. |
+| Adopt a running app without clashing | **Egg+** | `adoption.ts`, `adoption-import.ts` (API only, no screen). |
+
+## 2. Run and configure
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Replicas, scaling | **N/A** | One service per container. |
+| CPU and memory per app | **Have** | `project_resource_limits`, enforced in the deploy pipeline (`7d59a94e`). |
+| Resource suggestions from measured use | **Have** | `server/usage-advisor.ts`. |
+| GPU and device attach | **N/A** | |
+| Stop and start an app | **Part** | Restart and stop exist. Orchard's stop-and-keep-config is not confirmed. |
+| Configurable health checks | **Part** | `health_path` is a project setting. Interval and threshold are not. |
+| Persistent volumes | **Part** | Compose named volumes and shared project data. No sized volume UI. |
+| Environment variables per app | **Have** | `env_vars`, sealed, write-only values; per-environment value beats "Both". |
+| Shared variables with named references | **Have** | `shared_env_sets`, `shared_env_vars`; `${NAME}` references expand at deploy time. |
+| Secrets (write-only) | **Have** | |
+| Pull variables to a local file | **Have** | `egg env pull`. |
+| Reference a database or another app's connection details | **Gap** | No resource-binding model. Values are typed by hand. |
+| Extra environments beyond production | **Part** | Production and preview only. No staging environment. |
+| Build-only secrets | **Part** | Build credentials and sealed build args exist (`build_credentials`); separate build-only secrets are not confirmed. |
+| Cron and on-demand multi-step jobs | **Have** | `scheduled_jobs`, `scheduled_job_runs`; systemd timers, ordered steps, IANA time zones, run now, pause. |
+| Generated HTTPS URL, custom domains, DNS check | **Part** | Records domains and checks DNS and the app. Certificates come from Nest or the host's own proxy. Egg does not issue them. |
+| Domain ownership proof | **Have** | TXT `domain-verification=` or CNAME check (`server/domains.ts`). |
+| Redirect a domain | **Gap** | Not found. |
+| Wildcard certificates | **N/A** | |
+| Protect an app (sign-in, password) | **Gap** | Egg does not own the inbound gateway. Possible on a self-hosted target that runs Caddy, see section 10. |
+| Private apps over Tailscale | **Gap** | No integration. |
+| Raw TCP/UDP ports | **N/A** | |
+| Internal service addresses between apps | **Part** | Compose services share a network. No cross-project addressing. |
+| Webhook to update an app | **Have** | |
+| Open a shell in the running app | **Have** | Terminal, behind a container permission switch and a recent sign-in. |
+| File manager on the container | **Egg+** | Browse, edit, upload, download (also behind a switch). |
+
+## 3. Databases
+
+Orchard manages Postgres: create, size, users, backups with point-in-time restore, checkpoints, forks, upgrades, high availability, read replicas, pooler, extensions, parameters, monitoring, protection, storage growth, public access, database dumps. **Egg has none of this and should not pretend to.** Every one of the ten rows is **N/A**.
+
+What Egg offers instead: a connection string you set as an environment variable, and (on a self-hosted target) a database you run as a Compose service. A "database as a Compose service with a backup job" template is the realistic version of this area.
+
+## 4. Observe and secure
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Live and past logs, crash output | **Have** | Runtime logs with level filter, time range, download; `crash_events`, `crash_reports`. |
+| CPU, memory, disk, restarts, deploy markers | **Have** | `project_samples`, `usage_samples`, `deploy_stage_metrics`. |
+| HTTP request analytics (rate, latency, routes) | **Part** | Egg has page-view analytics, web vitals and error groups (opt-in) rather than ingress access logs. |
+| Search logs | **Part** | Build log search; runtime log search by level and time. |
+| Kubernetes events | **N/A** | |
+| Alert rules on metrics | **Have** | `alert_rules`, `alert_events`; down, memory, CPU, disk, deploy results. |
+| Notifications: Slack, Discord, email, signed webhook | **Have** | `notification_destinations` kinds `discord`, `slack`, `webhook`, `email`; rules; delivery history and replay. |
+| Personal notification settings | **Part** | Per-project routes; no per-person inbox. |
+| Public status pages | **Have** | Per-project, plus collections (`status_page_collections`). |
+| Uptime monitoring | **Have** | `status_probes`. |
+| Configuration security findings | **Have** | `config_security_findings`. |
+| Image scan findings | **Have** | `image_scan_findings` (after Dockerfile builds). |
+| Attack-attempt findings from access logs | **Gap** | Needs ingress logs. Only useful on a self-hosted target with Caddy logs. |
+| Tenant isolation (network policy, gVisor, Kata) | **N/A** | A Nest container is one user's machine. |
+| Security-report inbox | **Egg+** | `security_reports`, anonymous submission, admin reader. |
+| Container permission switches | **Egg+** | Terminal, file changes and leftover removal are off until turned on with a recent sign-in. |
+
+## 5. Teams and identity
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Organizations: Owner, Admin, Member, Guest | **Have** | `organizations`, `org_members`; `ORG_ROLES = owner, admin, member, guest` in `db/schema.ts`. Exactly Orchard's four. |
+| Project roles: Admin, Member, Viewer | **Have** | `project_members`; `PROJECT_ROLES = admin, member, viewer`. |
+| Invitations (link and email) | **Have** | `invitations`; `/invite/[token]`; resend. |
+| Invite when the instance has no email (copyable link) | **Have** | The link works without SMTP. |
+| Transfer project ownership | **Have** | `ownership_transfers`. |
+| Move a project to another organization | **Part** | Projects carry `org_id`; a move flow was not found. |
+| Audit logs (app, organization, instance) | **Have** | `audit_log`, retention setting, activity feed with filters. |
+| Quotas per organization and member | **Part** | Resource quota API exists (`api-v1-resource-quota.ts`). Per-member allowances not confirmed. |
+| Usage by project and workload | **Have** | Usage rollup and usage advisor. |
+| SSO: OIDC or SAML per organization | **Gap** | Egg is not an OIDC client at all today. See the self-hosting plan. |
+| Require SSO, domain verification, group mapping | **Gap** | |
+| SCIM | **Gap** | |
+| Registry credentials shared across projects | **Part** | `registry_credentials` and `project_registry_credentials`. |
+
+## 6. AI and agents
+
+This is Orchard's strongest differentiator after Postgres, and Egg is closer than expected.
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Hosted MCP server (OAuth or token) | **Have** | `/api/mcp`, OAuth 2.1 authorization server (`/api/oauth/*`, `.well-known/oauth-authorization-server`, protected-resource metadata), refresh tokens, consent screen at `/oauth/consent`, dynamic client registration. |
+| Number of tools | **Egg+** | 229 tools in `server/mcp-toolsets.ts` against about 215 in Orchard's reference. |
+| Toolsets (choose groups) | **Have** | 15: core, deployments, logs, env, projects, domains, hooks, jobs, notifications, alerts, servers, analytics, activity, terminal, files. `?toolsets=a,b`. |
+| Access levels: everything, no shell, read only | **Have** | `?scope=read` and `?scope=deploy`; token scopes. "No shell" is the absence of the `terminal` and `files` toolsets. |
+| Server re-checks every call | **Have** | Documented in `mcp-toolsets.ts`. |
+| Compact "code mode" endpoint (3 tools for the whole API) | **Have** | `/api/mcp/compact`, `server/mcp-compact.ts`. |
+| `agent-spec.json` and `openapi.json` | **Have** | `/api/v1/agent-spec.json`, `/api/v1/openapi.json`. |
+| `x-destructive` and `x-sensitive` flags in the spec | **Gap** | Not found. Cheap to add and it lets a client confirm before deletes. |
+| `orchard api search/describe` in the CLI | **Part** | `egg api` exists; search and describe by operation id not confirmed. |
+| Long-poll "did the deploy work" (`rollout?wait=1`) | **Gap** | `GET /deployments/:id/rollout` exists; no `wait` parameter. This is the single most useful call for an agent. |
+| `Idempotency-Key` on creates, rebuilds, rollbacks | **Have** | `server/api-idempotency.ts`, `idempotency_keys`, MCP idempotency. |
+| Docs for agents: `.md` URLs, `llms.txt`, `llms-full.txt` | **Have** | `/llms.txt`, `/llms-full.txt`, `/llms/[section]`, `/docs-md/[slug]`, `/.well-known/llms.txt`, `docs/for-agents`. |
+| "Copy as Markdown", "Open in Claude/ChatGPT" on every page | **Have** | `copy-markdown.tsx`, `copy-prompt.tsx`, `agent-panel.tsx`. |
+| Agent setup page for Claude Code, Codex, Cursor, VS Code | **Part** | `for-agents` page exists. Per-client steps need a check against the current clients. |
+| `orchard claude` (install the agent integration) | **Have** | `egg claude` in `use-claude-api.mjs`. |
+| Greenhouse: coding agents on cloud machines, per-session worktrees, SSH editors, previews, PRs | **Gap** | Egg's `greenhouse` graft is a workspace and notes board (`graft_greenhouse_workspaces`, `graft_greenhouse_notes`). It does not run agents. See "What to build next" for a realistic version on a self-hosted target. |
+| Start agent sessions from GitHub, Linear, Slack | **Gap** | Depends on Greenhouse. |
+| Agents act as the user with the same roles | **Have** | MCP principal is the token or OAuth grant owner. |
+
+## 7. Interfaces and extensions
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Web dashboard | **Have** | |
+| Command palette (search and actions, `Ctrl+K`) | **Part** | `find-palette.tsx` searches and navigates. Actions such as "New project", "Toggle dark mode" and "Invite a teammate" were not confirmed. |
+| CLI covering the whole API | **Have** | `egg` with groups mirroring Orchard's (accounts, projects, services, deploy, domains, env, jobs, orgs, members, alerts, notify, github, observe, pods, ssh-identity). Ratcheted against the Orchard CLI checklist. |
+| Terminal dashboard (`orchard ui`) | **Part** | `egg ui` exists in the CLI. Coverage of its screens is not verified. |
+| Multiple instances and contexts | **Have** | `egg use`, `~/.egg/context.json`. |
+| JSON output and stable exit codes | **Have** | |
+| Shell completion | **Part** | `egg completion` group not confirmed. |
+| Terraform and OpenTofu provider | **Gap** | The API and OpenAPI document are enough to generate one. Orchard's own provider is not on the public registry either. |
+| Grafts (extensions) | **Part** | `graft_installations`, `server/grafts/registry.ts`: three first-party grafts (announcements, forum, greenhouse) compiled in and switched on or off. No third-party install, signing or trust policy. A deliberate safety choice. |
+| The Grove (forum) | **Have** | `/grafts/forum`, threads, replies, votes. |
+| Announcements | **Have** | `/grafts/announcements`, per-person dismissal. Also an instance `announcement` flag. |
+| What's new sheet | **Gap** | |
+
+## 8. Your account
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, local password, optional second password. **No email code, no passkey, no generic identity provider, no one-time link.** See the self-hosting plan. |
+| Passkeys (WebAuthn) | **Gap** | |
+| Device and session list, sign out one or all | **Have** | `/api/account/sessions`; sign out others. |
+| API tokens: scopes, expiry, project scoping, rename, revoke | **Have** | `api_tokens` with scopes and `project_ids`. |
+| SSH identities (add, import from GitHub, rotate) | **Have** | `/keys` page, `ssh_keys`, rotate. |
+| Profile: name, username, photo | **Part** | Display name and a pixel avatar; no photo upload, no username. |
+| Theme, saved themes, import and export | **Have** | `user_themes`, light and dark presets, accent. |
+| Typeface (Hyperlegible, Dyslexic), text size, contrast, transparency | **Gap** | Density and reduced motion exist; the rest does not. |
+| Log timestamp preferences | **Gap** | |
+| Plain-text email preference | **Gap** | |
+| Early access list | **Gap** | |
+
+## 9. Self-hosting and operations
+
+This is where the two products differ most, and where the user asked for the largest improvement. Orchard is a platform you install on a host. Egg is an app you deploy yourself.
+
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| One-command installer for a Linux host | **Gap** | Egg has `pnpm quickstart` (laptop) and Docker Compose with Caddy (`compose.yaml`, `deploy/`). No host installer. |
+| Helm chart for an existing cluster | **N/A** | |
+| Try it on a laptop | **Have** | `pnpm quickstart`, local mode. |
+| Installer modes: public, tunnel, lan | **Gap** | Egg has "try without a domain" docs only. |
+| Claim the instance (first admin) | **Gap** | Admin comes from `SECURITY_REPORT_ADMIN_ID`, an environment variable holding a database id. |
+| Signup modes: open, invite only, closed | **Part** | One flag, `signups_enabled`. No invite-only mode for instance accounts. |
+| Instance identity: Hack Club, generic OIDC, none | **Gap** | **Hack Club or a single local owner. This is the core of the self-hosting work.** |
+| Email (SMTP) for invitations and sign-in codes | **Part** | `smtp_settings` and `server/smtp.ts` exist for notifications; not used for sign-in. |
+| Set-up checklist on the admin overview | **Gap** | |
+| `orchard doctor` (20 checks) | **Part** | `pnpm doctor` (`scripts/doctor-checks.mjs`) checks Node, pnpm, env and the rate-limit warning. It does not check secrets strength, signup mode, cookie flags or backups. |
+| Upgrades with a script | **Have** | `deploy/upgrade.sh`. |
+| Backup script | **Have** | `deploy/backup.sh` (sqlite3 `.backup`, or copy from the container). |
+| Backup restore check | **Gap** | Nothing restores a backup to verify it. |
+| Off-server backups (S3) | **Gap** | |
+| Instance admin area (users, admins, flags, grafts) | **Have** | `/admin`, `/admin/users`, `/admin/grafts`, `instance_flags`. |
+| Instance settings in the database, env wins | **Part** | `instance_settings`, `instance_flags`, `smtp_settings`. No single configuration page with "Set by the environment" markers. |
+| Host commands (`orchardctl login`, `password set`, `config`) | **Gap** | A host-side way to get in without email or Hack Club. |
+| Anonymous telemetry, off by default, fully documented | **Have, by absence** | Egg sends none. It should say so on a page (Orchard's page is the model). |
+| List of every outbound connection | **Gap** | Should be written. Egg's list is short: the Git hosts, GitHub, SMTP, notification URLs, the deploy target over SSH. |
+| Bot protection (Turnstile) | **Gap** | |
+| Production checklist | **Gap** | Scattered across `FINISHING-SETUP.md` and `TROUBLESHOOTING.md`. |
+| Small-server guidance | **Gap** | |
+| Licenses page | **Gap** | |
+| Known limitations page | **Part** | Present in `selfhost/README.md`, not collected. |
+| Kubernetes nodes, pools, taints, CNI, ingress, storage classes, registries | **N/A** | |
+| Wildcard certificates, Cloudflare Tunnel | **N/A** | Egg's proxy is Caddy, which handles certificates itself. |
+| Image scanning setup (Harbor, Trivy) | **N/A** | |
+| Scale the control plane, Redis, replicas | **N/A** | One process, SQLite. |
+
+## 10. What Egg has that Orchard does not
+
+- **Nest-native deployment.** Systemd units on a container the user already owns, no cluster, no installer. This is the product.
+- **A file manager and a terminal on the container**, behind explicit permission switches.
+- **Adoption of running apps**, with refusal rules, and an import path.
+- **Page analytics, web vitals and error grouping**, opt-in.
+- **A security-report inbox** for the instance.
+- **Projects trash** with recovery.
+- **Host key pinning** (trust on first use) and a per-server capability probe.
+- **A public Nest status page.**
+- **A pixel identity** and a themeable UI.
+
+## 11. What to build next, ranked
+
+1. **Sign-in that does not need Hack Club** (generic OIDC, password accounts, first-admin claim, signup modes, fresh sign-in by any method). This is the self-hosting blocker and is in progress; see `docs/selfhost/INDEPENDENCE.md`.
+2. **Deploy targets that are not Nest**: labels, the Domains rules and the connect flow should stop saying `hackclub.app` when the host is something else.
+3. **`rollout?wait=1`** and `x-destructive` / `x-sensitive` flags in the agent spec. Small, and they make every agent integration better.
+4. **Real-container validation** (`docs/nest-test-checklist.md`), and a second validation on a plain Debian or Ubuntu VPS.
+5. **Dashboard screens** for the import, reconcile and recovery APIs that already exist.
+6. **Host installer** (`curl | sh` or a Compose bundle with `egg claim`) and an admin setup checklist.
+7. **Backup restore check** and off-server backups.
+8. **Protect an app** (password gate) for targets that run Caddy.
+9. **Greenhouse that runs agents**, on a self-hosted target only: a machine is a user on the target, a session is a git worktree, the agent runs over SSH. Large, and only after 1 and 2.
+10. **Passkeys, email codes, third-party grafts, Terraform provider, Bitbucket.**
+
+## Corrections to earlier documents
+
+These were found while writing this file and have been fixed in the files named.
+
+- `orchard-feature-checklist.md` row "Organizations and project roles" said **Missing**. Egg has organizations, four organization roles, three project roles, invitations and ownership transfer (`server/organizations.ts`, `server/project-members.ts`, landed 2026-11-26).
+- The same file's rows "Grafts and extensions" and "Greenhouse agent workspaces" said Egg has no graft loader. Egg has a compiled-in graft registry with three first-party grafts. Greenhouse in Egg is a notes board and does not run agents.
+- `08-roadmap-status.md` (the 2026-12-14 update) listed "organizations and project roles" as a real gap. It is not.
+- `server/project-roles.ts` still says collaboration "has been removed", and `selfhost/README.md` says each shared instance is "Hack Club only". Both predate the current code and should be read with this file.
