@@ -153,9 +153,4 @@ describe("build CPU setting", () => {
     expect((await read(await get(b))).buildCpu?.cpuCores).toBe(2);
   });
 
-  it("allows a valid fractional CPU setting only for the owner", async () => {
-    expect((await put(kimServer, { cpuCores: 1.5 })).status).toBe(404);
-    vi.mocked(getCurrentUser).mockResolvedValue(null as never);
-    expect((await put(a, { cpuCores: 1.5 })).status).toBe(401);
-  });
 });

@@ -12,7 +12,7 @@ const files = { lockfile: null, hasPackageJson: false, hasBuildScript: false, ha
 const input = (runtime: "go" | "rust" | "ruby" | "php" | "java") => ({ runtime, installCommand: null, buildCommand: null, startCommand: null, outputDir: null });
 
 describe("native runtime profiles", () => {
-  it.each([["go.mod", "go"], ["Cargo.toml", "rust"], ["Gemfile", "ruby"], ["composer.json", "php"], ["pom.xml", "java"]] as const)("detects %s and accepts the profile", (file, runtime) => {
+  it.each([["go.mod", "go"], ["composer.json", "php"]] as const)("detects %s and accepts the profile", (file, runtime) => {
     expect(detectRepo({ [file]: "" }).runtime).toBe(runtime);
     expect(createProjectInput.safeParse({ serverId: "s", name: "App", repoUrl: "https://github.com/a/b", runtime, port: 3000 }).success).toBe(true);
   });

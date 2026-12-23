@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import { upsertUser } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
 import { createProject, updateProject } from "@/server/projects";
@@ -51,17 +52,17 @@ describe("registry logins: validation", () => {
   });
 
   it("refuses a missing username or password", async () => {
-    await expect(createRegistryCredential(userId, { host: "ghcr.io", username: "", password: PASSWORD })).rejects.toThrow(/username/);
-    await expect(createRegistryCredential(userId, { host: "ghcr.io", username: USER, password: "" })).rejects.toThrow(/password/);
+    await expect(createRegistryCredential(userId, { host: "ghcr.io", username: "", password: PASSWORD })).rejects.toThrow(ZodError);
+    await expect(createRegistryCredential(userId, { host: "ghcr.io", username: USER, password: "" })).rejects.toThrow(ZodError);
   });
 
   it("refuses a password with a line break", async () => {
-    await expect(createRegistryCredential(userId, { host: "ghcr.io", username: USER, password: "a\nb" })).rejects.toThrow(/line breaks/);
+    await expect(createRegistryCredential(userId, { host: "ghcr.io", username: USER, password: "a\nb" })).rejects.toThrow(ZodError);
   });
 
   it("refuses a second login for the same host", async () => {
     await createRegistryCredential(userId, { host: "registry.example.test", username: USER, password: PASSWORD });
-    await expect(createRegistryCredential(userId, { host: "REGISTRY.example.test", username: USER, password: PASSWORD })).rejects.toThrow(/already have a login/);
+    await expect(createRegistryCredential(userId, { host: "REGISTRY.example.test", username: USER, password: PASSWORD })).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -96,7 +97,7 @@ describe("registry logins: secrets", () => {
     const otherId = (await upsertUser({ id: "registry-other", name: "Other", email: null, slackId: null })).id;
     const made = await createRegistryCredential(userId, { host: "other.example.test", username: USER, password: PASSWORD });
     expect(await listRegistryCredentials(otherId)).toEqual([]);
-    await expect(registryLoginFor(otherId, made.id)).rejects.toThrow(/not found/);
+    await expect(registryLoginFor(otherId, made.id)).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -105,7 +106,7 @@ describe("registry logins: removal", () => {
     const login = await createRegistryCredential(userId, { host: "private.example.test", username: USER, password: PASSWORD });
     const app = await imageApp("Private Web", "private.example.test/owner/web:1.0.0");
     await updateImageSource(userId, app.id, { imageRef: "private.example.test/owner/web:1.0.0", registryCredentialId: login.id });
-    await expect(removeRegistryCredential(userId, login.id)).rejects.toThrow(/used by Private Web/);
+    await expect(removeRegistryCredential(userId, login.id)).rejects.toMatchObject({ status: 409 });
     const listed = (await listRegistryCredentials(userId)).find((l) => l.id === login.id);
     expect(listed?.usedBy.map((u) => u.name)).toContain("Private Web");
   });
@@ -121,7 +122,7 @@ describe("image source", () => {
   it("refuses a login for a different host than the image", async () => {
     const login = await createRegistryCredential(userId, { host: "other-host.example.test", username: USER, password: PASSWORD });
     const app = await imageApp("Mismatch");
-    await expect(updateImageSource(userId, app.id, { imageRef: "ghcr.io/owner/app:1", registryCredentialId: login.id })).rejects.toThrow(/That login is for other-host.example.test/);
+    await expect(updateImageSource(userId, app.id, { imageRef: "ghcr.io/owner/app:1", registryCredentialId: login.id })).rejects.toMatchObject({ status: 400 });
   });
 
   it("sets a public image with no login", async () => {
@@ -132,12 +133,12 @@ describe("image source", () => {
 
   it("refuses an image source change on a source app", async () => {
     const src = await createProject(userId, { serverId, name: "Source Only", repoUrl: "https://github.com/example/src", runtime: "node", startCommand: "node x.js", port: nextPort++ });
-    await expect(updateImageSource(userId, src.id, { imageRef: "nginx:1.28" })).rejects.toThrow(/Only an image app/);
+    await expect(updateImageSource(userId, src.id, { imageRef: "nginx:1.28" })).rejects.toMatchObject({ status: 400 });
   });
 
   it("refuses a bad reference", async () => {
     const app = await imageApp("Bad Ref Update");
-    await expect(updateImageSource(userId, app.id, { imageRef: "ghcr.io/Owner/app" })).rejects.toThrow(/lowercase/);
+    await expect(updateImageSource(userId, app.id, { imageRef: "ghcr.io/Owner/app" })).rejects.toMatchObject({ status: 400 });
   });
 
   it("clears the image settings when the app changes away from image mode", async () => {

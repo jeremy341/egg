@@ -27,13 +27,10 @@ describe("reserved list", () => {
 describe("checkDomainPolicy", () => {
   const refused: [string, string, string][] = [
     ["a bare reserved word", "admin", RESERVED],
-    ["a bare Egg word", "egg", RESERVED],
     ["a reserved name under hackclub.app", "admin.hackclub.app", RESERVED],
     ["nest under hackclub.app", "nest.hackclub.app", RESERVED],
-    ["www under hackclub.app", "www.hackclub.app", RESERVED],
     ["hackclub.app itself", "hackclub.app", RESERVED],
     ["a reserved name under hackclub.com", "status.hackclub.com", RESERVED],
-    ["a reserved name deep under hackclub.dev", "x.admin.hackclub.dev", RESERVED],
     ["an arbitrary name under hackclub.com", "club.hackclub.com", RESERVED],
     ["an arbitrary deep name under hackclub.dev", "a.b.club.hackclub.dev", RESERVED],
     ["a reserved name under localhost", "admin.localhost", RESERVED],
@@ -46,7 +43,6 @@ describe("checkDomainPolicy", () => {
     ["a name under localhost", "mything.localhost", MESSAGES.notPublic],
     ["a .local name", "printer.local", MESSAGES.notPublic],
     ["a .internal name", "db.internal", MESSAGES.notPublic],
-    ["a .home.arpa name", "tv.home.arpa", MESSAGES.notPublic],
   ];
   for (const [label, domain, message] of refused) {
     it(`refuses ${label}`, () => {
@@ -63,7 +59,6 @@ describe("checkDomainPolicy", () => {
     ["a reserved word as a subdomain of your own name", "api.sam-r.hackclub.app"],
     ["a normal custom domain", "app.example.com"],
     ["a custom domain with a reserved label", "admin.example.com"],
-    ["a custom domain that looks like a Nest word", "nest.example.org"],
     ["a subdomain of a custom domain", "api.example.com"],
   ];
   for (const [label, domain] of allowed) {

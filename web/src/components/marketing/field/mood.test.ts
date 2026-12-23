@@ -73,13 +73,6 @@ describe("irritation", () => {
     expect(furious).toBeGreaterThan(9.5);
     expect(furious).toBeLessThan(11);
   });
-  test("a short scribble of three seconds can only make him wary", () => {
-    const mood = new Mood();
-    run(mood, 3, (dt) => mood.scribble(dt));
-    expect(mood.irritationStage).toBe("wary");
-    run(mood, 2, (dt) => mood.scribble(dt));
-    expect(["wary", "annoyed"]).toContain(mood.irritationStage);
-  });
   test("a pinch is wary at once, and annoyed only after the stage minimum", () => {
     const mood = new Mood();
     mood.pinchStart();

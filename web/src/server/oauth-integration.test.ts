@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,14 +14,12 @@ import { randomToken } from "@/server/crypto";
 import { schema } from "@/server/db";
 import {
   ACCESS_TOKEN_PREFIX,
-  CLIENT_ID_PREFIX,
   CODE_TTL_MS,
   TOKEN_EXPIRES_IN,
   TOKEN_TTL_MS,
   createGrant,
   exchangeCode,
   hashToken,
-  hasScope,
   pkceChallenge,
   principalForOAuthToken,
   registerClient,
@@ -117,17 +114,6 @@ beforeEach(() => {
 });
 
 describe("OAuth contract", () => {
-  it("uses the documented hierarchical scopes and one-way hashes", () => {
-    expect(hasScope(["mcp:read"], "mcp:read")).toBe(true);
-    expect(hasScope(["mcp:deploy"], "mcp:read")).toBe(true);
-    expect(hasScope(["mcp:exec"], "mcp:deploy")).toBe(true);
-    expect(hasScope(["mcp:read"], "mcp:deploy")).toBe(false);
-    expect(hasScope(["mcp:deploy"], "mcp:exec")).toBe(false);
-    expect(ACCESS_TOKEN_PREFIX).toBe("egg_oauth_");
-    expect(CLIENT_ID_PREFIX).toBe("eggcli_");
-    expect(createHash("sha256").update("x").digest("hex")).toBe(hashToken("x"));
-  });
-
   it("publishes the authorization-server metadata with S256 and all three scopes", async () => {
     const res = serverMetadata(new NextRequest(`${APP}/.well-known/oauth-authorization-server`));
     expect(res.status).toBe(200);

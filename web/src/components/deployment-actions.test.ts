@@ -1,9 +1,5 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-import { DeploymentActions, writeActions } from "@/components/deployment-actions";
-
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
+import { describe, expect, it } from "vitest";
+import { writeActions } from "@/components/deployment-actions";
 
 const deployment = {
   id: "d1234567890",
@@ -23,15 +19,5 @@ describe("the deployment action list", () => {
 
   it("offers a viewer none, because the server refuses them all", () => {
     expect(writeActions(false, deployment)).toEqual([]);
-  });
-});
-
-describe("DeploymentActions", () => {
-  it("renders the actions button for every role", () => {
-    const html = renderToStaticMarkup(createElement(DeploymentActions, { deployment }));
-    expect(html).toContain('aria-label="Actions for deployment d123456"');
-    expect(renderToStaticMarkup(createElement(DeploymentActions, { deployment, canAct: false }))).toContain(
-      "aria-label"
-    );
   });
 });

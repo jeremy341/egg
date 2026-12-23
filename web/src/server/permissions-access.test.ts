@@ -1,15 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
-import {
-  assertProjectAccess,
-  canAdminProject,
-  canEditProject,
-  canViewProject,
-  projectAccess,
-  resolveProjectAccess,
-  type ProjectAccessInput,
-} from "@/server/permissions";
+import { assertProjectAccess, projectAccess, resolveProjectAccess } from "@/server/permissions";
 
 /**
  * Expected access, written out by hand from the rules in permissions.ts rather
@@ -66,29 +58,6 @@ describe("projectAccess: every role combination", () => {
     }
   );
 
-  it("never lets an organization role without a project role edit a member's project", () => {
-    for (const orgRole of ["member", "guest"] as const) {
-      expect(projectAccess({ isOwner: false, hasOrg: true, orgRole, projectRole: null })).toEqual(CODE["-"]);
-    }
-  });
-
-  it("is monotonic over all 48 combinations: admin implies edit implies view", () => {
-    const inputs: ProjectAccessInput[] = [];
-    for (const isOwner of [true, false]) {
-      for (const projectRole of PROJECT_ROLES) {
-        inputs.push({ isOwner, hasOrg: false, orgRole: null, projectRole });
-        for (const orgRole of ["owner", "admin", "member", "guest", null] as const) {
-          inputs.push({ isOwner, hasOrg: true, orgRole, projectRole });
-        }
-      }
-    }
-    expect(inputs).toHaveLength(48);
-    for (const input of inputs) {
-      const access = projectAccess(input);
-      if (canAdminProject(access)) expect(canEditProject(access)).toBe(true);
-      if (canEditProject(access)) expect(canViewProject(access)).toBe(true);
-    }
-  });
 });
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;

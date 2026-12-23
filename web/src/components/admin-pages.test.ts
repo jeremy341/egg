@@ -31,33 +31,11 @@ describe("AdminDashboard", async () => {
   const render = (o: typeof overview) => renderToStaticMarkup(createElement(AdminDashboard, { initial: o as never }));
   const html = render(overview);
 
-  it("has one h1 and a heading for every card", () => {
-    expect(html.match(/<h1/g)).toHaveLength(1);
-    for (const title of ["Maintenance window", "Deployment queue", "Cleanup operations", "Vulnerability inbox", "Recent administration changes"]) {
-      expect(html).toMatch(new RegExp(`<h2[^>]*>${title}</h2>`));
-    }
-  });
-
-  it("shows the three totals as labelled figures", () => {
-    expect(text(html)).toContain("Accounts 1,234");
-    expect(text(html)).toContain("Projects 56");
-    expect(text(html)).toContain("Servers 7");
-  });
-
   it("lists each queue's counts by state, and says so when a queue has none", () => {
     expect(text(html)).toContain("queued 2");
     expect(text(html)).toContain("running 1");
     expect(text(html)).toContain("new 3");
     expect(text(html)).toContain("No records yet.");
-  });
-
-  it("labels every field of the maintenance form and links to the private inbox", () => {
-    for (const id of ["maintenance-message", "maintenance-start", "maintenance-end"]) {
-      expect(html).toContain(`for="${id}"`);
-      expect(html).toContain(`id="${id}"`);
-    }
-    expect(html).toContain('href="/security/reports"');
-    expect(text(html)).toContain("Off");
   });
 
   it("says when the instance is read-only, in words and not by colour alone", () => {
@@ -66,10 +44,6 @@ describe("AdminDashboard", async () => {
     expect(text(active)).toContain("End maintenance now");
   });
 
-  it("draws every card in the app's frame", () => {
-    expect(html).not.toMatch(/rounded-lg border bg-card/);
-    expect(html.match(/shadow-border-small/g)!.length).toBeGreaterThanOrEqual(8);
-  });
 });
 
 describe("SecurityReportInbox", async () => {

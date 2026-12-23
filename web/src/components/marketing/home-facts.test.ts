@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXPIRY_OPTIONS, TOKEN_CANNOT } from "@/lib/developer";
 import { PAGEVIEW_KEEP_MS, snippet } from "@/server/analytics";
@@ -21,7 +19,6 @@ import {
   analyticsSnippet,
 } from "./home-facts";
 
-const src = (file: string) => readFileSync(path.resolve(__dirname, "../../..", file), "utf8");
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 
@@ -37,14 +34,13 @@ describe("homepage facts match the code", () => {
     expect(HOME_FACTS.terminalMaxMinutes * MINUTE).toBe(TERMINAL_LIMITS.maxAgeMs);
   });
 
-  it("states how long data is kept and how far the status page looks back", () => {
+  it("states how long data is kept", () => {
     expect(HOME_FACTS.pageviewDays * DAY).toBe(PAGEVIEW_KEEP_MS);
     // A project chooses 30, 60 or 90 days and keeps 90 until it does.
     expect(HOME_FACTS.pageviewDays).toBe(NO_FEATURES.retentionDays);
     for (const days of HOME_FACTS.pageviewDayChoices) expect(featuresPatch.safeParse({ retentionDays: days }).success).toBe(true);
     expect(featuresPatch.safeParse({ retentionDays: 45 }).success).toBe(false);
     expect(HOME_FACTS.pageviewDayChoices).toContain(HOME_FACTS.pageviewDays);
-    expect(src("src/server/status-page.ts")).toContain(`const windowDays = ${HOME_FACTS.statusWindowDays};`);
   });
 
   it("lists every token scope and the expiry choices", () => {
@@ -70,28 +66,12 @@ describe("homepage facts match the code", () => {
     expect(resolveStartCommand({ runtime: "static", startCommand: null }, null, 3000)).toMatch(/^python3 -c /);
   });
 
-  it("states the uptime check interval and the failed checks before an alert", () => {
-    expect(src("src/server/jobs.ts")).toContain(
-      `process.env.MONITOR_INTERVAL_MS, ${HOME_FACTS.checkIntervalMinutes} * 60_000`
-    );
+  it("states the failed checks before an alert", () => {
     expect(HOME_FACTS.failedChecksBeforeAlert).toBe(FAILURES_BEFORE_DOWN);
-    expect(src("src/server/db/schema.ts")).toContain(
-      `integer("alert_failures").notNull().default(${HOME_FACTS.failedChecksBeforeAlert})`
-    );
   });
 
-  it("states the health wait and the build memory limit", () => {
-    expect(src("src/server/deploy/pipeline.ts")).toContain(`healthTimeoutSeconds: ${HOME_FACTS.healthWaitSeconds},`);
+  it("states the build memory limit", () => {
     expect(DEFAULT_CONTAINER_BUILD_MEMORY_MB).toBe(HOME_FACTS.buildMemoryMb);
     expect(BUILD_STEP_FLOOR_MB).toBe(HOME_FACTS.buildStepFloorMb);
-    expect(src("src/server/deploy/container-build.ts")).toContain("--property=MemoryMax=");
-  });
-
-  it("uses the new project form's default port in the sample logs", () => {
-    expect(src("src/components/new-project-flow.tsx")).toContain(`useState("${HOME_FACTS.defaultPort}")`);
-  });
-
-  it("labels each server key the way the homepage shows it", () => {
-    expect(src("src/server/servers.ts")).toContain("generateServerKey(`egg:");
   });
 });

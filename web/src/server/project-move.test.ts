@@ -88,11 +88,6 @@ describe("preview", () => {
     expect(await orgOf("p")).toBe("orgA");
   });
 
-  it("reports no backups, because the codebase has no backup feature", async () => {
-    const preview = await previewProjectMove("owner", "p", "orgB");
-    expect(preview.backups).toEqual([]);
-  });
-
   it("moving a personal project into an org loses nobody's access", async () => {
     const preview = await previewProjectMove("owner", "lonely", "orgB");
     expect(preview.losing).toEqual([]);

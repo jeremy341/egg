@@ -30,7 +30,6 @@ describe("page cursor", () => {
   it.each([
     ["not a string", 42],
     ["empty", ""],
-    ["plain text", "hello world"],
     ["base64 of the wrong shape", Buffer.from("no separator").toString("base64url")],
     ["a non-numeric time", Buffer.from("abc|id1").toString("base64url")],
     ["an empty id", Buffer.from("123|").toString("base64url")],

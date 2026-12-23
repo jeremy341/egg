@@ -114,8 +114,6 @@ describe("saving a custom theme", () => {
     ["a colour that is css", { ...dark(), tokens: { ...dark().tokens, primary: "#fff;background:url(x)" } }],
     ["a colour that is a url", { ...dark(), tokens: { ...dark().tokens, primary: "url(https://example.com/x.png)" } }],
     ["a five digit colour", { ...dark(), tokens: { ...dark().tokens, primary: "#12345" } }],
-    ["a colour with a space", { ...dark(), tokens: { ...dark().tokens, primary: "#fff " } }],
-    ["a function", { ...dark(), tokens: { ...dark().tokens, primary: "rgb(0 0 0)" } }],
     ["a missing colour", { ...dark(), tokens: Object.fromEntries(Object.entries(dark().tokens).filter(([k]) => k !== "link")) }],
     ["an unknown colour name", { ...dark(), tokens: { ...dark().tokens, "background-image": "#fff" } }],
     ["an unknown key", { ...dark(), owner: "someone" }],

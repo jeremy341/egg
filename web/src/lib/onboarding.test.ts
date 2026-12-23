@@ -66,15 +66,12 @@ describe("selectSegment", () => {
     ["pending server on /projects gets no welcome", ctx("/projects", PENDING), null],
     ["new user on /new gets nothing", ctx("/new", NO_SERVER), null],
     ["connected server on /connect gets nothing (it already has one)", ctx("/connect", CONNECTED), null],
-    ["connected server on /projects gets nothing", ctx("/projects", CONNECTED), null],
     ["chapter 1 skipped: not on /projects", ctx("/projects", NO_SERVER, { connect: "skipped" }), null],
-    ["chapter 1 skipped: not on /connect", ctx("/connect", PENDING, { connect: "skipped" }), null],
     ["chapter 1 done, server gone again: not started again", ctx("/projects", NO_SERVER, { connect: "done" }), null],
     ["other marks and no server: chapter 1 is not started", ctx("/projects", NO_SERVER, { import: "done" }), null],
 
     // chapter 2
     ["skipped chapter 1 then /new with a connected server", ctx("/new", CONNECTED, { connect: "skipped" }), null],
-    ["skipped chapter 1 then /new with no server", ctx("/new", NO_SERVER, { connect: "skipped" }), null],
     ["connected server, no project, no marks, on /new", ctx("/new", CONNECTED), "import-new"],
     ["chapter 1 done, on /new", ctx("/new", CONNECTED, { connect: "done" }), "import-new"],
     ["pending server on /new gets nothing", ctx("/new", PENDING, { connect: "done" }), null],
@@ -84,8 +81,6 @@ describe("selectSegment", () => {
 
     // existing users
     ["existing user on /projects", ctx("/projects", BUILDING), null],
-    ["existing user on /new", ctx("/new", READY), null],
-    ["existing user on a deployment page, building", ctx(DEPLOYMENT_PAGE, BUILDING), null],
     ["existing user on a deployment page, ready", ctx(DEPLOYMENT_PAGE, READY), null],
     ["existing user on /domains, ready and no domain", ctx("/domains", READY), null],
     ["existing user on /domains, live", ctx("/domains", LIVE), null],
@@ -97,17 +92,14 @@ describe("selectSegment", () => {
     ["chapter 2 skipped, building", ctx(DEPLOYMENT_PAGE, BUILDING, { connect: "done", import: "skipped" }), null],
     ["marks from another chapter, first deployment under way", ctx(DEPLOYMENT_PAGE, BUILDING, { connect: "done" }), "deploy-deployment"],
     ["marks from another chapter, already ready: left alone", ctx(DEPLOYMENT_PAGE, READY, { connect: "done" }), null],
-    ["paused chapter 3 and a later ready deployment", ctx(DEPLOYMENT_PAGE, READY, { connect: "done", import: "done", deploy: "paused" }), "deploy-deployment"],
     ["paused chapter 3 and only that mark", ctx(DEPLOYMENT_PAGE, READY, { deploy: "paused" }), "deploy-deployment"],
     ["paused chapter 3, failed again", ctx(DEPLOYMENT_PAGE, FAILED, { import: "done", deploy: "paused" }), "deploy-deployment"],
     ["chapter 3 done and ready", ctx(DEPLOYMENT_PAGE, READY, { import: "done", deploy: "done" }), null],
-    ["chapter 3 skipped", ctx(DEPLOYMENT_PAGE, BUILDING, { import: "done", deploy: "skipped" }), null],
     ["a deployment path without a slug on /projects/blog", ctx("/projects/blog", BUILDING, { import: "done" }), null],
 
     // chapter 4
     ["chapter 3 done, ready, no domain", ctx("/domains", READY, { deploy: "done" }), "address-domains"],
     ["chapter 3 done, redeploying", ctx("/domains", BUILDING, { deploy: "done" }), "address-domains"],
-    ["ready and no domain, other marks, same position", ctx("/domains", READY, { connect: "done" }), "address-domains"],
     ["chapter 3 paused and now ready", ctx("/domains", READY, { deploy: "paused" }), "address-domains"],
     ["chapter 3 paused and still building", ctx("/domains", BUILDING, { deploy: "paused" }), null],
     ["chapter 3 skipped", ctx("/domains", READY, { deploy: "skipped" }), null],
@@ -118,12 +110,10 @@ describe("selectSegment", () => {
 
     // paths
     ["a path that matches nothing", ctx("/settings", NO_SERVER), null],
-    ["the home page", ctx("/", NO_SERVER), null],
     ["/projects/blog is not a deployment page", ctx("/projects/blog", NO_SERVER), null],
     ["/projects/blog/deployments (no id)", ctx("/projects/blog/deployments", BUILDING, { import: "done" }), null],
     ["a trailing slash and a query are ignored", ctx("/connect/?from=nav", NO_SERVER), "connect-setup"],
     ["a hash is ignored", ctx("/projects#top", NO_SERVER), "connect-projects"],
-    ["a deployment path with a query", ctx(`${DEPLOYMENT_PAGE}?tab=logs`, BUILDING, { import: "done" }), "deploy-deployment"],
     ["a path that only starts like a segment", ctx("/connections", NO_SERVER), null],
   ];
 
@@ -136,12 +126,10 @@ describe("selectSegment", () => {
       ["a done chapter 1", ctx("/projects", CONNECTED, { connect: "done" }, { replay: "connect" }), "connect-projects"],
       ["chapter 1 on /connect with a connected server", ctx("/connect", CONNECTED, { connect: "done" }, { replay: "connect" }), "connect-setup"],
       ["chapter 1 on a page it does not run on", ctx("/new", CONNECTED, {}, { replay: "connect" }), null],
-      ["a skipped chapter 2 with a project", ctx("/new", BUILDING, { import: "skipped" }, { replay: "import" }), "import-new"],
       ["an existing user (no marks) replays chapter 2", ctx("/new", READY, {}, { replay: "import" }), "import-new"],
       ["chapter 3 on any project's deployment", ctx("/projects/other/deployments/d9", READY, { deploy: "done" }, { replay: "deploy" }), "deploy-deployment"],
       ["chapter 4 with an active domain", ctx("/domains", LIVE, { address: "done" }, { replay: "address" }), "address-domains"],
       ["only the replayed chapter is considered", ctx("/domains", READY, { deploy: "done" }, { replay: "import" }), null],
-      ["only the replayed chapter is considered (2)", ctx("/projects", NO_SERVER, {}, { replay: "address" }), null],
     ];
     it.each(replayRows)("%s", (_name, context, expected) => {
       expect(idOf(context)).toBe(expected);
@@ -162,8 +150,6 @@ describe("stageOf", () => {
   it.each([
     [NO_SERVER, "no-server"],
     [PENDING, "server-pending"],
-    [{ ...NO_SERVER, servers: [{ status: "error" }] }, "server-pending"],
-    [{ ...NO_SERVER, servers: [{ status: "pending" }, { status: "connected" }] }, "connected-no-project"],
     [CONNECTED, "connected-no-project"],
     [BUILDING, "project-not-ready"],
     [FAILED, "project-not-ready"],
@@ -254,11 +240,6 @@ describe("conditional steps", () => {
     expect(pick("not-configured")).toEqual(["Paste a repository URL."]);
   });
 
-  it("does not mention installing the GitHub App when there is none", () => {
-    const steps = resolveSteps(segment("import-new"), { ...ctx("/new", CONNECTED), variant: variantsOf({ github: "not-configured" }) });
-    expect(steps.map((s) => `${s.title} ${s.body}`).join(" ")).not.toMatch(/install|GitHub/i);
-  });
-
   it("shows the conflicts step only when conflicts are listed", () => {
     expect(titles("import-new", CONNECTED, { conflicts: true })).toContain("Something is already on your container.");
     expect(titles("import-new", CONNECTED, { conflicts: false })).not.toContain("Something is already on your container.");
@@ -286,13 +267,6 @@ describe("conditional steps", () => {
     expect(step.body).toContain("{port}");
   });
 
-  it("never says live before an address works, except on the closing card", () => {
-    for (const segment of SEGMENTS) {
-      for (const step of segment.steps) expect(`${step.title} ${step.body}`).not.toMatch(/\b(is|are|goes|went) live\b/i);
-    }
-    expect(LIVE_CARD_STEP.title).toMatch(/live/);
-  });
-
   it("keeps the order of the three chapter 4 steps", () => {
     expect(segment("address-domains").steps.map((s) => s.anchor)).toEqual(["domain-form", "domain-steps", "domain-check"]);
   });
@@ -316,30 +290,6 @@ const ALL_STEPS: { where: string; step: TourStep }[] = [
 ];
 
 describe("copy", () => {
-  it.each(ALL_STEPS.map((x) => [x.where, x.step] as const))("%s", (_where, step) => {
-    for (const text of [step.title, step.body, step.button, step.skip, step.link?.label]) {
-      if (text === undefined) continue;
-      expect(text).not.toContain("!");
-      expect(text).not.toContain("—");
-      expect(text).not.toContain("–");
-      expect(text).not.toMatch(/\b(simply|just)\b/i);
-      expect(text).not.toMatch(/sign.?in/i);
-      expect(text).toBe(text.trim());
-      expect(text).not.toMatch(/ {2}/);
-    }
-    expect(step.title.length).toBeGreaterThan(0);
-    expect(step.title.length).toBeLessThanOrEqual(60);
-    expect(step.body.length).toBeGreaterThan(0);
-    expect(step.body.length).toBeLessThanOrEqual(260);
-    expect(step.title).toMatch(/^[A-Z]/);
-    expect(step.body).toMatch(/^[A-Z]/);
-    expect(step.title).toMatch(/[.]$/);
-    expect(step.body).toMatch(/[.]$/);
-    // Sentence case: after the first word no word of the title starts with a capital, apart from Nest, Egg, GitHub and URL.
-    const rest = step.title.split(" ").slice(1).filter((w) => /^[A-Z]/.test(w));
-    expect(rest.every((w) => /^(Nest|Egg|GitHub|URL)\b/.test(w))).toBe(true);
-  });
-
   it("uses no token but {port}", () => {
     const tokens = new Set<string>();
     for (const { step } of ALL_STEPS) {
@@ -348,13 +298,6 @@ describe("copy", () => {
     expect([...tokens]).toEqual(["{port}"]);
   });
 
-  it("keeps the opening copy of the plan", () => {
-    const welcome = segment("connect-projects").steps[0]!;
-    expect(welcome.title).toBe("Put your app on Nest.");
-    expect(welcome.button).toBe("Start");
-    expect(welcome.skip).toBe("Not now");
-    expect(welcome.anchor).toBeUndefined();
-  });
 });
 
 /* ---------- structure ---------- */

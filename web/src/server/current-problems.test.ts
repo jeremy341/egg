@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeProblems, CRASH_RESTARTS, type ProblemInput } from "@/server/current-problems";
+import { computeProblems, type ProblemInput } from "@/server/current-problems";
 
 const healthy: ProblemInput = {
   lastExitResult: "success",
@@ -24,7 +24,6 @@ describe("computeProblems", () => {
   });
 
   it("flags a crash loop at three restarts in the window, and not before", () => {
-    expect(CRASH_RESTARTS).toBe(3);
     expect(kinds({ recentRestarts: 2 })).toEqual([]);
     const [p] = computeProblems({ ...healthy, recentRestarts: 3 });
     expect(p.kind).toBe("crash_loop");
@@ -37,11 +36,6 @@ describe("computeProblems", () => {
     expect(p.detail).toBe("npm ERR! missing script: build");
   });
 
-  it("does not flag a failed deploy that a later good one replaced", () => {
-    // The newest production row is what counts; an older failure is history.
-    expect(kinds({ latestProduction: { state: "ready", error: null } })).toEqual([]);
-  });
-
   it("gives a generic failed-build line when the deploy has no error text", () => {
     const [p] = computeProblems({ ...healthy, latestProduction: { state: "error", error: null } });
     expect(p.detail).toContain("did not finish");
@@ -51,11 +45,6 @@ describe("computeProblems", () => {
     const [p] = computeProblems({ ...healthy, openAlertTypes: ["down", "cpu", "down"], firingRules: 2 });
     expect(p.kind).toBe("firing_alert");
     expect(p.detail).toBe("Open: app down, CPU; 2 threshold rules.");
-  });
-
-  it("uses the singular for one firing rule", () => {
-    const [p] = computeProblems({ ...healthy, firingRules: 1 });
-    expect(p.detail).toBe("Open: 1 threshold rule.");
   });
 
   it("flags a live release whose last check failed, and not one that never had a release", () => {

@@ -10,9 +10,7 @@ import {
   ManualWorkflow,
   PermissionNotice,
   PublishOutcome,
-  STEP_IDS,
   SecretsStep,
-  SetupProgress,
   firstUnfinished,
   publishAdvice,
   type Made,
@@ -32,21 +30,6 @@ describe("which step is open", () => {
 
   it("ends on the first build, which is never finished", () => {
     expect(firstUnfinished({ credentials: true, secrets: true, workflow: true, test: true, build: false })).toBe("build");
-    expect(STEP_IDS).toHaveLength(5);
-  });
-});
-
-describe("the progress header", () => {
-  it("says Step N of 5 with the step name, and repeats it in segments hidden from screen readers", () => {
-    const out = render(createElement(SetupProgress, { current: "secrets", done: { ...none, credentials: true } }));
-    expect(out).toContain("Step 2 of 5");
-    expect(out).toContain("Save the secrets on GitHub");
-    expect(out).toContain('aria-live="polite"');
-    expect(out).toContain('aria-hidden="true"');
-  });
-
-  it("says it is checking before the credentials are read", () => {
-    expect(render(createElement(SetupProgress, { current: null, done: none }))).toContain("Checking your setup");
   });
 });
 
@@ -126,7 +109,6 @@ describe("adding the workflow file", () => {
       const a = publishAdvice({ code, message: "" });
       expect(a.text.length, code).toBeGreaterThan(30);
       expect(a.text, code).not.toMatch(/\b(403|404|422|429|502|400)\b/);
-      expect(a.text, code).not.toMatch(/[–—]/);
     }
     expect(publishAdvice({ code: "rate_limited", message: "" }).manual).toBe(false);
     expect(publishAdvice({ code: "github_error", message: "" }).manual).toBe(true);

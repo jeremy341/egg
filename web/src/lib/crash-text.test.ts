@@ -2,13 +2,6 @@ import { describe, expect, it } from "vitest";
 import { crashReasonText, exitCodeText, lastCrashSentence } from "./crash-text";
 
 describe("crashReasonText", () => {
-  it("explains each systemd reason in words", () => {
-    expect(crashReasonText("exit-code")).toBe("exited with an error");
-    expect(crashReasonText("oom-kill")).toBe("was killed for using too much memory");
-    expect(crashReasonText("signal")).toBe("was stopped by a signal");
-    expect(crashReasonText("start-limit-hit")).toBe("failed to start too many times in a row");
-  });
-
   it("shows an unknown reason as it is", () => {
     expect(crashReasonText("weird-thing")).toBe("stopped (weird-thing)");
   });

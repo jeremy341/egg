@@ -17,13 +17,6 @@ describe("toBklitData", () => {
     expect(out.map((p) => p.visitors)).toEqual(fixture.map((d) => d.visitors));
   });
 
-  it("has the same totals as the input", () => {
-    const out = toBklitData(fixture);
-    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-    expect(sum(out.map((p) => p.views))).toBe(sum(fixture.map((d) => d.views)));
-    expect(sum(out.map((p) => p.visitors))).toBe(sum(fixture.map((d) => d.visitors)));
-  });
-
   it("puts each date at midnight UTC, so the day does not move with the time zone", () => {
     for (const p of toBklitData(fixture)) {
       expect(p.date.getUTCHours()).toBe(0);

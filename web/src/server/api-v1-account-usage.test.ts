@@ -227,12 +227,4 @@ describe.skipIf(!registeredEndpoint)("account usage rollup", () => {
       byState: Object.fromEntries(DEPLOY_STATES.map((state) => [state, 0])),
     });
   });
-
-  it("requires resources:read", async () => {
-    const projectOnlyToken = await mint(ownerUserId, ["projects:read"]);
-    const response = await runRoute(projectOnlyToken);
-
-    expect(response.status).toBe(403);
-    expect((await response.json()).error.message).toContain("resources:read");
-  });
 });

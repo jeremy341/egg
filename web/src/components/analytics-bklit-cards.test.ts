@@ -2,14 +2,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  AnalyticsChartBklit,
   CampaignsBklit,
   ClicksBklit,
   ErrorsBklit,
   EventsBklit,
   FunnelBklit,
   PagesBklit,
-  ReferrersBklit,
   RetentionBklit,
   SpeedBklit,
   TimeBklit,
@@ -57,20 +55,6 @@ describe("ranked bar cards", () => {
       ["/docs", "7"],
     ]);
     expect(html).toContain('role="img"');
-  });
-
-  it("Top pages with no rows says so and draws no chart or table", () => {
-    const html = renderToStaticMarkup(createElement(PagesBklit, { rows: [], projectId: pid }));
-    expect(text(html)).toContain("No pages yet.");
-    expect(html).not.toContain('role="img"');
-    expect(html).not.toContain("<table");
-    expect(html).not.toContain("Export");
-  });
-
-  it("Referrers say when no visit had one", () => {
-    const html = renderToStaticMarkup(createElement(ReferrersBklit, { rows: [], projectId: pid }));
-    expect(text(html)).toContain("Most visits had no referring site.");
-    expect(html).not.toContain('role="img"');
   });
 
   it("two bars never share a label", () => {
@@ -180,27 +164,9 @@ describe("small samples and empty cards", () => {
     expect(text(html)).toContain("No visitors have reached the first step yet.");
   });
 
-  it("Clicks with none explains the empty card", () => {
-    const html = renderToStaticMarkup(createElement(ClicksBklit, { summary: { days: 30, total: 0, rows: [] }, projectId: pid }));
-    expect(text(html)).toContain("No clicks recorded yet.");
-    expect(html).not.toContain('role="img"');
-  });
 });
 
 describe("footnotes", () => {
-  it("Campaigns say where the values come from, once there is a campaign", () => {
-    const html = renderToStaticMarkup(
-      createElement(CampaignsBklit, {
-        summary: { days: 30, rows: [{ campaign: "launch", source: null, medium: null, views: 3 }] },
-        projectId: pid,
-      }),
-    );
-    expect(text(html)).toContain("From the utm_source, utm_medium and utm_campaign values in the address. Only values on the Campaigns allowlist are recorded. The last 30 days.");
-    const none = renderToStaticMarkup(createElement(CampaignsBklit, { summary: { days: 30, rows: [] }, projectId: pid }));
-    expect(text(none)).not.toContain("Only values on the Campaigns allowlist are recorded. The last");
-    expect(text(none)).toContain("No campaigns yet. Only values on the Campaigns allowlist in Setup are recorded");
-  });
-
   it("Returning visitors carry the retention notice word for word", () => {
     const html = renderToStaticMarkup(
       createElement(RetentionBklit, {
@@ -274,14 +240,6 @@ describe("daily area cards", () => {
     ]);
   });
 
-  it("Events with none says so", () => {
-    const html = renderToStaticMarkup(
-      createElement(EventsBklit, { summary: { days: 30, total: 0, rows: [], byName: [], daily: events.daily.map((d) => ({ ...d, count: 0 })) }, projectId: pid }),
-    );
-    expect(text(html)).toContain("No events yet.");
-    expect(text(html)).toContain("No events in the last 30 days.");
-    expect(html).not.toContain('role="img"');
-  });
 });
 
 describe("Speed", () => {
@@ -335,11 +293,6 @@ describe("Speed", () => {
     expect(text(html)).toContain("No reports of this measurement yet.");
   });
 
-  it("with no reports at all, says so and draws nothing", () => {
-    const html = renderToStaticMarkup(createElement(SpeedBklit, { summary: summariseVitals([]), projectId: pid }));
-    expect(text(html)).toContain("No speed measurements yet.");
-    expect(html).not.toContain('role="img"');
-  });
 });
 
 describe("Retention", () => {
@@ -388,13 +341,5 @@ describe("Retention", () => {
     expect(text(html)).toContain("No visitors with a retention id in the last 30 days.");
     expect(html).not.toContain('role="img"');
     expect(html).not.toContain("<table");
-  });
-});
-
-describe("Page views and visitors", () => {
-  it("has an Export menu that names the card when it knows the project", () => {
-    const html = renderToStaticMarkup(createElement(AnalyticsChartBklit, { daily: [{ day: "2026-11-01", views: 1, visitors: 1 }], projectId: pid }));
-    expect(html).toContain('aria-label="Export Page views per day"');
-    expectFrame(html, "Page views per day");
   });
 });

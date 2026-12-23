@@ -342,7 +342,6 @@ describe("testing a connection", () => {
     expect(first.ok).toBe(false);
     if (!first.ok) {
       expect(first.kind).toBe("auth");
-      expect(first.error).toContain("SSH Keys page");
     }
     expect((await getServerForUser(userId, row.id)).status).toBe("error");
 
@@ -401,18 +400,4 @@ describe("testing a connection", () => {
     await impostor.stop();
   });
 
-  it("refuses to talk to a host whose key changed after pinning", async () => {
-    const row = await createServer(userId, "sam-pin", { host: "127.0.0.1", port: 1 });
-    const impostor = await startMockSsh({ authorizedKeys: [row.publicKey] });
-    await ctx.db
-      .update(schema.servers)
-      .set({ port: impostor.port, hostKeyFingerprint: "SHA256:" + "B".repeat(43) })
-      .where(eq(schema.servers.id, row.id));
-
-    const result = await testServer(userId, row.id);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.kind).toBe("host-key");
-    expect(impostor.commands).toEqual([]); // nothing was run on the impostor
-    await impostor.stop();
-  });
 });

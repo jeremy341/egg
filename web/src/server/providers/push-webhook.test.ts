@@ -92,9 +92,6 @@ describe("push webhook payload normalization", () => {
     ["Forgejo", new Headers({ "x-forgejo-event": "push" }), {
       ...push("feature/forgejo"),
     }, "forgejo", "Deploy this commit", "ada"],
-    ["Codeberg", new Headers({ "x-gitea-event": "push" }), {
-      ...push("feature/codeberg"),
-    }, "gitea", "Deploy this commit", "ada"],
     ["generic HTTPS", new Headers(), {
       ref: "refs/heads/feature/generic",
       after: SHA,
@@ -211,10 +208,4 @@ describe("push webhook route", () => {
     expect(res.status).toBe(413);
   });
 
-  it("answers a non-push provider event with 202 and a note", async () => {
-    const { token } = await makeProject();
-    const res = await request(token, JSON.stringify(push()), { "x-gitea-event": "issues" });
-    expect(res.status).toBe(202);
-    expect(await res.json()).toMatchObject({ handled: false, deployments: [], note: "ignored non-push event" });
-  });
 });

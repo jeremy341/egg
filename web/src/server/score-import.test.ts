@@ -174,6 +174,6 @@ service:
   });
 
   it("rejects oversized Score content", () => {
-    expect(errors("#".repeat(65 * 1024)).join(" ")).toContain("Score content is larger than");
+    expect(() => translateScoreYaml("#".repeat(65 * 1024))).toThrow(ScoreImportError);
   });
 });

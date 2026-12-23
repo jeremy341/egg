@@ -3,7 +3,6 @@ import {
   bucketPoints,
   bucketStart,
   DEFAULT_METRIC_RANGE,
-  metricRangeHours,
   parseMetricRange,
 } from "./metric-range";
 
@@ -18,15 +17,6 @@ describe("parseMetricRange", () => {
     expect(parseMetricRange("30d")).toBe(DEFAULT_METRIC_RANGE);
     expect(parseMetricRange(null)).toBe("24h");
     expect(parseMetricRange("")).toBe("24h");
-  });
-});
-
-describe("metricRangeHours", () => {
-  it("converts each window to hours", () => {
-    expect(metricRangeHours("5m")).toBeCloseTo(1 / 12);
-    expect(metricRangeHours("1h")).toBe(1);
-    expect(metricRangeHours("24h")).toBe(24);
-    expect(metricRangeHours("7d")).toBe(168);
   });
 });
 

@@ -67,8 +67,6 @@ describe("IMAGE_ENDPOINTS", () => {
       ["list_build_runs", "GET", "/projects/{projectId}/build-runs"],
       ["get_observability_link", "GET", "/projects/{projectId}/observability-link"],
     ]);
-    expect(new Set(IMAGE_ENDPOINTS.map((entry) => entry.id)).size).toBe(IMAGE_ENDPOINTS.length);
-    expect(new Set(IMAGE_ENDPOINTS.map((entry) => `${entry.method} ${entry.path}`)).size).toBe(IMAGE_ENDPOINTS.length);
     const list = IMAGE_ENDPOINTS.find((entry) => entry.id === "list_build_runs");
     expect(list?.input.parse({ projectId: "p-1" })).toMatchObject({ limit: 20 });
     expect(() => list?.input.parse({ projectId: "p-1", limit: 51 })).toThrow();

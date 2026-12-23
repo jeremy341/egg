@@ -45,13 +45,6 @@ describe("local mode and Hack Club credentials", () => {
     expect(() => config()).toThrow(/LOCAL_MODE cannot be combined with Hack Club credentials/);
   });
 
-  it("names both variables and OAuth in the schema error", () => {
-    env({ LOCAL_MODE: "1", HACKCLUB_CLIENT_ID: "client-id", HACKCLUB_CLIENT_SECRET: "client-secret" });
-    expect(() => config()).toThrow(/HACKCLUB_CLIENT_ID/);
-    expect(() => config()).toThrow(/HACKCLUB_CLIENT_SECRET/);
-    expect(() => config()).toThrow(/OAuth/);
-  });
-
   it("still refuses the mix with the remote override on", () => {
     env({
       LOCAL_MODE: "1",

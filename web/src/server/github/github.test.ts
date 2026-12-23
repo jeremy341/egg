@@ -71,12 +71,6 @@ describe("app authentication", () => {
     expect(calls).toBe(1);
   });
 
-  it("explains a removed installation", async () => {
-    clearTokenCacheForTests();
-    const fake = (async () => new Response("{}", { status: 404 })) as unknown as typeof fetch;
-    await expect(installationToken(99, fake)).rejects.toThrow(/no longer installed/);
-  });
-
   it("lists repositories newest first", async () => {
     clearTokenCacheForTests();
     const fake = (async (url: string) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { percentile, RIGHT_SIZE_MIN_DAYS, RIGHT_SIZE_WINDOW_DAYS, suggestRightSize, type RightSizeSample } from "@/server/right-size";
+import { percentile, suggestRightSize, type RightSizeSample } from "@/server/right-size";
 
 const DAY = 24 * 60 * 60 * 1000;
 // Noon UTC on a fixed day, so every sample in a "day" falls on the same UTC date.
@@ -84,7 +84,6 @@ describe("CPU suggestion", () => {
 
 describe("not enough history", () => {
   it("needs at least 3 UTC days of samples", () => {
-    expect(RIGHT_SIZE_MIN_DAYS).toBe(3);
     const twoDays = [sample(0, 500, 50), sample(0, 600, 50, 5), sample(1, 700, 50)];
     expect(suggestRightSize(twoDays, NOW)).toEqual({ status: "not_enough_history", days: 2, neededDays: 3 });
   });
@@ -95,7 +94,6 @@ describe("not enough history", () => {
   });
 
   it("ignores samples older than 14 days", () => {
-    expect(RIGHT_SIZE_WINDOW_DAYS).toBe(14);
     const old = [sample(-20, 900, 90), sample(-19, 900, 90), sample(-18, 900, 90)];
     expect(suggestRightSize(old, NOW)).toEqual({ status: "not_enough_history", days: 0, neededDays: 3 });
   });

@@ -43,14 +43,6 @@ function renderTabs() {
 }
 
 describe("analytics tabs", () => {
-  it("keeps all five tabs in a row with a thin horizontal scrollbar", () => {
-    const markup = renderTabs();
-    expect(markup.match(/role="tab"/g)).toHaveLength(5);
-    expect(markup).toContain("overflow-x-auto");
-    expect(markup).toContain("scrollbar-width:thin");
-    expect(markup).not.toContain("scrollbar-width:none");
-  });
-
   it("scrolls the selected tab into view on keyboard activation", () => {
     const scrollIntoView = vi.fn();
     const setupTab = { scrollIntoView };

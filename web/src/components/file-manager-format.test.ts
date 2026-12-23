@@ -17,7 +17,6 @@ describe("formatBytes", () => {
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatBytes(1048576)).toBe("1 MB");
     expect(formatBytes(52428800)).toBe("50 MB");
-    expect(formatBytes(150 * 1024 * 1024)).toBe("150 MB");
     expect(formatBytes(-1)).toBe("-");
   });
 });

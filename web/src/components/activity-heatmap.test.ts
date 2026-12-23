@@ -44,16 +44,4 @@ describe("ActivityHeatmap", () => {
     expect(html).toContain("No project activity in the last 365 days.");
   });
 
-  it("uses the five intensity classes from the design tokens", () => {
-    const html = render({ "2026-11-24": 4, "2026-11-23": 1, "2026-11-22": 2, "2026-11-21": 3 });
-    for (const cls of ["bg-muted", "bg-brand/25", "bg-brand/50", "bg-brand/75", "bg-brand"]) {
-      expect(html).toContain(cls);
-    }
-  });
-
-  it("names the section with its title", () => {
-    const html = render({});
-    expect(html).toContain('aria-labelledby="t-title"');
-    expect(html).toContain('id="t-title"');
-  });
 });

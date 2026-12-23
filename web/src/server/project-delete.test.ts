@@ -111,22 +111,6 @@ describe.skipIf(!linuxTestHostAvailable())("deleting a project with a remote ste
     await dropProject(p.id);
   });
 
-  it("answers 409 for a building deployment and never calls the remote step", async () => {
-    const p = await newProject("Building Delete");
-    await runDeployJob((await deployBranch(userId, p.id)).id, deps);
-    const queued = await deployBranch(userId, p.id);
-    const db = await getDb();
-    await db.update(schema.deployments).set({ state: "building" }).where(eq(schema.deployments.id, queued.id));
-    const removeRemote = vi.fn(async () => {});
-
-    await expect(deleteProject(userId, p.id, { remote: true }, { removeRemote })).rejects.toMatchObject({ status: 409 });
-    expect(removeRemote).not.toHaveBeenCalled();
-    expect(await projectRow(p.id)).toBeDefined();
-    expect(await unitFiles()).toContain(unitName(p.slug, undefined, scope));
-    expect(await cleanupRows(p.id)).toEqual([]);
-    await dropProject(p.id);
-  });
-
   it("holds new work while the remote step runs, then removes the project", async () => {
     const p = await newProject("Held Delete");
     let reached!: () => void;

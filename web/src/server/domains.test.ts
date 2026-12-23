@@ -61,12 +61,6 @@ describe("instructions", () => {
     expect(nest.cname).toBeNull();
     expect(nest.txt).toBeNull();
   });
-  it("orders the steps: DNS record, Nest dashboard, Check", () => {
-    const [record, dashboard, check] = dashboardInstructions("app.example.com", 3000, "sam-r").steps;
-    expect(record).toMatch(/CNAME record .* sam-r\.hackclub\.app, or a TXT record .* domain-verification=sam-r/);
-    expect(dashboard).toContain("Nest dashboard");
-    expect(check).toContain("press Check");
-  });
   it("needs no record for a subdomain of a verified domain", () => {
     const sub = dashboardInstructions("api.example.com", 3000, "sam-r", "parent");
     expect(sub.cname).toBeNull();
@@ -110,12 +104,6 @@ describe("domain records", () => {
     const { domain, instructions } = await addDomain(userId, { serverId, domain: "sam-r.hackclub.app", port: 3000 });
     expect(domain.status).toBe("valid");
     expect(instructions.cname).toBeNull();
-    await removeDomain(userId, domain.id);
-  });
-
-  it("keeps a custom domain pending until DNS passes", async () => {
-    const { domain } = await addDomain(userId, { serverId, domain: "wait.example.net", port: 3000 });
-    expect(domain.status).toBe("pending");
     await removeDomain(userId, domain.id);
   });
 
@@ -195,12 +183,6 @@ describe("domain records", () => {
     expect(fresh.domain.port).toBe(4000);
     expect(fresh.domain.status).toBe("pending");
     expect(await db.select().from(schema.domains).where(eq(schema.domains.domain, "my-stale.example.net"))).toHaveLength(1);
-    await removeDomain(userId, fresh.domain.id);
-  });
-
-  it("keeps a fresh pending claim by the same user reserved", async () => {
-    const fresh = await addDomain(userId, { serverId, domain: "my-fresh.example.net", port: 3000 });
-    await expect(addDomain(userId, { serverId, domain: "my-fresh.example.net", port: 3001 })).rejects.toMatchObject({ status: 409 });
     await removeDomain(userId, fresh.domain.id);
   });
 

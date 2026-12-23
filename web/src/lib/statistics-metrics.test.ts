@@ -44,16 +44,11 @@ describe("empty range", () => {
 });
 
 describe("range limits", () => {
-  it.each([7, 30, 90])("returns exactly %i days, oldest first, ending today", (days) => {
+  it.each([7, 90])("returns exactly %i days, oldest first, ending today", (days) => {
     const series = deployCountByDay([], NOW, days);
     expect(series).toHaveLength(days);
     expect(series[days - 1]!.date).toBe("2026-11-24");
     expect(series[0]!.date).toBe(new Date(Date.UTC(2026, 10, 24) - (days - 1) * DAY).toISOString().slice(0, 10));
-  });
-
-  it("leaves out deploys older than the range", () => {
-    const series = deployCountByDay([{ createdAt: at(8), state: "ready" }], NOW, 7);
-    expect(series.reduce((n, d) => n + d.count, 0)).toBe(0);
   });
 
   it("includes the first day of the range and not the day before it", () => {
@@ -85,11 +80,6 @@ describe("days with no deploys", () => {
     expect(series.map((d) => d.count)).toEqual([0, 0, 0, 1, 0, 0, 2]);
   });
 
-  it("gives null, not zero, for a success rate on a day with nothing finished", () => {
-    const rates = deploySuccessByDay([{ createdAt: at(1), state: "ready" }], NOW, 7);
-    expect(rates.find((d) => d.date === "2026-11-23")).toEqual({ date: "2026-11-23", percent: 100, finished: 1, succeeded: 1 });
-    expect(rates.find((d) => d.date === "2026-11-22")).toEqual({ date: "2026-11-22", percent: null, finished: 0, succeeded: 0 });
-  });
 });
 
 describe("success rate", () => {

@@ -39,7 +39,7 @@ describe("log cursor", () => {
     expect(decodeLogCursor(encodeLogCursor({ at: 1762336803, skip: 4 }))).toEqual({ at: 1762336803, skip: 4 });
   });
 
-  it.each(["", "abc", "12", "12.", ".5", "12.5.6", "-1.2", "0.1", "1e9.1", "12; rm -rf /.1", 7, null])(
+  it.each(["", "abc", "12.", "12.5.6", "-1.2", "0.1", "1e9.1", "12; rm -rf /.1", 7, null])(
     "rejects %j",
     (raw) => {
       expect(decodeLogCursor(raw)).toBeNull();

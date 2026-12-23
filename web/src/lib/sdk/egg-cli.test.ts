@@ -178,7 +178,6 @@ describe("exit codes", () => {
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect(r.err).toContain("Unknown command");
-    expect(r.err).toContain("Unknown command");
     expect(r.calls).toHaveLength(0);
   });
 
@@ -668,53 +667,6 @@ describe("egg status", () => {
 });
 
 describe("expanded CLI contract", () => {
-  it("parses the new command groups, global token, required options, and wait timeout", () => {
-    expect(
-      parseCli([
-        "--token",
-        TOKEN,
-        "projects",
-        "create",
-        "--name",
-        "My app",
-        "--server",
-        "srv_1",
-        "--repo",
-        "sam/my-app",
-        "--runtime",
-        "node",
-      ])
-    ).toMatchObject({
-      ok: true,
-      command: "projects create",
-      flags: { token: TOKEN, name: "My app", server: "srv_1", repo: "sam/my-app", runtime: "node" },
-    });
-    expect(parseCli(["deploy", "create", "my-app", "--wait", "--timeout=45s"])).toMatchObject({
-      ok: true,
-      command: "deploy create",
-      args: ["my-app"],
-      flags: { wait: true, timeout: "45s" },
-    });
-    expect(parseCli(["env", "set", "my-app", "DATABASE_URL", "postgres://hidden"])).toMatchObject({
-      ok: true,
-      command: "env set",
-      args: ["my-app", "DATABASE_URL", "postgres://hidden"],
-    });
-    expect(parseCli(["jobs", "list"]).ok).toBe(false);
-  });
-
-  it("uses the same command table to advertise supported commands in help", async () => {
-    const r = await egg(["--help"], {}, {}, { isTTY: false });
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("egg projects create");
-    expect(r.out).toContain("egg deploy redeploy");
-    expect(r.out).toContain("egg env unset");
-    expect(r.out).toContain("egg domains validate");
-    expect(r.out).toContain("egg notify channels test");
-    expect(r.out).toContain("--token <token>");
-    expect(r.out).toContain("8 timeout");
-  });
-
   it("accepts --token without EGG_TOKEN and never echoes it", async () => {
     const r = await egg(["whoami", "--token", TOKEN], { "GET /api/v1/me": reply(200, ME) }, { EGG_URL: URL_BASE });
     expect(r.code).toBe(0);

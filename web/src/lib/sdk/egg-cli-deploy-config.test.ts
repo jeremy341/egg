@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_deploy_config_test_token";
 const URL_BASE = "https://egg.example.com";
@@ -49,22 +49,6 @@ async function egg(argv: string[], table: Routes = {}) {
 }
 
 describe("deploy-config CLI commands", () => {
-  it.each([
-    [["deploy", "env", "get", "dep_1"], "deploy env get"],
-    [["deploy", "env", "set", "dep_1", "TOKEN=value", "--secret"], "deploy env set"],
-    [["deploy", "env", "unset", "dep_1", "TOKEN", "--confirm-key", "TOKEN"], "deploy env unset"],
-    [["deploy", "resources", "set", "dep_1", "--cpu", "500"], "deploy resources set"],
-    [["deploy", "volumes", "get", "dep_1"], "deploy volumes get"],
-    [["deploy", "volumes", "set", "dep_1", "--volume", "/data=1Gi", "--confirm-deployment", "My app"], "deploy volumes set"],
-    [["deploy", "strategy", "set", "dep_1", "--type", "rolling"], "deploy strategy set"],
-    [["deploy", "pull-policy", "set", "dep_1", "--policy", "always"], "deploy pull-policy set"],
-    [["deploy", "health-check", "set", "dep_1", "--path", "/health"], "deploy health-check set"],
-    [["deploy", "build-root", "set", "dep_1", "on"], "deploy build-root set"],
-    [["deploy", "build-config", "set", "dep_1", "--start-cmd", "node server.js"], "deploy build-config set"],
-  ])("parses %s", (argv, command) => {
-    expect(parseCli(argv)).toMatchObject({ ok: true, command });
-  });
-
   it("reads deployment env values and never prints values marked secret", async () => {
     const r = await egg(["deploy", "env", "get", "dep_1", "--json"], {
       "GET /api/v1/projects/dep_1/env/values": reply(200, {

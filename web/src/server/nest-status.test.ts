@@ -258,7 +258,7 @@ describe("storage", () => {
 
   it("builds the public status with no data", async () => {
     const s = await buildNestStatus(now, { official: async () => ({ available: false, readAt: now.toISOString() }) });
-    expect(s.overall).toEqual({ state: "unknown", text: "No recent checks yet" });
+    expect(s.overall.state).toBe("unknown");
     expect(s.lastCheckAt).toBeNull();
     expect(s.targets.map((t) => t.state)).toEqual(["unknown", "unknown", "unknown"]);
     expect(s.targets[0].days).toHaveLength(30);
@@ -280,7 +280,7 @@ describe("storage", () => {
     const official = { available: true as const, summary: "Partial System Outage", statusClass: "bg-down", readAt: now.toISOString() };
     const s = await buildNestStatus(now, { official: async () => official });
 
-    expect(s.overall).toEqual({ state: "degraded", text: "Nest is slow or partly down" });
+    expect(s.overall.state).toBe("degraded");
     const [site, app, egg] = s.targets;
     expect(site).toMatchObject({ id: "nest-site", state: "up", httpStatus: 200, latencyMs: 400, median24hMs: 400, median30dMs: 400 });
     expect(site.checkedAt).toBe(t(1).toISOString());

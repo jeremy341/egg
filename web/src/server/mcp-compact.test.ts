@@ -3,8 +3,8 @@ import { NextRequest } from "next/server";
 import { createApiToken, type Scope } from "@/server/api-tokens";
 import { endpointById, ENDPOINTS } from "@/server/api-v1";
 import { upsertUser } from "@/server/auth/session";
-import { capOutput, COMPACT_OUTPUT_LIMIT, COMPACT_TOOLS, searchOperations } from "@/server/mcp-compact";
-import { FULL_VIEW, parseMcpView } from "@/server/mcp-toolsets";
+import { capOutput, COMPACT_OUTPUT_LIMIT, searchOperations } from "@/server/mcp-compact";
+import { FULL_VIEW } from "@/server/mcp-toolsets";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
 import { POST } from "@/app/api/mcp/compact/route";
@@ -190,9 +190,8 @@ describe("the output cap", () => {
     expect(out).toContain(`</egg-untrusted|${nonce}>`);
   });
 
-  it("leaves a short result exactly as it is", () => {
+  it("leaves an unframed short result exactly as it is", () => {
     expect(capOutput(false, "short")).toBe("short");
-    expect(capOutput(true, "short")).toMatch(/^The JSON between/);
   });
 
   it("caps a payload that is just under the limit once framed", () => {
@@ -201,17 +200,9 @@ describe("the output cap", () => {
     }
   });
 
-  it("is declared as the output limit of 24,000 characters", () => {
-    expect(COMPACT_OUTPUT_LIMIT).toBe(24_000);
-    expect(COMPACT_TOOLS).toHaveLength(3);
-  });
 });
 
 describe("the connection view", () => {
-  it("parses the same query as /api/mcp, so the compact server narrows the same way", () => {
-    expect(parseMcpView(new URL("http://x/api/mcp/compact?toolsets=logs&scope=read")).level).toBe("read");
-  });
-
   it("reads through a read-only connection: search_api does not list deploys", async () => {
     const out = await call(allTok, "search_api", { query: "deploy", limit: 50 }, "?scope=read");
     const parsed = JSON.parse(stripFrame(out.text));

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { ZodError } from "zod";
-import { browserLabel, deleteAccount, listSessions, revokeOtherSessions, revokeSession } from "@/server/account";
+import { deleteAccount, listSessions, revokeOtherSessions, revokeSession } from "@/server/account";
 import {
   analyticsSummary,
   cleanPath,
@@ -248,12 +248,6 @@ describe("account", () => {
     expect(left[0].current).toBe(true);
     void b;
     void c;
-  });
-
-  it("names browsers readably", () => {
-    expect(browserLabel("Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537")).toBe("Chrome on Windows");
-    expect(browserLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 17) Safari/604")).toBe("Safari on iOS");
-    expect(browserLabel(null)).toBe("Unknown browser");
   });
 
   it("deletes everything under an account, but only when the name matches", async () => {

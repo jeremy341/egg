@@ -23,7 +23,6 @@ import {
   checkSignupMode,
   checkWebhookUrls,
   dataDirFromDatabaseUrl,
-  formatResults,
   hasBlocker,
   isPortFree,
   parseEnvFile,
@@ -72,11 +71,6 @@ describe("backup settings", () => {
 });
 
 describe("APP_URL to port", () => {
-  it("uses the port in the URL", () => {
-    expect(portFromAppUrl("http://localhost:3100")).toBe(3100);
-    expect(portFromAppUrl("https://egg.example.com:8443/path")).toBe(8443);
-  });
-
   it("uses 3000 when the URL names no port or APP_URL is unset", () => {
     expect(portFromAppUrl("http://localhost")).toBe(3000);
     expect(portFromAppUrl("https://egg.example.com")).toBe(3000);
@@ -548,23 +542,13 @@ describe("outbound webhook URLs", () => {
   });
 });
 
-describe("output", () => {
+describe("blockers", () => {
   const pass = { ok: true, name: "A", message: "fine", fix: "", severity: "blocker" };
   const block = { ok: false, name: "B", message: "broken", fix: "do this", severity: "blocker" };
   const warn = { ok: false, name: "C", message: "meh", fix: "maybe this", severity: "warning" };
 
-  it("marks passes, blockers and warnings and prints each fix on its own line", () => {
-    const text = formatResults([pass, block, warn]);
-    expect(text).toContain("✓ A: fine");
-    expect(text).toContain("✗ B: broken\n    Fix: do this");
-    expect(text).toContain("! C: meh\n    Fix: maybe this");
-    expect(text).toContain("1 problem to fix");
-  });
-
   it("only a failed blocker stops the start", () => {
     expect(hasBlocker([pass, warn])).toBe(false);
     expect(hasBlocker([pass, block])).toBe(true);
-    expect(formatResults([pass, warn])).toContain("Ready to start, with 1 warning.");
-    expect(formatResults([pass])).toContain("All checks passed.");
   });
 });

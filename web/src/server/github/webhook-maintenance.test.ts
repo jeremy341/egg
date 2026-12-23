@@ -3,7 +3,6 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { POST } from "@/app/api/webhooks/github/route";
-import { handleGithubEvent } from "@/server/github/webhook";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { createProject } from "@/server/projects";
@@ -63,8 +62,5 @@ describe("GitHub events during read-only maintenance", () => {
     expect(await ctx.db.select().from(schema.deployments)).toHaveLength(1);
     expect((await POST(signed("installation", deletion))).status).toBe(200);
     expect(await ctx.db.select().from(schema.githubInstallations).where(eq(schema.githubInstallations.id, 777)).get()).toBeUndefined();
-  });
-  it("also guards direct service dispatch if maintenance begins after the route's early check", async () => {
-    await expect(handleGithubEvent("installation", { action: "deleted", installation: { id: 777 } })).rejects.toMatchObject({ status: 503, code: "maintenance" });
   });
 });

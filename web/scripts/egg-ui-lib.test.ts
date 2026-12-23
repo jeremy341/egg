@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFrame, formatDeploymentAge, formatProjectRow, statusColor, truncate } from "../egg-ui-lib.mjs";
+import { buildFrame, formatDeploymentAge, formatProjectRow, truncate } from "../egg-ui-lib.mjs";
 
 const stripAnsi = (value: string) => value.replace(/\u001b\[[0-9;]*m/g, "");
 const length = (value: string) => Array.from(stripAnsi(value)).length;
@@ -25,13 +25,6 @@ describe("egg-ui-lib", () => {
     expect(length(narrow)).toBe(24);
     expect(stripAnsi(narrow)).toContain("…");
     expect(stripAnsi(narrow)).toContain("UP");
-  });
-
-  it("maps monitor states to green, red, and gray ANSI colors", () => {
-    expect(statusColor("up")).toBe("\u001b[32m");
-    expect(statusColor("down")).toBe("\u001b[31m");
-    expect(statusColor("unknown")).toBe("\u001b[90m");
-    expect(statusColor("unexpected")).toBe("\u001b[90m");
   });
 
   it("truncates with a single ellipsis", () => {

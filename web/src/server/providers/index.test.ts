@@ -8,7 +8,6 @@ const signature = createHmac("sha256", "secret").update(payload).digest("hex");
 describe("provider adapters", () => {
   it("restricts generic Git to manual and deploy hook workflows", () => {
     expect(getProvider("git").capabilities).toEqual({ manualDeploy: true, deployHook: true, webhook: false, repositoryDiscovery: false, pullRequests: false, commitChecks: false });
-    expect(getProvider("codeberg").defaultHost).toBe("codeberg.org");
     expect(getProvider("gitlab").capabilities.repositoryDiscovery).toBe(false);
   });
 

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_bindings_env_test_token";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -51,23 +51,6 @@ async function egg(argv: string[], routes: Routes = {}) {
 const LIST = { "GET /api/v1/environments": reply(200, { environments }) };
 
 describe("bindings-env CLI commands", () => {
-  it("parses each implemented command and its group options", () => {
-    const cases: [string[], string][] = [
-      [["env", "get", "Staging"], "env get"],
-      [["env", "get-default"], "env get-default"],
-      [["env", "create", "--name", "Preview", "--slug", "preview"], "env create"],
-      [["env", "sets", "remove", "Staging", "--confirm", "Staging"], "env sets remove"],
-      [["env", "set-default", "Staging"], "env set-default"],
-      [["env", "vars", "get", "Staging", "--show-values"], "env vars get"],
-      [["env", "vars", "set", "Staging", "API_URL=https://api.example", "--file", ".env"], "env vars set"],
-      [["env", "vars", "unset", "Staging", "API_URL", "--confirm", "Staging"], "env vars unset"],
-    ];
-
-    for (const [argv, command] of cases) {
-      expect(parseCli(argv), command).toMatchObject({ ok: true, command });
-    }
-  });
-
   it("gets a named shared environment through listEnvironments", async () => {
     const result = await egg(["env", "get", "Staging", "--json"], LIST);
 

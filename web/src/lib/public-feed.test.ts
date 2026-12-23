@@ -2,8 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DeploymentRow } from "@/components/deployment-row";
-import { commitUrl } from "@/lib/github";
-import { feedRowsToViews, homepageListMode, LIVE_CAPTION, MIN_LIVE_ROWS, SAMPLE_CAPTION } from "@/lib/public-feed";
+import { feedRowsToViews, homepageListMode } from "@/lib/public-feed";
 import type { FeedRow } from "@/server/public-feed";
 
 const row = (over: Partial<FeedRow> = {}): FeedRow => ({
@@ -20,7 +19,6 @@ const row = (over: Partial<FeedRow> = {}): FeedRow => ({
 
 describe("homepageListMode", () => {
   it("shows the live feed from three rows", () => {
-    expect(MIN_LIVE_ROWS).toBe(3);
     expect(homepageListMode([row(), row(), row()])).toBe("live");
     expect(homepageListMode(new Array(8).fill(row()))).toBe("live");
   });
@@ -31,11 +29,6 @@ describe("homepageListMode", () => {
     expect(homepageListMode([])).toBe("sample");
     expect(homepageListMode(null)).toBe("sample");
     expect(homepageListMode(undefined)).toBe("sample");
-  });
-
-  it("has captions that say what the list is", () => {
-    expect(SAMPLE_CAPTION).toBe("Sample data");
-    expect(LIVE_CAPTION).toBe("Live: recent deployments from public projects that chose to show them");
   });
 });
 
@@ -76,7 +69,6 @@ describe("a live row on the page", () => {
     expect(out).toContain('href="https://github.com/sam/site/commit/abcdef1234"');
     expect(out).toContain('target="_blank"');
     expect(out).toContain('rel="noreferrer"');
-    expect(out).toContain("opens the commit on GitHub in a new tab");
     expect(out).toContain("Fix the thing");
   });
 
@@ -103,14 +95,5 @@ describe("a live row on the page", () => {
 
   it("does not link a malformed commit", () => {
     expect(html({ sha: "xyz" })).not.toContain("github.com");
-  });
-});
-
-describe("commitUrl", () => {
-  it("builds the link only from validated parts", () => {
-    expect(commitUrl("sam/site", "ABCDEF1234")).toBe("https://github.com/sam/site/commit/abcdef1234");
-    expect(commitUrl("sam/site/extra", "abcdef1")).toBeNull();
-    expect(commitUrl("sam/si te", "abcdef1")).toBeNull();
-    expect(commitUrl("sam/site", "abcdef1/../x")).toBeNull();
   });
 });

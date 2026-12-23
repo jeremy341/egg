@@ -20,32 +20,34 @@ function render(id: string): string {
 }
 
 describe("docs page headings", () => {
-  for (const s of DOCS_SECTIONS) {
-    it(`${s.id}: one h1 first, and no level is skipped going down`, () => {
+  it("every page starts with one h1, and no heading level is skipped going down", () => {
+    for (const s of DOCS_SECTIONS) {
       const headings = headingsOf(render(s.id));
-      expect(headings.length, "page has headings").toBeGreaterThan(0);
-      expect(headings[0].level, "starts with the h1").toBe(1);
-      expect(headings.filter((h) => h.level === 1), "exactly one h1").toHaveLength(1);
+      expect(headings.length, `${s.id}: page has headings`).toBeGreaterThan(0);
+      expect(headings[0].level, `${s.id}: starts with the h1`).toBe(1);
+      expect(headings.filter((h) => h.level === 1), `${s.id}: exactly one h1`).toHaveLength(1);
       for (let i = 1; i < headings.length; i++) {
         const jump = headings[i].level - headings[i - 1].level;
         expect(
           jump,
-          `"${headings[i].text}" (h${headings[i].level}) follows "${headings[i - 1].text}" (h${headings[i - 1].level})`
+          `${s.id}: "${headings[i].text}" (h${headings[i].level}) follows "${headings[i - 1].text}" (h${headings[i - 1].level})`
         ).toBeLessThanOrEqual(1);
       }
-    });
+    }
+  });
 
-    it(`${s.id}: heading ids are unique, and every h2 and h3 has one`, () => {
+  it("heading ids are unique on every page, and every h2 and h3 has one", () => {
+    for (const s of DOCS_SECTIONS) {
       const headings = headingsOf(render(s.id));
       const ids = headings.map((h) => h.id).filter((id): id is string => id !== null);
-      expect(new Set(ids).size, "duplicate heading ids").toBe(ids.length);
+      expect(new Set(ids).size, `${s.id}: duplicate heading ids`).toBe(ids.length);
       for (const h of headings.filter((h) => h.level === 2 || h.level === 3)) {
         // Worked-example parts ("Given", "Do", "Result") are h3 or h4 labels with no link target.
         if (["Given", "Do", "Result"].includes(h.text)) continue;
-        expect(h.id, `"${h.text}" has an id`).not.toBeNull();
+        expect(h.id, `${s.id}: "${h.text}" has an id`).not.toBeNull();
       }
-    });
-  }
+    }
+  });
 });
 
 describe("docs content", () => {

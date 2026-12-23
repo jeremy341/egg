@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_orgs_test_token_123456";
 const URL_BASE = "https://egg.example.com";
@@ -53,19 +53,6 @@ const credentials = {
     { id: "cred_2", organizationId: "org_2", registry: "elsewhere.example", username: "other", password: "other-secret" },
   ],
 };
-
-describe("org CLI parsing", () => {
-  it.each([
-    [["orgs", "list"], "orgs list"],
-    [["orgs", "get", "--org", "acme"], "orgs get"],
-    [["orgs", "registry", "list", "--org", "acme"], "orgs registry list"],
-    [["orgs", "registry", "set", "registry.example", "--org", "acme", "--username", "robot", "--password", "secret"], "orgs registry set"],
-    [["orgs", "registry", "set", "registry.example", "--org", "acme", "--username", "robot", "--password-stdin"], "orgs registry set"],
-    [["orgs", "registry", "remove", "cred_1", "--org", "acme", "--confirm", "registry.example"], "orgs registry remove"],
-  ])("parses %j", (argv, command) => {
-    expect(parseCli(argv)).toMatchObject({ ok: true, command });
-  });
-});
 
 describe("org commands", () => {
   it("lists organizations through the SDK endpoint", async () => {

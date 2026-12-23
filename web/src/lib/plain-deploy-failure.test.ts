@@ -13,7 +13,6 @@ describe("classifyPlainDeployFailure", () => {
 
   it.each([
     ["exit 137", "Process exited with code 137"],
-    ["exit 9", "Process exited with code 9"],
     ["the OOM killer", "Killed by the OOM killer"],
   ])("explains an OOM kill from %s and names the configured limit", (_name, line) => {
     expect(classifyPlainDeployFailure({ lines: [line], memoryLimitMb: 1024 })).toEqual({

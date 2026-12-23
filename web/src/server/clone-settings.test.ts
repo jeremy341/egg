@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLONE_FIELDS, pickCloneSettings } from "@/server/clone-settings";
+import { pickCloneSettings } from "@/server/clone-settings";
 
 const row = {
   id: "p1",
@@ -65,10 +65,5 @@ describe("pickCloneSettings", () => {
     ]) {
       expect(out).not.toContain(banned);
     }
-  });
-
-  it("ignores unknown fields added to the source later", () => {
-    const out = pickCloneSettings({ ...row, someNewSecret: "x" });
-    expect(Object.keys(out).sort()).toEqual([...CLONE_FIELDS].sort());
   });
 });

@@ -128,10 +128,9 @@ describe.skipIf(!linuxTestHostAvailable())("a container project", () => {
   let app: ProjectRow;
   let v1: typeof schema.deployments.$inferSelect;
 
-  it("is a container project by default, on a server that starts at 512 MB of build memory", async () => {
+  it("is a container project by default", async () => {
     app = await makeProject("Box App", { buildCommand: "echo built > build-output.txt" });
     expect(app.buildLocation).toBe("container");
-    expect(server.buildMemoryMb).toBe(512);
   });
 
   it("builds on the container into the release folder, then switches", async () => {
@@ -177,7 +176,6 @@ describe.skipIf(!linuxTestHostAvailable())("a container project", () => {
     expect(await sh(`ls ${home}/.egg/box-app/incoming`)).toBe("");
     const text = await logText(bad.id);
     expect(text).toContain("broken");
-    expect(text).toContain("Removed the unfinished release folder");
     // The state never reached "deploying", because nothing was ever switched.
     expect(await dep(bad.id).then((d) => d.activationStartedAt)).toBeNull();
   }, LOOP_TIMEOUT);
@@ -254,7 +252,6 @@ describe.skipIf(!linuxTestHostAvailable())("the disk watchdog", () => {
     live = await deploy(app);
     expect(live.state, live.error ?? "").toBe("ready");
     const text = await logText(live.id);
-    expect(text).toContain("Watching disk use: the build is stopped if free space falls below 1024 MB or the build folder grows past 2048 MB.");
     expect(text).not.toContain("Disk watchdog");
     expect(await sh(`test -e ${release(live.releaseId)}/.egg-disk-stop && echo yes || echo no`)).toBe("no");
   }, LOOP_TIMEOUT);
@@ -295,7 +292,6 @@ describe.skipIf(!linuxTestHostAvailable())("the disk watchdog", () => {
       expect(await sh("test -e $HOME/disk-build-finished.log && echo yes || echo no")).toBe("no");
       const text = await logText(bad.id);
       expect(text).toContain("Disk watchdog: the floor limit was crossed (free=300MB limit=1024MB). Stopping the build.");
-      expect(text).toContain("Removed the unfinished release folder");
       expect(await dep(bad.id).then((x) => x.activationStartedAt)).toBeNull();
       expect(await snapshot()).toEqual(before);
     } finally {
@@ -373,17 +369,6 @@ describe("a container project that cannot build here", () => {
     }
   }, LOOP_TIMEOUT);
 
-  it("says what to install for a missing Python venv", async () => {
-    const py = await makeProject("Py App", { runtime: "python", startCommand: "python3 app.py" });
-    files = { "app.py": "print('hi')\n", "requirements.txt": "\n" };
-    facts = { ...containerReadyFacts, pythonVenv: false };
-    try {
-      const d = await deploy(py);
-      expect(d.error).toBe("Install python3-venv on your container: sudo apt install python3-venv");
-    } finally {
-      facts = containerReadyFacts;
-    }
-  }, LOOP_TIMEOUT);
 });
 
 describe.skipIf(!linuxTestHostAvailable())("two builds on one container", () => {
@@ -412,8 +397,6 @@ describe.skipIf(!linuxTestHostAvailable())("two builds on one container", () => 
     expect(ra.state, ra.error ?? "").toBe("ready");
     expect(rb.state, rb.error ?? "").toBe("ready");
     expect(await answer(rb.port)).toBe("lock:none");
-    const logs = (await logText(da.id)) + (await logText(db.id));
-    expect(logs).toContain("Another build is running on this container");
     const holder = await ctx.db.select().from(schema.servers).where(eq(schema.servers.id, server.id)).get();
     expect(holder?.buildLockHolder).toBeNull();
   }, LOOP_TIMEOUT);

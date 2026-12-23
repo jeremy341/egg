@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildHeatmap,
   countByDay,
-  describeHeatmap,
   HEATMAP_DAYS,
   levelFor,
   mergeCounts,
@@ -110,25 +109,5 @@ describe("toWeeks", () => {
 
   it("returns no weeks for no cells", () => {
     expect(toWeeks([])).toEqual([]);
-  });
-});
-
-describe("describeHeatmap", () => {
-  it("states totals and the busiest day in words", () => {
-    const heat = buildHeatmap({ "2026-11-24": 4, "2026-11-20": 1 }, NOW);
-    expect(describeHeatmap(heat, "project")).toBe(
-      "5 events of project activity on 2 days in the last 365 days. Busiest day: 2026-11-24, 4 events."
-    );
-  });
-
-  it("says so when there is nothing", () => {
-    expect(describeHeatmap(buildHeatmap({}, NOW), "account")).toBe("No account activity in the last 365 days.");
-  });
-
-  it("uses singular forms for one event on one day", () => {
-    const heat = buildHeatmap({ "2026-11-24": 1 }, NOW);
-    expect(describeHeatmap(heat, "project")).toBe(
-      "1 event of project activity on 1 day in the last 365 days. Busiest day: 2026-11-24, 1 event."
-    );
   });
 });

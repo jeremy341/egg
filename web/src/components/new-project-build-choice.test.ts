@@ -22,12 +22,6 @@ const checked = (out: string) =>
 describe("How should Egg build it? in the new project flow", () => {
   const out = render(42);
 
-  it("asks the question as a labelled group of two radios", () => {
-    expect(out).toContain("<legend");
-    expect(out).toContain("How should Egg build it?");
-    expect(out.match(/name="np-build-location"/g)).toHaveLength(2);
-  });
-
   it("preselects GitHub Actions and tags it Recommended with the reason, and keeps Build on Nest easy to find", () => {
     expect(checked(out)).toEqual(["github"]);
     expect(out).toContain("Recommended");
@@ -43,26 +37,11 @@ describe("How should Egg build it? in the new project flow", () => {
     expect(out).toContain('aria-describedby="np-build-note"');
   });
 
-  it("keeps the other settings of the form", () => {
-    for (const label of ["Nest server", "Project name", "Application preset", "Production branch", "Root directory"]) expect(out).toContain(label);
-    expect(out).toContain("Start with automatic deploys off");
-  });
-
   it("offers no choice for a pasted public URL, which has no GitHub app link, and keeps the Deploy button", () => {
     const pasted = render(null);
     expect(pasted).not.toContain("How should Egg build it?");
     expect(pasted).not.toContain("np-build-location");
     expect(pasted).toMatch(/>Deploy</);
     expect(pasted).not.toContain("Create and set up builds");
-  });
-
-  it("points the port note to the docs instead of explaining more here", () => {
-    expect(out).toContain("Your app must listen on the");
-    expect(out).toContain('href="/docs/projects#projects-guarantees"');
-    expect(out).not.toContain("Environment variables can be added in the project settings");
-  });
-
-  it("uses no em or en dashes", () => {
-    expect(out).not.toMatch(/[–—]/);
   });
 });

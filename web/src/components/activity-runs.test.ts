@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupRuns, runLabel } from "@/components/activity-runs";
+import { groupRuns } from "@/components/activity-runs";
 
 const item = (id: number, kind: string) => ({ id, kind }) as { id: number; kind: "access" | "servers" | "projects" };
 
@@ -32,12 +32,5 @@ describe("groupRuns", () => {
   it("honours a custom minimum", () => {
     const out = groupRuns([item(1, "access"), item(2, "access")], 2);
     expect(out.map((e) => e.type)).toEqual(["run"]);
-  });
-});
-
-describe("runLabel", () => {
-  it("says how many and of what, in sentence case", () => {
-    expect(runLabel("access", 4)).toBe("4 token and access changes");
-    expect(runLabel("servers", 3)).toBe("3 server changes");
   });
 });

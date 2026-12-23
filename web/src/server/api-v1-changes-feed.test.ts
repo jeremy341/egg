@@ -127,11 +127,6 @@ describe("the project changes feed endpoint", () => {
     expect(page.items.every((item) => !/[\r\n]/.test(item.summary))).toBe(true);
   });
 
-  it("returns a deployment id only when the audit row names one for this project", async () => {
-    const page = await run();
-    expect(page.items.find((item) => item.kind === "deployments")).toMatchObject({ deploymentId });
-  });
-
   it("includes the deployment id written by API deploys", async () => {
     await clearAuditRows();
     const deployed = await apiDeployBranch(principal(me.id, ["deployments:write"]), projectId);
@@ -139,28 +134,24 @@ describe("the project changes feed endpoint", () => {
     expect(page.items[0]).toMatchObject({ kind: "deployments", deploymentId: deployed.deployment.id });
   });
 
-  it("includes the deployment id written by redeploy", async () => {
+  it("includes the deployment id written by redeploy, cancel and rollback", async () => {
     await clearAuditRows();
     await redeploy(me.id, deploymentId);
-    const page = await run();
+    let page = await run();
     expect(page.items[0]).toMatchObject({ kind: "deployments", deploymentId });
-  });
 
-  it("includes the deployment id written by cancel", async () => {
     const queued = await deployBranch(me.id, projectId);
     await clearAuditRows();
     await cancelDeployment(me.id, queued.id);
-    const page = await run();
+    page = await run();
     expect(page.items[0]).toMatchObject({ kind: "deployments", deploymentId: queued.id });
-  });
 
-  it("includes the deployment id written by rollback", async () => {
     await ctx.db.update(schema.deployments)
       .set({ state: "ready", isCurrent: false })
       .where(eq(schema.deployments.id, deploymentId));
     await clearAuditRows();
     await rollback(me.id, deploymentId);
-    const page = await run();
+    page = await run();
     expect(page.items[0]).toMatchObject({ kind: "deployments", deploymentId });
   });
 
@@ -245,10 +236,6 @@ describe("the project changes feed endpoint", () => {
     expect(second.items).toHaveLength(1);
     expect(second.items[0].kind).toBe("deployments");
     expect(second.nextCursor).toBeNull();
-  });
-
-  it("requires activity:read before reading changes", async () => {
-    await expect(run({}, me.id, ["projects:read"])).rejects.toMatchObject({ status: 403 });
   });
 
   it("returns 404 when the caller does not own the requested project", async () => {

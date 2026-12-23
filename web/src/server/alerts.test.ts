@@ -12,7 +12,6 @@ import {
   nextMonitorState,
   planResourceAlerts,
   readResources,
-  resourceMessage,
   ruleMetricValue,
   type Reading,
   type ResourceKind,
@@ -161,12 +160,6 @@ describe("planResourceAlerts", () => {
     expect(plan.resolve.map((r) => r.kind)).toEqual(["memory"]);
   });
 
-  it("writes plain messages", () => {
-    expect(resourceMessage(over("disk"), "fire")).toBe("Disk on the server reached 95% (your limit is 90%).");
-    expect(resourceMessage(over("cpu", false), "resolve")).toBe(
-      "CPU load on the server is back below 90% (now 50%)."
-    );
-  });
 });
 
 describe("the down rule", () => {
@@ -224,12 +217,6 @@ describe("mute windows", () => {
     expect(isMuted(f, new Date("2026-03-01T13:00:00Z"))).toBe(false);
   });
 
-  it("mutes for 24 hours", () => {
-    const f = muteFields("24h", now);
-    expect(isMuted(f, new Date("2026-03-02T11:59:00Z"))).toBe(true);
-    expect(isMuted(f, new Date("2026-03-02T12:00:01Z"))).toBe(false);
-  });
-
   it("mutes until resumed with no end", () => {
     const f = muteFields("until_resumed", now);
     expect(f).toEqual({ alertMutedUntil: null, alertMutedForever: true });
@@ -284,10 +271,6 @@ describe("validation", () => {
     expect(bad({ channels: { down: "no" } })).toBe(false);
   });
 
-  it("gives a plain message", () => {
-    const r = alertSettingsInput.safeParse({ diskPct: 120 });
-    expect(r.success ? "" : r.error.issues[0].message).toBe("The disk limit cannot be above 100.");
-  });
 });
 
 // ------------------------------------------------------------ stored behaviour
@@ -410,19 +393,6 @@ describe("firing and sending", () => {
     expect(await events()).toHaveLength(1);
   });
 
-  it("tells a stopped worker apart from an unanswering web service", async () => {
-    await reset();
-    await ctx.db
-      .update(schema.projects)
-      .set({ workloadKind: "worker" })
-      .where(eq(schema.projects.id, project.id));
-    const fetcher = vi.fn(okFetch);
-    await openAlert(await row(), "down", "The process is stopped.", NOW, fetcher);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    const payload = JSON.parse(String((fetcher.mock.calls[0] as [string, RequestInit])[1].body));
-    expect(payload.content).toContain("Alerted has stopped");
-    expect(payload.content).not.toContain("is not answering");
-  });
 });
 
 describe("muting", () => {

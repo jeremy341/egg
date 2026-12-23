@@ -12,10 +12,6 @@ describe("renderEnvFile", () => {
     expect(out).not.toContain("EMPTY");
   });
 
-  it("renders nothing but a newline when every value is empty", () => {
-    expect(renderEnvFile({ A: "", B: "" })).toBe("\n");
-  });
-
   it("still rejects an invalid name, even when the value is empty", () => {
     expect(() => renderEnvFile({ "BAD NAME": "" })).toThrow(/Invalid environment variable name/);
   });

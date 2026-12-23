@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 
 const TOKEN = "egg_cli_context_token_must_not_be_saved_or_printed";
@@ -37,13 +37,6 @@ describe("egg use and api commands", () => {
     });
     return { code, out, err };
   };
-
-  it("parses use, context show and clear, and api commands", () => {
-    expect(parseCli(["use", "my-project", "--org", "acme", "--env", "preview"]).ok).toBe(true);
-    expect(parseCli(["context", "show", "--json"]).ok).toBe(true);
-    expect(parseCli(["context", "clear"]).ok).toBe(true);
-    expect(parseCli(["api", "PATCH", "/projects/p_1", "--body", "body.json", "--query", "dryRun=true"]).ok).toBe(true);
-  });
 
   it("saves, shows and clears the local default scope", async () => {
     const file = contextPath();

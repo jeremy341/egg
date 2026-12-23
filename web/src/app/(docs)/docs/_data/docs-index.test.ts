@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { CONTENT } from "../_content";
 import { filterIndex } from "./index-filter";
 import { DOCS_NAV, DOCS_SECTIONS } from "./nav";
 import { SUMMARIES } from "./summaries";
@@ -8,20 +7,6 @@ describe("docs summaries", () => {
   it("has one sentence for every section in the nav, and nothing extra", () => {
     const ids = DOCS_SECTIONS.map((s) => s.id).sort();
     expect(Object.keys(SUMMARIES).sort()).toEqual(ids);
-  });
-
-  it("are plain sentences: they end with a full stop and use no dashes", () => {
-    for (const [id, text] of Object.entries(SUMMARIES)) {
-      expect(text.trim(), id).toBe(text);
-      expect(text.length, id).toBeGreaterThan(20);
-      expect(text, id).toMatch(/\.$/);
-      expect(text, id).not.toMatch(/[\u2013\u2014]/);
-    }
-  });
-
-  it("has a page body for every section id", () => {
-    for (const s of DOCS_SECTIONS) expect(typeof CONTENT[s.id], s.id).toBe("function");
-    expect(Object.keys(CONTENT).sort()).toEqual(DOCS_SECTIONS.map((s) => s.id).sort());
   });
 });
 

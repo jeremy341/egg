@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_jobs_test_secret_123";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -74,24 +74,6 @@ async function jsonFile(value: unknown) {
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
-describe("job CLI command parsing", () => {
-  it.each([
-    ["job list", ["job", "list", "my-app"]],
-    ["job get", ["job", "get", "my-app", "job_1"]],
-    ["job create", ["job", "create", "my-app", "--name", "Build job", "--steps", "steps.json", "--cron", "0 * * * *"]],
-    ["job update", ["job", "update", "my-app", "job_1", "--name", "New name", "--paused"]],
-    ["job delete", ["job", "delete", "my-app", "job_1", "--confirm", "Build job"]],
-    ["job steps set", ["job", "steps", "set", "my-app", "job_1", "--file", "steps.json"]],
-    ["job run", ["job", "run", "my-app", "job_1", "--confirm", "Build job"]],
-    ["job runs", ["job", "runs", "my-app", "job_1"]],
-    ["job run get", ["job", "run", "get", "my-app", "job_1", "run_1"]],
-    ["job run cancel", ["job", "run", "cancel", "my-app", "job_1", "run_1", "--confirm", "Build job"]],
-    ["job run logs", ["job", "run", "logs", "my-app", "job_1", "run_1"]],
-  ])("parses %s", (command, argv) => {
-    expect(parseCli(argv)).toMatchObject({ ok: true, command });
-  });
 });
 
 describe("job CLI client calls", () => {

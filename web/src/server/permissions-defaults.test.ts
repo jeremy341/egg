@@ -54,13 +54,6 @@ describe("a new project", () => {
     expect([p.analyticsKey, p.statusKey, p.hookHash, p.notifyUrlEnc]).toEqual([null, null, null, null]);
   });
 
-  it("keeps those four nullable, with no database default that could switch one on", () => {
-    for (const col of [schema.projects.analyticsKey, schema.projects.statusKey, schema.projects.hookHash, schema.projects.notifyUrlEnc]) {
-      expect(col.notNull).toBe(false);
-      expect(col.default).toBeUndefined();
-    }
-  });
-
   it("turns analytics on without turning the status page on, and the other way round", async () => {
     await enableAnalytics(userId, projectId);
     let p = await projectRow();

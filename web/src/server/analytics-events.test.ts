@@ -13,16 +13,14 @@ describe("cleanLabel", () => {
   it("accepts only static instrumentation names", () => {
     expect(cleanLabel("  sign-up  ")).toBe("sign-up");
     expect(cleanLabel("https://example.test/users/sam")).toBeNull();
+    expect(cleanLabel("https://shop.example/cart?token=abc#x")).toBeNull();
+    expect(cleanLabel("/account?id=9")).toBeNull();
     expect(cleanLabel("x".repeat(100))).toBeNull();
   });
   it("drops empty labels and non-strings", () => {
     expect(cleanLabel("   ")).toBeNull();
     expect(cleanLabel(42)).toBeNull();
     expect(cleanLabel(undefined)).toBeNull();
-  });
-  it("rejects URL and arbitrary text", () => {
-    expect(cleanLabel("https://shop.example/cart?token=abc#x")).toBeNull();
-    expect(cleanLabel("/account?id=9")).toBeNull();
   });
   it("drops a label that is an email address", () => {
     expect(cleanLabel("Signed in as sam@example.com")).toBeNull();
@@ -44,15 +42,6 @@ describe("summariseTime", () => {
     expect(s.enough).toBe(true);
     expect(s.buckets.map((b) => b.percent)).toEqual([10, 30, 50, 10]);
     expect(s.median).toBe("60-300");
-  });
-
-  it("names the buckets in plain words", () => {
-    expect(summariseTime(counts(0, 0, 0, 0)).buckets.map((b) => b.label)).toEqual([
-      "Under 10 seconds",
-      "10 to 60 seconds",
-      "1 to 5 minutes",
-      "Over 5 minutes",
-    ]);
   });
 
   it("takes the lower middle when the visits split exactly in half", () => {

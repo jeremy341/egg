@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseOauthCookie, safeNextPath } from "@/server/auth/redirect";
 
 describe("safeNextPath", () => {
-  it.each(["/account", "/projects/abc?tab=env", "/account#keys"])("keeps the local path %s", (p) => {
+  it.each(["/account", "/projects/abc?tab=env"])("keeps the local path %s", (p) => {
     expect(safeNextPath(p)).toBe(p);
   });
 

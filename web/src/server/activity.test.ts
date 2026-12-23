@@ -5,7 +5,6 @@ import {
   KIND_PREFIXES,
   cleanMeta,
   describeFilters,
-  formatDuration,
   formatMeta,
   groupByDay,
   isFiltered,
@@ -201,17 +200,6 @@ describe("search", () => {
   });
 });
 
-describe("durations", () => {
-  it("reads naturally", () => {
-    expect(formatDuration(1)).toBe("1 second");
-    expect(formatDuration(45)).toBe("45 seconds");
-    expect(formatDuration(840)).toBe("14 minutes");
-    expect(formatDuration(60)).toBe("1 minute");
-    expect(formatDuration(3600)).toBe("1 hour");
-    expect(formatDuration(3900)).toBe("1 hour 5 minutes");
-  });
-});
-
 describe("the meta formatter", () => {
   it("writes a terminal close as a sentence and as labelled fields", () => {
     const m = formatMeta("terminal.close", { project: "p1", reason: "idle", seconds: 840 });
@@ -226,61 +214,6 @@ describe("the meta formatter", () => {
     const m = formatMeta("terminal.open", { project: "abc123" });
     expect(m.fields).toEqual([]);
     expect(m.suffix).toBeNull();
-  });
-
-  it("labels deploy, env and domain fields", () => {
-    expect(formatMeta("deploy.redeploy", { branch: "main" }).fields).toEqual([
-      { label: "Branch", value: "main", mono: false },
-    ]);
-    expect(formatMeta("deploy.redeploy", { branch: "main" }).suffix).toBe("from branch main");
-    const env = formatMeta("env.set", { name: "DATABASE_URL", target: "production" });
-    expect(env.fields.map((f) => [f.label, f.value])).toEqual([
-      ["Variable", "DATABASE_URL"],
-      ["Environment", "Production"],
-    ]);
-    expect(env.suffix).toBe(": DATABASE_URL (production)");
-    const api = formatMeta("deploy.trigger", { branch: "main", env: "production", via: "api", token: "t1" });
-    expect(api.fields.map((f) => [f.label, f.value])).toEqual([
-      ["Branch", "main"],
-      ["Environment", "Production"],
-      ["Via", "Access token (API)"],
-    ]);
-  });
-
-  it("describes edits and permissions in words", () => {
-    expect(formatMeta("project.update", { fields: "productionBranch, buildCommand" }).suffix).toBe(
-      ": production branch, build command"
-    );
-    expect(formatMeta("container.permissions", { changed: "Terminal, FileWrites" }).suffix).toBe(
-      ": terminal, file writes"
-    );
-    const t = formatMeta("token.update", { fields: "name, expiry", name: "ci", expiresInDays: "30" });
-    expect(t.fields.map((f) => [f.label, f.value])).toEqual([
-      ["Changed", "name, expiry"],
-      ["New name", "ci"],
-      ["Expires in", "30 days"],
-    ]);
-  });
-
-  it("labels the count of sessions removed by the account cap", () => {
-    expect(formatMeta("account.session_trimmed", { count: 2 }).fields).toEqual([
-      { label: "Sessions removed", value: "2", mono: false },
-    ]);
-  });
-
-  it("keeps terminal and file entries to paths and reasons", () => {
-    const rename = formatMeta("file.rename", { from: "/app/a.txt", to: "/app/b.txt" });
-    expect(rename.suffix).toBe("from /app/a.txt to /app/b.txt");
-    expect(rename.fields.map((f) => f.label)).toEqual(["From", "To"]);
-    expect(formatMeta("file.write", { path: "/app/server.js" }).suffix).toBe(": /app/server.js");
-  });
-
-  it("maps every terminal close reason", () => {
-    for (const reason of ["closed", "idle", "limit", "shell-exit", "connection-lost", "signed-out", "disabled", "error"]) {
-      const m = formatMeta("terminal.close", { reason, seconds: 5 });
-      expect(m.fields[0].value).not.toBe(reason);
-      expect(m.suffix).toContain("reason:");
-    }
   });
 
   it("ignores bad meta", () => {

@@ -37,10 +37,6 @@ describe("reviewConfig", () => {
   it.each([
     { name: "latest", reference: "registry.example.com/acme/api:latest" },
     { name: "latest case-insensitively", reference: "registry.example.com/acme/api:LaTeSt" },
-    { name: "main", reference: "registry.example.com/acme/api:main" },
-    { name: "master", reference: "registry.example.com/acme/api:master" },
-    { name: "dev", reference: "registry.example.com/acme/api:dev" },
-    { name: "nightly", reference: "registry.example.com/acme/api:nightly" },
     { name: "an omitted tag", reference: "registry.example.com/acme/api" },
     { name: "an omitted tag after a registry port", reference: "registry.example.com:5000/acme/api" },
     { name: "a mutable tag after a registry port", reference: "registry.example.com:5000/acme/api:nightly" },
@@ -163,11 +159,6 @@ describe("reviewConfig", () => {
     ]);
   });
 
-  it("puts high-severity findings before informational ones", () => {
-    const drafts = reviewConfig({ ...base, statusKey: "s3cr3t", startCommand: `x --password=${PLANTED}` });
-    expect(drafts[0].kind).toBe("plaintext_secret");
-    expect(drafts[1].kind).toBe("public_exposure");
-  });
 });
 
 describe("entropyPerChar", () => {

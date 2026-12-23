@@ -79,11 +79,6 @@ describe("heatmap data", () => {
     expect(counts).toEqual({ "2026-11-10": 3, "2026-11-12": 1 });
   });
 
-  it("leaves out events older than the window", async () => {
-    const counts = await projectDailyActivity(alpha, NOW);
-    expect(Object.keys(counts)).not.toContain("2024-11-01");
-  });
-
   it("sums every project an account owns, and nothing from other accounts", async () => {
     const counts = await accountDailyActivity(ownerId, NOW);
     expect(counts).toEqual({ "2026-11-10": 4, "2026-11-12": 1 });

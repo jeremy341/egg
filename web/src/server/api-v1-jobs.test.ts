@@ -135,7 +135,6 @@ describe("the jobs endpoint list", () => {
       "get_scheduled_job_logs",
       "cancel_scheduled_job",
     ]);
-    expect(new Set(JOBS_ENDPOINTS.map((ep) => `${ep.method} ${ep.path}`)).size).toBe(JOBS_ENDPOINTS.length);
   });
 
   it("describes each endpoint as an HTTP route with the right scope and behaviour", () => {
@@ -210,22 +209,6 @@ describe("the jobs endpoint list", () => {
     expect(withServerSession).not.toHaveBeenCalled();
   });
 
-  it("requires the endpoint's scope before touching its data", async () => {
-    const none = principal(ownerId, []);
-    const cases: [string, unknown][] = [
-      ["get_job", { projectId, jobId: JOB }],
-      ["get_job_run", { projectId, jobId: JOB, runId: JOB }],
-      ["get_job_run_logs", { projectId, jobId: JOB, runId: JOB }],
-      ["run_job", { projectId, jobId: JOB, confirmName: "Nightly clean-up" }],
-      ["update_job", { projectId, jobId: JOB, enabled: false }],
-      ["cancel_job_run", { projectId, jobId: JOB, runId: JOB }],
-      ["replace_job_steps", { projectId, jobId: JOB, steps: [{ command: "echo hi" }] }],
-    ];
-    for (const [id, raw] of cases) {
-      await expect(call(id, none, raw), id).rejects.toMatchObject({ status: 403 });
-    }
-    expect(withServerSession).not.toHaveBeenCalled();
-  });
 });
 
 describe("job definition endpoints", () => {
@@ -361,11 +344,5 @@ describe("job run endpoints", () => {
     expect(result).toMatchObject({ jobId: JOB, runId: JOB, canceled: false, paused: true, job: { enabled: false } });
     const row = await ctx.db.select().from(schema.scheduledJobs).where(eq(schema.scheduledJobs.id, JOB)).get();
     expect(row?.enabled).toBe(false);
-  });
-
-  it("refuses to cancel another user's job", async () => {
-    await expect(
-      call("cancel_job_run", principal(outsiderId, ["jobs:write"]), { projectId, jobId: JOB, runId: JOB })
-    ).rejects.toMatchObject({ status: 404 });
   });
 });

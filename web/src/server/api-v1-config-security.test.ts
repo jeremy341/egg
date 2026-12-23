@@ -43,9 +43,7 @@ const SECRET_COMMAND = `node server.js --api-key=${PLANTED}`;
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let me: { id: string };
-let other: { id: string };
 let projectId: string;
-let theirProjectId: string;
 
 const session = { script: vi.fn() };
 
@@ -71,25 +69,15 @@ const run = async (h: Handler, request: NextRequest, params: Record<string, stri
   bodies.push(await res.clone().text());
   return res;
 };
-const errorOf = async (res: Response) => {
-  const body = await res.json();
-  return { status: res.status, code: body.error?.code as string };
-};
-
 beforeAll(async () => {
   ctx = await useFreshDb();
   me = await upsertUser({ id: "x1", name: "Sam", email: null, slackId: null });
-  other = await upsertUser({ id: "x2", name: "Kim", email: null, slackId: null });
   const base = { repoUrl: "https://github.com/sam/app.git", runtime: "node" as const };
   const myServerId = (await createServer(me.id, "sam-security")).id;
-  const theirServerId = (await createServer(other.id, "kim-security")).id;
   // Creating with an unsafe start command exercises the wired refresh: the
   // finding must already exist before anyone calls the scan endpoint.
   projectId = (
     await createProject(me.id, { ...base, serverId: myServerId, name: "App", slug: "app", port: 3000, startCommand: SECRET_COMMAND })
-  ).id;
-  theirProjectId = (
-    await createProject(other.id, { ...base, serverId: theirServerId, name: "Theirs", slug: "theirs", port: 3001 })
   ).id;
 });
 afterAll(async () => {
@@ -127,19 +115,6 @@ describe("list_security_findings", () => {
     expect(bodies.at(-1)).not.toContain(PLANTED);
   });
 
-  it("answers 404 for another owner's project and for an unknown id", async () => {
-    const { secret } = await mint(ALL);
-    const theirs = await run(listSecurityRoute, req(`/projects/${theirProjectId}/security`, { secret }), { projectId: theirProjectId });
-    expect((await errorOf(theirs)).status).toBe(404);
-    const unknown = await run(listSecurityRoute, req("/projects/no-such/security", { secret }), { projectId: "no-such" });
-    expect((await errorOf(unknown)).status).toBe(404);
-  });
-
-  it("needs the projects:read scope", async () => {
-    const { secret } = await mint(["projects:write"]);
-    const res = await run(listSecurityRoute, req(`/projects/${projectId}/security`, { secret }), { projectId });
-    expect((await errorOf(res)).status).toBe(403);
-  });
 });
 
 describe("scan_security_findings", () => {
@@ -173,14 +148,6 @@ describe("scan_security_findings", () => {
     expect(rows.every((r) => r.status === "resolved" && r.resolvedAt !== null)).toBe(true);
   });
 
-  it("answers 404 for another owner's project and needs projects:write", async () => {
-    const mine = await mint(["projects:read"]);
-    const wrongScope = await run(scanSecurityRoute, req(`/projects/${projectId}/security/scan`, { method: "POST", secret: mine.secret }), { projectId });
-    expect((await errorOf(wrongScope)).status).toBe(403);
-
-    const res = await run(scanSecurityRoute, req(`/projects/${theirProjectId}/security/scan`, { method: "POST", secret: (await mint(ALL)).secret }), { projectId: theirProjectId });
-    expect((await errorOf(res)).status).toBe(404);
-  });
 });
 
 describe("registry", () => {

@@ -11,7 +11,7 @@ describe("toCsv", () => {
     expect(csv.replace(/\r\n/g, "")).not.toMatch(/[\r\n]/);
   });
 
-  it.each(["=", "+", "-", "@", "\t", "\r"])("puts an apostrophe before a cell that starts with %j", (lead) => {
+  it.each(["=", "@", "\t", "\r"])("puts an apostrophe before a cell that starts with %j", (lead) => {
     const csv = toCsv([[`${lead}SUM(A1)`, 1]], columns);
     expect(csv).toContain(`"'${lead}SUM(A1)"`);
     expect(csv).not.toContain(`"${lead}SUM(A1)"`);

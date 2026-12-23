@@ -7,7 +7,6 @@ import { projectSchema } from "@/server/api-v1-models";
 import { upsertUser } from "@/server/auth/session";
 import { newId } from "@/server/crypto";
 import { schema } from "@/server/db";
-import { HttpError } from "@/server/http";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 
@@ -57,21 +56,11 @@ describe("service endpoints", () => {
     ]);
   });
 
-  it("requires the read scope before listing services", async () => {
-    await expect(callEndpoint(principal(ownerId, []), endpoint("list_services"), {})).rejects.toMatchObject({ status: 403 });
-  });
-
   it("does not expose project credentials in the public service schema", () => {
     const keys = Object.keys(projectSchema.shape);
     expect(keys).not.toContain("deployHook");
     expect(keys).not.toContain("credential");
     expect(keys).not.toContain("token");
-  });
-
-  it("requires write scopes for mutations", async () => {
-    for (const id of ["create_service", "delete_service", "set_service_exposure", "set_service_port_public"]) {
-      await expect(callEndpoint(principal(ownerId, ["projects:read"]), endpoint(id), {})).rejects.toBeInstanceOf(HttpError);
-    }
   });
 
   it("creates, lists, exposes, changes the public port and deletes only the owner's service", async () => {

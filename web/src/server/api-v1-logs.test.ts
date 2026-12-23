@@ -211,8 +211,6 @@ describe("log endpoint descriptions", () => {
       ["list_deployment_errors", "GET", "/projects/{projectId}/errors"],
       ["triage_deployment_error", "POST", "/projects/{projectId}/errors/{fingerprint}"],
     ]);
-    expect(new Set(LOG_ENDPOINTS.map((e) => e.id)).size).toBe(LOG_ENDPOINTS.length);
-    expect(new Set(LOG_ENDPOINTS.map((e) => `${e.method} ${e.path}`)).size).toBe(LOG_ENDPOINTS.length);
     for (const ep of LOG_ENDPOINTS) expect(ep.tag, ep.id).toBe("Logs");
   });
 

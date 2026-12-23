@@ -30,7 +30,6 @@ describe("query endpoints", () => {
       { id: "analyze_deployment_resources", method: "GET", path: "/deployments/{deploymentId}/resource-analysis" },
       { id: "get_deployment_volumes", method: "GET", path: "/deployments/{deploymentId}/deployment-volumes" },
     ]);
-    expect(new Set(QUERY_ENDPOINTS.map(({ path }) => path)).size).toBe(QUERY_ENDPOINTS.length);
   });
 
   it("uses the deployment owner's project for the monitor-backed recommendation", async () => {
@@ -44,11 +43,14 @@ describe("query endpoints", () => {
     expect(mocks.projectRightSize).toHaveBeenCalledWith("owner-1", "project-1");
   });
 
-  it("requires resource scope before reading a deployment or its samples", async () => {
+  it("requires the matching scope before reading a deployment, its samples or its volumes", async () => {
     await expect(apiAnalyzeDeploymentResources({ ...principal, scopes: ["deployments:read"] }, "dep-1"))
+      .rejects.toMatchObject({ status: 403 });
+    await expect(apiGetDeploymentVolumes({ ...principal, scopes: ["resources:read"] }, "dep-1"))
       .rejects.toMatchObject({ status: 403 });
     expect(mocks.deploymentView).not.toHaveBeenCalled();
     expect(mocks.projectRightSize).not.toHaveBeenCalled();
+    expect(mocks.deploymentVolumes).not.toHaveBeenCalled();
   });
 
   it("lists only volumes owned by the requested deployment", async () => {
@@ -57,12 +59,6 @@ describe("query endpoints", () => {
       volumes: ["egg-app_data"],
     });
     expect(mocks.deploymentVolumes).toHaveBeenCalledWith("owner-1", "dep-1");
-  });
-
-  it("requires deployment read scope before listing volumes", async () => {
-    await expect(apiGetDeploymentVolumes({ ...principal, scopes: ["resources:read"] }, "dep-1"))
-      .rejects.toMatchObject({ status: 403 });
-    expect(mocks.deploymentVolumes).not.toHaveBeenCalled();
   });
 
   it("validates required ids and rejects undeclared input", () => {

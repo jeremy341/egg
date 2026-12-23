@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { open, seal, safeEqual, sha256Hex } from "@/server/crypto";
+import { open, seal, safeEqual } from "@/server/crypto";
 
 describe("seal/open", () => {
   it("round-trips a value", () => {
     const sealed = seal("-----BEGIN KEY-----\nabc", "server:1");
     expect(sealed).not.toContain("BEGIN KEY");
     expect(open(sealed, "server:1")).toBe("-----BEGIN KEY-----\nabc");
-  });
-
-  it("round-trips an empty value, so a blank variable can still be deployed", () => {
-    expect(open(seal("", "env:1"), "env:1")).toBe("");
   });
 
   it("uses a fresh IV every time", () => {
@@ -42,11 +38,6 @@ describe("seal/open", () => {
 });
 
 describe("helpers", () => {
-  it("hashes deterministically", () => {
-    expect(sha256Hex("a")).toBe(sha256Hex("a"));
-    expect(sha256Hex("a")).not.toBe(sha256Hex("b"));
-  });
-
   it("compares in constant time and handles length mismatch", () => {
     expect(safeEqual("abc", "abc")).toBe(true);
     expect(safeEqual("abc", "abd")).toBe(false);

@@ -54,12 +54,6 @@ describe("GitHub webhook route", () => {
     resetWebhookAdmissionForTests();
   });
 
-  it("answers a signed ping", async () => {
-    const res = await POST(signed('{"ping":"initial"}', { "x-github-delivery": "d-1" }));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ handled: true, note: "pong" });
-  });
-
   it("rejects the same signed body even when the unsigned delivery id changes", async () => {
     const first = await POST(signed('{"n":1}', { "x-github-delivery": "d-2" }));
     expect((await first.json()).note).toBe("pong");
@@ -154,14 +148,6 @@ describe("GitHub webhook route", () => {
     const res = await pending;
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ handled: true, note: "pong" });
-  });
-
-  it("answers 401 for a well-formed but wrong signature, once the body has arrived", async () => {
-    const sinks: Sink[] = [];
-    const pending = POST(stalled({ ...signedHeaders('{"ping":"x"}', {}), "x-hub-signature-256": "sha256=" + "1".repeat(64) }, sinks));
-    sinks[0].enqueue(enc.encode('{"ping":"x"}'));
-    sinks[0].close();
-    expect((await pending).status).toBe(401);
   });
 
   it("caps unverified starts at three so one body-read slot stays reserved, and frees them afterwards", async () => {

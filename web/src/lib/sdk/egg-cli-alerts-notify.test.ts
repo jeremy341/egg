@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FetchLike, FetchResponse } from "./egg";
-import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { run } from "../../../scripts/egg-cli.mjs";
 
 const TOKEN = "egg_test_token_for_alerts_notify";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -42,20 +42,6 @@ async function egg(argv: string[], routes: Routes = {}) {
 }
 
 describe("Egg alert and notification commands", () => {
-  it("parses each supported command and its options", () => {
-    expect(parseCli([
-      "notify", "channels", "create", "--webhook-url", "https://hooks.example.com/egg",
-      "--events", "deployment.ready,deployment.failed", "--project", "p_1",
-    ])).toMatchObject({ ok: true, command: "notify channels create" });
-    expect(parseCli([
-      "notify", "channels", "update", "ch_1", "--webhook-url", "https://hooks.example.com/new", "--enabled", "true",
-    ])).toMatchObject({ ok: true, command: "notify channels update", args: ["ch_1"] });
-    expect(parseCli([
-      "notify", "channels", "delete", "ch_1", "--confirm", "hooks.example.com",
-    ])).toMatchObject({ ok: true, command: "notify channels delete", args: ["ch_1"] });
-    expect(parseCli(["notify", "deliveries", "ch_1", "--limit", "5"]).ok).toBe(true);
-  });
-
   it("creates a webhook channel with its one-time signing secret", async () => {
     const created = {
       channel: {

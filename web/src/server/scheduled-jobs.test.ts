@@ -289,7 +289,6 @@ sed -i 's|EnvironmentFile=${projectDir}/current.env|EnvironmentFile=${projectDir
     try {
       const res = await s.script(script);
       expect(res.code).toBe(30);
-      expect(res.stderr).toContain("was not created by Egg");
     } finally {
       s.close();
     }

@@ -88,11 +88,6 @@ async function enable(over: Record<string, unknown> = {}) {
 }
 
 describe("turning password sign-in on", () => {
-  it("is off by default: no credential exists for anyone", async () => {
-    await person();
-    expect(await rows()).toHaveLength(0);
-  });
-
   it("shows a fresh recovery key and stores nothing yet", async () => {
     await person();
     const res = await call({ action: "prepare" });

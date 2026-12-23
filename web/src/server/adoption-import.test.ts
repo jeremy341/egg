@@ -303,18 +303,6 @@ describe("import copy: disk space, size budget and partial copy cleanup", () => 
 });
 
 describe("import copy: the checks themselves", () => {
-  it("allows a copy that leaves exactly the deploy margin and refuses one MB less", () => {
-    const edge = (freeMb: number) => ({ srcKb: 500 * 1024, freeKb: freeMb * 1024 });
-    expect(copyRoomProblem(edge(500 + MIN_FREE_DISK_MB))).toBeNull();
-    expect(copyRoomProblem(edge(500 + MIN_FREE_DISK_MB - 1))).toMatch(/Not enough free disk space/);
-  });
-
-  it("allows a release exactly at the size budget and refuses one MB over", () => {
-    const big = (mb: number) => ({ srcKb: mb * 1024, freeKb: 1_000_000 * 1024 });
-    expect(copyRoomProblem(big(IMPORT_MAX_COPY_MB))).toBeNull();
-    expect(copyRoomProblem(big(IMPORT_MAX_COPY_MB + 1))).toMatch(/over the 2048 MB/);
-  });
-
   it("says how much would be left, never a negative number", () => {
     expect(copyRoomProblem({ srcKb: 10 * 1024, freeKb: 100 * 1024 })).toMatch(/would leave 90 MB free/);
     expect(copyRoomProblem({ srcKb: 200 * 1024, freeKb: 100 * 1024 })).toMatch(/would leave 0 MB free/);

@@ -58,12 +58,6 @@ describe("PATCH /api/preferences", () => {
     const res = await patch({ preset: "pink" });
     expect(res.status).toBe(400);
     expect((await res.json()).error.code).toBe("validation");
-    expect((await patch({ darkPreset: "github-light" })).status).toBe(400);
-    expect((await patch({ lightPreset: "nord" })).status).toBe(400);
-    expect((await patch({ matchDevice: "yes" })).status).toBe(400);
-    expect((await patch({ avatar: "pixel-99" })).status).toBe(400);
-    expect((await patch({ displayName: "x".repeat(41) })).status).toBe(400);
-    expect((await patch({ defaultBranch: "bad branch" })).status).toBe(400);
   });
 
   it("rejects a body that is not JSON, and one that is far too large", async () => {

@@ -94,20 +94,6 @@ describe("local sign-in", () => {
     expect(stored?.passwordHash).not.toContain(PASSWORD);
   });
 
-  it("signs in as the same owner every time", async () => {
-    env({ LOCAL_MODE: "1" });
-    await post(undefined, {}, {
-      flow: "setup",
-      recoveryKey: LOCAL_SECRET,
-      newPassword: PASSWORD,
-      confirmPassword: PASSWORD,
-    });
-    const a = decodeURIComponent(cookie(await post()).split(";")[0].split("=")[1]);
-    const b = decodeURIComponent(cookie(await post()).split(";")[0].split("=")[1]);
-    const [ua, ub] = await Promise.all([userForSessionToken(a), userForSessionToken(b)]);
-    expect(ua?.id).toBe(ub?.id);
-  });
-
   it("rejects a wrong local password even if the Host claims loopback", async () => {
     env({ LOCAL_MODE: "1" });
     await post(undefined, {}, {

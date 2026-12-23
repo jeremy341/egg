@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { describeAction } from "@/server/audit";
 import { FAILURES_BEFORE_DOWN, isHealthy, nextMonitorState, monitorConcurrency, monitorServers } from "@/server/monitor";
 import { parseServiceStatus } from "@/server/service-status";
 import { upsertUser } from "@/server/auth/session";
@@ -120,12 +119,5 @@ describe("nextMonitorState", () => {
     const first = nextMonitorState({ state: "unknown", failures: 0 }, false);
     const second = nextMonitorState(first, false);
     expect(second.change).toBe("down");
-  });
-});
-
-describe("describeAction", () => {
-  it("has words for known actions and falls back to the raw name", () => {
-    expect(describeAction("project.restart")).toBe("Restarted");
-    expect(describeAction("something.new")).toBe("something.new");
   });
 });

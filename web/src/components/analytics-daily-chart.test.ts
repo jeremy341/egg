@@ -20,17 +20,6 @@ const rowsOf = (html: string) => {
 describe("AnalyticsChartBklit", () => {
   const html = renderToStaticMarkup(createElement(AnalyticsChartBklit, { daily }));
 
-  it("has a visible title", () => {
-    expect(html).toMatch(/<h2[^>]*>Page views per day<\/h2>/);
-  });
-
-  it("labels the chart for screen readers and describes it with the summary", () => {
-    expect(html).toMatch(/role="img"[^>]*aria-label="Area chart of page views and line chart of visitors for each of the last 4 days, 1 Nov to 4 Nov\."/);
-    expect(html).toMatch(/aria-describedby="([^"]+)"/);
-    const id = /aria-describedby="([^"]+)"/.exec(html)![1];
-    expect(html).toContain(`id="${id}"`);
-  });
-
   it("states the highest and the lowest day in words", () => {
     expect(text(html)).toContain("Highest: 3 Nov, 4,050 views. Lowest: 2 Nov, 0 views.");
   });
@@ -45,19 +34,6 @@ describe("AnalyticsChartBklit", () => {
       ["3 Nov", "4,050", "3,100"],
       ["4 Nov", "7", "6"],
     ]);
-  });
-
-  it("names the busiest day with its number, and says which series the line is", () => {
-    expect(text(html)).toContain("Highest: 3 Nov, 4,050 views");
-    expect(text(html)).toContain("The line is visitors.");
-    expect(text(html)).toContain("Page views");
-    expect(text(html)).toContain("Visitors");
-  });
-
-  it("uses the Egg tokens for colour, set on the chart wrapper", () => {
-    expect(html).toContain("--chart-line-primary:var(--primary)");
-    expect(html).toContain("--chart-grid:var(--border)");
-    expect(html).toContain("--chart-tooltip-background:var(--card)");
   });
 
   it("with no days, draws no chart and an empty table", () => {

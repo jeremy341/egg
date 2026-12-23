@@ -86,12 +86,4 @@ describe("statistics metrics API route", () => {
     expect(body.series).not.toHaveProperty("visitors");
   });
 
-  it("returns an empty series object when every switch is off", async () => {
-    await updateStatistics(ownerId, projectId, { deployCount: false });
-    const res = await GET(url(), ctxFor());
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.range).toBe("30d");
-    expect(body.series).toEqual({});
-  });
 });

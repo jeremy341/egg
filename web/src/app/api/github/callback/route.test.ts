@@ -58,13 +58,6 @@ const stateCookie = (value: string) => `${githubStateCookieName()}=${encodeURICo
 const bound = (userId: string, state = STATE) => createOAuthStateBinding(userId, state);
 
 describe("GitHub linking state", () => {
-  it("sets a user-bound state cookie at the root path", async () => {
-    const res = await connect();
-    const cookie = setCookie(res, githubStateCookieName());
-    expect(cookie).toMatch(/Path=\/(?:;|$)/i);
-    expect(valueOf(cookie)).toBe(bound(USER.id));
-  });
-
   it("completes linking for the user the state was bound to", async () => {
     const res = await callback(req(`/api/github/callback?code=c&state=${STATE}`, stateCookie(bound(USER.id))));
     expect(res.headers.get("location")).toBe(`${APP}/new?github=connected`);

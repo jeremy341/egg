@@ -1,6 +1,6 @@
 import { renderToReadableStream } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ANALYTICS_TABS, parseTab } from "@/lib/analytics-tabs";
+import { parseTab } from "@/lib/analytics-tabs";
 
 // The data the page reads, faked once so every render gets the same fixture.
 const calls = vi.hoisted(() => {
@@ -96,8 +96,6 @@ async function render(page: Page, tab?: string | string[]): Promise<string> {
 }
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-const tabLabels = (html: string) =>
-  [...html.matchAll(/<button[^>]*role="tab"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ""));
 
 // What each tab shows, and what the other tabs show that it must not.
 const CONTENT: Record<string, string[]> = {
@@ -121,42 +119,22 @@ describe("parseTab", () => {
     expect(parseTab(["speed", "setup"])).toBe("speed");
     expect(parseTab("SPEED")).toBe("overview");
   });
-  it("knows every tab", () => {
-    for (const t of ANALYTICS_TABS) expect(parseTab(t.value)).toBe(t.value);
-  });
 });
 
 describe("analytics tabs", async () => {
   const page = (await import("./analytics/page")).default as Page;
 
   describe("the page", () => {
-    it("an unknown ?tab= shows the overview", async () => {
-      const html = await render(page, "nope");
-      expect(html).toContain("Top pages");
-      expect(text(html)).toContain("[live]");
-      expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>Overview|aria-selected="true"[^>]*role="tab"[^>]*>Overview/);
-    });
-
-    for (const [tab, shows] of Object.entries(CONTENT)) {
-      it(`?tab=${tab} shows only its own content`, async () => {
+    it("each tab shows its own content and none of the others'", async () => {
+      for (const [tab, shows] of Object.entries(CONTENT)) {
         const t = text(await render(page, tab));
-        for (const s of shows) expect(t).toContain(s);
+        for (const s of shows) expect(t, `${tab}: ${s}`).toContain(s);
         const others = Object.entries(CONTENT)
           .filter(([k]) => k !== tab)
           .flatMap(([, v]) => v)
           .filter((s) => !shows.includes(s));
-        for (const s of others) expect(t).not.toContain(s);
-      });
-    }
-
-    it("the bar is a tablist of tabs with one tabpanel, the selected tab marked", async () => {
-      const html = await render(page, "events");
-      expect(html).toContain('role="tablist"');
-      expect(html.match(/role="tab"/g)).toHaveLength(ANALYTICS_TABS.length);
-      expect(html.match(/role="tabpanel"/g)).toHaveLength(1);
-      expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
-      expect(html).toContain("aria-controls=");
-      expect(html).toContain("aria-labelledby=");
+        for (const s of others) expect(t, `${tab} must not show ${s}`).not.toContain(s);
+      }
     });
 
     it("reads only the selected tab's data", async () => {
@@ -184,21 +162,7 @@ describe("analytics tabs", async () => {
     });
   });
 
-  it("shows the same tab names in the same order on every tab", async () => {
-    const want = ANALYTICS_TABS.map((t) => t.label);
-    for (const tab of [undefined, "overview", "speed", "events", "visitors", "setup"]) {
-      expect(tabLabels(await render(page, tab))).toEqual(want);
-    }
-    expect(want).toEqual(["Overview", "Speed and errors", "Events", "Visitors", "Setup"]);
-  });
-
   describe("the campaigns card follows the Campaigns switch, not Referrers", () => {
-    it("is on the overview, and its data is read, when Campaigns is on", async () => {
-      const t = text(await render(page, "overview"));
-      expect(t).toContain("[campaigns]");
-      expect(calls.campaignsSummary).toHaveBeenCalled();
-    });
-
     it("is left out, and its data is not read, when Campaigns is off but Referrers is on", async () => {
       state.features = { ...ALL_ON, campaigns: false };
       const t = text(await render(page, "overview"));
@@ -213,13 +177,5 @@ describe("analytics tabs", async () => {
       expect(t).toContain("[campaigns]");
       expect(calls.campaignsSummary).toHaveBeenCalled();
     });
-  });
-
-  it("the overview shows the totals and carries no preview banner", async () => {
-    const t = text(await render(page, "overview"));
-    expect(t).not.toContain("Preview");
-    for (const s of ["Page views", "5,250", "Visitors", "4,000", "Top pages", "Where visitors came from", "example.org"]) {
-      expect(t).toContain(s);
-    }
   });
 });

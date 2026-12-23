@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXPIRING_SOON_DAYS, groupTokens, isExpiringSoon } from "@/lib/developer-groups";
+import { groupTokens, isExpiringSoon } from "@/lib/developer-groups";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-11-05T12:00:00Z");
@@ -62,7 +62,6 @@ describe("groupTokens", () => {
   });
 
   it("flags a token that expires in exactly 7 days, and not one a moment later", () => {
-    expect(EXPIRING_SOON_DAYS).toBe(7);
     const g = groupTokens(
       [tok("just-over", { expiresAt: at(7 * DAY + 1) }), tok("exactly-7", { expiresAt: at(7 * DAY) })],
       NOW

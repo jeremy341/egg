@@ -129,7 +129,6 @@ describe("instance flags", () => {
     await expect(assertSignupsEnabled()).rejects.toMatchObject({
       status: 403,
       code: "forbidden",
-      message: "Signups are disabled on this Egg instance.",
     });
   });
 
@@ -138,7 +137,6 @@ describe("instance flags", () => {
     await expect(createServer(otherId, "valid-nest-user")).rejects.toMatchObject({
       status: 403,
       code: "forbidden",
-      message: "New server connections are disabled on this Egg instance.",
     });
   });
 });

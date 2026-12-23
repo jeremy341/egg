@@ -3,15 +3,7 @@ import { NOTIFICATION_ENDPOINTS } from "@/server/api-v1-notifications";
 import { NOTIF_OPS_ENDPOINTS } from "@/server/api-v1-notif-ops";
 
 describe("notification operation endpoints", () => {
-  it("exports the six notification channel, rule, delivery and replay operations", () => {
-    expect(NOTIF_OPS_ENDPOINTS.map((entry) => entry.id)).toEqual([
-      "delete_notification_channel",
-      "delete_notification_rule",
-      "update_notification_channel",
-      "update_notification_rule",
-      "list_notification_deliveries",
-      "replay_notification_channel",
-    ]);
+  it("registers every notification channel, rule, delivery and replay operation in the shared list", () => {
     for (const entry of NOTIF_OPS_ENDPOINTS) {
       expect(NOTIFICATION_ENDPOINTS).toContain(entry);
     }

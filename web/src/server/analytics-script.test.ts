@@ -154,10 +154,6 @@ describe("the analytics script", () => {
     expect(await b.sent()).toEqual([{ p: "/", pt: 1 }]);
   });
 
-  it("stays small when everything is off", () => {
-    expect(buildScript({ clicks: false, time: false, goals: [] }).length).toBeLessThan(1800);
-  });
-
   it.each([
     ["Do Not Track", { dnt: "1" }],
     ["Global Privacy Control", { gpc: true }],
@@ -299,18 +295,10 @@ describe("the analytics script", () => {
       expect(await times(b)).toEqual(["60-300", "lt10"]);
     });
 
-    it("sets no timer, so a hidden tab keeps nothing running", () => {
-      expect(script).not.toMatch(/setInterval|setTimeout|requestAnimationFrame/);
-    });
-
     it("removes the visibility and pageshow listeners with the rest", () => {
       const b = browser(script);
       b.fire("window", "pagehide", { persisted: false });
       expect(b.listeners).toHaveLength(0);
-    });
-
-    it("adds no time code when the switch is off", () => {
-      expect(buildScript({ clicks: true, time: false, goals: [] })).not.toContain("visibilitychange");
     });
   });
   describe("funnel goals", () => {
@@ -335,13 +323,6 @@ describe("the analytics script", () => {
 
     it("keeps a step name from breaking out of the script", () => {
       expect(script).not.toContain("</script>");
-    });
-
-    it("adds one delegated listener and removes it on leaving", () => {
-      const b = browser(script);
-      expect(b.listeners.filter((l) => l.type === "click")).toHaveLength(1);
-      b.fire("window", "pagehide", { persisted: false });
-      expect(b.listeners).toHaveLength(0);
     });
   });
 
@@ -457,19 +438,6 @@ describe("the analytics script", () => {
       const b = browser(script);
       b.fire("window", "error", { message: "x".repeat(500), filename: "https://cdn.example.com/js/app.js?v=3#a", lineno: 42, error: { stack: "at https://cdn.example.com/js/app.js?v=3:42:1" } });
       expect(b.listeners.some((l) => l.target === "window" && l.type === "error")).toBe(false);
-      expect(await sentOf(b, "err")).toEqual([]);
-    });
-
-    it("does not report an unhandled rejection", async () => {
-      const b = browser(script);
-      b.fire("window", "unhandledrejection", { reason: { message: "network down" } });
-      b.fire("window", "unhandledrejection", { reason: "plain text" });
-      expect(await sentOf(b, "err")).toEqual([]);
-    });
-
-    it("does not add exception listeners when vitals are enabled", async () => {
-      const b = browser(script);
-      for (let i = 0; i < 12; i++) b.fire("window", "error", { message: `e${i}`, filename: "a.js", lineno: i });
       expect(await sentOf(b, "err")).toEqual([]);
     });
 

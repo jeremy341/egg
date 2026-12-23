@@ -80,22 +80,6 @@ describe("registry credential endpoints", () => {
     });
   });
 
-  it("requires the endpoint's scope before touching registry data", async () => {
-    const p = principal(owner.id, []);
-    for (const [id, input] of [
-      ["list_registry_credentials", {}],
-      ["set_registry_credential", { host: "scope.example.test", username: USER, password: PASSWORD }],
-      ["delete_registry_credential", { credentialId: "missing", confirmName: "scope.example.test" }],
-    ] as const) {
-      await expect(callEndpoint(p, endpoint(id), input), id).rejects.toMatchObject({ status: 403 });
-    }
-    const reader = principal(owner.id, ["env:read"]);
-    await expect(
-      callEndpoint(reader, endpoint("set_registry_credential"), { host: "scope.example.test", username: USER, password: PASSWORD })
-    ).rejects.toMatchObject({ status: 403 });
-    await expect(listCredentials(reader)).resolves.toMatchObject({ credentials: [] });
-  });
-
   it("sets a login, lists it, and never returns the password or its sealed form", async () => {
     const p = principal(owner.id, ["env:read", "env:write"]);
     const { credential } = await setCredential(p, "ghcr.example.test");

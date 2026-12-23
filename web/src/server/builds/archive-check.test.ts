@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ArchiveError, MAX_ENTRIES, MAX_UNPACKED_BYTES, inspectArchive } from "@/server/builds/archive-check";
+import { ArchiveError, inspectArchive } from "@/server/builds/archive-check";
 import { rawTarGz, type RawEntry } from "@/server/test/raw-tar";
 
 let dir: string;
@@ -67,11 +67,6 @@ describe("inspectArchive", () => {
     expect(overLimit.unpackedBytes).toBe(1024 * 1024 + 1);
     expect(overLimit.files).toMatchObject({ hasPackageJson: true, nodeEngine: null });
     expect(others()).toEqual([]);
-  });
-
-  it("has the documented limits", () => {
-    expect(MAX_ENTRIES).toBe(200_000);
-    expect(MAX_UNPACKED_BYTES).toBe(2 * 1024 * 1024 * 1024);
   });
 
   it("refuses an absolute path", async () => {

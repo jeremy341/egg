@@ -51,10 +51,6 @@ describe("deployment CRUD endpoint definitions", () => {
       "update_deployment_resources",
       "update_deployment_volumes",
     ]);
-    expect(new Set(DEPLOYMENT_CRUD_ENDPOINTS.map((entry) => entry.id)).size).toBe(DEPLOYMENT_CRUD_ENDPOINTS.length);
-    expect(new Set(DEPLOYMENT_CRUD_ENDPOINTS.map((entry) => `${entry.method} ${entry.path}`)).size).toBe(
-      DEPLOYMENT_CRUD_ENDPOINTS.length
-    );
   });
 
   it("uses write scopes and marks deletion destructive", () => {

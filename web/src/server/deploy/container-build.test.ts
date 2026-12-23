@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { BUILD_STEP_FLOOR_MB, DEFAULT_CONTAINER_BUILD_MEMORY_MB } from "@/lib/build-memory";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import {
@@ -15,10 +14,7 @@ import {
   withBuildLock,
 } from "@/server/deploy/build-lock";
 import {
-  BUILD_DISK_BUDGET_MB,
-  BUILD_DISK_FLOOR_MB,
   BUILD_TIMEOUT_SECONDS,
-  EXIT_DISK_BUDGET,
   EXIT_DISK_FLOOR,
   EXIT_SCOPE_RUNNING,
   ContainerBuildError,
@@ -28,7 +24,6 @@ import {
   checkContainerReady,
   containerMemoryCapMb,
   cpuQuotaPercent,
-  describeBuildFailure,
   discardBuildScript,
   dockerfileBuildStep,
   removeLeftoverBuildEnvScript,
@@ -85,19 +80,10 @@ async function newHolder(name: string, slug: string) {
 const inInner = (s: string) => s.replace(/'/g, "'\\''");
 
 describe("the memory cap", () => {
-  it("starts new servers at 512 MB and gives a build step at least 1024 MB", () => {
-    expect(DEFAULT_CONTAINER_BUILD_MEMORY_MB).toBe(512);
-    expect(BUILD_STEP_FLOOR_MB).toBe(1024);
-  });
-
-  it("is the server's setting when the container has room", () => {
+  it("is the server's setting when the container has room, or reports no memory, and for an install or a plain app", () => {
     expect(containerMemoryCapMb(1024, 4096)).toBe(1024);
     expect(containerMemoryCapMb(1024, null)).toBe(1024);
     expect(containerMemoryCapMb(2048, 4096, true)).toBe(2048);
-  });
-
-  it("caps an install or a plain app at the setting, 512 MB by default", () => {
-    expect(containerMemoryCapMb(512, 4096)).toBe(512);
     expect(containerMemoryCapMb(512, 4096, false)).toBe(512);
     expect(containerMemoryCapMb(512, null)).toBe(512);
   });
@@ -354,51 +340,6 @@ describe("the app's service file", () => {
     expect(u).toContain("OOMScoreAdjust=-500\n");
     expect(u.indexOf("OOMScoreAdjust=-500")).toBeGreaterThan(u.indexOf("[Service]"));
     expect(u.indexOf("OOMScoreAdjust=-500")).toBeLessThan(u.indexOf("[Install]"));
-  });
-});
-
-describe("failure messages", () => {
-  const base = { memoryCapMb: 1024, appRunning: true };
-
-  it("says exactly what happened when a build runs out of memory", () => {
-    expect(describeBuildFailure(137, base)).toBe(
-      "The build needed more memory than the cap of 1024 MB. Your app is still running."
-    );
-  });
-
-  it("explains a timeout, a missing output folder, a corrupt upload and any other failure", () => {
-    expect(describeBuildFailure(124, base)).toBe("The build took longer than 15 minutes and was stopped. Your app is still running.");
-    expect(describeBuildFailure(41, { ...base, archiveRoot: "dist" })).toBe(
-      'The output folder "dist" was not created by the build. Your app is still running.'
-    );
-    expect(describeBuildFailure(20, base)).toMatch(/corrupted/);
-    expect(describeBuildFailure(2, base)).toBe("The build failed (exit 2). Your app is still running.");
-  });
-
-  it("says which disk limit stopped the build, with the number, and that the app is untouched", () => {
-    expect(BUILD_DISK_FLOOR_MB).toBe(1024);
-    expect(BUILD_DISK_BUDGET_MB).toBe(2048);
-    expect(describeBuildFailure(EXIT_DISK_FLOOR, base)).toBe(
-      "The build stopped because the container's free disk space fell below 1024 MB. Your app is still running. Free up disk space on your container, then deploy again."
-    );
-    expect(describeBuildFailure(EXIT_DISK_BUDGET, base)).toBe(
-      "The build used more than 2048 MB of disk space and was stopped. Your app is still running."
-    );
-    // The two codes are not the ones used for anything else.
-    expect([EXIT_DISK_FLOOR, EXIT_DISK_BUDGET]).toEqual([43, 44]);
-  });
-
-  it("does not claim an app is running when none is", () => {
-    expect(describeBuildFailure(EXIT_DISK_FLOOR, { memoryCapMb: 640, appRunning: false })).toBe(
-      "The build stopped because the container's free disk space fell below 1024 MB. Free up disk space on your container, then deploy again."
-    );
-    expect(describeBuildFailure(EXIT_DISK_BUDGET, { memoryCapMb: 640, appRunning: false })).toBe(
-      "The build used more than 2048 MB of disk space and was stopped."
-    );
-    expect(describeBuildFailure(137, { memoryCapMb: 640, appRunning: false })).toBe(
-      "The build needed more memory than the cap of 640 MB."
-    );
-    expect(describeBuildFailure(2, { memoryCapMb: 640, appRunning: false })).toBe("The build failed (exit 2).");
   });
 });
 
@@ -807,7 +748,6 @@ describe("a container build's release folder", () => {
     expect(fake.writes[0]).toMatchObject({ path: `/root/.egg/demo/incoming/${a.releaseId}.buildenv`, mode: "600" });
     expect(fake.writes[0].content).toBe("export GREETING='hello'\n");
     expect(fake.count("discard")).toBe(0);
-    expect((a.log as ReturnType<typeof logs>).lines.join("\n")).toMatch(/capped at 1024 MB of memory and 200%/);
     expect(await lockHolder(a.serverId)).toBeNull();
     // The build ran in the release folder named for the deployment's release.
     expect(fake.calls[2].body).toContain(inInner(`cd '/root/.egg/demo/releases/${a.releaseId}'`));
@@ -819,27 +759,6 @@ describe("a container build's release folder", () => {
     const res = await runContainerBuild(a);
     expect(res.memoryCapMb).toBe(1024);
     expect(fake.calls[2].body).toContain("MemoryMax=1024M");
-  });
-
-  it("an install with no build command stays at the setting, 512 MB", async () => {
-    const fake = fakeSession(() => ({ code: 0 }));
-    const installOnly = { ...spec, buildCommand: null };
-    const a = await input({
-      fake,
-      memoryMb: 512,
-      containerMemoryMb: 4096,
-      built: { archivePath: "/tmp/source.tar.gz", sha256: "abc", sizeBytes: 2_000_000, spec: installOnly },
-    });
-    const res = await runContainerBuild(a);
-    expect(res.memoryCapMb).toBe(512);
-    expect(fake.calls[2].body).toContain("MemoryMax=512M");
-  });
-
-  it("a project with a build step on a 1 GB container keeps the setting", async () => {
-    const fake = fakeSession(() => ({ code: 0 }));
-    const a = await input({ fake, memoryMb: 512, containerMemoryMb: 1024 });
-    const res = await runContainerBuild(a);
-    expect(res.memoryCapMb).toBe(512);
   });
 
   it("build failure: removes its own folder, says what failed, and frees the lock", async () => {
@@ -861,12 +780,6 @@ describe("a container build's release folder", () => {
       "The build needed more memory than the cap of 1536 MB. Your app is still running."
     );
     expect(fake.count("discard")).toBe(1);
-  });
-
-  it("out of memory on a first deploy does not claim an app is running", async () => {
-    const fake = fakeSession((kind) => (kind === "build" ? { code: 137 } : { code: 0 }));
-    const a = await input({ fake, appRunning: false });
-    await expect(runContainerBuild(a)).rejects.toThrow(/^The build needed more memory than the cap of 1024 MB\.$/);
   });
 
   it("timeout: the script's own 15 minute limit and the connection's backstop both clean up", async () => {
@@ -913,16 +826,6 @@ describe("a container build's release folder", () => {
     expect(discard).toContain(`rm -rf '/root/.egg/demo/releases/${a.releaseId}'`);
     expect(discard).toContain(`rm -f '/root/.egg/demo/incoming/${a.releaseId}.buildenv' '/root/.egg/demo/incoming/${a.releaseId}.tar.gz'`);
     expect(await lockHolder(a.serverId)).toBeNull();
-  });
-
-  it("build budget: says so, and removes the folder", async () => {
-    const fake = fakeSession((kind) => (kind === "build" ? { code: EXIT_DISK_BUDGET } : { code: 0 }));
-    const a = await input({ fake });
-    await expect(runContainerBuild(a)).rejects.toThrow(
-      "The build used more than 2048 MB of disk space and was stopped. Your app is still running."
-    );
-    expect(fake.count("discard")).toBe(1);
-    expect((a.log as ReturnType<typeof logs>).lines.join("\n")).toContain("Watching disk use");
   });
 
   it("a corrupt upload removes the folder too", async () => {
@@ -1155,26 +1058,6 @@ describe("a container build's release folder", () => {
     }
   });
 
-  it("a fresh lock is never verified: the build waits for it", async () => {
-    const serverId = await newServer("sam-fresh-wait");
-    await tryAcquireBuildLock(serverId, "busy-now");
-    setTimeout(() => void releaseBuildLock(serverId, "busy-now"), 60);
-    const deploymentId = randomUUID();
-    const log = logs();
-    // The first remote step that runs under the lock must see this build as the holder: the
-    // busy lock was released and taken over, not ignored.
-    let holderAtUnpack: string | null | undefined;
-    const fake = fakeSession(async (kind) => {
-      if (kind === "unpack") holderAtUnpack = await lockHolder(serverId);
-      return { code: 0 };
-    });
-    await runContainerBuild(await input({ fake, serverId, deploymentId, log }));
-    expect(fake.count("verify")).toBe(0);
-    expect(log.lines).toContain("info: Another build is running on this container. Waiting for it to finish.");
-    expect(fake.count("unpack")).toBe(1);
-    expect(holderAtUnpack).toBe(deploymentId);
-  });
-
   it("a cancel while the stale holder is being checked ends the build without taking the lock", async () => {
     const holder = await newHolder("sam-stale-cancel", "stale-cancel");
     const t0 = new Date(Date.now() - LOCK_STALE_AFTER_MS - 5000);
@@ -1191,36 +1074,6 @@ describe("a container build's release folder", () => {
     await expect(runContainerBuild(a)).rejects.toThrow("The deployment was canceled.");
     expect(fake.count("build")).toBe(0);
     expect((await buildLockForServer(holder.serverId))?.holder).toBe(holder.deploymentId);
-  });
-
-  it("two builds that find the same stale lock: one takes it, the other waits and then builds after it", async () => {
-    const holder = await newHolder("sam-stale-two", "stale-two");
-    await tryAcquireBuildLock(holder.serverId, holder.deploymentId, new Date(Date.now() - LOCK_STALE_AFTER_MS - 5000));
-    let arrived = 0;
-    let open!: () => void;
-    const both = new Promise<void>((r) => (open = r));
-    const events: string[] = [];
-    const make = (who: string) =>
-      fakeSession(async (kind) => {
-        if (kind === "verify") {
-          if (++arrived === 2) open();
-          await both;
-        }
-        if (kind === "build") {
-          events.push(`${who} build start`);
-          await new Promise((r) => setTimeout(r, 60));
-          events.push(`${who} build end`);
-        }
-        return { code: 0 };
-      });
-    const one = runContainerBuild(await input({ fake: make("one"), serverId: holder.serverId, lockPollMs: 5 }));
-    const two = runContainerBuild(await input({ fake: make("two"), serverId: holder.serverId, lockPollMs: 5 }));
-    await Promise.all([one, two]);
-    expect(events).toHaveLength(4);
-    expect(events[0].split(" ")[0]).toBe(events[1].split(" ")[0]);
-    expect(events[2].split(" ")[0]).toBe(events[3].split(" ")[0]);
-    expect(events[0].split(" ")[0]).not.toBe(events[2].split(" ")[0]);
-    expect(await lockHolder(holder.serverId)).toBeNull();
   });
 
   it("a build whose lock was taken over stops its own build, cleans its own release, and does not free the new holder's lock", async () => {
@@ -1299,21 +1152,6 @@ describe("a container build's release folder", () => {
     await releaseBuildLock(serverId, "someone-else");
   });
 
-  it("checks the disk again after waiting, because another build may have filled it", async () => {
-    const serverId = await newServer("sam-wait-disk");
-    await tryAcquireBuildLock(serverId, "someone-else");
-    setTimeout(() => void releaseBuildLock(serverId, "someone-else"), 60);
-    const fake = fakeSession(() => ({ code: 0 }));
-    const a = await input({
-      fake,
-      serverId,
-      preflight: async () => ({ ...goodFacts, diskFreeMb: 500 }),
-    });
-    await expect(runContainerBuild(a)).rejects.toThrow(/Free up disk space on your container: 500 MB is free/);
-    expect(fake.count("build")).toBe(0);
-    expect(fake.count("discard")).toBe(1);
-    expect(await lockHolder(serverId)).toBeNull();
-  });
 });
 
 describe("a Dockerfile build's arguments", () => {

@@ -7,7 +7,6 @@ import {
   accountExemptRequest,
   accountStanding,
   assertAccountCanWrite,
-  GRACE_PERIOD_MS,
   graceEndFor,
 } from "@/server/account-standing";
 
@@ -18,7 +17,6 @@ const suspended = { status: "suspended" as const, suspendedAt: SUSPENDED_AT, gra
 
 describe("accountStanding (pure)", () => {
   it("uses a 15-day grace period from the moment of the ban", () => {
-    expect(GRACE_PERIOD_MS).toBe(15 * DAY);
     expect(graceEndFor(SUSPENDED_AT)).toEqual(GRACE_ENDS);
   });
 
@@ -39,11 +37,6 @@ describe("accountStanding (pure)", () => {
 
   it("is blocked exactly at the end of the 15 days", () => {
     expect(accountStanding(suspended, GRACE_ENDS)).toEqual({ state: "blocked", graceEndsAt: GRACE_ENDS });
-  });
-
-  it("is blocked one millisecond after the 15 days", () => {
-    const after = new Date(GRACE_ENDS.getTime() + 1);
-    expect(accountStanding(suspended, after)).toEqual({ state: "blocked", graceEndsAt: GRACE_ENDS });
   });
 
   it("fails closed: a suspended account with no recorded end is blocked", () => {

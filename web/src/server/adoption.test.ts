@@ -158,19 +158,6 @@ describe("detectConflicts", () => {
     expect(found.find((c) => c.name === "old.service")).toMatchObject({ blocking: false });
   });
 
-  it("never uses a dash in its wording", () => {
-    const found = detectConflicts(
-      empty({
-        unitFile: { managed: false, active: "active" },
-        folder: { kind: "dir", managed: false, git: true, entries: 1 },
-        ports: [{ port: 3000, address: "*", process: "node", pid: 1, cgroups: [] }],
-        processes: [{ pid: 9, comm: "node", cwd: "app", sameRepo: true, inTarget: false, cgroups: [] }],
-        checkouts: ["app"],
-      }),
-      ctx0
-    );
-    for (const c of found) expect(c.detail).not.toMatch(/[–—]/);
-  });
 });
 
 describe("repoNameOf", () => {

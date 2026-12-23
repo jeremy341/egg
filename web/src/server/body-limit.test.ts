@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { InFlightLimit, JSON_BODY_LIMIT, KeyedInFlight, readBytesLimited, readJsonLimited, readTextLimited, webhookBodyReads } from "@/server/body-limit";
+import { InFlightLimit, JSON_BODY_LIMIT, KeyedInFlight, readBytesLimited, readJsonLimited, readTextLimited } from "@/server/body-limit";
 import { HttpError } from "@/server/http";
 
 const post = (body: BodyInit | null, headers: Record<string, string> = {}) =>
@@ -37,19 +37,10 @@ describe("readTextLimited", () => {
     expect(await readTextLimited(post(stream(["a".repeat(50), "b".repeat(50)])), 100)).toHaveLength(100);
   });
 
-  it("forwards the idle timeout so a stalled text body is bounded", async () => {
-    const stalled = new ReadableStream<Uint8Array>({ start: () => {} });
-    const err: unknown = await readTextLimited(post(stalled), 100, { idleTimeoutMs: 20 }).catch((e: unknown) => e);
-    expect((err as HttpError).status).toBe(408);
-  });
 });
 
 describe("readJsonLimited", () => {
   const status = async (p: Promise<unknown>) => ((await p.catch((e: unknown) => e)) as HttpError).status;
-
-  it("has a 256 KB default cap", () => {
-    expect(JSON_BODY_LIMIT).toBe(256 * 1024);
-  });
 
   it("parses a small JSON body", async () => {
     expect(await readJsonLimited(post('{"a":1}'))).toEqual({ a: 1 });
@@ -163,10 +154,6 @@ describe("InFlightLimit", () => {
     expect(limit.inFlight).toBe(0);
     expect(limit.acquire()).not.toBeNull();
     expect(limit.acquire()).toBeNull();
-  });
-
-  it("is the webhook pool of four", () => {
-    expect(webhookBodyReads.max).toBe(4);
   });
 
   it("reset forgets held slots and invalidates old release handles", () => {

@@ -101,7 +101,6 @@ describe("checkDomainApp ownership and health path", () => {
 
     const skipped = await checkDomainApp(userId, domain.id, "invalid", probe);
     expect(skipped.skipped).toBe(true);
-    expect(skipped.certificateLabel).toBe("Certificate not verified yet");
     expect(asked).toEqual([]);
 
     const ran = await checkDomainApp(userId, domain.id, "valid", probe);

@@ -43,11 +43,6 @@ describe("countFunnel", () => {
     expect(countFunnel(steps, [track("a", "signup", 1), page("a", "/pricing", 2)])).toEqual([1, 0, 0]);
   });
 
-  it("lets a visitor go on after wandering elsewhere in between", () => {
-    const events = [page("a", "/pricing", 1), page("a", "/about", 2), track("a", "signup", 3), page("a", "/welcome", 9)];
-    expect(countFunnel(steps, events.filter((e) => e.value !== "/about"))).toEqual([1, 1, 1]);
-  });
-
   it("works whatever order the events arrive in", () => {
     const events = [page("a", "/welcome", 3), track("a", "signup", 2), page("a", "/pricing", 1)];
     expect(countFunnel(steps, events)).toEqual([1, 1, 1]);

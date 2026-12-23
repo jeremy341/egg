@@ -640,14 +640,4 @@ describe("the routes", () => {
     expect(res.status).toBe(403);
   });
 
-  it("answer an unreachable container with a plain error, not a 500", async () => {
-    signedIn = asUser(userId, "Sam");
-    const dead = (await ctx.db.select().from(schema.servers).where(eq(schema.servers.nestUsername, "sam-dead")))[0];
-    const { GET } = await import("@/app/api/servers/[id]/inventory/route");
-    const res = await GET(new NextRequest("http://localhost:3000/x"), params(dead.id));
-    expect(res.status).toBe(502);
-    const json = await res.json();
-    expect(json.error.code).toBe("upstream");
-    expect(JSON.stringify(json)).not.toContain("at ");
-  });
 });

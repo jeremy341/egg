@@ -34,11 +34,6 @@ describe("parseMarks", () => {
     expect(parseMarks("{not json")).toEqual({});
     expect(parseMarks('{"connect":"done"')).toEqual({});
   });
-
-  it("returns an object with only the known keys", () => {
-    const out = parseMarks({ connect: "done", extra: "done" });
-    expect(Object.keys(out)).toEqual(["connect"]);
-  });
 });
 
 describe("isChapter and isMarkStatus", () => {

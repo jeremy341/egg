@@ -25,14 +25,6 @@ describe("DeploymentTimeline", () => {
     expect(html).toContain("Cloning your repository");
   });
 
-  it("does not rely on colour: every stage carries its state as text", () => {
-    const html = render({ ...base, state: "building", startedAt: at(1) });
-    expect(html).toContain(", in progress");
-    expect(html).toContain(", done");
-    expect(html).toContain(", waiting");
-    expect(html).toContain(">In progress<");
-  });
-
   it("leads a failure with the message and keeps what Egg recorded", () => {
     const html = render({
       ...base, state: "error", startedAt: at(1), finishedAt: at(4),

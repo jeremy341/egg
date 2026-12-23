@@ -37,12 +37,13 @@ async function runRemoval(options: { owned?: boolean; failure?: "stop" | "active
 }
 
 describe("removeOwnUnit", () => {
-  it("returns failure and preserves the unit when systemd cannot stop it", async () => {
-    const result = await runRemoval({ failure: "stop" });
+  it("returns failure and preserves the unit when systemd cannot stop or disable it", async () => {
+    for (const failure of ["stop", "disable"] as const) {
+      const result = await runRemoval({ failure });
 
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("Could not stop egg-demo.service");
-    expect((await session.exec(`cat ${unitPath}`)).stdout).toContain(UNIT_MARKER);
+      expect(result.code, failure).not.toBe(0);
+      expect((await session.exec(`cat ${unitPath}`)).stdout, failure).toContain(UNIT_MARKER);
+    }
   });
 
   it("returns failure and preserves the unit if it remains active after stop", async () => {
@@ -50,14 +51,6 @@ describe("removeOwnUnit", () => {
 
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain("still active");
-    expect((await session.exec(`cat ${unitPath}`)).stdout).toContain(UNIT_MARKER);
-  });
-
-  it("returns failure and preserves the unit when systemd cannot disable it", async () => {
-    const result = await runRemoval({ failure: "disable" });
-
-    expect(result.code).not.toBe(0);
-    expect(result.stderr).toContain("Could not disable egg-demo.service");
     expect((await session.exec(`cat ${unitPath}`)).stdout).toContain(UNIT_MARKER);
   });
 

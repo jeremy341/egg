@@ -308,10 +308,8 @@ describe("the typed client covers the whole public API", () => {
   });
 
   it.each(CLIENT_ENDPOINTS.map((e) => [e.id, e.method, e.path] as const))("%s uses %s %s", async (id, method, path) => {
-    const call = CLIENT_CALLS[id];
-    expect(call, `The client has no method for ${id}`).toBeTypeOf("function");
     const { nest, calls } = recorder();
-    await call(nest);
+    await CLIENT_CALLS[id](nest);
     expect(calls).toHaveLength(1);
     expect(calls[0].init.method).toBe(method);
     expect(new URL(calls[0].url).pathname).toBe(`/api/v1${expectedPath(path)}`);
@@ -387,5 +385,3 @@ describe("request bodies and queries of the newer calls", () => {
     ]);
   });
 });
-
-

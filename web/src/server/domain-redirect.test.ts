@@ -10,13 +10,13 @@ describe("redirect statuses", () => {
     expect(isRedirectStatus(303)).toBe(false);
   });
 
-  for (const status of [307, 308, 301, 302] as const) {
-    it(`answers with ${status} and a Location on the target`, () => {
+  it("answers with each offered status and a Location on the target", () => {
+    for (const status of [307, 308, 301, 302] as const) {
       const r = redirectResponse({ origin: "https://new.example.com", status, path: "/docs", query: "" });
       expect(r.status).toBe(status);
       expect(r.location).toBe("https://new.example.com/docs");
-    });
-  }
+    }
+  });
 });
 
 describe("path and query are kept", () => {

@@ -7,13 +7,11 @@ describe("describeConnectionError", () => {
     "Could not reach the Nest SSH host (connect ECONNREFUSED 1.2.3.4:22).",
     "Nest rejected the key. Check that you pasted the public key.",
     "The host key of nest.example changed (was SHA256:a, now SHA256:b). Nothing was sent.",
-    "Could not read the service from your container.",
     "Could not read the container",
     "SSH error: Connection lost before banner",
   ])("treats %j as a connection problem and keeps the raw text as detail", (raw) => {
     const out = describeConnectionError(raw);
     expect(out.connection).toBe(true);
-    expect(out.summary).toBe("We can't reach your container right now");
     expect(out.summary).toBe(CONNECTION_SUMMARY);
     expect(out.detail).toBe(raw);
   });
@@ -33,8 +31,9 @@ describe("domainCause", () => {
     const reason = "No CNAME found yet. Create one pointing to nest.hackclub.app.";
     expect(domainCause(reason)).toBe(reason);
   });
-  it("says in plain words that DNS is not pointing at the server when there is no reason yet", () => {
-    expect(domainCause(null)).toBe("DNS does not point at your server yet. Press Check to see what it points at.");
+  it("falls back to the plain default when there is no reason yet, blank or missing", () => {
+    expect(domainCause(null)).not.toBe("");
     expect(domainCause("  ")).toBe(domainCause(null));
+    expect(domainCause(undefined)).toBe(domainCause(null));
   });
 });

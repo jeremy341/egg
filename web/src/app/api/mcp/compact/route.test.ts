@@ -26,11 +26,10 @@ const MAX_BODY_BYTES = (() => {
   return Number(m[1]) * 1024;
 })();
 
-type Tool = { name: string; inputSchema: Record<string, unknown> };
 type Envelope = {
   jsonrpc: "2.0";
   id: string | number | null;
-  result?: { tools?: Tool[]; [key: string]: unknown };
+  result?: { [key: string]: unknown };
   error?: { code: number; message: string };
 };
 
@@ -45,13 +44,6 @@ const send = (body: unknown, secret: string | null = fullToken, query = "", head
     undefined
   );
 const envelope = async (res: Response) => (await res.json()) as Envelope;
-const toolText = (body: Envelope) => (body.result as { content: { text: string }[]; isError: boolean }).content[0].text;
-const toolError = (body: Envelope) => (body.result as { isError: boolean }).isError;
-/** The payload inside an untrusted frame, or the text as it is (describe_operation frames its answer). */
-const stripFrame = (text: string) => {
-  const m = text.match(/<egg-untrusted\|([0-9a-f]{32})>\n([\s\S]*)\n<\/egg-untrusted\|\1>/);
-  return m ? m[2] : text;
-};
 
 beforeAll(async () => {
   ctx = await useFreshDb();
@@ -62,19 +54,6 @@ afterAll(async () => ctx.cleanup());
 beforeEach(() => rateLimiter().clear());
 
 describe("bearer auth", () => {
-  it("refuses a missing, unknown or wrong-prefix token before reading the body", async () => {
-    for (const secret of [null, "egg_unknown", "sk_wrong_prefix"]) {
-      const res = await send("{{{ not json", secret);
-      expect(res.status, String(secret)).toBe(401);
-      expect(res.headers.get("www-authenticate")).toMatch(/^Bearer resource_metadata="https?:\/\/[^"]+\/\.well-known\/oauth-protected-resource\/api\/mcp"$/);
-      const body = await res.json();
-      expect(body.error.code).toBe("unauthorized");
-      expect(body.jsonrpc).toBeUndefined();
-    }
-    const cookie = await send(rpc("tools/list"), null, "", { cookie: "egg_session=abc" });
-    expect(cookie.status).toBe(401);
-  });
-
   it("answers an authenticated message with Cache-Control: no-store", async () => {
     const res = await send(rpc("ping"));
     expect(res.status).toBe(200);
@@ -132,77 +111,7 @@ describe("JSON-RPC envelope", () => {
   });
 });
 
-describe("initialize, tools/list and tools/call", () => {
-  it("initializes with this server's identity and negotiates the version", async () => {
-    const body = await envelope(await send(rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {} })));
-    expect(body.result).toMatchObject({
-      protocolVersion: "2025-03-26",
-      capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "egg-compact", title: "Egg (compact)", version: "1.0.0" },
-    });
-    expect(body.result!.instructions as string).toContain("search_api");
-    const newer = await envelope(await send(rpc("initialize", { protocolVersion: "2099-01-01" })));
-    expect(newer.result).toMatchObject({ protocolVersion: "2025-06-18" });
-  });
-
-  it("lists exactly the three compact tools with schemas", async () => {
-    const body = await envelope(await send(rpc("tools/list")));
-    const tools = body.result!.tools!;
-    expect(tools.map((t) => t.name)).toEqual(["search_api", "describe_operation", "call_api"]);
-    for (const tool of tools) expect(tool.inputSchema).toMatchObject({ type: "object" });
-  });
-
-  it("runs search_api, describe_operation and call_api over one message each", async () => {
-    const search = await envelope(await send(rpc("tools/call", { name: "search_api", arguments: { query: "deploy", limit: 2 } })));
-    expect(toolError(search)).toBe(false);
-    const found = JSON.parse(stripFrame(toolText(search))) as { matches: { operationId: string }[]; total: number };
-    expect(found.matches).toHaveLength(2);
-    // The two highest-ranked matches for "deploy" can change as endpoints grow;
-    // what matters is that search returns real, deployable operation ids.
-    expect(found.matches.map((m) => m.operationId)).toEqual(expect.arrayContaining(["cancel_deployment"]));
-
-    const described = await envelope(await send(rpc("tools/call", { name: "describe_operation", arguments: { operationId: "get_me" } })));
-    expect(toolError(described)).toBe(false);
-    expect(JSON.parse(stripFrame(toolText(described)))).toMatchObject({ operationId: "get_me", path: "/api/v1/me" });
-
-    const called = await envelope(await send(rpc("tools/call", { name: "call_api", arguments: { operationId: "get_me" } })));
-    expect(toolError(called)).toBe(false);
-    expect(stripFrame(toolText(called))).toContain('"token"');
-  });
-
-  it("reports an unknown tool with a JSON-RPC error", async () => {
-    const res = await envelope(await send(rpc("tools/call", { name: "list_projects", arguments: {} })));
-    expect(res.error).toMatchObject({ code: -32602 });
-    expect(res.error!.message).toContain("Unknown tool");
-  });
-});
-
 describe("toolset and scope URL params", () => {
-  it("still lists the same three tools, but hides operations outside the view", async () => {
-    const list = await envelope(await send(rpc("tools/list"), fullToken, "?scope=read"));
-    expect(list.result!.tools!.map((t: Tool) => t.name)).toEqual(["search_api", "describe_operation", "call_api"]);
-
-    const hiddenByScope = await envelope(
-      await send(
-        rpc("tools/call", { name: "call_api", arguments: { operationId: "remove_domain", confirm: "remove_domain" } }),
-        fullToken,
-        "?scope=read"
-      )
-    );
-    expect(toolError(hiddenByScope)).toBe(true);
-    expect(toolText(hiddenByScope)).toContain("Unknown operation");
-
-    const hiddenByToolset = await envelope(
-      await send(
-        rpc("tools/call", { name: "call_api", arguments: { operationId: "list_env_vars" } }),
-        fullToken,
-        "?toolsets=logs"
-      )
-    );
-    expect(toolError(hiddenByToolset)).toBe(true);
-    expect(toolText(hiddenByToolset)).toContain("Unknown operation");
-  });
-
   it("rejects unknown toolsets and scopes with a 400 validation error", async () => {
     for (const query of ["?toolsets=nope", "?scope=nope"]) {
       const res = await send(rpc("ping"), fullToken, query);

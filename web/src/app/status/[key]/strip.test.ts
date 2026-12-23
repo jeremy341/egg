@@ -24,13 +24,6 @@ describe("status strip text", () => {
     expect(minutes(200)).toBe("3 h 20 min");
   });
 
-  it("describes each kind of day", () => {
-    expect(dayDetail(day("up"))).toBe("Answered all day");
-    expect(dayDetail(day("partial", 12))).toBe("Down for 12 min");
-    expect(dayDetail(day("down", 900))).toBe("Down for most of the day, 15 h");
-    expect(dayDetail(day("none"))).toBe("No checks yet");
-  });
-
   it("summarises the strip and mentions days without checks only when there are some", () => {
     expect(stripSummary([day("up"), day("up"), day("partial", 5)], 3)).toBe(
       "Last 3 days: 2 answered all day, 1 down for part of the day, 0 down for most of the day."

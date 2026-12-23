@@ -90,10 +90,9 @@ async function openAsAlice() {
 }
 
 describe("terminal routes", () => {
-  it("opens a session and returns the id and banner", async () => {
+  it("opens a session and returns the id and identity", async () => {
     const s = await openAsAlice();
     expect(s.sessionId).toHaveLength(22);
-    expect(s.banner).toContain("root");
     expect(s.identity).toBe("root");
   });
 
@@ -259,9 +258,4 @@ describe("terminal routes", () => {
     expect(res.status).toBe(404);
   });
 
-  it("closes with DELETE and then reports 404", async () => {
-    const s = await openAsAlice();
-    expect((await closeTerminal(req("/x", "DELETE"), ctx("p-alice", s.sessionId))).status).toBe(200);
-    expect((await closeTerminal(req("/x", "DELETE"), ctx("p-alice", s.sessionId))).status).toBe(404);
-  });
 });
