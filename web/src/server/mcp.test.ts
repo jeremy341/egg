@@ -7,6 +7,7 @@ import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { MCP_ENDPOINTS, TOOLS, handleMcpMessage } from "@/server/mcp";
 import { DEFAULT_MAX_BODY_BYTES } from "@/server/api-v1-kit";
+import { operationFlags } from "@/server/api-v1-flags";
 import { createProject, deployBranch } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
 import { SshError } from "@/server/ssh/connection";
@@ -476,7 +477,7 @@ describe("the expanded tool list", () => {
       const tool = tools.get(ep.id)!;
       expect(tool.annotations, ep.id).toEqual({
         readOnlyHint: ep.readOnly,
-        destructiveHint: !ep.readOnly && ep.destructive,
+        destructiveHint: !ep.readOnly && operationFlags(ep).destructive,
         idempotentHint: ep.readOnly,
         openWorldHint: false,
       });

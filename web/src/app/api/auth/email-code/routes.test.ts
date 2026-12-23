@@ -1,0 +1,174 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { resetConfigForTests } from "@/server/config";
+import { isFreshAuth, SESSION_COOKIE, upsertUser, userForSessionToken } from "@/server/auth/session";
+import { setMailSenderForTests, type MailMessage } from "@/server/mail";
+import { rateLimiter } from "@/server/rate-limit";
+import { schema } from "@/server/db";
+import { useFreshDb } from "@/server/test/db";
+import { POST as requestCode } from "@/app/api/auth/email-code/request/route";
+import { POST as verifyCode } from "@/app/api/auth/email-code/verify/route";
+
+vi.mock("next/server", async (orig) => ({
+  ...(await orig<typeof import("next/server")>()),
+  connection: async () => undefined,
+}));
+
+let ctx: Awaited<ReturnType<typeof useFreshDb>>;
+let sent: MailMessage[];
+
+beforeAll(async () => {
+  ctx = await useFreshDb();
+});
+afterAll(async () => {
+  setMailSenderForTests(null);
+  await ctx.cleanup();
+});
+
+beforeEach(async () => {
+  vi.stubEnv("APP_URL", "http://localhost:3000");
+  vi.stubEnv("EMAIL_CODE_SIGNIN", "1");
+  vi.stubEnv("SIGNUP_MODE", "");
+  vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "");
+  resetConfigForTests();
+  rateLimiter().clear();
+  sent = [];
+  setMailSenderForTests(async (message) => {
+    sent.push(message);
+  });
+  await ctx.db.delete(schema.emailLoginCodes);
+  await ctx.db.delete(schema.sessions);
+  await ctx.db.delete(schema.users);
+});
+afterEach(() => {
+  setMailSenderForTests(null);
+  vi.unstubAllEnvs();
+  resetConfigForTests();
+});
+
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  new NextRequest(`http://localhost:3000${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+
+const requestFor = (email: string, headers?: Record<string, string>) =>
+  requestCode(post("/api/auth/email-code/request", { email }, headers), undefined);
+const verifyFor = (email: string, code: string, extra: Record<string, unknown> = {}) =>
+  verifyCode(post("/api/auth/email-code/verify", { email, code, ...extra }), undefined);
+
+function codeFromMail(): string {
+  const match = sent.at(-1)?.text.match(/sign-in code is (\d{6})\./);
+  if (!match) throw new Error("no code in the last message");
+  return match[1];
+}
+const wrongCode = (code: string) => (code === "000000" ? "111111" : "000000");
+const errorCode = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
+
+describe("requesting a code", () => {
+  it("answers the same way for an address with an account and one without", async () => {
+    await ctx.db.insert(schema.users).values({
+      id: "u-known",
+      hackClubId: "em:u-known",
+      name: "Known",
+      email: "known@example.com",
+      emailVerified: true,
+      createdAt: new Date(),
+    });
+    const known = await requestFor("known@example.com");
+    const unknown = await requestFor("nobody@example.com");
+    expect(known.status).toBe(200);
+    expect(unknown.status).toBe(200);
+    expect(await known.text()).toBe(await unknown.text());
+    // Both addresses get a code, so the mail does not reveal which one has an account.
+    expect(sent.map((m) => m.to).sort()).toEqual(["known@example.com", "nobody@example.com"]);
+  });
+
+  it("answers the same way for a malformed address, and sends nothing", async () => {
+    const res = await requestFor("not-an-address");
+    expect(res.status).toBe(200);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("is refused with 404 when the flag is off", async () => {
+    vi.stubEnv("EMAIL_CODE_SIGNIN", "0");
+    resetConfigForTests();
+    const res = await requestFor("sam@example.com");
+    expect(res.status).toBe(404);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("is refused with 503 when the flag is on but no mail transport exists", async () => {
+    setMailSenderForTests(null);
+    const res = await requestFor("sam@example.com");
+    expect(res.status).toBe(503);
+    expect(await errorCode(res)).toBe("email_code_unavailable");
+  });
+
+  it("is rate limited per address", async () => {
+    for (let i = 0; i < 20; i++) expect((await requestFor("busy@example.com")).status).toBe(200);
+    const res = await requestFor("busy@example.com");
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBeTruthy();
+    expect(await errorCode(res)).toBe("rate_limited");
+  }, 60_000);
+});
+
+describe("verifying a code", () => {
+  it("creates an email account and a fresh session that the browser keeps", async () => {
+    await requestFor("sam@example.com");
+    const res = await verifyFor("Sam@Example.com", codeFromMail(), { next: "/projects/1" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ signedIn: true, next: "/projects/1" });
+
+    const cookie = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`)) ?? "";
+    expect(cookie).not.toBe("");
+    const token = decodeURIComponent(cookie.split(";")[0].split("=").slice(1).join("="));
+    const user = await userForSessionToken(token);
+    expect(user?.hackClubId.startsWith("em:")).toBe(true);
+    expect(user?.email).toBe("sam@example.com");
+    expect(await isFreshAuth(token, Date.now(), user?.id)).toBe(true);
+  }, 60_000);
+
+  it("refuses an open redirect in next and goes to the dashboard instead", async () => {
+    await requestFor("sam@example.com");
+    const res = await verifyFor("sam@example.com", codeFromMail(), { next: "https://evil.example/" });
+    expect((await res.json()).next).toBe("/projects");
+  });
+
+  it("refuses a wrong code with email_code_invalid and no session", async () => {
+    await requestFor("sam@example.com");
+    const res = await verifyFor("sam@example.com", wrongCode(codeFromMail()));
+    expect(res.status).toBe(400);
+    expect(await errorCode(res)).toBe("email_code_invalid");
+    expect(res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBeUndefined();
+    expect(await ctx.db.select().from(schema.sessions)).toHaveLength(0);
+  });
+
+  it("refuses a code that was already used", async () => {
+    await requestFor("sam@example.com");
+    const code = codeFromMail();
+    expect((await verifyFor("sam@example.com", code)).status).toBe(200);
+    const again = await verifyFor("sam@example.com", code);
+    expect(await errorCode(again)).toBe("email_code_invalid");
+  });
+
+  it("refuses a new account with signups closed, using the same message", async () => {
+    await upsertUser({ id: "ident!admin", name: "Admin", email: "admin@example.com", slackId: null });
+    vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "ident!admin");
+    vi.stubEnv("SIGNUP_MODE", "closed");
+    resetConfigForTests();
+    await requestFor("new@example.com");
+    const res = await verifyFor("new@example.com", codeFromMail());
+    expect(res.status).toBe(403);
+    expect(res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))).toBeUndefined();
+  }, 60_000);
+
+  it("is refused with 404 when the flag is off", async () => {
+    vi.stubEnv("EMAIL_CODE_SIGNIN", "0");
+    resetConfigForTests();
+    const res = await verifyFor("sam@example.com", "123456");
+    expect(res.status).toBe(404);
+  });
+});

@@ -52,6 +52,12 @@ describe("per-address limit on pages and API", () => {
     expect(proxy(req("/", via("203.0.113.9"))).status).toBe(200);
   });
 
+  it("lets anonymous health checks use the general limit instead of the tighter public JSON limit", () => {
+    for (let i = 0; i <= RATE_LIMITS.ingressJson.limit; i++) {
+      expect(proxy(req("/api/health", via("203.0.113.10"))).status).toBe(200);
+    }
+  });
+
   it("refuses the JSON status routes too", () => {
     for (let i = 0; i < RATE_LIMITS.ingressJson.limit; i++) proxy(req("/api/status/nest", via("203.0.113.9")));
     expect(proxy(req("/api/status/nest", via("203.0.113.9"))).status).toBe(429);

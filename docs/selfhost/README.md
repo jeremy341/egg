@@ -151,6 +151,7 @@ Egg has several ways to sign in. Which ones you see depends on the settings. To 
 | --- | --- | --- |
 | **OpenID Connect provider** | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_CLIENT_SECRET`, all set | Anyone your provider lets in. Optionally limited by `AUTH_OIDC_ALLOWED_DOMAINS`. |
 | **Password accounts** | `PASSWORD_ACCOUNTS=1` | Anyone who creates an account with an email and a password. `SIGNUP_MODE=closed` stops new accounts. |
+| **Email code** | `EMAIL_CODE_SIGNIN=1`, with `EMAIL_WEBHOOK_URL` or SMTP settings | Anyone who can read the mail for an address they type. Each sign-in uses a new six-digit code. |
 | **Hack Club** | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`, both set | Anyone with a Hack Club account who can open your site. |
 | **Local password** (local mode) | `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` | One account, called "Owner". |
 | **Email and password** | The person turns it on in Account | Only an account that already has an email address. See "Password sign-in needs Hack Club". |
@@ -450,6 +451,7 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `HACKCLUB_CLIENT_ID`, `HACKCLUB_CLIENT_SECRET` | empty | Hack Club Auth app credentials. Both must be set for the Hack Club button to work. | You want Hack Club sign-in, or more than one account. |
 | `DEV_LOGIN` | `0` | `1` shows a fake sign-in with a name field. Works only with `pnpm dev`; ignored in a production build. | Developing Egg only. |
 | `PASSWORD_ACCOUNTS` | `0` | `1` lets people create accounts with an email and a password. Cannot be combined with `LOCAL_MODE`. See [INDEPENDENCE.md](INDEPENDENCE.md). | Several people, without Hack Club or an identity provider. |
+| `EMAIL_CODE_SIGNIN` | `0` | `1` lets people sign in with a six-digit code sent to their email address. It works only with mail set up: `EMAIL_WEBHOOK_URL` or the SMTP settings. Codes last 10 minutes and work once. See [INDEPENDENCE.md](INDEPENDENCE.md#email-code-sign-in). | Several people, without a password or an identity provider. |
 | `SIGNUP_MODE` | `open` | `closed` stops new accounts from every sign-in method. People who already have an account keep signing in. While nobody administers the instance, sign-up stays open so the first person can claim it. | You want to stop new people joining. |
 | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID`, `AUTH_OIDC_CLIENT_SECRET` | empty | An OpenID Connect provider. All three must be set together. | You sign in through your own identity provider. |
 | `AUTH_OIDC_NAME` | `your identity provider` | The name on the login button: "Continue with {name}". | You use OpenID Connect. |
@@ -531,6 +533,27 @@ To restore, stop Egg, put the file back at the same path and start Egg again. Th
 These backups cover the Egg database only. They do not copy `web/.env.local` (setup A) or `.env` (setup B), so back up `APP_SECRET`, `LOCAL_MODE_SECRET` and the GitHub App private key separately; a database copy on its own cannot be restored into a working instance. They also do not copy deployed releases or the `shared/` folders on your deploy targets, so persistent data your apps write there is outside this backup and restore flow; arrange that with your own backups.
 
 If you changed `DATABASE_URL`, back up that path instead. On a server, `sh deploy/backup.sh` makes the copy while Egg runs (see below).
+
+### Check a backup
+
+A backup is only useful if it opens and its sealed values still open with your `APP_SECRET`. Run the checker on a copy of the backup. It needs Node.js 22.13 or newer and `pnpm install` in `web/`:
+
+```bash
+cd web
+node --env-file-if-exists=.env.local scripts/verify-backup.mjs ../backups/egg-<time>.db.gz --app-secret-env
+```
+
+On a server with Docker Compose, the secrets are in the repository's `.env`, so use `--env-file-if-exists=../.env` instead.
+
+The checker works on a temporary copy and never changes the file you name. A `.db.gz` is decompressed first. Then it checks:
+
+- the file is an SQLite database, and `PRAGMA integrity_check` says `ok`
+- `PRAGMA foreign_key_check` finds no broken references
+- the migrations table is there. The checker reports how many migrations the app will apply on start. A backup from a newer version fails with "backup is newer than this code", because older code cannot use a newer database.
+- the `users`, `servers` and `projects` tables exist, and the checker prints their row counts
+- `APP_SECRET` opens one sealed value, an SSH key of one of your servers. With `--app-secret-env` a missing `APP_SECRET` fails the check. Without the flag the check is skipped when `APP_SECRET` is not set. A wrong `APP_SECRET` fails it, and that is the point: it tells you the backup and the secret belong to different instances.
+
+Each check prints `PASS`, `FAIL`, or `SKIP` when it does not apply. The last line is `RESULT PASS` or `RESULT FAIL`. The exit code is 0 for a pass, 1 for a failure and 2 for a usage error. The checker never prints `APP_SECRET` or any decrypted value. It does not restore anything; the restore steps are in [PRODUCTION.md](PRODUCTION.md#11-test-a-restore-by-hand).
 
 ## Updating
 
@@ -795,7 +818,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 | `<version> is too old (needs >=22.13.0)` | Node.js is too old. | Install a newer Node.js. |
 | `.env.local is missing` | No settings file. | Run `pnpm run setup`. |
 | "pnpm was not found on the PATH" (a warning) | pnpm is not installed. | Run `corepack enable`, or install pnpm. |
-| `No way to sign in is set up` (a warning) | No `LOCAL_MODE=1`, no Hack Club keys, no `AUTH_OIDC_*` values and no `PASSWORD_ACCOUNTS=1`. The doctor counts `DEV_LOGIN` only with `--dev`. | Add `LOCAL_MODE=1` to `.env.local`, or set one of the others. |
+| `No way to sign in is set up` (a warning) | No `LOCAL_MODE=1`, no Hack Club keys, no `AUTH_OIDC_*` values, no `PASSWORD_ACCOUNTS=1` and no `EMAIL_CODE_SIGNIN=1`. The doctor counts `DEV_LOGIN` only with `--dev`. | Add `LOCAL_MODE=1` to `.env.local`, or set one of the others. |
 | Deployments stay Queued | No worker is running. | Set `RUN_WORKER=1` and restart, or run `pnpm worker`. With Compose, run `docker compose ps` and `docker compose logs worker`. |
 | A deployment stays Building/Deploying and its job lease is old | The worker stopped renewing its lease. Egg leaves the job blocking because a remote SSH command may continue after its worker disconnects. | Follow **Recovering a stale deployment** below. |
 

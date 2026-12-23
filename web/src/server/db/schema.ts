@@ -2076,3 +2076,22 @@ export const instanceFlags = sqliteTable("instance_flags", {
   updatedAt: ts("updated_at").notNull(),
   updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
 });
+
+/**
+ * One-time codes for sign-in by email. Only a keyed digest of each code is stored, bound to its address.
+ * A new code retires the older ones for the same address; a code is spent when used, or burned after too
+ * many wrong guesses (`used_at` is set in each case).
+ */
+export const emailLoginCodes = sqliteTable(
+  "email_login_codes",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    createdAt: ts("created_at").notNull(),
+    usedAt: ts("used_at"),
+  },
+  (t) => [index("email_login_codes_email_idx").on(t.email, t.createdAt)]
+);

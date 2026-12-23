@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { config, isLoopbackHost, localModeEnabled, resetConfigForTests } from "@/server/config";
+import { config, emailCodeSigninEnabled, isLoopbackHost, localModeEnabled, resetConfigForTests, signInMethods } from "@/server/config";
 
 function env(vars: Record<string, string | undefined>) {
   for (const [k, v] of Object.entries(vars)) {
@@ -104,5 +104,29 @@ describe("isLoopbackHost", () => {
     "",
   ])("is false for %s", (h) => {
     expect(isLoopbackHost(h)).toBe(false);
+  });
+});
+
+describe("email code sign-in flag", () => {
+  it("is off unless EMAIL_CODE_SIGNIN is 1 or true", () => {
+    env({ EMAIL_CODE_SIGNIN: undefined });
+    expect(config().EMAIL_CODE_SIGNIN).toBe(false);
+    expect(emailCodeSigninEnabled()).toBe(false);
+    expect(signInMethods().emailCode).toBe(false);
+    env({ EMAIL_CODE_SIGNIN: "0" });
+    expect(emailCodeSigninEnabled()).toBe(false);
+  });
+
+  it("turns on with 1 or true, and is listed as a sign-in method", () => {
+    env({ EMAIL_CODE_SIGNIN: "1" });
+    expect(emailCodeSigninEnabled()).toBe(true);
+    expect(signInMethods().emailCode).toBe(true);
+    env({ EMAIL_CODE_SIGNIN: " TRUE " });
+    expect(emailCodeSigninEnabled()).toBe(true);
+  });
+
+  it("refuses any other value", () => {
+    env({ EMAIL_CODE_SIGNIN: "yes" });
+    expect(() => config()).toThrow(/EMAIL_CODE_SIGNIN/);
   });
 });

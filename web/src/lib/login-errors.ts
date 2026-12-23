@@ -21,6 +21,9 @@ export const LOGIN_ERRORS: Record<string, string> = {
   local_password_invalid: "Use a password at least 12 characters long and no more than 256 bytes.",
   local_password_mismatch: "The new passwords do not match.",
   local_password_conflict: "The local password changed in another request. Try again or sign in.",
+  email_code_invalid: "That code is not right, or it has expired or run out. Ask for a new code.",
+  email_code_unavailable: "Sign-in by email code is not set up on this installation yet.",
+  email_in_use: "This email address already signs in another way on this instance. Use that sign-in instead.",
 };
 
 export function loginErrorMessage(code: string): string {

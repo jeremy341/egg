@@ -109,6 +109,7 @@ export const LABELS: Record<string, string> = {
   "admin.maintenance": "Changed maintenance settings",
   "settings.update": "Changed the instance flag",
   "admin.grant": "Made someone an administrator",
+  "account.register": "Created an account",
   "instance.claim": "Claimed this instance as its first administrator",
   "admin.ban": "Banned an account",
   "admin.unban": "Lifted a ban on an account",

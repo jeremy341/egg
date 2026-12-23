@@ -20,6 +20,7 @@ Hack Club is one of four sign-in methods. It is optional.
 | --- | --- | --- | --- |
 | OpenID Connect provider | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID`, `AUTH_OIDC_CLIENT_SECRET` | Anyone your provider lets in (you can limit this by email domain) | Several people, with one login they already use (Keycloak, Authentik, Google, Okta and others) |
 | Password accounts | `PASSWORD_ACCOUNTS=1` | Anyone who creates an account with an email and a password | Several people, when you do not run an identity provider |
+| Email code | `EMAIL_CODE_SIGNIN=1`, and a mail transport (`EMAIL_WEBHOOK_URL` or SMTP settings) | Anyone who can read the mail for an address they type on the login page | Several people, with no password to manage and no identity provider |
 | Hack Club | `HACKCLUB_CLIENT_ID`, `HACKCLUB_CLIENT_SECRET` | Anyone with a Hack Club account who can reach your site | Hack Club members |
 | Local mode | `LOCAL_MODE=1`, `LOCAL_MODE_SECRET` | One account, the owner, on your own computer | One person, running Egg locally |
 
@@ -115,6 +116,26 @@ Accounts made this way have ids that start with `pw:`. An account is one email a
 
 To stop new accounts, set `SIGNUP_MODE=closed` (see [Signup modes](#signup-modes)). People who already have an account can still sign in.
 
+## Email code sign-in
+
+Email code sign-in sends a six-digit code to an address. Enter the code on the login page and you are signed in. No password and no identity provider are needed.
+
+### Steps
+
+1. Set up mail: either `EMAIL_WEBHOOK_URL`, or the SMTP settings in the administrator settings. Without one of them the option does not appear.
+2. Set `EMAIL_CODE_SIGNIN=1` in `.env.local` or `.env`, and restart Egg.
+3. On the login page, choose **Email me a sign-in code**, enter your address, then the code.
+
+The rules, all enforced by the server:
+
+- A code is valid for 10 minutes and works once. A new code makes the older ones stop working.
+- Only a keyed digest of the code is stored, never the code. Egg answers a request the same way whether or not an account exists, so the login page does not reveal which addresses have accounts.
+- After five wrong codes the code is burned and you need a new one. Requests and guesses are rate limited per address and per client address.
+- An account made this way has an id that starts with `em:`, and its address is treated as verified by the code. If your address already belongs to an account that signs in another way (Hack Club, an identity provider, or a password account), Egg refuses the code and does not merge the two.
+- Closing sign-up with `SIGNUP_MODE=closed` stops new accounts from this method, and people who already have one can still sign in.
+
+Confirming a sensitive step again is done with a new code sent to the account's own address, on the confirmation page. An account with a password can use the password instead.
+
 ## Claim the first administrator
 
 An empty instance has no administrator. Until one is claimed, the instance has no one who can change its settings or read the administrator area.
@@ -161,6 +182,7 @@ How each account confirms:
 | Account type | What happens |
 | --- | --- |
 | Password account (`pw:`) | You type your password again on the confirmation page. |
+| Email code account (`em:`) | You get a new code at your address on the confirmation page. If it also has a password, you can type the password instead. |
 | OpenID Connect account (`oidc:`) | Egg sends you to your provider to sign in again. The provider must report a sign-in from the last 5 minutes. |
 | Hack Club account | Egg sends you to Hack Club to sign in again, as the same account. |
 | Local owner | Local mode does not ask again. It marks the session as freshly signed in. |

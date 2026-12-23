@@ -10,8 +10,10 @@ import { pixel } from "@/lib/fonts";
 import { LOGIN_ERRORS, loginErrorMessage } from "@/lib/login-errors";
 import { config, hackClubConfigured, localModeEnabled, oidcConfigured, passwordAccountsEnabled } from "@/server/config";
 import { localPasswordConfigured } from "@/server/auth/local-credential";
+import { emailCodeAvailable } from "@/server/auth/email-code";
 import { cn } from "@/lib/utils";
 import { PasswordResetForm } from "@/components/password-reset-form";
+import { EmailCodeForm } from "@/components/email-code-form";
 
 export const metadata = { title: "Log in" };
 
@@ -73,6 +75,9 @@ async function LoginContent({
   // The optional password sign-in lives on its own views so the usual sign-in stays as it was.
   const passwordAccounts = passwordAccountsEnabled();
   const passwordView = method === "password" || method === "reset" || (method === "register" && passwordAccounts) ? method : null;
+  // Email-code sign-in needs a mail transport, so it is offered only when one is set up.
+  const emailCode = await emailCodeAvailable();
+  const emailCodeView = method === "email-code" && emailCode;
   const hackClub = hackClubConfigured();
   const oidc = oidcConfigured();
   const oidcName = config().AUTH_OIDC_NAME;
@@ -81,7 +86,7 @@ async function LoginContent({
   const localReset = local && localHasPassword && localFlow === "reset";
   const dev = config().DEV_LOGIN && process.env.NODE_ENV !== "production";
   // When sign-in is not set up, the note below already says so.
-  const showError = error && !(error === "not_configured" && !hackClub && !oidc && !passwordAccounts && !local);
+  const showError = error && !(error === "not_configured" && !hackClub && !oidc && !passwordAccounts && !local && !emailCode);
 
   return (
     <main className={cn(pixel.variable, shell)}>
@@ -115,6 +120,8 @@ async function LoginContent({
 
           {passwordView === "reset" ? (
             <PasswordResetForm />
+          ) : emailCodeView ? (
+            <EmailCodeForm />
           ) : passwordView === "register" ? (
             <form action="/api/auth/register" method="post">
               <label htmlFor="register-name" className="mb-1.5 block text-[13px] text-muted-foreground">Name</label>
@@ -212,7 +219,15 @@ async function LoginContent({
               Continue with {oidcName}
             </a>
           ) : null}
-          {!hackClub && !oidc && !local && !passwordAccounts ? (
+          {emailCode ? (
+            <Link
+              href="/login?method=email-code"
+              className={cn(buttonVariants({ size: "lg", variant: hackClub || oidc ? "outline" : "default" }), "w-full", (hackClub || oidc) && "mt-3")}
+            >
+              Email me a sign-in code
+            </Link>
+          ) : null}
+          {!hackClub && !oidc && !local && !passwordAccounts && !emailCode ? (
             <>
               <Button size="lg" className="w-full" disabled aria-describedby="login-unavailable">
                 Sign in

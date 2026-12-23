@@ -172,7 +172,8 @@ export default function DocsForAgents() {
       <P>
         Fetch <C>/api/v1/agent-spec.json</C> before you plan a call. It lists every operation with its id, method, path,
         summary and parameters. It is public and holds no data. It is built from the full OpenAPI document, so the two
-        cannot disagree on names.
+        cannot disagree on names. Operations that delete or overwrite data carry <C>x-destructive: true</C>, and those
+        that take or return secrets carry <C>x-sensitive: true</C>, so an agent can check before it calls them.
       </P>
       <Table
         caption="API descriptions"

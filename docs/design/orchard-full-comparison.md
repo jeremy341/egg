@@ -157,9 +157,9 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 | Server re-checks every call | **Have** | Documented in `mcp-toolsets.ts`. |
 | Compact "code mode" endpoint (3 tools for the whole API) | **Have** | `/api/mcp/compact`, `server/mcp-compact.ts`. |
 | `agent-spec.json` and `openapi.json` | **Have** | `/api/v1/agent-spec.json`, `/api/v1/openapi.json`. |
-| `x-destructive` and `x-sensitive` flags in the spec | **Gap** | Not found. Cheap to add and it lets a client confirm before deletes. |
+| `x-destructive` and `x-sensitive` flags in the spec | **Have** | Built: `web/src/server/api-v1-flags.ts` adds both flags to the OpenAPI document and the agent spec, and MCP uses them for `destructiveHint` and the `call_api` confirm step. Unit-tested against the real operation list. |
 | `orchard api search/describe` in the CLI | **Part** | `egg api` exists; search and describe by operation id not confirmed. |
-| Long-poll "did the deploy work" (`rollout?wait=1`) | **Gap** | `GET /deployments/:id/rollout` exists; no `wait` parameter. This is the single most useful call for an agent. |
+| Long-poll "did the deploy work" (`rollout?wait=1`) | **Have** | `GET /deployments/:id/rollout?wait=1` waits for a result (`web/src/server/api-v1-rollout.ts`, test "waits with wait=1"). The earlier "Gap" here was wrong. |
 | `Idempotency-Key` on creates, rebuilds, rollbacks | **Have** | `server/api-idempotency.ts`, `idempotency_keys`, MCP idempotency. |
 | Docs for agents: `.md` URLs, `llms.txt`, `llms-full.txt` | **Have** | `/llms.txt`, `/llms-full.txt`, `/llms/[section]`, `/docs-md/[slug]`, `/.well-known/llms.txt`, `docs/for-agents`. |
 | "Copy as Markdown", "Open in Claude/ChatGPT" on every page | **Have** | `copy-markdown.tsx`, `copy-prompt.tsx`, `agent-panel.tsx`. |
@@ -190,7 +190,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
-| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, any OpenID Connect provider (`web/src/server/auth/oidc.ts`), password accounts with email and password (`web/src/app/api/auth/register/route.ts`, `PASSWORD_ACCOUNTS`), the local owner password, and an optional second password on an existing account. **No email code, no passkey, no one-time link.** See `docs/selfhost/INDEPENDENCE.md`. |
+| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, any OpenID Connect provider (`web/src/server/auth/oidc.ts`), password accounts with email and password (`web/src/app/api/auth/register/route.ts`, `PASSWORD_ACCOUNTS`), the local owner password, and an optional second password on an existing account. Email code sign-in (`EMAIL_CODE_SIGNIN`, `web/src/server/auth/email-code.ts`) is built. **No passkey and no one-time link.** See `docs/selfhost/INDEPENDENCE.md`. |
 | Passkeys (WebAuthn) | **Gap** | |
 | Device and session list, sign out one or all | **Have** | `/api/account/sessions`; sign out others. |
 | API tokens: scopes, expiry, project scoping, rename, revoke | **Have** | `api_tokens` with scopes and `project_ids`. |
@@ -208,7 +208,7 @@ This is where the two products differ most, and where the user asked for the lar
 
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
-| One-command installer for a Linux host | **Gap** | Egg has `pnpm quickstart` (laptop) and Docker Compose with Caddy (`compose.yaml`, `deploy/`). No host installer. |
+| One-command installer for a Linux host | **Part** | `deploy/install.sh` writes `.env`, runs Compose and waits for health, with `--dry-run`. Tested only by dry run and a stub Docker; it has not run on a real host. |
 | Helm chart for an existing cluster | **N/A** | |
 | Try it on a laptop | **Have** | `pnpm quickstart`, local mode. |
 | Installer modes: public, tunnel, lan | **Gap** | Egg has "try without a domain" docs only. |
@@ -220,7 +220,7 @@ This is where the two products differ most, and where the user asked for the lar
 | `orchard doctor` (20 checks) | **Part** | `pnpm doctor` (`scripts/doctor-checks.mjs`) checks Node, pnpm, env and the rate-limit warning. It does not check secrets strength, signup mode, cookie flags or backups. |
 | Upgrades with a script | **Have** | `deploy/upgrade.sh`. |
 | Backup script | **Have** | `deploy/backup.sh` (sqlite3 `.backup`, or copy from the container). |
-| Backup restore check | **Gap** | Nothing restores a backup to verify it. |
+| Backup restore check | **Part** | `web/scripts/verify-backup.mjs` (`pnpm verify-backup <file>`) checks integrity, migrations and that `APP_SECRET` can unseal a stored value. It does not restore into a running app, and it has not been run on a real production backup. |
 | Off-server backups (S3) | **Gap** | |
 | Instance admin area (users, admins, flags, grafts) | **Have** | `/admin`, `/admin/users`, `/admin/grafts`, `instance_flags`. |
 | Instance settings in the database, env wins | **Part** | `instance_settings`, `instance_flags`, `smtp_settings`. No single configuration page with "Set by the environment" markers. |
@@ -253,14 +253,14 @@ This is where the two products differ most, and where the user asked for the lar
 
 1. **Sign-in that does not need Hack Club.** Built: generic OIDC (`web/src/server/auth/oidc.ts`), password accounts (`web/src/app/api/auth/register/route.ts`), first-admin claim (`web/src/server/setup-claim.ts`), `SIGNUP_MODE`, and fresh sign-in per account type (`web/src/app/api/auth/reauth/route.ts`). See `docs/selfhost/INDEPENDENCE.md`. Still open: per-organization SSO and SAML, invite-only signup, and the email-code, passkey and one-time-link sign-in methods.
 2. **Deploy targets that are not Nest**: labels, the Domains rules and the connect flow should stop saying `hackclub.app` when the host is something else.
-3. **`rollout?wait=1`** and `x-destructive` / `x-sensitive` flags in the agent spec. Small, and they make every agent integration better.
+3. ~~`rollout?wait=1` and `x-destructive` / `x-sensitive` flags~~ Done: both exist.
 4. **Real-container validation** (`docs/nest-test-checklist.md`), and a second validation on a plain Debian or Ubuntu VPS.
 5. **Dashboard screens** for the import, reconcile and recovery APIs that already exist.
-6. **Host installer** (`curl | sh` or a Compose bundle with `egg claim`) and an admin setup checklist.
-7. **Backup restore check** and off-server backups.
+6. **Host installer**: `deploy/install.sh` exists (dry-run tested only). Still open: run it on a real host, and a `curl | sh` entry point.
+7. **Backup restore check**: `verify-backup` exists. Still open: restoring into a running app, and off-server backups.
 8. **Protect an app** (password gate) for targets that run Caddy.
 9. **Greenhouse that runs agents**, on a self-hosted target only: a machine is a user on the target, a session is a git worktree, the agent runs over SSH. Large, and only after 1 and 2.
-10. **Passkeys, email codes, third-party grafts, Terraform provider, Bitbucket.**
+10. **Passkeys** (needs a WebAuthn library; email codes are done), third-party grafts, Terraform provider, Bitbucket.
 
 ## Corrections to earlier documents
 

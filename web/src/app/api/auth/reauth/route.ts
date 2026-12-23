@@ -7,12 +7,14 @@ import { oauthCookieOptions, oauthStateCookieName } from "@/server/auth/oauth-co
 import { safeNextPath } from "@/server/auth/redirect";
 import { sha256Hex } from "@/server/crypto";
 import { throttleSignIn } from "@/server/auth/throttle";
-import { config, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
+import { config, emailCodeSigninEnabled, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
 
 /**
  * Confirm the sign-in again, to unlock the terminal and file changes. Only a signed-in
  * session can start this. Each account confirms the way it signs in:
  * - a password account (`pw:`) types its password on /account/confirm;
+ * - an account that signs in with an emailed code (`em:`) types its password, if it has one, or
+ *   confirms with a new code sent to its address on the same page;
  * - an OpenID Connect account (`oidc:`) signs in again at the provider;
  * - a Hack Club account signs in again at Hack Club.
  * When the account's own method is not set up on this installation but it has a
@@ -41,6 +43,12 @@ export async function GET(req: NextRequest) {
 
   const id = user.hackClubId;
   if (id.startsWith("pw:")) return toPassword();
+
+  if (id.startsWith("em:")) {
+    // The confirmation page offers the code (when email sign-in is set up here) and the password (when one is on).
+    if (emailCodeSigninEnabled() || (await passwordCredential(user.id))) return toPassword();
+    return notConfigured();
+  }
 
   if (id.startsWith("oidc:")) {
     if (!oidcConfigured()) return (await passwordCredential(user.id)) ? toPassword() : notConfigured();

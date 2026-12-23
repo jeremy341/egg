@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Principal } from "@/server/api-tokens";
 import { ENDPOINTS, enforceApiRate, type Endpoint } from "@/server/api-v1";
 import { frameOutput, rpcError, rpcResult, RPC, runEndpoint, type McpOutcome, type RpcResponse, TOOLS } from "@/server/mcp";
+import { operationFlags } from "@/server/api-v1-flags";
 import { endpointVisible, FULL_VIEW, viewAllows, type McpView } from "@/server/mcp-toolsets";
 
 /**
@@ -166,7 +167,7 @@ async function callCompactTool(p: Principal, name: string, args: unknown, view: 
       summary: ep.summary,
       description: ep.description,
       scope: ep.scope,
-      destructive: !ep.readOnly && ep.destructive,
+      destructive: !ep.readOnly && operationFlags(ep).destructive,
       inputSchema: tool.inputSchema,
     };
     // The schema is ours, but the description of a log or repository field is not: frame the whole answer.
@@ -178,7 +179,7 @@ async function callCompactTool(p: Principal, name: string, args: unknown, view: 
     if (!parsed.success) return { result: text(parsed.error.issues[0]?.message ?? "Bad arguments.", true, false) };
     const ep = viewedOp(parsed.data.operationId, view);
     if (!ep) return { result: text(`Unknown operation: ${parsed.data.operationId.slice(0, 80)}`, true, false) };
-    if (ep.destructive && parsed.data.confirm !== ep.id) {
+    if (operationFlags(ep).destructive && parsed.data.confirm !== ep.id) {
       return {
         result: text(
           `This operation changes live systems and has not run. To run it, call call_api again with confirm set to "${ep.id}".`,

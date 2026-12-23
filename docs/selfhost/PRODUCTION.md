@@ -96,6 +96,7 @@ Egg has no automatic restore check. There is no restore script. A backup you hav
   1. Make a new folder, for example `restore-test`. Write the newest backup into it: `gunzip -c backups/egg-<time>.db.gz > restore-test/egg.db`.
   2. Run `sqlite3 restore-test/egg.db "PRAGMA integrity_check;"`. The answer should be `ok`.
   3. Run `sqlite3 restore-test/egg.db "SELECT count(*) FROM projects;"`. The count should match what you expect.
+  4. Or run the checker from the [self-hosting guide](README.md#check-a-backup). It does steps 2 and 3 for you and also confirms that `APP_SECRET` opens a sealed key. Run it from `web/`: `node --env-file-if-exists=../.env scripts/verify-backup.mjs ../backups/egg-<time>.db.gz --app-secret-env`. It exits 0 only when every required check passes.
 - **Check, part two (a full restore, on a spare copy of the server).**
   1. Run `docker compose stop app worker`.
   2. Keep the current database file. Copy `<EGG_DATA_DIR>/egg.db` to a safe name.

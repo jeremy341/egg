@@ -33,6 +33,51 @@ You do not need Docker for the laptop or Linux-server layout. The Egg machine ne
 
 **Caution.** pnpm 11.20.0 refuses to run on Node older than 22.13, so `pnpm install` fails before the doctor can help.
 
+## One-command install (Docker, Linux server)
+
+Use this for the Docker Compose layout on a Linux server you own. The installer checks Docker, writes `.env`, starts the stack and waits for the app. It never installs system packages: if Docker or the Compose plugin is missing, it prints how to install them and stops.
+
+**Not run end to end yet.** The Docker steps have not been run end to end on a real server. The installer is tested by its dry run and by a test with a stand-in for Docker. Run it with `--dry-run` first, read the plan, then run it for real and tell us what happened.
+
+Run it from a checkout of the repository, as root or as a user in the `docker` group:
+
+```bash
+git clone https://github.com/jeremy341/egg.git
+cd egg
+sh deploy/install.sh --domain egg.example.com --signin password
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--domain HOST` | Public host name, without `https://`. Its DNS record must already point at this server. |
+| `--signin METHOD` | `oidc`, `password`, `hackclub` or `local`. The table below lists what each one needs. |
+| `--data-dir PATH` | Database folder. Default `/srv/egg/data`. Run as root, the installer creates it for uid 1000. |
+| `--cron-backup` | Add a daily `deploy/backup.sh` line to your crontab at 03:17. If `crontab` is missing, it prints the line. |
+| `--force` | Replace an existing `.env`. The old file is kept beside it, and its `APP_SECRET` is reused so saved keys stay readable. |
+| `--yes` | Do not ask questions. Every value must come from a flag or the environment. |
+| `--dry-run` | Print every step and change nothing. |
+
+Sign-in values come from the environment, not from flags, so secrets stay out of shell history:
+
+| `--signin` | Needs in the environment | Writes |
+| --- | --- | --- |
+| `password` | nothing | `PASSWORD_ACCOUNTS=1` |
+| `oidc` | `AUTH_OIDC_ISSUER` (https), `AUTH_OIDC_CLIENT_ID` and `AUTH_OIDC_CLIENT_SECRET`, all three. Optional: `AUTH_OIDC_NAME`, `AUTH_OIDC_ALLOWED_DOMAINS` | the `AUTH_OIDC_` values |
+| `hackclub` | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET` | the Hack Club values |
+| `local` | nothing. Needs `--yes` | `LOCAL_MODE=1` and a generated `LOCAL_MODE_SECRET`. Anyone who reaches the site is the owner, so keep it behind your own access control |
+
+When the stack is healthy, the installer prints the address. If the app has no administrator yet, it tells you how to read the one-time setup token from the log:
+
+```bash
+docker compose logs app | grep -i -A3 "no administrator yet"
+```
+
+Then sign in, open `https://egg.example.com/setup` and enter the token.
+
+**Caution.** Back up `.env` as soon as the installer finishes. It holds `APP_SECRET`. Without it, the saved SSH keys and variables cannot be read.
+
+**Caution.** `--force` on an existing database keeps the old `APP_SECRET` on purpose. A new one would make every saved key and variable unreadable.
+
 ## Install
 
 1. **Get the code.** The clone folder is `egg` [default].

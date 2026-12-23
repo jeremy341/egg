@@ -16,7 +16,9 @@ describe("the trimmed agent spec", () => {
     const ids = spec.operations.map((o) => o.operationId).sort();
     expect(ids).toEqual(ENDPOINTS.map((e) => e.id).sort());
     for (const op of spec.operations) {
-      expect(Object.keys(op).sort()).toEqual(["method", "operationId", "parameters", "path", "summary"]);
+      // Operations carry x-destructive and x-sensitive only when they apply; see api-v1-flags.test.ts.
+      expect(Object.keys(op).filter((key) => !key.startsWith("x-")).sort()).toEqual(["method", "operationId", "parameters", "path", "summary"]);
+      for (const key of Object.keys(op).filter((key) => key.startsWith("x-"))) expect(op[key as keyof Op], key).toBe(true);
       expect(op.summary.length).toBeGreaterThan(0);
     }
     expect(text).not.toContain("components");

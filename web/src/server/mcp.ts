@@ -2,6 +2,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import type { Principal } from "@/server/api-tokens";
 import { callEndpoint, ENDPOINTS, enforceApiRate, type Endpoint } from "@/server/api-v1";
+import { operationFlags } from "@/server/api-v1-flags";
 import { authenticate } from "@/server/api-v1-http";
 import {
   fingerprintOf,
@@ -139,7 +140,7 @@ function toTool(ep: Endpoint): McpTool {
     ...(ep.readOnly ? { outputSchema: jsonSchemaOf(ep.response, "output") } : {}),
     annotations: {
       readOnlyHint: ep.readOnly,
-      destructiveHint: !ep.readOnly && ep.destructive,
+      destructiveHint: !ep.readOnly && operationFlags(ep).destructive,
       idempotentHint: ep.readOnly,
       openWorldHint: false,
     },

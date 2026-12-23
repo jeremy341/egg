@@ -73,6 +73,12 @@ const schema = z
      */
     PASSWORD_ACCOUNTS: bool,
     /**
+     * Let people sign in with a six-digit code sent to their email address, with no outside
+     * identity provider. Off unless set. It works only with a mail transport: EMAIL_WEBHOOK_URL
+     * or the instance SMTP settings. Accounts made this way use the `em:` id prefix.
+     */
+    EMAIL_CODE_SIGNIN: bool,
+    /**
      * Any OpenID Connect provider (Keycloak, Authentik, Google, Dex, Zitadel, Okta, ...).
      * Set the issuer, client id and client secret together; Egg finds the endpoints from
      * `<issuer>/.well-known/openid-configuration`. Accounts use the `oidc:` id prefix.
@@ -234,6 +240,15 @@ export function passwordAccountsEnabled() {
 }
 
 /**
+ * True when sign-in by an emailed code is switched on. This only reads the flag. Whether a mail
+ * transport exists is checked where a code is sent (emailCodeAvailable in auth/email-code.ts),
+ * because SMTP settings live in the database.
+ */
+export function emailCodeSigninEnabled() {
+  return config().EMAIL_CODE_SIGNIN;
+}
+
+/**
  * Every way someone can sign in on this instance. Used by the login page, the sign-in lockout
  * rule and the doctor, so they cannot disagree about what is available.
  */
@@ -242,6 +257,7 @@ export function signInMethods() {
     hackClub: hackClubConfigured(),
     oidc: oidcConfigured(),
     passwordAccounts: passwordAccountsEnabled(),
+    emailCode: emailCodeSigninEnabled(),
     local: localModeEnabled(),
   };
 }

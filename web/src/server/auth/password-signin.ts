@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
-import { config, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
+import { config, emailCodeSigninEnabled, hackClubConfigured, localModeEnabled, oidcConfigured } from "@/server/config";
 import { newId } from "@/server/crypto";
 import { hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-password";
 import { revokeOtherSessions } from "@/server/account";
+import { mailConfigured } from "@/server/mail";
 
 /**
  * Optional password sign-in. Each person turns it on for their own account; it is
@@ -51,6 +52,8 @@ export type SignInEnvironment = {
   devLogin: boolean;
   production: boolean;
   localMode: boolean;
+  /** Sign-in by emailed code is on and a mail transport is set in the environment. Optional: absent means off. */
+  emailCode?: boolean;
 };
 
 export function signInEnvironment(): SignInEnvironment {
@@ -60,6 +63,10 @@ export function signInEnvironment(): SignInEnvironment {
     devLogin: config().DEV_LOGIN,
     production: process.env.NODE_ENV === "production",
     localMode: localModeEnabled(),
+    // The SMTP settings live in the database, so this check only counts the environment transport.
+    // An instance that relies on SMTP alone therefore cannot turn a password off for an `em:` account,
+    // which fails safe.
+    emailCode: emailCodeSigninEnabled() && mailConfigured(),
   };
 }
 
@@ -73,10 +80,12 @@ export function signInEnvironment(): SignInEnvironment {
  * - a development account (`dev:`) needs the development sign-in, which exists
  *   only with DEV_LOGIN, outside production, and with local mode off (local
  *   mode puts a password in front of it);
+ * - an account that signs in with a code sent by email (`em:`) needs that sign-in to be on;
  * - the local-mode owner (`local:`) has no other way, so it is never allowed.
  */
 export function hasOtherSignIn(user: { hackClubId: string }, env: SignInEnvironment): boolean {
   if (user.hackClubId.startsWith("local:") || user.hackClubId.startsWith("pw:")) return false;
+  if (user.hackClubId.startsWith("em:")) return env.emailCode === true;
   if (user.hackClubId.startsWith("oidc:")) return env.oidcConfigured;
   if (user.hackClubId.startsWith("dev:")) return env.devLogin && !env.production && !env.localMode;
   return env.hackClubConfigured;

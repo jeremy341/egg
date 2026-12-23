@@ -346,8 +346,12 @@ export function checkSignIn({ env, dev }) {
   if (set("HACKCLUB_CLIENT_ID") && set("HACKCLUB_CLIENT_SECRET")) return result(name, true, "warning", "Sign-in with Hack Club Auth is set up");
   if (oidcComplete(env)) return result(name, true, "warning", "Sign-in with OpenID Connect is set up");
   if (on("PASSWORD_ACCOUNTS")) return result(name, true, "warning", "Email and password sign-in is on");
+  if (on("EMAIL_CODE_SIGNIN")) {
+    const mail = set("EMAIL_WEBHOOK_URL") ? "EMAIL_WEBHOOK_URL" : "the SMTP settings saved in Egg";
+    return result(name, true, "warning", `Sign-in by email code is on (it sends mail through ${mail})`);
+  }
   if (dev && on("DEV_LOGIN")) return result(name, true, "warning", "DEV_LOGIN=1 (development sign-in)");
-  return result(name, false, "warning", "No way to sign in is set up", "Add LOCAL_MODE=1 for one person on this computer, or set PASSWORD_ACCOUNTS=1, the AUTH_OIDC_* values, or the Hack Club Auth keys.");
+  return result(name, false, "warning", "No way to sign in is set up", "Add LOCAL_MODE=1 for one person on this computer, or set PASSWORD_ACCOUNTS=1, EMAIL_CODE_SIGNIN=1 (with mail set up), the AUTH_OIDC_* values, or the Hack Club Auth keys.");
 }
 
 /**
