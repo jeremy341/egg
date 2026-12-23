@@ -47,7 +47,7 @@ The CI workflow runs the typecheck, lint, tests and the dependency audit on Linu
 
 - **Node.js 22.13 or newer.** The repo pins `pnpm@11.20.0`, and that pnpm needs Node 22.13. (Next.js 16 alone would run on Node 20.9.) Check with `node -v`.
 - **pnpm.** Run `corepack enable`, or install it with `npm install -g pnpm`. On Windows, run either in a terminal opened as administrator if it reports a permission error.
-- **Git.** The worker runs `git clone` on the Egg machine. `pnpm run doctor` does not check for Git, so run `git --version` yourself.
+- **Git.** The worker runs `git clone` on the Egg machine. `pnpm run doctor` warns when it cannot find Git.
 - **A deploy target.** See "Connect a server to deploy to". You can try Egg without one (see "Try it with a stand-in server").
 
 You do not need Docker for setup A. The Egg machine never installs or builds your app; that happens on the deploy target.
@@ -118,12 +118,19 @@ The deployment worker runs inside the web process (`RUN_WORKER=1`, which the set
 pnpm run doctor
 ```
 
-This only checks the computer. It starts nothing. Each check prints one line, and a problem has a `Fix:` line under it. It checks Node.js, pnpm, `.env.local` and `APP_SECRET`, the port, the data folder, whether any sign-in is set up, the operating system and the database setting.
+This only checks the computer. It starts nothing. Each check prints one line, and a problem has a `Fix:` line under it. It never prints secret values. It checks:
+
+- Node.js, pnpm, Git, the operating system, the port, the data folder and the database setting.
+- `.env.local`, and whether `APP_SECRET` is long enough and not a placeholder.
+- Sign-in: whether a method is set up, who can make an account, and whether a public `APP_URL` uses `https`.
+- Half-filled settings, such as a GitHub App with a value missing, or `SMTP_` lines that Egg does not read.
+- Backups: the settings, and the age of the newest backup file.
+- Setting values Egg would refuse, such as a blank `TRUST_PROXY=` line. It names the setting, not the value.
 
 - A cross (`✗`) stops Egg from starting. `pnpm egg start` runs the same checks and stops on a cross. Examples: Node.js too old, `APP_SECRET` missing or too short, the port already in use, a data folder Egg cannot write to.
 - A warning (`!`) does not stop anything. Egg itself starts without the tool a warning names.
 
-The command exits with 1 when there is a cross, and 0 otherwise. The doctor does not check Git, the network, or the deploy target.
+The command exits with 1 when there is a cross, and 0 otherwise. For scripts, `node scripts/doctor.mjs --json` prints each check with a `status` of `pass`, `warn` or `fail`. The doctor does not check the network, the deploy target, or settings saved inside Egg (such as the mail server). It reads `web/.env.local` and the environment, not the Compose `.env`, so it is for setup A. On a server with Compose, use the instance health report on `/admin`.
 
 ### Start on login (optional)
 
@@ -154,7 +161,7 @@ Egg has several ways to sign in. Which ones you see depends on the settings. To 
 | **Email code** | `EMAIL_CODE_SIGNIN=1`, with `EMAIL_WEBHOOK_URL` or SMTP settings | Anyone who can read the mail for an address they type. Each sign-in uses a new six-digit code. |
 | **Hack Club** | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`, both set | Anyone with a Hack Club account who can open your site. |
 | **Local password** (local mode) | `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` | One account, called "Owner". |
-| **Email and password** | The person turns it on in Account | Only an account that already has an email address. See "Password sign-in needs Hack Club". |
+| **Email and password** | The person turns it on in Account | Only an account that already has an email address. See "Adding a password to an existing account". |
 | **Development sign-in** | `DEV_LOGIN=1`, outside a production build | You, while developing Egg. |
 
 ### What the login page shows
@@ -166,7 +173,6 @@ The login page changes with the settings.
 | Nothing set up | A disabled **Continue with Hack Club** button and the note "Sign-in is not set up on this installation yet." |
 | Local mode only | The local form. No Hack Club button. |
 | Hack Club only | **Continue with Hack Club**, and a line that says Hack Club only confirms who you are. |
-| Both | The local form above the **Continue with Hack Club** button. |
 | `DEV_LOGIN=1` in `pnpm dev` | A "Development sign-in" form at the bottom, with a name field. It also asks for the local password when local mode is on. |
 
 Every version also has a **Sign in with a password** link. It opens an email and password form. In local mode no account can use that form, because the local owner has no email address (see below).
@@ -216,24 +222,22 @@ How Egg gets the fresh sign-in depends on the settings:
 
 The last row matters. `LOCAL_MODE` is for one owner, so leave the Hack Club credentials empty. Egg refuses to start if both are set. A public `APP_URL` makes the sign-in form reachable to anyone who can open the address. Add your own access control, and keep `APP_URL` local or put the site behind a proxy or VPN you control.
 
-### Password sign-in needs Hack Club
+### Adding a password to an existing account
 
-The **Sign in with a password** card on Account (email and password) is a second way into an account that already exists. It is off until the account turns it on, and then it needs an email address on the account and a recovery key that Egg shows once.
-
-Turning it on needs a fresh sign-in, and the fresh sign-in for this card comes from the same rule as above. In practice:
+The **Sign in with a password** card on Account (email and password) is a second way into an account that already exists. It is off until the account turns it on. Turning it on needs an email address on the account and a fresh sign-in (see "Confirming again"), and Egg shows a recovery key once.
 
 - The local owner cannot use it. The card is not shown, and the route answers "Not found".
-- A development account has no email address, so Egg answers "Your account does not share an email address, so a password cannot be used to sign in."
-- An account made by Hack Club has an email address (when the person shares it), and can turn it on within 5 minutes of a Hack Club sign-in. Otherwise Egg answers "Confirm with Hack Club first. Turning on password sign-in needs a sign-in in the last 5 minutes."
+- An account without an email address, such as a development account, gets "Your account does not share an email address, so a password cannot be used to sign in."
+- Without a fresh sign-in, Egg answers "Confirm your sign-in first. Turning on password sign-in needs a sign-in in the last 5 minutes."
 
-So **without Hack Club, email and password sign-in cannot be turned on.** The only password sign-in on an instance without Hack Club is the local owner's. If a Hack Club account turned the password on and you remove Hack Club later, that password keeps working. Egg refuses to turn a password off when it is the account's only way in: "This is the only way you can sign in, so it cannot be turned off."
+A password added this way keeps working if you later remove the provider the account came from. Egg refuses to turn a password off when it is the account's only way in: "This is the only way you can sign in, so it cannot be turned off."
 
 ### More than one person
 
-- Egg has no invitation to join an instance. A person gets an account by signing in, or by creating one on the login page when `PASSWORD_ACCOUNTS=1` is set.
-- With Hack Club set up, anyone with a Hack Club account who can open your site gets their own account. Nothing in the code limits who. If the site is public, put it behind your own access control, or do not share the address.
+- A person gets an account by signing in, or by creating one on the login page when `PASSWORD_ACCOUNTS=1` is set. With `SIGNUP_MODE=invite_only`, a new account needs an invitation from an administrator.
+- With Hack Club set up and sign-up open (the default), anyone with a Hack Club account who can open your site gets their own account. To limit who, set `SIGNUP_MODE=invite_only` or `closed`, or put the site behind your own access control.
 - Without an outside provider, a production instance has exactly one account, the local owner, unless you set `PASSWORD_ACCOUNTS=1` or an OpenID Connect provider. Local mode cannot be combined with either. See [INDEPENDENCE.md](INDEPENDENCE.md).
-- Nobody has special rights from being first. The `/admin` dashboard belongs to the account whose id you put in `SECURITY_REPORT_ADMIN_ID` (see "Security notes"). To find an id, sign in and open `/api/me`.
+- Nobody has special rights from being first. `/admin` is for administrators: the account that claimed the instance at `/setup`, accounts an administrator granted, and the account whose id is in `SECURITY_REPORT_ADMIN_ID`. To find an id, sign in and open `/api/me`.
 - Servers and projects belong to the account that created them.
 
 ### Set up Hack Club Auth (optional)
@@ -431,7 +435,7 @@ Turn on auto-deploy in Egg. A push to the production branch deploys production; 
 
 ## Settings, one by one
 
-Most names in the tables below are read in `web/src/server/config.ts`, which validates them when Egg starts. Three are exceptions: `SECURITY_REPORT_ADMIN_ID` is read straight from the environment by the administrator and report-inbox code (for example `web/src/server/admin-identity.ts`), and `APP_HOST` and `EGG_DATA_DIR` are read by Compose and Caddy, not by Egg. Put them in `web/.env.local` (setup A) or in `.env` next to `compose.yaml` (setup B). A value for an on or off setting must be exactly `0`, `1`, `true` or `false`, in lower case. Optional settings can be left blank; a blank value uses the documented default or disables that option.
+Most names in the tables below are read in `web/src/server/config.ts`, which validates them when Egg starts. Three are exceptions: `SECURITY_REPORT_ADMIN_ID` is read straight from the environment by the administrator and report-inbox code (for example `web/src/server/admin-identity.ts`), and `APP_HOST` and `EGG_DATA_DIR` are read by Compose and Caddy, not by Egg. Put them in `web/.env.local` (setup A) or in `.env` next to `compose.yaml` (setup B). A value for an on or off setting must be `0`, `1`, `true` or `false`; capitals and surrounding spaces are ignored. Most optional settings can be left blank, but Egg refuses a blank on or off setting, `APP_URL`, `NEST_PORT`, `LOCAL_MODE_SECRET`, `EMAIL_WEBHOOK_URL` or `SECURITY_EVENT_WEBHOOK_URL`. Delete the line instead.
 
 ### Core
 
@@ -452,7 +456,7 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `DEV_LOGIN` | `0` | `1` shows a fake sign-in with a name field. Works only with `pnpm dev`; ignored in a production build. | Developing Egg only. |
 | `PASSWORD_ACCOUNTS` | `0` | `1` lets people create accounts with an email and a password. Cannot be combined with `LOCAL_MODE`. See [INDEPENDENCE.md](INDEPENDENCE.md). | Several people, without Hack Club or an identity provider. |
 | `EMAIL_CODE_SIGNIN` | `0` | `1` lets people sign in with a six-digit code sent to their email address. It works only with mail set up: `EMAIL_WEBHOOK_URL` or the SMTP settings. Codes last 10 minutes and work once. See [INDEPENDENCE.md](INDEPENDENCE.md#email-code-sign-in). | Several people, without a password or an identity provider. |
-| `SIGNUP_MODE` | `open` | `invite_only` requires a valid single-use invitation for the account email; invitations expire after 7 days by default. `closed` stops new accounts from every sign-in method. Existing people keep signing in. While nobody administers the instance, sign-up stays open so the first person can claim it. | You want to control who can join or stop new people joining. |
+| `SIGNUP_MODE` | `open` | `invite_only` requires a valid single-use invitation for the account email; invitations expire after 7 days by default. `closed` stops new accounts from every sign-in method. Existing people keep signing in. While nobody administers the instance and it has no users, one first account is still allowed so that it can be claimed. | You want to control who can join or stop new people joining. |
 | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID`, `AUTH_OIDC_CLIENT_SECRET` | empty | An OpenID Connect provider. All three must be set together. | You sign in through your own identity provider. |
 | `AUTH_OIDC_NAME` | `your identity provider` | The name on the login button: "Continue with {name}". | You use OpenID Connect. |
 | `AUTH_OIDC_SCOPES` | `openid profile email` | The scopes Egg asks for. `openid` is always added. | Your provider needs different scopes. |
@@ -460,7 +464,7 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `AUTH_OIDC_ALLOWED_DOMAINS` | empty | A comma-separated list of email domains that may sign in. | You want to limit sign-in to some domains. |
 | `SETUP_TOKEN` | derived from `APP_SECRET` | At least 16 characters. The token that claims an instance with no administrator, shown in the server log while the instance is unclaimed. | You want to choose the claim token yourself. |
 | `SECURITY_REPORT_ADMIN_ID` | empty | The exact database id of the instance administrator. Turns on `/admin` and the private report inbox for that account. | You want an administrator account. |
-| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives organization invitation emails as JSON POSTs (`to`, `subject`, `text`). Egg signs them when `EMAIL_WEBHOOK_SECRET` is set. A failed delivery is dropped; without a mail transport, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
+| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives organization invitation emails, and email sign-in codes, as JSON POSTs (`to`, `subject`, `text`). Egg signs them when `EMAIL_WEBHOOK_SECRET` is set. A failed delivery is dropped; without a mail transport, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
 | `EMAIL_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters. When set, signs the mail webhook requests with HMAC-SHA256. Blank means unset. | You want the mail receiver to verify requests. |
 | `SECURITY_EVENT_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters, that signs security event requests with HMAC-SHA256. Use a different value from `EMAIL_WEBHOOK_SECRET`: whoever receives events learns this secret and must not be able to sign mail requests. Blank means unset. | You want the event receiver to verify requests. |
 | `SECURITY_EVENT_WEBHOOK_URL` | none | An https endpoint for best-effort security event JSON POSTs. It is signed with `SECURITY_EVENT_WEBHOOK_SECRET` when set; otherwise requests are unsigned and `pnpm run doctor` warns. Delivery times out after 5 seconds and never delays sign-in or account changes. | You want security events sent to your own monitoring service. |
@@ -576,7 +580,7 @@ Stop Egg before restoring. When Docker is available, the helper checks **docker 
 
     sh deploy/restore.sh backups/egg-<time>.db.gz
 
-The helper moves the current database to **egg.db.before-restore-<UTC>** and preserves any current **-wal** or **-shm** sidecars beside it. It decompresses the backup into the configured database path, removes stale sidecars for the restored database, and prints the next steps: start Egg and check **/login**.
+The helper moves the current database to **egg.db.before-restore-<UTC>** and preserves any current **-wal** or **-shm** sidecars beside it. It decompresses the backup into the configured database path, removes stale sidecars for the restored database, and prints the next steps: start Egg and check **/login**. The restored file belongs to whoever ran the helper, so under Compose give it back to uid 1000 (see [step 11 of the production checklist](PRODUCTION.md#11-test-a-restore-on-a-spare-instance)).
 
 These backups cover the Egg database only. They do not copy **web/.env.local** (setup A) or **.env** (setup B), so back up **APP_SECRET**, **LOCAL_MODE_SECRET** and the GitHub App private key separately; a database copy on its own cannot be restored into a working instance. They also do not copy deployed releases or the **shared/** folders on your deploy targets, so persistent data your apps write there is outside this backup and restore flow; arrange that with your own backups.
 
@@ -601,7 +605,7 @@ The checker works on a temporary copy and never changes the file you name. A `.d
 - the `users`, `servers` and `projects` tables exist, and the checker prints their row counts
 - `APP_SECRET` opens one sealed value, an SSH key of one of your servers. With `--app-secret-env` a missing `APP_SECRET` fails the check. Without the flag the check is skipped when `APP_SECRET` is not set. A wrong `APP_SECRET` fails it, and that is the point: it tells you the backup and the secret belong to different instances.
 
-Each check prints `PASS`, `FAIL`, or `SKIP` when it does not apply. The last line is `RESULT PASS` or `RESULT FAIL`. The exit code is 0 for a pass, 1 for a failure and 2 for a usage error. The checker never prints `APP_SECRET` or any decrypted value. It does not restore anything; the restore steps are in [PRODUCTION.md](PRODUCTION.md#11-test-a-restore-by-hand).
+Each check prints `PASS`, `FAIL`, or `SKIP` when it does not apply. The last line is `RESULT PASS` or `RESULT FAIL`. The exit code is 0 for a pass, 1 for a failure and 2 for a usage error. The checker never prints `APP_SECRET` or any decrypted value. It does not restore anything; the restore steps are in [PRODUCTION.md](PRODUCTION.md#11-test-a-restore-on-a-spare-instance).
 
 ## Updating
 
@@ -671,7 +675,7 @@ LOCAL_MODE_SECRET=<at least 32 random characters, for example from openssl rand 
 LOCAL_MODE_ALLOW_REMOTE=1
 ```
 
-`LOCAL_MODE` does not start on a public address without `LOCAL_MODE_ALLOW_REMOTE=1`. With it, the sign-in form is open to anyone who can reach the site. What stops a stranger is the recovery key for the first sign-in, and the password after that. Add your own access control as well (a VPN, or an access proxy), and leave `HACKCLUB_CLIENT_ID` empty. Mixing it with Hack Club causes the problem in "Confirming again". Not tested for this guide.
+`LOCAL_MODE` does not start on a public address without `LOCAL_MODE_ALLOW_REMOTE=1`. With it, the sign-in form is open to anyone who can reach the site. What stops a stranger is the recovery key for the first sign-in, and the password after that. Add your own access control as well (a VPN, or an access proxy), and leave `HACKCLUB_CLIENT_ID` empty: Egg refuses local mode together with Hack Club. Not tested for this guide.
 
 ### HTTPS and ports
 
@@ -799,7 +803,7 @@ image: example/app:latest
 
 ### Private vulnerability inbox
 
-Set `SECURITY_REPORT_ADMIN_ID` to the exact Egg database user id of the administrator, then restart the app. The id is returned by `/api/me` while signed in and is also available in the local `users` table. Names and email addresses do not grant access. With this setting empty, the public form refuses submissions and the inbox denies access. The administrator opens `/security/reports`; public visitors submit from `/security#report`.
+Set `SECURITY_REPORT_ADMIN_ID` to the exact Egg database user id of the administrator, then restart the app. The id is returned by `/api/me` while signed in and is also available in the local `users` table. Names and email addresses do not grant access. With this setting empty, the public form refuses submissions. The administrator opens `/security/reports`; public visitors submit from `/security#report`.
 
 Reports may be anonymous or include a name and reply address. Egg does not attach the signed-in account or store an IP address with the report. Admission is counted from the inbox itself (report dates and keyed source digests in the audit log), so the caps survive restarts and apply across processes: 12 new reports a rolling hour and 60 a rolling day overall, tightened to 2 an hour once the inbox is 80% full, plus at most 10% of the remaining slots from one network source per day. Source digests are pruned after a day. When Egg has no trusted address, no per-source check applies. In front of that, a per-process limiter allows 3 attempts an hour per reporter, keyed by the trusted address when `TRUST_PROXY=1` or by a dedicated 24-hour anonymous cookie otherwise, with a shared ceiling of 600 an hour. Reverse proxies and hosting logs may independently record request metadata. Anonymous reports have no reply channel. Submitted text and image metadata can still identify a reporter.
 
@@ -807,7 +811,7 @@ Report text, supplied identity, and evidence are sealed with `APP_SECRET` in the
 
 ### Instance administration and maintenance
 
-The same exact `SECURITY_REPORT_ADMIN_ID` grants access to `/admin`, which adds an Administration sidebar link to that account. The administrator retains the ordinary project/account tools and can view aggregate account, project, server, queue, cleanup and report counts. The dashboard does not expose other users' SSH keys, environment values, files or terminal output. Changing the configured ID requires an operator restart; names and email addresses are never administrator credentials.
+Administrators (claimed at `/setup`, granted on `/admin`, or named in `SECURITY_REPORT_ADMIN_ID`) can open `/admin` and get an Administration sidebar link. The administrator retains the ordinary project/account tools and can view aggregate account, project, server, queue, cleanup and report counts. The dashboard does not expose other users' SSH keys, environment values, files or terminal output. Changing the configured ID requires an operator restart; names and email addresses are never administrator credentials.
 
 Maintenance can start immediately or use optional start/end times. It is saved in the database and survives app restarts. While active, ordinary browser/API/MCP mutations are refused with `503 maintenance`, and new ordinary deployment jobs stay queued. The configured administrator can keep working. Signed-in people see a notice that refreshes at least every 30 seconds. Sign-in/sign-out, security reports, cancellation, session/token revocation, and recovery of an already-requested cleanup remain available; new cleanup requests are paused. GitHub linking is also paused for ordinary users.
 
@@ -815,7 +819,7 @@ Maintenance is an operational read-only boundary, not a process freeze: requests
 
 GitHub App webhook events are refused with `503 maintenance` before replay state is recorded, for all repositories including the administrator's. This pauses pushes, pull-request preview creation/removal, repository renames and installation updates. [GitHub does not automatically redeliver failed deliveries](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries). After the window, use the App's recent webhook deliveries to redeliver failures; a missed push can alternatively be deployed from Egg. Preview cleanup and integration metadata may remain stale until their events are redelivered. Egg does not persist or automatically replay paused payloads.
 
-Replay protection for accepted deliveries is database-backed, not a per-process cache: Egg stores a keyed digest of the event type and signed body in `github_webhook_events`, so the same signed body is refused after a restart or on another instance. Digests are retained indefinitely; the only digest removed is one released after a delivery fails, so GitHub can redeliver it. Outbound webhooks configured in a project's settings keep their delivery log (status, attempts and a short error code, never a response body) for 30 days. The app's scheduled maintenance runs every 15 minutes and removes deliveries older than 30 days at most once an hour; a dispatch also prunes them. Neither record is held only in memory, so a restart clears the rate-limit buckets but not these.
+Replay protection for accepted deliveries is database-backed, not a per-process cache: Egg stores a keyed digest of the event type and signed body in `github_webhook_events`, so the same signed body is refused after a restart or on another instance. Digests are retained indefinitely; the only digest removed is one released after a delivery fails, so GitHub can redeliver it. Outbound webhooks configured in a project's settings keep their delivery log (status, attempts and a short error code, never a response body) for 30 days. The app's scheduled maintenance runs every 15 minutes and removes deliveries older than 30 days at most once an hour; a dispatch also prunes them. Neither record is held only in memory, so a restart keeps them.
 
 ### Request size limits
 
@@ -844,7 +848,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 
 - **Request size.** A signed-in JSON request may be up to 256 KB. A larger one is refused with 413.
 - **GitHub webhook intake.** The webhook is public, so it is the one route anyone can send bytes to. Egg refuses a delivery without a `Content-Length` (411), one over 5 MB (413), or one whose `X-Hub-Signature-256` is missing or malformed (401), all before reading the body. At most four deliveries are read at once; more get `503` with `Retry-After`, and GitHub's redelivery can retry them. Caddy's stock build has no rate limiting or connection caps. If you want them, set a request rate limit on `/api/webhooks/github` at your firewall or cloud load balancer. Egg does not need it for memory safety.
-- **Rate limits.** One address may make 20 sign-in attempts a minute, and 60 requests a minute with access tokens that are not recognised. These limits count by address, so they only work per address when `TRUST_PROXY=1` behind a proxy; the example file sets it. They are kept in memory, so a restart clears them. The local sign-in and the email password sign-in use one shared bucket of 20 a minute when no address is known. The private report inbox is different: its overall caps are counted from the database and survive restarts, as described in "Private vulnerability inbox".
+- **Rate limits.** One address may make 20 sign-in attempts a minute, and 60 requests a minute with access tokens that are not recognised. These limits count by address, so they only work per address when `TRUST_PROXY=1` behind a proxy; the example file sets it. The sign-in counts are also saved in the database, so a restart does not reset them; the token limit is kept in memory. The local sign-in and the email password sign-in use one shared bucket of 20 a minute when no address is known. The private report inbox is different: its overall caps are counted from the database and survive restarts, as described in "Private vulnerability inbox".
 - **Content policy.** The `script-src` rule still allows inline scripts, so a script injected into a page would not be blocked by it. A per-request nonce would close this, but it is not in place yet. The fix is open. The rules against framing, plug-ins and form hijacking are not affected.
 
 ## If something is wrong
@@ -861,6 +865,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 | `LOCAL_MODE: LOCAL_MODE signs anyone in as the owner, so APP_URL must be localhost or 127.0.0.1.` | `LOCAL_MODE=1` but `APP_URL` is not a local address. | Set `APP_URL=http://localhost:3000`, or read the override above. |
 | `APP_URL: Invalid URL` | `APP_URL` has no `http://` or `https://`. | Write the full address. |
 | `NEST_PORT: Invalid input: expected number, received NaN` | `NEST_PORT` is not a number. | Use a whole number. |
+| `Egg refuses <SETTING> (needs ...)` | A value Egg would not accept, often a blank line. | Correct it, or delete the line. |
 | "Egg did not start. Fix the lines marked with a cross, then run this again." | The doctor found a problem that stops Egg. | Read the `Fix:` line under each `✗`. `pnpm run doctor` shows the same list. |
 | `Port 3000 is already in use` | Another program uses the port in `APP_URL`. | Stop it, or change the port in `APP_URL` in `.env.local`. |
 | `Not allowed to listen on port N` | The port is below 1024. | Use a port above 1024 in `APP_URL`. |
@@ -886,7 +891,7 @@ The built-in static server (used for static sites, with Python 3 or Node.js) ans
 | "That password or recovery key is not right." | Wrong email, password or key. Egg gives the same answer for an unknown email. | Check them, or reset with the recovery key. |
 | "Too many sign-in attempts. Wait a minute and try again." | More than 20 attempts a minute. | Wait. |
 | "You did not approve the sign-in...", "The sign-in took too long or came from another browser...", "That sign-in link was not valid...", "Hack Club could not sign you in..." | Hack Club steps. | Try again in one browser. |
-| "Confirm with Hack Club first. Turning this on needs a sign-in in the last 5 minutes." | Turning on Terminal or File changes needs a fresh sign-in. | Sign in again, then retry. With no Hack Club and no local mode, it cannot be done (see "Confirming again"). |
+| "Confirm your sign-in first. Turning this on needs a sign-in in the last 5 minutes." | Turning on Terminal or File changes needs a fresh sign-in. | Confirm, or sign in again, then retry (see "Confirming again"). |
 | "Your account does not share an email address, so a password cannot be used to sign in." | The account has no email. | Email and password sign-in is not available for it. |
 | "This is the only way you can sign in, so it cannot be turned off." | The password is the account's only sign-in. | Keep it, or set up another method first. |
 

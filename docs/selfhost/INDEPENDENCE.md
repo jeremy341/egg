@@ -10,7 +10,7 @@ The settings named here are read in `web/src/server/config.ts`. The rules are in
 - Creating projects, connecting servers and deploying to a server you own. Deploy targets are reached over SSH and do not depend on sign-in.
 - GitHub integration, if you set up a GitHub App (see the [self-hosting guide](README.md)).
 - The administrator area, the backup scripts and the rest of the instance settings.
-- Email, if you configure SMTP in the administrator settings, or set `EMAIL_WEBHOOK_URL` (organisation invitations only).
+- Email, if you set `EMAIL_WEBHOOK_URL` (invitations and sign-in codes), or save SMTP settings with `PUT /api/v1/smtp` (sign-in codes and email notifications).
 
 Hack Club is one of four sign-in methods. It is optional.
 
@@ -122,7 +122,7 @@ Email code sign-in sends a six-digit code to an address. Enter the code on the l
 
 ### Steps
 
-1. Set up mail: either `EMAIL_WEBHOOK_URL`, or the SMTP settings in the administrator settings. Without one of them the option does not appear.
+1. Set up mail: either `EMAIL_WEBHOOK_URL`, or SMTP settings, which an instance administrator saves with `PUT /api/v1/smtp`. There is no settings page for SMTP. Without one of them the option does not appear.
 2. Set `EMAIL_CODE_SIGNIN=1` in `.env.local` or `.env`, and restart Egg.
 3. On the login page, choose **Email me a sign-in code**, enter your address, then the code.
 
@@ -176,7 +176,7 @@ The environment chooses whether sign-up is open, invitation-only, or closed. The
 | `SIGNUP_MODE=closed` | Environment | No new accounts from any sign-in method. Existing people keep signing in. |
 | `signups_enabled` | Administrator settings | Closes new accounts when set to `false`. |
 
-An instance with no administrator always allows new accounts, even when sign-up is invitation-only or closed. This lets the owner make the account they need to claim the instance.
+An instance with no administrator and no users allows one first account, even when sign-up is invitation-only or closed. This lets the owner make the account they need to claim the instance.
 
 The first administrator is not affected by closing sign-up.
 

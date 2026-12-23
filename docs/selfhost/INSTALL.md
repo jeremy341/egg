@@ -20,7 +20,7 @@ All three layouts need a deploy target before you can deploy a real app. That ta
 | --- | --- | --- |
 | Node.js | 22.13.0 or newer. The doctor requires `>=22.13.0`. Next.js 16 alone would run on Node 20.9, but the pinned pnpm does not. | `node -v` |
 | pnpm | 11.20.0. The repo pins `pnpm@11.20.0` in `web/package.json`. Corepack enables it. | `pnpm --version` |
-| Git | Any current version. The worker runs `git clone` on the Egg machine. The doctor does not check for Git. | `git --version` |
+| Git | Any current version. The worker runs `git clone` on the Egg machine. The doctor warns when it is missing. | `git --version` |
 | Free disk on the deploy target | At least 2048 MB. Egg keeps releases for rollback, and refuses a deploy below this. | `df -m ~/.egg` on the target |
 | Free disk on the Egg machine | Room for one clone plus a packed source of at most 500 MiB per deployment that runs at once. Under Compose the `egg_work` tmpfs volume is capped at 1 GiB by default. | `df -h`, or `EGG_WORK_SIZE` under Compose |
 | Website port | 3000 [default], free on 127.0.0.1. Use a port above 1024. | `pnpm run doctor` |
@@ -109,7 +109,7 @@ Then sign in, open `https://egg.example.com/setup` and enter the token.
    pnpm run doctor
    ```
 
-   The doctor checks Node.js, pnpm, `.env.local` and `APP_SECRET`, the port, the data folder, sign-in, the proxy setting, the operating system and the database setting. A cross (`✗`) stops Egg. A warning (`!`) does not. The command exits 1 on a cross. It does not check Git, the network or the deploy target.
+   The doctor checks Node.js, pnpm, Git, `.env.local` and `APP_SECRET`, the port, the data folder, sign-in, the proxy setting, the GitHub App, backups, setting values Egg would refuse, the operating system and the database setting. A cross (`✗`) stops Egg. A warning (`!`) does not. The command exits 1 on a cross. It does not check the network or the deploy target. It reads `web/.env.local`, not the Compose `.env`.
 
    **Caution.** A warning does not stop the start, so Egg can begin without the tool the warning names.
 
@@ -161,7 +161,7 @@ Read each line. Fix every cross. Do not continue until every statement holds.
 
 Then confirm the deploy target on the Projects page. Install the public key Egg shows on the target. Press **Test connection**, compare the fingerprint with the target's own host key, then press **Confirm host key**.
 
-**Caution.** Setting both local mode and Hack Club gives every person with a Hack Club account who can open the site their own account.
+**Caution.** Egg refuses to start with both local mode and Hack Club set.
 
 **Caution.** Confirming an unchecked fingerprint can hand your SSH key to whoever is intercepting the connection.
 

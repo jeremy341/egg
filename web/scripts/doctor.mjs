@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // `pnpm run doctor`: checks that this computer can run Egg and prints one fix per problem.
+// `--json` prints the same results for scripts. Secret values are never printed.
 // Exit code 1 only when something blocks starting (see doctor-checks.mjs); warnings exit 0.
 // The checks live in doctor-checks.mjs. This file reads the real machine and passes the facts in.
 
@@ -12,12 +13,19 @@ import {
   checkBackupSettings,
   checkDataFolder,
   checkEnvFile,
+  checkGit,
+  checkGitHubApp,
+  checkHackClubKeys,
+  checkLatestBackup,
   checkNode,
   checkOs,
   checkPnpm,
   checkPort,
   checkProxy,
   checkLocalMode,
+  checkRefusedValues,
+  checkSecretStrength,
+  checkSmtpInEnvFile,
   checkMetricsToken,
   checkOidc,
   checkPlainHttp,
@@ -26,11 +34,14 @@ import {
   checkSignIn,
   checkSignupMode,
   checkWebhookUrls,
+  databaseFileFromUrl,
   dataDirFromDatabaseUrl,
+  formatJson,
   formatResults,
   hasBlocker,
   isPortFree,
   parseEnvFile,
+  probeBackups,
   probeDirectory,
   resolveServer,
 } from "./doctor-checks.mjs";
@@ -47,6 +58,11 @@ export const realProbes = {
         : spawnSync("pnpm", ["--version"], { encoding: "utf8", timeout: 15000 });
     return r.status === 0 ? String(r.stdout).trim() : null;
   },
+  gitVersion() {
+    const r = spawnSync("git", ["--version"], { encoding: "utf8", timeout: 15000 });
+    return r.status === 0 ? String(r.stdout).trim() : null;
+  },
+  backups: probeBackups,
   portFree: isPortFree,
   directory: probeDirectory,
   executable(file) {
@@ -87,35 +103,50 @@ export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform 
   const dir = dataDirFromDatabaseUrl(merged.DATABASE_URL, webDir);
   const hook = String(merged.BACKUP_REMOTE_HOOK ?? "").trim();
   const hookPath = hook ? (path.isAbsolute(hook) ? hook : path.resolve(path.dirname(webDir), hook)) : null;
-  const metricsTokenCheck = checkMetricsToken({ env: merged });
+  const optional = [checkHackClubKeys({ env: merged }), checkSmtpInEnvFile({ fileEnv: file.values }), checkMetricsToken({ env: merged })].filter(Boolean);
+  // Where backups land: the app resolves BACKUP_DIR from web/, deploy/backup.sh from the repository root.
+  const databaseFile = databaseFileFromUrl(merged.DATABASE_URL, webDir);
+  const backupDir = String(merged.BACKUP_DIR ?? "").trim();
+  const backups =
+    databaseFile !== null && probes.backups
+      ? probes.backups(databaseFile, [
+          backupDir ? path.resolve(webDir, backupDir) : path.join(path.dirname(databaseFile), "backups"),
+          path.resolve(path.dirname(webDir), backupDir || "backups"),
+        ])
+      : null;
 
   const results = [
     checkNode({ version: nodeVersion, range: enginesNode(webDir) }),
     checkPnpm({ version: probes.pnpmVersion() }),
+    ...(probes.gitVersion ? [checkGit({ version: probes.gitVersion() })] : []),
     checkEnvFile({ exists: file.exists, env: merged }),
+    checkSecretStrength({ env: merged }),
+    checkRefusedValues({ env: merged }),
     checkPort({ server, free: server.ok ? await probes.portFree(server.port, server.host) : true }),
     checkDataFolder({ dir, probe: dir === null ? { exists: false, writable: false, error: null } : probes.directory(dir) }),
     checkSignIn({ env: merged, dev }),
     checkOidc({ env: merged }),
     checkLocalMode({ env: merged }),
     checkSignupMode({ env: merged }),
-    checkPlainHttp({ env: merged }),
+    checkPlainHttp({ env: merged, dev }),
     checkSetupToken({ env: merged }),
     ...checkSessionPolicy({ env: merged }),
     checkProxy({ env: merged }),
-    ...(metricsTokenCheck ? [metricsTokenCheck] : []),
+    checkGitHubApp({ env: merged }),
+    ...optional,
     checkOs({ platform }),
     checkDatabaseUrl({ url: merged.DATABASE_URL }),
     ...checkBackupSettings({ env: merged, hookIsExecutable: hookPath && probes.executable ? probes.executable(hookPath) : undefined }),
+    ...(backups ? [checkLatestBackup({ probe: backups, env: merged, now: Date.now() })] : []),
     ...checkWebhookUrls({ env: merged, allowPrivate: allowPrivateWebhooks }),
   ];
   return { results, server, env: merged };
 }
 
 /** Run, print, and return the exit code (1 only for a blocker). */
-export async function doctorCommand({ out = (text) => process.stdout.write(text), ...options } = {}) {
+export async function doctorCommand({ out = (text) => process.stdout.write(text), json = false, ...options } = {}) {
   const { results } = await runDoctor(options);
-  out(formatResults(results));
+  out(json ? formatJson(results) : formatResults(results));
   return hasBlocker(results) ? 1 : 0;
 }
 
@@ -128,7 +159,7 @@ function isMain() {
 }
 
 if (isMain()) {
-  doctorCommand({ allowPrivateWebhooks: process.argv.includes("--allow-private-webhooks") }).then(
+  doctorCommand({ allowPrivateWebhooks: process.argv.includes("--allow-private-webhooks"), json: process.argv.includes("--json") }).then(
     (code) => {
       process.exitCode = code;
     },

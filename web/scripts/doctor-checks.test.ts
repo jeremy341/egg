@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,10 @@ import {
   checkBackupSettings,
   checkDataFolder,
   checkEnvFile,
+  checkGit,
+  checkGitHubApp,
+  checkHackClubKeys,
+  checkLatestBackup,
   checkLocalMode,
   checkMetricsToken,
   checkNode,
@@ -17,21 +21,28 @@ import {
   checkPnpm,
   checkPort,
   checkProxy,
+  checkRefusedValues,
+  checkSecretStrength,
+  checkSmtpInEnvFile,
   checkSetupToken,
   checkSessionPolicy,
   checkSignIn,
   checkSignupMode,
   checkWebhookUrls,
   dataDirFromDatabaseUrl,
+  formatJson,
   hasBlocker,
   isPortFree,
   parseEnvFile,
   portFromAppUrl,
+  probeBackups,
   probeDirectory,
   resolveServer,
   satisfiesRange,
   serverArgs,
 } from "./doctor-checks.mjs";
+import { doctorCommand } from "./doctor.mjs";
+import { config, resetConfigForTests } from "../src/server/config";
 
 const temp = mkdtempSync(path.join(os.tmpdir(), "egg-doctor-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -103,6 +114,11 @@ describe("env file parsing", () => {
       ['# comment', 'APP_SECRET=abc   # trailing note', 'A="x # y"', "B='z'", "export C=1", "EMPTY=", "bad line", ""].join("\n")
     );
     expect(env).toEqual({ APP_SECRET: "abc", A: "x # y", B: "z", C: "1", EMPTY: "" });
+  });
+
+  it("treats # in an unquoted value as a comment, so an empty secret is not read as set", () => {
+    const env = parseEnvFile("APP_SECRET=            # 32+ random characters\nA=b#c\nB='d # e'\n");
+    expect(env).toEqual({ APP_SECRET: "", A: "b", B: "d # e" });
   });
 
   it("copes with Windows line endings", () => {
@@ -439,7 +455,13 @@ describe("plain http", () => {
   it("passes on https, on localhost, and without password or OpenID Connect sign-in", () => {
     expect(checkPlainHttp({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "https://egg.example.com" } }).ok).toBe(true);
     expect(checkPlainHttp({ env: { PASSWORD_ACCOUNTS: "1", APP_URL: "http://localhost:3000" } }).ok).toBe(true);
-    expect(checkPlainHttp({ env: { APP_URL: "http://egg.example.com" } }).ok).toBe(true);
+    expect(checkPlainHttp({ env: { APP_URL: "http://egg.example.com" }, dev: true }).ok).toBe(true);
+  });
+
+  it("warns for any sign-in method in production, where the Secure cookie is dropped over http", () => {
+    const r = checkPlainHttp({ env: { APP_URL: "http://egg.example.com" } });
+    expect(r).toMatchObject({ ok: false, severity: "warning" });
+    expect(r.message).toContain("cookie");
   });
 });
 
@@ -550,5 +572,254 @@ describe("blockers", () => {
   it("only a failed blocker stops the start", () => {
     expect(hasBlocker([pass, warn])).toBe(false);
     expect(hasBlocker([pass, block])).toBe(true);
+  });
+});
+
+describe("secret strength", () => {
+  const random = "q7Zk2mPvX9cLrT4bWn8sYd3hFj6gAe1u";
+
+  it("passes a random APP_SECRET", () => {
+    expect(checkSecretStrength({ env: { APP_SECRET: random } }).ok).toBe(true);
+    expect(checkSecretStrength({ env: { APP_SECRET: "0f3a9c51d7e2b8460a1f3c5e7d9b2468" } }).ok).toBe(true);
+  });
+
+  it.each(["change-me-change-me-change-me-change-me", "your-secret-here-your-secret-here", "a".repeat(40), "12345678901234567890123456789012"])(
+    "warns, without blocking or echoing it, for %s",
+    (secret) => {
+      const r = checkSecretStrength({ env: { APP_SECRET: secret } });
+      expect(r).toMatchObject({ ok: false, severity: "warning" });
+      expect(r.fix).toContain("Back up first");
+      expect(JSON.stringify(r)).not.toContain(secret);
+    },
+  );
+
+  it("checks LOCAL_MODE_SECRET only while local mode is on", () => {
+    const env = { APP_SECRET: random, LOCAL_MODE_SECRET: "x".repeat(40) };
+    expect(checkSecretStrength({ env }).ok).toBe(true);
+    const r = checkSecretStrength({ env: { ...env, LOCAL_MODE: "1" } });
+    expect(r.message).toContain("LOCAL_MODE_SECRET");
+    expect(r.fix).not.toContain("Back up first");
+  });
+});
+
+describe("git", () => {
+  it("shows the version, and warns when git is missing", () => {
+    expect(checkGit({ version: "git version 2.47.0" })).toMatchObject({ ok: true, message: "2.47.0" });
+    expect(checkGit({ version: null })).toMatchObject({ ok: false, severity: "warning" });
+  });
+});
+
+describe("half-filled settings", () => {
+  const app = {
+    GITHUB_APP_ID: "12345",
+    GITHUB_APP_SLUG: "my-egg",
+    GITHUB_APP_CLIENT_ID: "Iv1.abc",
+    GITHUB_APP_CLIENT_SECRET: "client-secret-value",
+    GITHUB_APP_PRIVATE_KEY: "-----BEGIN RSA PRIVATE KEY-----\\nkeybytes\\n-----END RSA PRIVATE KEY-----\\n",
+    GITHUB_WEBHOOK_SECRET: "webhook-secret-value",
+  };
+
+  it("accepts no GitHub App, blank lines included, and a complete one", () => {
+    expect(checkGitHubApp({ env: {} }).ok).toBe(true);
+    expect(checkGitHubApp({ env: { GITHUB_APP_ID: "", GITHUB_WEBHOOK_SECRET: " " } }).ok).toBe(true);
+    expect(checkGitHubApp({ env: app }).ok).toBe(true);
+  });
+
+  it.each([
+    [{ ...app, GITHUB_APP_CLIENT_SECRET: "" }, "GITHUB_APP_CLIENT_SECRET"],
+    [{ ...app, GITHUB_APP_ID: "Iv1.abc" }, "GITHUB_APP_ID is not a number"],
+    [{ ...app, GITHUB_APP_PRIVATE_KEY: "/home/me/key.pem" }, "not a private key"],
+    [{ ...app, GITHUB_APP_SLUG: "" }, "GITHUB_APP_SLUG"],
+  ])("warns about a broken GitHub App and prints no values (%#)", (env, expected) => {
+    const r = checkGitHubApp({ env });
+    expect(r).toMatchObject({ ok: false, severity: "warning" });
+    expect(r.message).toContain(expected);
+    expect(JSON.stringify(r)).not.toMatch(/secret-value|keybytes|key\.pem/);
+  });
+
+  it("warns about one Hack Club key on its own", () => {
+    expect(checkHackClubKeys({ env: {} })).toBeNull();
+    expect(checkHackClubKeys({ env: { HACKCLUB_CLIENT_ID: "a", HACKCLUB_CLIENT_SECRET: "b" } })).toBeNull();
+    expect(checkHackClubKeys({ env: { HACKCLUB_CLIENT_ID: "a" } })?.message).toContain("HACKCLUB_CLIENT_SECRET");
+  });
+
+  it("says SMTP_ lines in .env.local are ignored", () => {
+    expect(checkSmtpInEnvFile({ fileEnv: { SMTP_HOST: "" } })).toBeNull();
+    const r = checkSmtpInEnvFile({ fileEnv: { SMTP_HOST: "mail.example.com", SMTP_PASSWORD: "hunter2hunter2" } });
+    expect(r).toMatchObject({ ok: false, severity: "warning" });
+    expect(r?.message).toContain("SMTP_PASSWORD");
+    expect(JSON.stringify(r)).not.toContain("hunter2");
+  });
+
+  it("blocks Hack Club keys next to LOCAL_MODE, as config.ts does", () => {
+    const r = checkLocalMode({ env: { LOCAL_MODE: "1", HACKCLUB_CLIENT_ID: "a" } });
+    expect(r).toMatchObject({ ok: false, severity: "blocker" });
+  });
+
+  it("counts Hack Club Auth as a way to make accounts, and blocks an unknown SIGNUP_MODE", () => {
+    const env = { HACKCLUB_CLIENT_ID: "a", HACKCLUB_CLIENT_SECRET: "b", APP_URL: "https://egg.example.com" };
+    expect(checkSignupMode({ env })).toMatchObject({ ok: false, severity: "warning" });
+    expect(checkSignupMode({ env: { ...env, SIGNUP_MODE: "Closed" } })).toMatchObject({ ok: false, severity: "blocker" });
+  });
+});
+
+describe("values Egg refuses", () => {
+  /** Does the app's own settings schema take these? Runs config() on a clean set of variables. */
+  function configAccepts(settings: Record<string, string>) {
+    const saved = { ...process.env };
+    const ours = /^(APP|AUTH|BACKUP|DATABASE|DEPLOY|DEV|EMAIL|GITHUB|HACKCLUB|LOCAL|METRICS|NEST|PASSWORD|SECURITY|SESSION|SETUP|SIGNUP|TRUST|UNIT)_/;
+    try {
+      for (const key of Object.keys(process.env)) if (ours.test(key)) delete process.env[key];
+      Object.assign(process.env, { APP_SECRET: "q7Zk2mPvX9cLrT4bWn8sYd3hFj6gAe1u" }, settings);
+      resetConfigForTests();
+      config();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
+      resetConfigForTests();
+    }
+  }
+
+  it.each<[string, string, boolean]>([
+    ["TRUST_PROXY", "", false],
+    ["TRUST_PROXY", " TRUE ", true],
+    ["DEV_LOGIN", "yes", false],
+    ["PASSWORD_ACCOUNTS", "", false],
+    ["EMAIL_CODE_SIGNIN", "on", false],
+    ["AUTH_OIDC_TRUST_EMAIL", "", false],
+    ["LOCAL_MODE_ALLOW_REMOTE", "2", false],
+    ["LOCAL_MODE", "", false],
+    ["APP_URL", "", false],
+    ["APP_URL", "egg.example.com", false],
+    ["EMAIL_WEBHOOK_URL", "", false],
+    ["SECURITY_EVENT_WEBHOOK_URL", "not a url", false],
+    ["DATABASE_URL", "file:./data/egg.db", true],
+    ["NEST_PORT", "", false],
+    ["NEST_PORT", "2222", true],
+    ["LOCAL_MODE_SECRET", "", false],
+    ["METRICS_TOKEN", "", true],
+    ["METRICS_TOKEN", "short", false],
+    ["EMAIL_WEBHOOK_SECRET", "short", false],
+    ["SECURITY_EVENT_WEBHOOK_SECRET", "  ", true],
+    ["BACKUP_SCHEDULE_HOURS", "169", false],
+    ["BACKUP_SCHEDULE_HOURS", "24", true],
+    ["BACKUP_KEEP", "0", false],
+    ["BACKUP_DIR", "./a'b", false],
+    ["AUTH_OIDC_NAME", "n".repeat(41), false],
+  ])("agrees with config.ts about %s=%j", (key, value, accepted) => {
+    expect(configAccepts({ [key]: value })).toBe(accepted);
+    const check = checkRefusedValues({ env: { [key]: value } });
+    expect(check.ok).toBe(accepted);
+    if (!accepted) expect(check).toMatchObject({ severity: "blocker", message: expect.stringContaining(key) });
+  });
+
+  it("names every bad setting without printing a value", () => {
+    const r = checkRefusedValues({ env: { TRUST_PROXY: "hidden-one", APP_URL: "hidden-two", METRICS_TOKEN: "hidden-three" } });
+    expect(r.message).toContain("TRUST_PROXY");
+    expect(r.message).toContain("APP_URL");
+    expect(r.message).toContain("METRICS_TOKEN");
+    expect(JSON.stringify(r)).not.toContain("hidden-");
+  });
+
+  it("does not echo APP_URL when it is not a web address", () => {
+    for (const value of ["pasted-secret-value", "postgres://user:pasted-secret-value@db/egg"]) {
+      const server = resolveServer(value);
+      expect(server.ok).toBe(false);
+      expect(JSON.stringify(checkPort({ server, free: true }))).not.toContain("pasted-secret-value");
+    }
+  });
+
+  it("passes on the settings file that setup writes", () => {
+    const written = parseEnvFile("LOCAL_MODE=1\nDEV_LOGIN=0\nHACKCLUB_CLIENT_ID=\nGITHUB_APP_ID=\nRUN_WORKER=1\n");
+    expect(checkRefusedValues({ env: written }).ok).toBe(true);
+  });
+
+  it("makes the doctor exit 1 without printing the value", async () => {
+    const webDir = path.join(temp, "refused");
+    mkdirSync(webDir);
+    writeFileSync(path.join(webDir, ".env.local"), `APP_SECRET=${"q7Zk2mPv".repeat(5)}\nTRUST_PROXY=hidden-value\n`);
+    let out = "";
+    const probes = {
+      pnpmVersion: () => "11.20.0",
+      portFree: async () => true,
+      directory: () => ({ exists: true, writable: true, error: null }),
+    };
+    const code = await doctorCommand({ webDir, env: {}, probes, out: (text: string) => void (out += text) } as never);
+    expect(code).toBe(1);
+    expect(out).toContain("Setting values: Egg refuses TRUST_PROXY");
+    expect(out).not.toContain("hidden-value");
+  });
+});
+
+describe("latest backup", () => {
+  const now = Date.UTC(2026, 0, 30);
+  const hoursAgo = (hours: number) => ({ database: true, newest: now - hours * 3_600_000 });
+
+  it("passes without a database, and warns when a database has no backup", () => {
+    expect(checkLatestBackup({ probe: { database: false, newest: null }, env: {}, now }).ok).toBe(true);
+    expect(checkLatestBackup({ probe: { database: true, newest: null }, env: {}, now })).toMatchObject({ ok: false, severity: "warning" });
+  });
+
+  it("warns once the newest backup is older than a week, or twice a long schedule", () => {
+    expect(checkLatestBackup({ probe: hoursAgo(24), env: {}, now }).ok).toBe(true);
+    expect(checkLatestBackup({ probe: hoursAgo(200), env: {}, now }).ok).toBe(false);
+    expect(checkLatestBackup({ probe: hoursAgo(200), env: { BACKUP_SCHEDULE_HOURS: "168" }, now }).ok).toBe(true);
+  });
+
+  it("finds in-app and backup.sh files and ignores other files", () => {
+    const dir = path.join(temp, "backups");
+    mkdirSync(dir);
+    const database = path.join(dir, "egg.db");
+    writeFileSync(database, "db");
+    writeFileSync(path.join(dir, "notes.txt"), "x");
+    writeFileSync(path.join(dir, ".egg-20260101-000000.db.gz.abc.partial"), "x");
+    expect(probeBackups(database, [dir, path.join(temp, "missing")])).toEqual({ database: true, newest: null });
+    for (const name of ["egg-20260101-000000.db.gz", "egg-20260101T000000Z-412-000000000.db.gz"]) {
+      const only = path.join(temp, name.slice(0, -6));
+      mkdirSync(only);
+      writeFileSync(path.join(only, name), "x");
+      expect(probeBackups(database, [only]).newest).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("doctor --json", () => {
+  const rows = [
+    { ok: true, name: "A", message: "fine", fix: "", severity: "blocker" },
+    { ok: false, name: "B", message: "meh", fix: "maybe", severity: "warning" },
+  ];
+
+  it("reports pass and warn, and stays ok until something fails", () => {
+    const report = JSON.parse(formatJson(rows));
+    expect(report).toMatchObject({ ok: true, failures: 0, warnings: 1 });
+    expect(report.checks.map((c: { status: string }) => c.status)).toEqual(["pass", "warn"]);
+    const failed = JSON.parse(formatJson([...rows, { ok: false, name: "C", message: "broken", fix: "do", severity: "blocker" }]));
+    expect(failed).toMatchObject({ ok: false, failures: 1 });
+  });
+
+  it("runs every check without printing any configured secret", async () => {
+    const webDir = path.join(temp, "web");
+    mkdirSync(webDir);
+    const secrets = ["APP-secret-change-me-0123456789abcdef", "hack-club-secret-value", "github-client-secret-value", "smtp-password-value"];
+    writeFileSync(
+      path.join(webDir, ".env.local"),
+      [`APP_SECRET=${secrets[0]}`, `HACKCLUB_CLIENT_SECRET=${secrets[1]}`, `GITHUB_APP_CLIENT_SECRET=${secrets[2]}`, `SMTP_PASSWORD=${secrets[3]}`, ""].join("\n"),
+    );
+    let out = "";
+    const probes = {
+      pnpmVersion: () => "11.0.0",
+      gitVersion: () => null,
+      portFree: async () => true,
+      directory: () => ({ exists: true, writable: true, error: null }),
+      backups: () => ({ database: true, newest: null }),
+    };
+    const code = await doctorCommand({ webDir, env: {}, probes, json: true, out: (text: string) => void (out += text) } as never);
+    expect(code).toBe(0);
+    const names = JSON.parse(out).checks.map((c: { name: string }) => c.name);
+    expect(names).toEqual(expect.arrayContaining(["Git", "Secret strength", "GitHub App", "Hack Club Auth", "Mail server", "Latest backup"]));
+    for (const secret of secrets) expect(out).not.toContain(secret);
   });
 });

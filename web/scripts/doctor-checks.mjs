@@ -7,7 +7,7 @@
 // "blocker" stops `egg start`, "warning" is shown but does not stop anything. `fix` is one line
 // and is empty when the check passed.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +39,8 @@ export function parseEnvFile(text) {
       const end = value.indexOf(quote, 1);
       value = end === -1 ? value.slice(1) : value.slice(1, end);
     } else {
-      value = value.replace(/\s+#.*$/, "").trim();
+      // As Next reads it: in an unquoted value, a # starts a comment with or without a space.
+      value = value.split("#")[0].trim();
     }
     env[match[1]] = value;
   }
@@ -63,10 +64,11 @@ export function resolveServer(appUrl) {
   try {
     url = new URL(text);
   } catch {
-    return { ok: false, message: `APP_URL "${text}" is not a web address` };
+    // The value is not echoed: a secret pasted onto the wrong line must not end up in the output.
+    return { ok: false, message: "APP_URL is not a web address" };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return { ok: false, message: `APP_URL "${text}" must start with http:// or https://` };
+    return { ok: false, message: "APP_URL must start with http:// or https://" };
   }
   const loopback = isLoopbackHost(url.hostname);
   const explicit = url.port !== "";
@@ -88,11 +90,10 @@ export function serverArgs(server) {
 }
 
 /**
- * The folder that holds the database file, or null when DATABASE_URL is not a file: URL (or is
- * in memory). A relative path is relative to `cwd`, which is the web folder: the database layer
- * resolves it the same way.
+ * The database file, or null when DATABASE_URL is not a file: URL (or is in memory). A relative
+ * path is relative to `cwd`, which is the web folder: the database layer resolves it the same way.
  */
-export function dataDirFromDatabaseUrl(databaseUrl, cwd) {
+export function databaseFileFromUrl(databaseUrl, cwd) {
   const url = String(databaseUrl ?? "").trim() || DEFAULT_DATABASE_URL;
   if (!url.startsWith("file:") || url.startsWith("file::memory:")) return null;
   let file;
@@ -105,7 +106,13 @@ export function dataDirFromDatabaseUrl(databaseUrl, cwd) {
   } else {
     file = url.slice("file:".length).split("?")[0];
   }
-  return path.dirname(path.resolve(cwd, file));
+  return path.resolve(cwd, file);
+}
+
+/** The folder that holds the database file, or null. */
+export function dataDirFromDatabaseUrl(databaseUrl, cwd) {
+  const file = databaseFileFromUrl(databaseUrl, cwd);
+  return file === null ? null : path.dirname(file);
 }
 
 // --------------------------------------------------------------- node version
@@ -188,6 +195,16 @@ export function checkPnpm({ version }) {
   return result(name, false, "warning", "pnpm was not found on the PATH", "Run `corepack enable` (comes with Node), or install it from https://pnpm.io/installation");
 }
 
+// ------------------------------------------------------------------------ git
+
+/** `version` is the output of `git --version`, or null when git could not be run. */
+export function checkGit({ version }) {
+  const name = "Git";
+  const text = typeof version === "string" ? version.trim().replace(/^git version /, "") : "";
+  if (text) return result(name, true, "warning", text);
+  return result(name, false, "warning", "git was not found on the PATH, so Egg cannot fetch your code to deploy it", "Install Git from https://git-scm.com/downloads, then open a new terminal.");
+}
+
 // ------------------------------------------------------------- .env.local file
 
 /** `exists`: is .env.local there. `env`: the merged settings (file plus real environment). */
@@ -204,6 +221,36 @@ export function checkEnvFile({ exists, env }) {
     return result(name, false, "blocker", `APP_SECRET is ${secret.length} characters (needs at least ${MIN_SECRET_LENGTH})`, "Use a longer APP_SECRET. Changing it makes saved SSH keys and variables unreadable, so back up the old one first.");
   }
   return result(name, true, "blocker", ".env.local found, APP_SECRET is set");
+}
+
+/** Words people leave in a secret they meant to replace. A random key does not contain them. */
+const PLACEHOLDER_SECRET = /change[-_ ]?(me|this)|replace[-_ ]?(me|this|with)|your[-_ ]?(app[-_ ]?)?secret|secret[-_ ]?(key[-_ ]?)?here|placeholder|example|<[^>]*>|1234567890|abcdefgh/i;
+/** 32 random hex characters almost never use fewer than this many different ones. */
+const MIN_DISTINCT_CHARACTERS = 8;
+const RANDOM_SECRET_COMMAND = `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`;
+
+const looksGuessable = (secret) => PLACEHOLDER_SECRET.test(secret) || new Set(secret).size < MIN_DISTINCT_CHARACTERS;
+
+/**
+ * A secret can be long enough and still be guessable. Short or missing values are reported by the
+ * Settings file and Sign-in checks. A warning, because replacing APP_SECRET loses saved data.
+ */
+export function checkSecretStrength({ env }) {
+  const name = "Secret strength";
+  const keys = ["APP_SECRET", ...(isOn(env, "LOCAL_MODE") ? ["LOCAL_MODE_SECRET"] : [])];
+  const present = keys.filter((key) => String(env?.[key] ?? "").trim().length >= MIN_SECRET_LENGTH);
+  const weak = present.filter((key) => looksGuessable(String(env[key]).trim()));
+  if (weak.length === 0) {
+    return result(name, true, "warning", present.length ? `No placeholder or repeated pattern in ${present.join(" and ")}` : "Nothing to check yet");
+  }
+  const backUp = weak.includes("APP_SECRET") ? " Back up first: changing APP_SECRET makes saved SSH keys and variables unreadable." : "";
+  return result(
+    name,
+    false,
+    "warning",
+    `${weak.join(" and ")} looks like a placeholder or a repeated pattern, so it could be guessed`,
+    `Replace it with the output of: ${RANDOM_SECRET_COMMAND}${backUp}`,
+  );
 }
 
 /** Session settings are optional, but a value that is set must stay within the app's config range. */
@@ -314,7 +361,7 @@ export function checkDatabaseUrl({ url }) {
   if (text.startsWith("file::memory:")) {
     return result(name, false, "warning", "DATABASE_URL is in memory: everything is lost when Egg stops", "Use DATABASE_URL=file:./data/egg.db to keep your data on disk.");
   }
-  if (text.startsWith("file:")) return result(name, true, "warning", `${text} (one file, migrations run on start)`);
+  if (text.startsWith("file:")) return result(name, true, "warning", `${text.split("?")[0]} (one file, migrations run on start)`);
   return result(name, false, "warning", "DATABASE_URL is not a file: URL, so this check cannot test saving to disk", "Use DATABASE_URL=file:./data/egg.db for a database on this computer.");
 }
 
@@ -325,7 +372,7 @@ const isSet = (env, key) => String(env?.[key] ?? "").trim() !== "";
 /** The three values that switch on a generic OpenID Connect provider. config.ts takes all three or none. */
 const OIDC_KEYS = ["AUTH_OIDC_ISSUER", "AUTH_OIDC_CLIENT_ID", "AUTH_OIDC_CLIENT_SECRET"];
 const oidcComplete = (env) => OIDC_KEYS.every((key) => isSet(env, key));
-/** Password accounts or OpenID Connect: the two ways a new person can make an account on their own. */
+/** Password, email-code or OpenID Connect sign-in: the ways a new person can pick their own credentials. */
 const selfServiceSignUp = (env) => isOn(env, "PASSWORD_ACCOUNTS") || isOn(env, "EMAIL_CODE_SIGNIN") || oidcComplete(env);
 const parseUrl = (text) => {
   try {
@@ -419,26 +466,31 @@ export function checkOidc({ env }) {
   return result(name, true, "blocker", `Set up with ${issuer.origin}`);
 }
 
-/** LOCAL_MODE is the one-person setup. config.ts refuses it next to OpenID Connect or password accounts. */
+/** LOCAL_MODE is the one-person setup. config.ts refuses it next to OpenID Connect, Hack Club keys or password accounts. */
 export function checkLocalMode({ env }) {
   const name = "Local mode";
   if (!isOn(env, "LOCAL_MODE")) return result(name, true, "blocker", "Off");
   const others = [];
   if (oidcComplete(env)) others.push("AUTH_OIDC_*");
+  if (isSet(env, "HACKCLUB_CLIENT_ID") || isSet(env, "HACKCLUB_CLIENT_SECRET")) others.push("the HACKCLUB_CLIENT_ values");
   if (isOn(env, "PASSWORD_ACCOUNTS")) others.push("PASSWORD_ACCOUNTS=1");
   if (others.length === 0) return result(name, true, "blocker", "On, with no other sign-in settings");
   return result(name, false, "blocker", `LOCAL_MODE cannot be combined with ${others.join(" or ")}`, "Turn LOCAL_MODE off to run an instance with several accounts, or remove the other sign-in settings.");
 }
 
 /**
- * Password and email-code accounts and identity providers can create accounts while SIGNUP_MODE is open. On a
- * public address anyone who can reach the site can join, so that is a warning. Invite-only mode
+ * Password and email-code accounts and identity providers (Hack Club Auth too) can create accounts while SIGNUP_MODE
+ * is open. On a public address anyone who can reach the site can join, so that is a warning. Invite-only mode
  * requires an email-matched invitation; closed mode stops new accounts and leaves existing ones working.
  */
 export function checkSignupMode({ env }) {
   const name = "Sign-ups";
-  if (!selfServiceSignUp(env)) return result(name, true, "warning", "Nothing to check: no password, email-code, or OpenID Connect sign-in");
-  const mode = String(env?.SIGNUP_MODE ?? "").trim().toLowerCase();
+  const mode = String(env?.SIGNUP_MODE ?? "");
+  if (mode.trim() && !["open", "invite_only", "closed"].includes(mode)) {
+    return result(name, false, "blocker", "SIGNUP_MODE is not one of open, invite_only or closed", "Set SIGNUP_MODE=open, invite_only or closed (lower case), or remove the line.");
+  }
+  const hackClub = isSet(env, "HACKCLUB_CLIENT_ID") && isSet(env, "HACKCLUB_CLIENT_SECRET");
+  if (!selfServiceSignUp(env) && !hackClub) return result(name, true, "warning", "Nothing to check: no sign-in method that creates accounts");
   if (mode === "closed") return result(name, true, "warning", "Closed: new accounts are refused");
   if (mode === "invite_only") return result(name, true, "warning", "Invite-only: new accounts need a valid email-matched invitation");
   const url = appUrl(env);
@@ -447,12 +499,19 @@ export function checkSignupMode({ env }) {
   return result(name, false, "warning", "Anyone who can reach this site can make an account (SIGNUP_MODE is open)", "Set SIGNUP_MODE=closed once your people have joined.");
 }
 
-/** Passwords and sign-in cookies sent over plain http can be read on the network. Local addresses are exempt. */
-export function checkPlainHttp({ env }) {
+/**
+ * A production build marks the sign-in cookie Secure, so a browser drops it on a plain http public
+ * address. The development server does not, but passwords still cross the network in clear text.
+ * Local addresses are exempt. `dev` is true when started with --dev.
+ */
+export function checkPlainHttp({ env, dev = false }) {
   const name = "Connection";
   const url = appUrl(env);
-  const risky = url !== null && url.protocol === "http:" && !isLoopbackHost(url.hostname) && selfServiceSignUp(env);
-  if (!risky) return result(name, true, "warning", "Nothing to warn about");
+  const exposed = url !== null && url.protocol === "http:" && !isLoopbackHost(url.hostname);
+  if (exposed && !dev) {
+    return result(name, false, "warning", "APP_URL is http on a public address: browsers drop the sign-in cookie, and anything sent travels in clear text", "Serve Egg over https and set APP_URL to the https:// address.");
+  }
+  if (!exposed || !selfServiceSignUp(env)) return result(name, true, "warning", "APP_URL is https or a local address, or this is a development server");
   return result(name, false, "warning", "Passwords and sign-in cookies travel in clear text over http", "Serve Egg over https and set APP_URL to the https:// address.");
 }
 
@@ -467,8 +526,104 @@ export function checkSetupToken({ env }) {
   return result(name, true, "blocker", "SETUP_TOKEN is set");
 }
 
+// -------------------------------------------------------- half-filled settings
+
+/** The values config.ts needs before it treats the GitHub App as set up (githubConfigured). */
+const GITHUB_KEYS = ["GITHUB_APP_ID", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET", "GITHUB_APP_PRIVATE_KEY", "GITHUB_WEBHOOK_SECRET"];
+
+/** The GitHub App is optional. A half-filled one silently stays off, so say what is missing. */
+export function checkGitHubApp({ env }) {
+  const name = "GitHub App";
+  const missing = GITHUB_KEYS.filter((key) => !isSet(env, key));
+  if (missing.length === GITHUB_KEYS.length && !isSet(env, "GITHUB_APP_SLUG")) {
+    return result(name, true, "warning", "Not set up (only needed for private repositories and deploy on push)");
+  }
+  if (missing.length > 0) {
+    return result(name, false, "warning", `Partly set up, so it stays off. Missing ${missing.join(", ")}`, "Add the missing lines to .env.local (see the self-host guide, \"Set up the GitHub App\"), or clear every GITHUB_ line.");
+  }
+  if (!/^\d+$/.test(String(env.GITHUB_APP_ID).trim())) {
+    return result(name, false, "warning", "GITHUB_APP_ID is not a number", "Copy the App ID (digits only, not the Client ID) from the App's settings page on GitHub.");
+  }
+  if (!/^\s*-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(String(env.GITHUB_APP_PRIVATE_KEY))) {
+    return result(name, false, "warning", "GITHUB_APP_PRIVATE_KEY is not a private key", "Paste the whole .pem file, BEGIN line included, on one line with \\n between the lines.");
+  }
+  if (!isSet(env, "GITHUB_APP_SLUG")) {
+    return result(name, false, "warning", "GITHUB_APP_SLUG is not set, so Egg cannot link to the App's install page", "Set GITHUB_APP_SLUG to the last part of the App's address, github.com/apps/<slug>.");
+  }
+  return result(name, true, "warning", "All values are set");
+}
+
+/** One of the two Hack Club keys on its own does nothing. Returns null when there is nothing to say. */
+export function checkHackClubKeys({ env }) {
+  const keys = ["HACKCLUB_CLIENT_ID", "HACKCLUB_CLIENT_SECRET"];
+  const missing = keys.filter((key) => !isSet(env, key));
+  if (missing.length !== 1) return null;
+  return result("Hack Club Auth", false, "warning", `Partly set up, missing ${missing[0]}`, "Set both HACKCLUB_CLIENT_ID and HACKCLUB_CLIENT_SECRET, or clear both.");
+}
+
 /**
- * Backup configuration is optional and its problems are warnings, never startup blockers.
+ * Mail server settings are saved inside Egg, not read from .env.local. Takes the file's values
+ * only, so SMTP_ variables that other programs put in the shell are ignored. Null when fine.
+ */
+export function checkSmtpInEnvFile({ fileEnv }) {
+  const keys = Object.keys(fileEnv ?? {}).filter((key) => /^SMTP_/i.test(key) && isSet(fileEnv, key));
+  if (keys.length === 0) return null;
+  return result("Mail server", false, "warning", `${keys.join(", ")} in .env.local ${keys.length === 1 ? "is" : "are"} ignored`, "Save the mail server with PUT /api/v1/smtp as an instance administrator, then delete the SMTP_ lines.");
+}
+
+// ------------------------------------------------------- values Egg refuses
+
+/** On or off settings. A blank line is a value here, and src/server/config.ts refuses it. */
+const ON_OFF_KEYS = ["LOCAL_MODE", "LOCAL_MODE_ALLOW_REMOTE", "PASSWORD_ACCOUNTS", "EMAIL_CODE_SIGNIN", "AUTH_OIDC_TRUST_EMAIL", "DEV_LOGIN", "TRUST_PROXY"];
+
+const wholeNumber = (value, min, max = Infinity) => {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= min && number <= max;
+};
+const atLeast = (length) => (value) => value.trim().length >= length;
+
+/** Rules for settings where a blank line is refused too. */
+const STRICT_RULES = [
+  ...ON_OFF_KEYS.map((key) => [key, (v) => ["0", "1", "true", "false"].includes(v.trim().toLowerCase()), "0, 1, true or false"]),
+  ...["APP_URL", "EMAIL_WEBHOOK_URL", "SECURITY_EVENT_WEBHOOK_URL"].map((key) => [key, (v) => URL.canParse(v), "a full web address"]),
+  ["DATABASE_URL", (v) => v.trim() !== "", "a database address"],
+  ["NEST_PORT", (v) => wholeNumber(v, 1), "a port number"],
+];
+/** Rules for settings where a blank line counts as not set. */
+const OPTIONAL_RULES = [
+  ["METRICS_TOKEN", atLeast(24), "at least 24 characters"],
+  ["EMAIL_WEBHOOK_SECRET", atLeast(16), "at least 16 characters"],
+  ["SECURITY_EVENT_WEBHOOK_SECRET", atLeast(16), "at least 16 characters"],
+  ["BACKUP_SCHEDULE_HOURS", (v) => wholeNumber(v, 1, 168), "a whole number from 1 to 168"],
+  ["BACKUP_KEEP", (v) => wholeNumber(v, 1), "a positive whole number"],
+  ["BACKUP_DIR", (v) => !/[\p{Quotation_Mark}`]/u.test(v.trim()), "a path without quote characters"],
+  ["AUTH_OIDC_NAME", (v) => v.trim().length <= 40, "40 characters at most"],
+];
+
+/**
+ * config.ts reads every setting together, so one bad value stops Egg from working, even in a
+ * feature that is off. APP_SECRET, sign-in, session and sign-up values have checks of their own.
+ * Names the settings only, never their values.
+ */
+export function checkRefusedValues({ env }) {
+  const name = "Setting values";
+  const given = (key) => env?.[key] !== undefined;
+  const failing = ([key, accepts]) => !accepts(String(env[key]));
+  const bad = [
+    ...STRICT_RULES.filter(([key]) => given(key)).filter(failing),
+    ...OPTIONAL_RULES.filter(([key]) => isSet(env, key)).filter(failing),
+  ].map(([key, , needs]) => `${key} (needs ${needs})`);
+  // With local mode on, the Sign-in check reports its key.
+  if (!isOn(env, "LOCAL_MODE") && given("LOCAL_MODE_SECRET") && String(env.LOCAL_MODE_SECRET).length < MIN_SECRET_LENGTH) {
+    bad.push(`LOCAL_MODE_SECRET (needs at least ${MIN_SECRET_LENGTH} characters)`);
+  }
+  if (bad.length === 0) return result(name, true, "blocker", "No value that Egg would refuse");
+  return result(name, false, "blocker", `Egg refuses ${bad.join(", ")}`, "Correct each one in .env.local, or remove the line to use the default. For these, a blank line is not always the same as no line.");
+}
+
+/**
+ * Backup configuration is optional and these are warnings. A value that config.ts refuses is also
+ * reported by checkRefusedValues, as a blocker.
  * @param {{ env: Record<string, string | undefined>, hookIsExecutable?: boolean }} options
  */
 export function checkBackupSettings({ env, hookIsExecutable }) {
@@ -512,6 +667,50 @@ export function checkBackupSettings({ env, hookIsExecutable }) {
       : result("Remote backup hook", true, "warning", "Configured"));
   }
   return checks;
+}
+
+/** In-app backups are egg-DATE-TIME.db.gz; deploy/backup.sh adds a process id and a counter. */
+const BACKUP_FILE = /^egg-\d{8}[-T]\d{6}Z?(-\d+){0,2}\.db\.gz$/;
+
+/**
+ * Probe: does the database exist, and when was the newest backup in `dirs` written? Read only.
+ * Returns { database: boolean, newest: number | null } with `newest` in milliseconds.
+ */
+export function probeBackups(databaseFile, dirs, fs = { existsSync, readdirSync, statSync }) {
+  let newest = null;
+  for (const dir of dirs) {
+    let names;
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      continue; // No such folder, or not readable: no backups to count there.
+    }
+    for (const name of names) {
+      if (!BACKUP_FILE.test(name)) continue;
+      try {
+        const time = fs.statSync(path.join(dir, name)).mtimeMs;
+        if (newest === null || time > newest) newest = time;
+      } catch {
+        // Removed by retention between listing and reading.
+      }
+    }
+  }
+  return { database: fs.existsSync(databaseFile), newest };
+}
+
+const STALE_BACKUP_HOURS = 7 * 24;
+
+/** `probe` comes from probeBackups. `now` is in milliseconds. */
+export function checkLatestBackup({ probe, env, now }) {
+  const name = "Latest backup";
+  if (!probe.database) return result(name, true, "warning", "No database yet, so there is nothing to back up");
+  const fix = "Run `sh deploy/backup.sh` from the repository root, or set BACKUP_SCHEDULE_HOURS=24 and restart Egg.";
+  if (probe.newest === null) return result(name, false, "warning", "No backup file found in the backup folders", fix);
+  const hours = Math.max(0, Math.floor((now - probe.newest) / 3_600_000));
+  const age = hours < 48 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${Math.floor(hours / 24)} days`;
+  const schedule = Number(String(env?.BACKUP_SCHEDULE_HOURS ?? "").trim()) || 0;
+  if (hours > Math.max(STALE_BACKUP_HOURS, schedule * 2)) return result(name, false, "warning", `The newest backup is ${age} old`, fix);
+  return result(name, true, "warning", `The newest backup is ${age} old`);
 }
 
 /** METRICS_TOKEN is optional; config.ts refuses it when set below 24 characters. */
@@ -605,6 +804,16 @@ export function checkWebhookUrls({ env, allowPrivate = false }) {
 // --------------------------------------------------------------------- output
 
 export const hasBlocker = (results) => results.some((r) => !r.ok && r.severity === "blocker");
+
+/** "pass", "warn" (does not stop anything) or "fail" (Egg cannot start). */
+const statusOf = (r) => (r.ok ? "pass" : r.severity === "blocker" ? "fail" : "warn");
+
+/** The same results for scripts. `ok` is false only when something fails, matching the exit code. */
+export function formatJson(results) {
+  const checks = results.map((r) => ({ name: r.name, status: statusOf(r), message: r.message, fix: r.fix }));
+  const count = (status) => checks.filter((check) => check.status === status).length;
+  return JSON.stringify({ ok: !hasBlocker(results), failures: count("fail"), warnings: count("warn"), checks }, null, 2) + "\n";
+}
 
 /** Plain text, one line per check, the fix on the line below a failure. */
 export function formatResults(results) {
