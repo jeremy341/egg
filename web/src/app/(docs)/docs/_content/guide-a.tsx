@@ -364,9 +364,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
               Press <B>New project</B>, which opens “Let’s build something new”. Press <B>Install the GitHub App</B>,
               share the repository, then pick it under <B>GitHub account</B> and press <B>Import</B>. To use a
               public repository without the app, paste its address under “Or use a public repository URL” and
-              press <B>Continue</B>, so the page says “Looking at the repository…” while Egg reads it. Then press{" "}
-              <B>Use these settings</B> under “We found” to fill in the runtime and commands it detected. That
-              button only appears when a runtime was recognised.
+              press <B>Continue</B>, so the page says “Looking at the repository…” while Egg reads it. Egg fills in the
+              runtime and commands it detects, and everything you rarely change stays under <B>Advanced</B>.
             </>
           ),
         },
@@ -522,7 +521,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
             ),
           },
           { title: "Sign in and connect", body: <>Sam presses Continue with Hack Club, then creates a key for <C>sam-r</C>, pastes it in Nest and presses Test connection.</> },
-          { title: "Import", body: <>Sam presses New project, installs the GitHub app on <C>recipe-bot</C>, presses Import and presses Use these settings. The summary said Node.js with npm.</> },
+          { title: "Import", body: <>Sam presses New project, installs the GitHub app on <C>recipe-bot</C>, presses Import. The summary said Node.js with npm.</> },
           { title: "Keep the defaults", body: <>Sam keeps the production branch <C>main</C> and the port <C>3000</C>, and presses Deploy.</> },
         ],
         result: (
@@ -605,8 +604,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
               page stops at a “Confirm host key” box that says “This is the first connection to NAME.hackclub.app”
               and shows a fingerprint. Check it against the one Nest shows for your server, then press{" "}
               <B>Confirm host key</B> (“Confirming…”), so Egg reads your container. On success the status reads
-              “Connected” and a “Reached your container” panel lists System, Logged in as, Node.js, Python,
-              systemd and Key fingerprint. That last row is the fingerprint of the key Egg made, not of Nest’s host
+              “Connected” and a “Reached your container” panel appears. Open <B>Advanced</B> there to see System,
+              Logged in as, Node.js, Python, systemd and Key fingerprint. That last row is the fingerprint of the key Egg made, not of Nest’s host
               key. A missing tool shows as “not installed”.
             </>
           ),
@@ -931,9 +930,9 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           body: (
             <>
               The “We found” summary lists the package manager, runtime, install, build and start commands and
-              output folder Egg read from your repository, with notes under them. Nothing is applied until you
-              press <B>Use these settings</B>, so it fills <B>Application preset</B> and the four command and folder
-              fields but leaves the name, branch, root directory and port alone. If the repository holds several
+              output folder Egg read from your repository, with notes under them. Egg applies them by itself and does not
+              overwrite a field you edited. <B>Use these settings</B> appears only after you change one, to put the
+              detected values back. If the repository holds several
               apps, “Apps in this repository” shows a button for each folder, and pressing one sets the root
               directory.
             </>
@@ -968,7 +967,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           title: "Change settings later",
           body: (
             <>
-              Open the project, Settings, <B>Build and Run</B>, change a field and press <B>Save</B>, so the page
+              Open the project, Settings, <B>Build and Run</B> (most fields are under <B>Build and run settings</B>), change a field and press <B>Save</B>, so the page
               says “Saved. Changes apply to the next deployment.” You cannot change the server or the repository,
               so to move an app you make a new project.
             </>
@@ -1389,9 +1388,9 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           </>
         ),
         steps: [
-          { title: "Import and accept", body: <>Sam presses Use these settings, names the project <C>recipe-bot</C>, keeps the production branch <C>main</C> and the port <C>3000</C>.</> },
+          { title: "Import and accept", body: <>Sam names the project <C>recipe-bot</C>, keeps the production branch <C>main</C> and the port <C>3000</C>.</> },
           { title: "Fill the variable", body: <>Sam pastes the Discord token into the <C>DISCORD_TOKEN</C> field and presses Deploy.</> },
-          { title: "Change the health path", body: <>Later Sam opens Settings, Build and Run, sets Health check path to <C>/health</C> and presses Save.</> },
+          { title: "Change the health path", body: <>Later Sam opens Settings, Build and Run, opens Build and run settings, sets Health check path to <C>/health</C> and presses Save.</> },
         ],
         result: (
           <>

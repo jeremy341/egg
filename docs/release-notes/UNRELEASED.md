@@ -39,6 +39,6 @@ None found in this range. Checked by:
 ## Known limits (not fixed in this release)
 
 - Real-container validation is pending: [docs/planning/09-real-container-verification.md](../planning/09-real-container-verification.md).
-- Guided UI for importing a running app, the missed-GitHub-events button, the stuck-work screen, the restore check and templates have no dashboard screens yet ([roadmap status](../planning/08-roadmap-status.md)).
+- Guided UI for importing a running app and the restore check have no dashboard screens yet ([roadmap status](../planning/08-roadmap-status.md)).
 - Less SSH authority (a restricted deploy user) is not started.
 - Attack-attempt findings, SSO/SCIM and a Terraform provider are not built ([feature checklist](../design/orchard-feature-checklist.md)).

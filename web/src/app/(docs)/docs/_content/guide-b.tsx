@@ -1014,6 +1014,11 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ],
           ["Appearance, Density", "Comfortable or Compact", "Comfortable"],
           [
+            "Appearance, Reading and logs",
+            "Typeface (default, high legibility or dyslexia-friendly), text size (default, large or larger), contrast (device or more), transparency (device or reduce) and log timestamps (default, 24-hour, 12-hour or ISO UTC). Saved in this browser only.",
+            "Default or Device",
+          ],
+          [
             "Deploys, Default branch",
             "A valid git branch name of up to 100 characters. It is filled in as the production branch when you add a project from a pasted repository URL. A repository you pick from GitHub keeps its own default branch.",
             <C key="b">main</C>,
