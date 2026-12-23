@@ -14,6 +14,7 @@ import {
   storeAppearance,
 } from "@/components/appearance";
 import { CustomThemesSection } from "@/components/custom-themes";
+import { DisplaySettings } from "@/components/display-settings";
 import { Segmented } from "@/components/segmented";
 import { Card } from "@/components/settings-ui";
 import { CharacterAvatar } from "@/components/ui/character-avatar";
@@ -414,7 +415,7 @@ export function SettingsForm({
       <Card
         id="appearance-heading"
         title="Appearance"
-        description="Theme and spacing. They apply straight away and follow you to other devices."
+        description="Theme, spacing and reading. Changes apply straight away. Theme and density follow you to other devices."
         footer={footer("appearance")}
       >
         <div className="space-y-6">
@@ -515,6 +516,8 @@ export function SettingsForm({
               ]}
             />
           </Fieldset>
+
+          <DisplaySettings />
         </div>
       </Card>
 

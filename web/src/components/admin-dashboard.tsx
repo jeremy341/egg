@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
@@ -74,7 +75,8 @@ function QueueCard({
   );
 }
 
-export function AdminDashboard({ initial }: { initial: Overview }) {
+export function AdminDashboard({ initial, checklist }: { initial: Overview; checklist?: React.ReactNode }) {
+  const router = useRouter();
   const [overview, setOverview] = useState(initial);
   const [enabled, setEnabled] = useState(initial.maintenance.enabled);
   const [message, setMessage] = useState(initial.maintenance.message);
@@ -91,6 +93,8 @@ export function AdminDashboard({ initial }: { initial: Overview }) {
     setError(null);
     try {
       setOverview(await api<Overview>("/api/admin/overview"));
+      // The checklist and health cards are rendered on the server.
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not refresh administration.");
     } finally {
@@ -143,6 +147,8 @@ export function AdminDashboard({ initial }: { initial: Overview }) {
           </Button>
         }
       />
+
+      {checklist}
 
       <dl className="grid grid-cols-3 gap-4">
         {totals.map(([label, value]) => (

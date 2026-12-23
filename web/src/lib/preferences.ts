@@ -6,6 +6,7 @@
 
 import type { AnalyticsDefaults } from "@/lib/analytics-defaults";
 import { THEME_TOKENS, customVars, type ThemeTokens } from "@/lib/custom-theme";
+import { displayBootScript } from "@/lib/display";
 import { HEX_COLOR } from "@/lib/theme-color";
 
 /**
@@ -508,6 +509,9 @@ export function htmlAttributes(a: Partial<Appearance>, deviceDark = false, custo
  * never set as CSS, only values that matched `#` plus 3, 4, 6 or 8 hex digits.
  * Anything else (a bad value, a missing set, a set left out for size) shows the
  * default theme of the scheme, and the app loads the theme afterwards.
+ *
+ * The reading choices kept in this browser (lib/display) are set first, with or
+ * without a cookie.
  */
 export function bootScript(): string {
   const lists = JSON.stringify({
@@ -517,7 +521,7 @@ export function bootScript(): string {
     p: Object.fromEntries(PRESETS.map((x) => [x.id, x.scheme === "dark" ? 1 : 0])),
   });
   return (
-    `(function(){try{var L=${lists},N=${THEME_TOKENS.length},X=${HEX_COLOR};` +
+    `(function(){${displayBootScript()}try{var L=${lists},N=${THEME_TOKENS.length},X=${HEX_COLOR};` +
     `var m=document.cookie.match(/(?:^|; )${PREFS_COOKIE}=([^;]*)/);if(!m)return;` +
     `var p={};decodeURIComponent(m[1]).split("&").forEach(function(s){var i=s.indexOf("=");if(i>0)p[s.slice(0,i)]=s.slice(i+1)});` +
     `var h=document.documentElement;` +

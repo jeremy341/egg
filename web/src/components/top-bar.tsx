@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WhatsNew } from "@/components/whats-new";
 import { hasOwnCreateButton, navFor } from "@/lib/nav";
 
 const crumbLink =
@@ -94,11 +95,12 @@ export function TopBar() {
       </nav>
 
       {/* Phones: the page title, centred. */}
-      <p className="pointer-events-none absolute left-1/2 max-w-[50%] -translate-x-1/2 truncate font-medium tracking-[-0.02em] lg:hidden">
+      <p className="pointer-events-none absolute left-1/2 max-w-[min(50%,calc(100%-12.5rem))] -translate-x-1/2 truncate font-medium tracking-[-0.02em] lg:hidden">
         {ctx.title}
       </p>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-1 lg:gap-2">
+        <WhatsNew />
         {/* The Projects page has its own "New project" button, so the bar leaves the verb to it. */}
         {hasOwnCreateButton(pathname) ? null : (
           <DropdownMenu>

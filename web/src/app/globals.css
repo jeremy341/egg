@@ -1576,6 +1576,146 @@
   gap: 0.625rem;
 }
 
+/*
+ * Reading choices (Settings > Appearance > Reading and logs), kept in this
+ * browser and set on <html> before first paint (src/lib/display.ts).
+ *
+ * Typefaces are fonts already on the device. Nothing is downloaded, so the
+ * first name in each list applies only where that font is installed.
+ */
+:root[data-typeface="legible"] {
+  --font-geist-sans: "Atkinson Hyperlegible Next", "Atkinson Hyperlegible", Verdana, "DejaVu Sans", Tahoma, sans-serif;
+}
+:root[data-typeface="dyslexia"] {
+  --font-geist-sans: "OpenDyslexic", "Comic Sans MS", "Comic Neue", Verdana, sans-serif;
+}
+/* Looser spacing for prose and controls. Code, logs, the terminal and charts keep their own. */
+:root[data-typeface="dyslexia"]
+  body
+  *:not(code, code *, pre, pre *, svg, svg *, .font-mono, .font-mono *, .font-pixel, .font-pixel *, .log-surface, .log-surface *, .xterm, .xterm *) {
+  letter-spacing: 0.035em !important;
+  word-spacing: 0.1em;
+}
+
+/* Text size: the root size moves everything measured in rem, type and spacing alike. */
+:root[data-text-size="large"] {
+  font-size: 112.5%;
+}
+:root[data-text-size="larger"] {
+  font-size: 125%;
+}
+/* The small sizes components give in px, as the same size in rem so they grow too. */
+:root[data-text-size] .text-\[10px\] {
+  font-size: 0.625rem;
+}
+:root[data-text-size] .text-\[11px\] {
+  font-size: 0.6875rem;
+}
+:root[data-text-size] .text-\[12px\] {
+  font-size: 0.75rem;
+}
+:root[data-text-size] .text-\[12\.5px\] {
+  font-size: 0.78125rem;
+}
+:root[data-text-size] .text-\[13px\] {
+  font-size: 0.8125rem;
+}
+:root[data-text-size] .text-\[14px\] {
+  font-size: 0.875rem;
+}
+:root[data-text-size] .text-\[15px\] {
+  font-size: 0.9375rem;
+}
+:root[data-text-size] .text-\[16px\] {
+  font-size: 1rem;
+}
+:root[data-text-size] .text-\[17px\] {
+  font-size: 1.0625rem;
+}
+:root[data-text-size] .text-\[18px\] {
+  font-size: 1.125rem;
+}
+
+/*
+ * Higher contrast: the choice, or the device asking while the choice is
+ * "Device". The quiet text colours become the text colour and borders get
+ * darker. !important, so it wins over every colour theme block above.
+ */
+:root[data-contrast="more"] {
+  --muted-foreground: var(--foreground) !important;
+  --subtle-foreground: var(--foreground) !important;
+  --ds-gray-900: var(--foreground) !important;
+  --prose: var(--foreground) !important;
+  --border: color-mix(in srgb, var(--foreground) 55%, transparent) !important;
+  --input: color-mix(in srgb, var(--foreground) 70%, transparent) !important;
+  --ds-gray-alpha-400: color-mix(in srgb, var(--foreground) 55%, transparent) !important;
+  --ds-shadow-border: 0 0 0 1px var(--border) !important;
+  --ds-shadow-border-base: 0 0 0 1px var(--border) !important;
+  --ds-shadow-border-small: 0 0 0 1px var(--border) !important;
+  --ds-shadow-border-hover: 0 0 0 1px var(--foreground) !important;
+  --ds-shadow-menu: 0 0 0 1px var(--border), 0 16px 24px -8px #0000000f !important;
+  --ds-shadow-modal: 0 0 0 1px var(--border), 0 24px 32px -8px #0000000f !important;
+  --ds-shadow-tooltip: 0 0 0 1px var(--border), 0 4px 8px #0000000a !important;
+}
+:root[data-contrast="more"] :focus-visible {
+  outline-width: 3px;
+}
+@media (prefers-contrast: more) {
+  :root {
+    --muted-foreground: var(--foreground) !important;
+    --subtle-foreground: var(--foreground) !important;
+    --ds-gray-900: var(--foreground) !important;
+    --prose: var(--foreground) !important;
+    --border: color-mix(in srgb, var(--foreground) 55%, transparent) !important;
+    --input: color-mix(in srgb, var(--foreground) 70%, transparent) !important;
+    --ds-gray-alpha-400: color-mix(in srgb, var(--foreground) 55%, transparent) !important;
+    --ds-shadow-border: 0 0 0 1px var(--border) !important;
+    --ds-shadow-border-base: 0 0 0 1px var(--border) !important;
+    --ds-shadow-border-small: 0 0 0 1px var(--border) !important;
+    --ds-shadow-border-hover: 0 0 0 1px var(--foreground) !important;
+    --ds-shadow-menu: 0 0 0 1px var(--border), 0 16px 24px -8px #0000000f !important;
+    --ds-shadow-modal: 0 0 0 1px var(--border), 0 24px 32px -8px #0000000f !important;
+    --ds-shadow-tooltip: 0 0 0 1px var(--border), 0 4px 8px #0000000a !important;
+  }
+  :root :focus-visible {
+    outline-width: 3px;
+  }
+}
+
+/* Reduced transparency: the choice, or the device asking. */
+:root[data-transparency="reduce"] *,
+:root[data-transparency="reduce"] *::before,
+:root[data-transparency="reduce"] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-transparency="reduce"] .fn-pill {
+  background: var(--eg-ink, #1f1f1f) !important;
+}
+:root[data-transparency="reduce"] .egg-home .eh-chip-in {
+  background: var(--eg-raised) !important;
+}
+:root[data-transparency="reduce"] .bg-black\/30 {
+  background-color: rgb(0 0 0 / 0.75) !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root *,
+  :root *::before,
+  :root *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  :root .fn-pill {
+    background: var(--eg-ink, #1f1f1f) !important;
+  }
+  :root .egg-home .eh-chip-in {
+    background: var(--eg-raised) !important;
+  }
+  :root .bg-black\/30 {
+    background-color: rgb(0 0 0 / 0.75) !important;
+  }
+}
+
 /* Pixel display face, loaded by the homepage layout only. */
 @utility font-pixel {
   font-family: var(--font-pixel), var(--font-geist-mono), monospace;
@@ -1647,7 +1787,7 @@
 
   body {
     @apply bg-background-subtle text-foreground text-sm;
-    line-height: 20px;
+    line-height: 1.25rem;
   }
 
   h1,
@@ -2024,8 +2164,8 @@
 @utility log-surface {
   background: var(--code-bg);
   font-family: var(--font-geist-mono);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
   & .log-line {
     padding-inline: 16px;

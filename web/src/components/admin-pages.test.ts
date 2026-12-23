@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 // Both components call the server only from event handlers; the render needs no network.
 vi.mock("@/components/api", () => ({ api: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => createElement("a", { href, ...rest }, children),
 }));
@@ -38,6 +39,11 @@ describe("AdminDashboard", async () => {
     expect(text(html)).toContain("No records yet.");
   });
 
+  it("places the server-rendered checklist it is given", () => {
+    const checklist = createElement("p", null, "Checklist goes here");
+    const withChecklist = renderToStaticMarkup(createElement(AdminDashboard, { initial: overview as never, checklist }));
+    expect(text(withChecklist)).toContain("Checklist goes here");
+  });
 });
 
 describe("SecurityReportInbox", async () => {
