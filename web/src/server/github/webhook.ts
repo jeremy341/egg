@@ -33,12 +33,7 @@ const ZERO_SHA = /^0+$/;
 const sameRepo = (fullName: string) =>
   sql`lower(${schema.projects.repoFullName}) = ${fullName.toLowerCase()}`;
 
-/**
- * Whether an event's installation may act on a project. A project tied to an
- * installation accepts only that one. A project without one (a public repository
- * imported by URL) accepts only an installation its owner linked. An event with
- * no installation id is left to the signature check, as before.
- */
+/** Bind events to the project's installation or, for URL imports, an installation linked by its owner. */
 async function installationTrusted(
   db: Awaited<ReturnType<typeof getDb>>,
   project: { userId: string; installationId: number | null },
@@ -79,13 +74,8 @@ export function isSafeSha(sha: unknown): sha is string {
   }
 }
 
-/**
- * Remember the digest of the authenticated request body in the database.
- * GitHub's delivery header is not covered by the HMAC and cannot be trusted as
- * the idempotency key. The digest survives process restarts and multiple app
- * instances. Only the one-way digest is retained; keeping it indefinitely
- * prevents a captured signed body from becoming valid again after a timeout.
- */
+/** Deduplicate by body digest: GitHub's delivery header is not signed.
+ * Only the one-way digest is retained, so a captured signed body can never replay. */
 export async function claimDelivery(eventHash: string, now = new Date()): Promise<boolean> {
   const db = await getDb();
   const inserted = await db
@@ -102,11 +92,7 @@ export async function releaseDelivery(eventHash: string) {
   await db.delete(schema.githubWebhookEvents).where(eq(schema.githubWebhookEvents.eventHash, eventHash));
 }
 
-/**
- * GitHub signs the body, not X-GitHub-Event. Require an event-specific payload
- * shape before claiming a digest, so an unrelated/invalid header cannot burn
- * the idempotency key for a later correctly labeled delivery.
- */
+/** Validate payload shape before claiming its digest because GitHub does not sign the event header. */
 export function matchesWebhookEventShape(event: string, payload: unknown): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const p = payload as Record<string, unknown>;
@@ -252,12 +238,7 @@ type PullPayload = {
   };
 };
 
-/**
- * Record one pull_request event per trusted project, for the statistics page.
- * The id is a digest of the event itself (project, action, number and the
- * pull request's updated_at), so a redelivered event that is retried after a
- * failure does not count twice.
- */
+/** Count pull-request events once per project/action/number/update time so webhook retries do not duplicate stats. */
 async function recordPullRequestEvents(
   db: Awaited<ReturnType<typeof getDb>>,
   projectIds: string[],
@@ -283,11 +264,7 @@ async function recordPullRequestEvents(
 
 const BUILD_ACTIONS = new Set(["opened", "reopened", "synchronize", "ready_for_review"]);
 
-/**
- * A pull request opened, updated or closed. Same-repository pull requests get a
- * preview (usually the push already started it, so this only links the two);
- * closing one cleans up after it. Forks are never built.
- */
+/** Same-repository pull requests link to previews and clean them up on close; forks are never built. */
 async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
   const p = payload as PullPayload;
   const fullName = p.repository?.full_name;
@@ -367,11 +344,7 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
   return { handled: true, deployments: created };
 }
 
-/**
- * A repository renamed on GitHub: pushes now arrive under the new name, so the
- * stored name (and the clone URL built from it) follows. Only projects that were
- * under the old name and that the event's installation may act on are changed.
- */
+/** Follow GitHub renames only for projects under the old name that this installation may access. */
 async function handleRepository(payload: unknown): Promise<WebhookResult> {
   const p = payload as {
     action?: string;

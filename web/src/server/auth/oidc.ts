@@ -2,20 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { config, isLoopbackHost, oidcConfigured } from "@/server/config";
 
-/**
- * Sign in with any OpenID Connect provider (Keycloak, Authentik, Google, Dex,
- * Zitadel, Okta, ...). This is how an instance runs with no Hack Club account at all.
- *
- * What is checked, so a provider cannot be impersonated:
- * - the discovery document names the same issuer that is configured;
- * - the authorization code is exchanged with PKCE and the client secret;
- * - the ID token signature (from the provider's own key set), issuer, audience,
- *   expiry and nonce are verified before anything in it is believed;
- * - for a fresh confirmation, the provider must report a recent sign-in time.
- *
- * Accounts are keyed by the issuer and the provider's `sub`, never by email, so two
- * providers or a changed email can never be merged into someone else's account.
- */
+/** Verifies OIDC issuer, PKCE exchange, ID token claims and fresh-auth time; accounts key by issuer and `sub`, never email. */
 
 export const OIDC_CALLBACK_PATH = "/api/auth/oidc/callback";
 const DISCOVERY_TTL_MS = 10 * 60 * 1000;
@@ -143,9 +130,9 @@ export async function discover(fetchImpl: FetchLike = fetch, now = Date.now()): 
     if (typeof doc[key] !== "string") throw new OidcError(`The provider's discovery document has no ${key}`);
     assertSecureIssuer(doc[key]);
   }
-  const value = doc as OidcDiscovery;
-  discoveryCache = { issuer, value, at: now };
-  return value;
+  const discovery = doc as OidcDiscovery;
+  discoveryCache = { issuer, value: discovery, at: now };
+  return discovery;
 }
 
 export type OidcAuthRequest = { url: string; state: string; codeVerifier: string; nonce: string };
@@ -155,16 +142,16 @@ export async function createOidcAuthRequest(
   options: { confirm?: boolean } = {},
   fetchImpl: FetchLike = fetch
 ): Promise<OidcAuthRequest> {
-  const c = config();
+  const settings = config();
   const doc = await discover(fetchImpl);
   const state = randomBytes(24).toString("base64url");
   const nonce = randomBytes(24).toString("base64url");
   const codeVerifier = randomBytes(48).toString("base64url");
   const url = new URL(doc.authorization_endpoint);
-  url.searchParams.set("client_id", c.AUTH_OIDC_CLIENT_ID!);
+  url.searchParams.set("client_id", settings.AUTH_OIDC_CLIENT_ID!);
   url.searchParams.set("redirect_uri", oidcRedirectUri());
   url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", scopesWithOpenid(c.AUTH_OIDC_SCOPES));
+  url.searchParams.set("scope", scopesWithOpenid(settings.AUTH_OIDC_SCOPES));
   url.searchParams.set("state", state);
   url.searchParams.set("nonce", nonce);
   url.searchParams.set("code_challenge", createHash("sha256").update(codeVerifier).digest("base64url"));
@@ -217,12 +204,12 @@ export async function completeOidcLogin(
   nonce: string,
   options: { confirm?: boolean; fetchImpl?: FetchLike; keys?: JWTVerifyGetKey } = {}
 ): Promise<OidcProfile> {
-  const c = config();
+  const settings = config();
   const fetchImpl = options.fetchImpl ?? fetch;
   const doc = await discover(fetchImpl);
-  const issuer = c.AUTH_OIDC_ISSUER!;
-  const clientId = c.AUTH_OIDC_CLIENT_ID!;
-  const secret = c.AUTH_OIDC_CLIENT_SECRET!;
+  const issuer = settings.AUTH_OIDC_ISSUER!;
+  const clientId = settings.AUTH_OIDC_CLIENT_ID!;
+  const secret = settings.AUTH_OIDC_CLIENT_SECRET!;
 
   const headers: Record<string, string> = {
     "content-type": "application/x-www-form-urlencoded",
@@ -290,8 +277,8 @@ export async function completeOidcLogin(
   }
 
   return profileFromClaims(issuer, claims, {
-    trustEmail: c.AUTH_OIDC_TRUST_EMAIL,
-    allowedDomains: parseAllowedDomains(c.AUTH_OIDC_ALLOWED_DOMAINS),
+    trustEmail: settings.AUTH_OIDC_TRUST_EMAIL,
+    allowedDomains: parseAllowedDomains(settings.AUTH_OIDC_ALLOWED_DOMAINS),
   });
 }
 

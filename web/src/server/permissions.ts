@@ -4,23 +4,7 @@ import { getDb, schema } from "@/server/db";
 import type { OrgRole, ProjectRole } from "@/server/db/schema";
 import { HttpError, notFound } from "@/server/http";
 
-/**
- * Per-server container permissions. Each switch is an opt-in for one of the
- * container features. The server enforces them; the UI only hides what is off.
- *
- * Defaults: every switch is OFF until the owner turns it on, for any server
- * connected from now on. The terminal is a root shell, a file write can change
- * the code the app runs on its next restart, and leftover removal deletes
- * services and folders. File changes were turned off for every existing server
- * once, by migration 0008. After that each switch keeps the value its owner set:
- * a column default only applies to new rows.
- * The guards in permission-guards.ts read the stored value on each request, so a
- * switch that is off stops the very next call. (The browser terminal input and
- * resize routes do not call a guard yet; see docs/design/permissions.md.)
- *
- * Turning the terminal or file changes ON needs a Hack Club sign-in from the last
- * few minutes (see `isFreshAuth` in auth/session.ts). That check is made by the
- * permissions route. Turning a switch off never needs it.
+/** Default-off server switches gate terminal, file writes, and orphan removal; enabling terminal/file access requires fresh sign-in.
  */
 export type ContainerPermission = "terminal" | "fileWrites" | "orphanRemoval";
 
@@ -98,23 +82,8 @@ export async function setPermissions(
   return getPermissions(userId, serverId);
 }
 
-/*
- * Project access from roles. Three levels, in order:
- *   view  - see the project and its deployments
- *   edit  - change settings, env vars, deploy
- *   admin - manage members, transfer ownership, move or delete the project
- *
- * Who gets what (decided in projectAccess, tested in permissions-access.test.ts):
- *   - the project owner (projects.user_id) has every level;
- *   - an organization owner or admin has every level on each project in that org;
- *   - an organization member or guest has only what their project role gives:
- *     admin = all three, member = view and edit, viewer = view;
- *   - a project with an org needs an org membership at all: a project role
- *     alone does not survive removal from the organization;
- *   - a personal project (no org) is reachable only by its owner and by project
- *     members, where a project role applies directly.
- * Anyone else gets nothing. Callers answer "not found" for no view, so a
- * private project's existence is not revealed.
+/** Owners/org admins get full access; project admin/member/viewer roles grant admin/edit/view while org membership remains.
+ * Return 404 without view access to avoid revealing private projects.
  */
 export type ProjectLevel = "view" | "edit" | "admin";
 
@@ -136,7 +105,6 @@ const ALL: ProjectAccess = { view: true, edit: true, admin: true };
 const EDIT: ProjectAccess = { view: true, edit: true, admin: false };
 const VIEW: ProjectAccess = { view: true, edit: false, admin: false };
 
-/** Pure: the access a user has to one project, given their roles. */
 export function projectAccess(input: ProjectAccessInput): ProjectAccess {
   if (input.isOwner) return ALL;
   if (input.hasOrg) {
@@ -160,7 +128,6 @@ export const canViewProject = (access: ProjectAccess) => access.view;
 export const canEditProject = (access: ProjectAccess) => access.edit;
 export const canAdminProject = (access: ProjectAccess) => access.admin;
 
-/** Load the user's roles for one project and decide. Unknown project: no access. */
 export async function resolveProjectAccess(userId: string, projectId: string): Promise<ProjectAccess> {
   const db = await getDb();
   const project = await db
@@ -196,10 +163,7 @@ export async function resolveProjectAccess(userId: string, projectId: string): P
   });
 }
 
-/**
- * Server-side gate for a project action. No view: 404, the same as a missing
- * project. View but not enough for `need`: 403.
- */
+/** No view returns 404; insufficient viewable access returns 403. */
 export async function assertProjectAccess(userId: string, projectId: string, need: ProjectLevel): Promise<ProjectAccess> {
   const access = await resolveProjectAccess(userId, projectId);
   if (!canViewProject(access)) throw notFound("Project not found");

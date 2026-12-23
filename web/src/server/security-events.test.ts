@@ -50,9 +50,19 @@ describe("security event delivery", () => {
     ["a timeout", () => Promise.reject(new DOMException("timed out", "TimeoutError"))],
     ["a synchronous fetch error", () => { throw new Error("offline"); }],
   ])("never throws for %s", async (_label, implementation) => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("fetch", vi.fn(implementation));
-    expect(() => emitSecurityEvent({ type: "signin.failed" })).not.toThrow();
-    await Promise.resolve();
+    try {
+      expect(() => emitSecurityEvent({ type: "signin.failed" })).not.toThrow();
+      await vi.waitFor(() =>
+        expect(warning).toHaveBeenCalledWith(
+          "Security event delivery failed",
+          _label === "a 500 response" ? "HTTP 500" : "request error",
+        )
+      );
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("omits identifiers and sensitive detail when a failed attempt has no account", () => {

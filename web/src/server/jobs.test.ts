@@ -250,7 +250,7 @@ describe("worker shutdown support", () => {
           claimed = true;
           return job;
         },
-        processJob: async (claimedJob, _deps, signal) => {
+        runClaimedJob: async (claimedJob, _deps, signal) => {
           markProcessing(claimedJob.id);
           if (signal?.aborted) markAborted();
           else signal?.addEventListener("abort", () => markAborted(), { once: true });

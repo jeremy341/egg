@@ -9,20 +9,7 @@ import { HttpError, notFound } from "@/server/http";
 import { getProjectForUser, type ProjectRow } from "@/server/projects";
 import { generateServerKey } from "@/server/ssh/keys";
 
-/**
- * SSH keys Egg generates for you, beyond the per-server key that lives on the
- * servers row. Three kinds, all ed25519:
- *
- * - "github_deploy": one per project, added to the linked GitHub repository
- *   through the GitHub App, read-only, removed there again on revoke.
- * - "git_key": one per project, for the repository of your own git host; you
- *   paste the public key there yourself.
- * - "personal": for your own use outside Egg; the private key is shown once
- *   when it is created and can only be downloaded then.
- *
- * Private halves are sealed for their own key row and replaced with a seal of
- * "removed" once the key is revoked, so nothing left on disk can be used later.
- */
+/** Manages GitHub, custom-host, and personal ed25519 keys; private material stays sealed, and personal/git keys are shown once. */
 
 const MAX_ACTIVE_PERSONAL_KEYS = 20;
 const KEY_CONTEXT = (id: string) => `sshkey:${id}`;
@@ -120,7 +107,8 @@ function newKeyValues(
   userId: string,
   kind: "github_deploy" | "git_key" | "personal",
   name: string,
-  projectId: string | null
+  projectId: string | null,
+  now: Date,
 ) {
   const id = newId();
   const key = generateServerKey(`egg:${kind === "personal" ? "personal" : "repo"} ${name}`);
@@ -135,7 +123,7 @@ function newKeyValues(
       privateKeyEnc: seal(key.privateKey, KEY_CONTEXT(id)),
       fingerprint: key.fingerprint,
       externalId: null as string | null,
-      createdAt: new Date(),
+      createdAt: now,
       revokedAt: null,
     },
     privateKey: key.privateKey,
@@ -167,8 +155,8 @@ async function addGithubDeployKey(project: ProjectRow, publicKey: string, fetche
     throw new HttpError(502, "GitHub could not be reached while adding the key.", "upstream");
   }
   if (res.status === 201) {
-    const data = (await res.json().catch(() => null)) as { id?: unknown } | null;
-    if (typeof data?.id === "number" && Number.isSafeInteger(data.id)) return String(data.id);
+    const createdKey = (await res.json().catch(() => null)) as { id?: unknown } | null;
+    if (typeof createdKey?.id === "number" && Number.isSafeInteger(createdKey.id)) return String(createdKey.id);
     throw new HttpError(502, "GitHub accepted the key but did not return its id. Remove it there and try again.", "upstream");
   }
   if (res.status === 403 || res.status === 404) {
@@ -179,7 +167,7 @@ async function addGithubDeployKey(project: ProjectRow, publicKey: string, fetche
     );
   }
   if (res.status === 422) {
-    throw new HttpError(409, "GitHub already knows a deploy key with this public key. Remove the old one there first.", "conflict");
+    throw new HttpError(409, "GitHub already has this public key. Remove the existing deploy key there first.", "conflict");
   }
   throw new HttpError(502, `GitHub rejected the key (${res.status}).`, "upstream");
 }
@@ -210,16 +198,28 @@ async function removeGithubDeployKey(project: ProjectRow, externalId: string, fe
   }
 }
 
+async function removeUntrackedDeployKey(
+  project: ProjectRow,
+  externalId: string,
+  fetcher: FetchLike,
+  action: "creation" | "rotation",
+): Promise<void> {
+  try {
+    await removeGithubDeployKey(project, externalId, fetcher);
+  } catch (cleanupError) {
+    console.warn(
+      `GitHub deploy key cleanup after ${action} rollback failed`,
+      cleanupError instanceof Error ? cleanupError.message : "unknown error",
+    );
+  }
+}
+
 /** What a revoked row keeps: no private material, no handle into GitHub. */
 function revokedRowUpdate(id: string, now: Date) {
   return { revokedAt: now, privateKeyEnc: seal("removed", KEY_CONTEXT(id)), externalId: null };
 }
 
-/**
- * Revoke any of the user's keys. A deploy key still installed on GitHub is
- * removed there first: refusing is safer than a local "revoked" key that
- * still opens the repository.
- */
+/** Remove remote deploy keys before revoking them locally. */
 export async function revokeKey(userId: string, keyId: string, now = new Date(), fetcher: FetchLike = fetch) {
   const db = await getDb();
   const row = await db
@@ -247,7 +247,7 @@ export async function createPersonalKey(userId: string, raw: unknown, now = new 
   const db = await getDb();
   // The count and the insert share one transaction, so two keys created together
   // cannot both slip past the cap.
-  const { row, privateKey } = newKeyValues(userId, "personal", input.name, null);
+  const { row, privateKey } = newKeyValues(userId, "personal", input.name, null, now);
   await db.transaction(async (tx) => {
     const existing = await tx
       .select({ id: schema.sshKeys.id })
@@ -282,7 +282,7 @@ export async function createProjectKey(
     input.kind === "github_deploy"
       ? `${project.name} deploy key`
       : input.name ?? "git key";
-  const { row, privateKey } = newKeyValues(userId, input.kind, name, projectId);
+  const { row, privateKey } = newKeyValues(userId, input.kind, name, projectId, now);
   if (input.kind === "github_deploy") {
     row.externalId = await addGithubDeployKey(project, row.publicKey, fetcher);
   }
@@ -290,10 +290,9 @@ export async function createProjectKey(
     const db = await getDb();
     await db.insert(schema.sshKeys).values(row);
   } catch (err) {
-    // The unique slot was taken while GitHub was adding our key; remove the
-    // fresh key there again so nothing lingers untracked.
+    // Compensate for a GitHub install if the local insert fails.
     if (input.kind === "github_deploy" && row.externalId) {
-      await removeGithubDeployKey(project, row.externalId, fetcher).catch(() => null);
+      await removeUntrackedDeployKey(project, row.externalId, fetcher, "creation");
     }
     if (isUniqueViolation(err)) {
       throw new HttpError(409, "This project already has an active key of this kind. Revoke it first.", "conflict");
@@ -306,12 +305,7 @@ export async function createProjectKey(
   return { key: summarizeKey(row), privateKey: input.kind === "git_key" ? privateKey : null };
 }
 
-/**
- * Replace the project's active key of this kind with a fresh one. The new key is
- * installed on GitHub before the old one is revoked locally, so the repository
- * never loses access between the two steps; if installing the new key fails,
- * the old one is left untouched.
- */
+/** Install the replacement before revoking the old key; keep the old key if installation fails. */
 export async function rotateProjectKey(
   userId: string,
   projectId: string,
@@ -329,7 +323,7 @@ export async function rotateProjectKey(
   }
   const old = await findActiveProjectKey(projectId, input.kind);
   const name = old?.name ?? (input.kind === "github_deploy" ? `${project.name} deploy key` : "git key");
-  const { row, privateKey } = newKeyValues(userId, input.kind, name, projectId);
+  const { row, privateKey } = newKeyValues(userId, input.kind, name, projectId, now);
 
   // Install the new key on GitHub first; if the local swap fails after this,
   // remove it again there so nothing lingers untracked.
@@ -345,7 +339,7 @@ export async function rotateProjectKey(
     });
   } catch (err) {
     if (input.kind === "github_deploy" && row.externalId) {
-      await removeGithubDeployKey(project, row.externalId, fetcher).catch(() => null);
+      await removeUntrackedDeployKey(project, row.externalId, fetcher, "rotation");
     }
     if (isUniqueViolation(err)) {
       throw new HttpError(409, "This project already has an active key of this kind. Revoke it first.", "conflict");

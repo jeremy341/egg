@@ -13,11 +13,7 @@ import { dispatchDeploymentEvent } from "@/server/webhooks";
 /** Only deploys that became ready this recently are checked. Older ones were never due, so they stay unchecked. */
 const LOOKBACK_MS = 60 * 60_000;
 
-/**
- * Run the before/after comparison for production deploys that became ready at
- * least 15 minutes ago and have not been compared yet. Called from the monitor
- * pass, so it uses the same once-a-minute health checks. Returns how many were checked.
- */
+/** Compare production deploys after a 15-minute window using the monitor's health checks. */
 export async function runPostDeployChecks(now = new Date()): Promise<number> {
   const db = await getDb();
   const due = await db

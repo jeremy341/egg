@@ -206,12 +206,7 @@ export async function envForDeployment(
   return resolveEnvReferences(merged);
 }
 
-/**
- * The project's Docker build arguments, sealed at rest and opened only here.
- * One undecryptable value is skipped with a warning, like envForDeployment:
- * a lost secret must not stop every deployment, and an ARG Docker never sees
- * fills with the Dockerfile's own default.
- */
+/** Open Docker build arguments only for this build; skip undecryptable values so Docker can use its defaults. */
 async function buildArgsForDeployment(project: Project): Promise<Record<string, string>> {
   if (project.deploymentMode !== "dockerfile" || !project.buildArgs) return {};
   let args: unknown;
@@ -236,12 +231,7 @@ async function buildArgsForDeployment(project: Project): Promise<Record<string, 
   return out;
 }
 
-/**
- * Read a Dockerfile from this deployment's local clone, so its FROM images can
- * be matched against the project's stored registry credentials. An unreadable,
- * oversized or escaping path yields no text, and so no logins; the build then
- * simply reports whatever the pull is missing.
- */
+/** Match Dockerfile base images to stored credentials; unreadable or escaping files receive no credentials. */
 function dockerfilePullAuthText(workDir: string, rootDir: string, dockerfilePath: string | null): string {
   // An upload-sourced build has no local clone to read from.
   if (!workDir) return "";
@@ -264,14 +254,8 @@ function appMemoryMb(hostMb: number | undefined, projectMb: number | null): numb
   return Number.isFinite(ceiling) ? ceiling : undefined;
 }
 
-/**
- * Move a deployment to a new state. A canceled deployment stays canceled: the
- * cancel button writes the state straight to the database while this worker is
- * mid-step, so a later "deploying" or "ready" must not overwrite it. Returns
- * false when the move was refused for that reason. `released` is for a release
- * that is already live: it is finished as ready even if a cancel arrived late,
- * because "canceled" on a running release would hide it from rollback.
- */
+/** Preserve cancellation across worker state updates. Once live, a release finishes as ready so it
+ * remains available for rollback even if cancellation arrived late. */
 async function setState(
   id: string,
   state: Deployment["state"],
@@ -309,13 +293,8 @@ async function setState(
   return true;
 }
 
-/**
- * Fire-and-forget commit-status reporting on the source provider, mirroring a
- * deployment's state onto the commit it built. GitHub and generic repositories
- * have no status API here, and a project without a commit reports nothing. A
- * failed report must never change the deployment's own outcome, so every
- * failure is only logged.
- */
+/** Report deployment state to supported source providers. Status failures are logged and never change
+ * the deployment outcome. */
 async function reportCommitStatusForDeployment(id: string, state: "pending" | "success" | "failure"): Promise<void> {
   try {
     const db = await getDb();
@@ -340,12 +319,7 @@ async function reportCommitStatusForDeployment(id: string, state: "pending" | "s
   }
 }
 
-/**
- * Fire-and-forget image scan of a release that just went live. The scan opens
- * its own session and stores one bounded Trivy report; a missing scanner
- * stores nothing, and any failure is only logged — it must not turn a live
- * release back into an error.
- */
+/** Scan live releases asynchronously; scanner failures are logged and never change deployment success. */
 async function scanDeploymentImage(project: Project, deploymentId: string, imageRef: string): Promise<void> {
   try {
     await scanProjectImage({ project, deploymentId, imageRef });
@@ -378,8 +352,8 @@ async function beginActivation(id: string): Promise<boolean> {
   return moved.length === 1;
 }
 
-/** Run a script on the container, streaming output into the log. */
-async function run(
+/** Run a remote script and stream output into the deployment log. */
+async function runRemoteScript(
   session: NestSession,
   log: DeploymentLogger,
   label: string,
@@ -387,22 +361,22 @@ async function run(
   timeoutMs = 120_000,
   signal?: AbortSignal
 ) {
-  const res = await session.script(script, {
+  const result = await session.script(script, {
     timeoutMs,
     signal,
     outputTailBytes: 65536,
     onLine: (l, stream) => (stream === "stderr" ? log.warn(l) : log.info(l)),
   });
-  if (res.code === remote.NOT_OURS_EXIT) {
+  if (result.code === remote.NOT_OURS_EXIT) {
     // Something on the container is not ours. The script says what, in plain words.
     throw new DeployError(
-      res.stderr.trim().slice(0, 300) || `${label} stopped: it would overwrite something Egg did not create.`
+      result.stderr.trim().slice(0, 300) || `${label} stopped: it would overwrite something Egg did not create.`
     );
   }
-  if (res.code !== 0) {
-    throw new DeployError(`${label} failed (exit ${res.code}).`);
+  if (result.code !== 0) {
+    throw new DeployError(`${label} failed (exit ${result.code}).`);
   }
-  return res;
+  return result;
 }
 
 async function getProbe(session: NestSession, server: ServerRow): Promise<NestProbe> {
@@ -853,8 +827,8 @@ export async function runDeployJob(
     const preflight = deps.preflight ? deps.preflight(session) : sessionPreflight(session);
     // Look at the container before anything is uploaded or created: one fix line, nothing changed.
     await checkContainerReady({ preflight, needs, home, slug: project.slug, log, signal });
-    await run(session, log, "Preparing folders", remote.prepareDirs(home, project.slug, scope), 120_000, signal);
-    await run(session, log, "Checking the service name", remote.guardUnitFree(deps.unitDir, unitInfo.unit, project.slug, scope), 120_000, signal);
+    await runRemoteScript(session, log, "Preparing folders", remote.prepareDirs(home, project.slug, scope), 120_000, signal);
+    await runRemoteScript(session, log, "Checking the service name", remote.guardUnitFree(deps.unitDir, unitInfo.unit, project.slug, scope), 120_000, signal);
 
     // Install and build in the new release folder, under a cap, while the running app keeps serving.
     // Docker modes build the image (or prepare the Compose stack) in the same scope and watchdog.
@@ -1021,7 +995,7 @@ export async function runDeployJob(
     if (dep.env === "preview") {
       await session.writeFile(`${deps.unitDir}/${unitInfo.unit}`, unitFile, "644", { signal });
       previewUnitWritten = true;
-      await run(session, log, "Registering the service", remote.installUnit(deps.unitDir, unitInfo.unit), 120_000, signal);
+      await runRemoteScript(session, log, "Registering the service", remote.installUnit(deps.unitDir, unitInfo.unit), 120_000, signal);
       throwIfCanceled(signal);
     }
 
@@ -1035,16 +1009,16 @@ export async function runDeployJob(
     if (dep.env === "production") {
       await session!.writeFile(`${deps.unitDir}/${unitInfo.unit}`, unitFile, "644");
       productionUnitWritten = true;
-      await run(session!, log, "Registering the service", remote.installUnit(deps.unitDir, unitInfo.unit));
+      await runRemoteScript(session!, log, "Registering the service", remote.installUnit(deps.unitDir, unitInfo.unit));
       if (dockerMode) {
         if (composeMode && composeAux.length > 0) {
-          await run(
+          await runRemoteScript(
             session!, log, "Starting the Compose services",
             remote.dockerComposeUpScript({ composeFile: composePaths.canonical, project: composeProject, services: composeAux }),
             300_000
           );
         }
-        await run(
+        await runRemoteScript(
           session!, log, "Switching the release",
           remote.dockerActivationScript({
             unit: unitInfo.unit,
@@ -1054,7 +1028,7 @@ export async function runDeployJob(
           })
         );
       } else {
-        await run(
+        await runRemoteScript(
           session!, log, "Switching the release",
           remote.activateProduction({
             home,
@@ -1069,13 +1043,13 @@ export async function runDeployJob(
       productionActivated = true;
     } else if (dockerMode) {
       if (composeMode && composeAux.length > 0) {
-        await run(
+        await runRemoteScript(
           session!, log, "Starting the Compose services",
           remote.dockerComposeUpScript({ composeFile: composePaths.canonical, project: composeProject, services: composeAux }),
           300_000
         );
       }
-      await run(
+      await runRemoteScript(
         session!, log, "Starting the preview",
         remote.dockerActivationScript({
           unit: unitInfo.unit,
@@ -1085,7 +1059,7 @@ export async function runDeployJob(
         })
       );
     } else {
-      await run(session!, log, "Starting the preview", remote.startUnit(unitInfo.unit));
+      await runRemoteScript(session!, log, "Starting the preview", remote.startUnit(unitInfo.unit));
     }
     }, recordStage);
 
@@ -1107,7 +1081,7 @@ export async function runDeployJob(
       await logJournal(session, log, unitInfo.unit);
       if (dep.env === "production" && previous) {
         log.warn("Reverting to the previous release");
-        await run(
+        await runRemoteScript(
           session,
           log,
           "Reverting",
@@ -1337,7 +1311,7 @@ export async function runRollbackJob(
           throw new DeployError("The Compose form of that release could not be read. Deploy the branch again instead.");
         }
         if (aux.length > 0) {
-          await run(
+          await runRemoteScript(
             session, log, "Starting the Compose services",
             remote.dockerComposeUpScript({ composeFile: composePaths.canonical, project: composeProject, services: aux }),
             300_000
@@ -1346,7 +1320,7 @@ export async function runRollbackJob(
       }
       const createExtras = await composeCreateExtras(dep.releaseId, true);
       const container = remote.dockerContainerName(project.slug, undefined, scope);
-      await run(
+      await runRemoteScript(
         session,
         log,
         "Switching the release",
@@ -1371,7 +1345,7 @@ export async function runRollbackJob(
         })
       );
     } else {
-      await run(
+      await runRemoteScript(
         session,
         log,
         "Switching the release",
@@ -1390,7 +1364,7 @@ export async function runRollbackJob(
       await logJournal(session, log, unit);
       if (previous) {
         log.warn("Restoring the release that was live before");
-        await run(
+        await runRemoteScript(
           session,
           log,
           "Restoring",

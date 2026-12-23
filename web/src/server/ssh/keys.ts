@@ -22,11 +22,7 @@ export function fingerprintOfPublicKey(publicKeyLine: string): string {
   return fingerprintOfBlob(key.getPublicSSH());
 }
 
-/**
- * ssh2 drops leading zero bytes from the raw ed25519 public key, so about one key in 256
- * comes out as a 31-byte key that neither ssh2 nor OpenSSH can read. Draw again until the
- * pair parses.
- */
+/** Retry pairs that ssh2 parses as a 31-byte key because it drops a leading zero byte. */
 export function generateEd25519Pair(comment?: string): { public: string; private: string } {
   for (;;) {
     const pair = utils.generateKeyPairSync("ed25519", comment ? { comment } : undefined);
@@ -34,11 +30,8 @@ export function generateEd25519Pair(comment?: string): { public: string; private
   }
 }
 
-/**
- * A dedicated ed25519 key for exactly one purpose: one Nest server login, one
- * repository deploy key, or one personal key. It is never reused for another
- * user or service, so removing it where it was installed revokes its access.
- */
+/** Generate a dedicated key for one server, deploy key, or personal account; never reuse it across
+ * users or services so removing it revokes only its own access. */
 export function generateServerKey(comment: string): GeneratedKey {
   const pair = generateEd25519Pair(comment);
   return {

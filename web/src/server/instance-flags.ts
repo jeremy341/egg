@@ -87,10 +87,7 @@ export async function setFlag(key: string, value: unknown, adminUserId: string):
   return { key, value: normalizedValue };
 }
 
-/**
- * True while nobody administers this instance: no account named by SECURITY_REPORT_ADMIN_ID and no granted
- * administrator. Such an instance is waiting for its owner to claim it with the setup token.
- */
+/** True until an environment-configured or granted administrator exists. */
 export async function instanceUnclaimed(): Promise<boolean> {
   if (instanceAdminId()) return false;
   const db = await getDb();
@@ -98,11 +95,7 @@ export async function instanceUnclaimed(): Promise<boolean> {
   return !any;
 }
 
-/**
- * Block new account provisioning when closed, or consume an email-matched invite in invite-only mode.
- * The administrator's `signups_enabled` switch also closes it. An unclaimed instance lets its owner create the
- * first account needed to claim it, and only that one while signups are restricted.
- */
+/** Applies signup mode and invite checks; an unclaimed instance admits only the first account needed to claim it. */
 export async function assertSignupsEnabled(context?: {
   tx?: SignupInviteWriter;
   email?: string | null;

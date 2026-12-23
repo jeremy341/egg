@@ -18,14 +18,14 @@ export async function inspectRepositoryDrift(userId: string, projectId: string, 
   }
   const branch = assertGitRef(project.productionBranch);
   const token = project.installationId ? await installationToken(project.installationId) : null;
-  const res = await fetcher(`https://api.github.com/repos/${project.repoFullName}/commits/${encodeURIComponent(branch)}`, {
+  const response = await fetcher(`https://api.github.com/repos/${project.repoFullName}/commits/${encodeURIComponent(branch)}`, {
     headers: token ? headers(token) : { accept: "application/vnd.github+json", "user-agent": "egg" },
     signal: AbortSignal.timeout(10_000), cache: "no-store", redirect: "error",
   });
-  if (!res.ok) throw new HttpError(502, `GitHub could not verify the branch (${res.status}). Reconnect repository access if needed.`, "upstream");
-  const data = await res.json() as { sha?: unknown };
-  if (typeof data.sha !== "string") throw new HttpError(502, "GitHub returned an invalid commit.", "upstream");
-  const headSha = assertGitSha(data.sha);
+  if (!response.ok) throw new HttpError(502, `GitHub could not verify the branch (${response.status}). Reconnect repository access if needed.`, "upstream");
+  const commit = await response.json() as { sha?: unknown };
+  if (typeof commit.sha !== "string") throw new HttpError(502, "GitHub returned an invalid commit.", "upstream");
+  const headSha = assertGitSha(commit.sha);
   const db = await getDb();
   const current = await db.select({ sha: schema.deployments.commitSha }).from(schema.deployments)
     .where(and(eq(schema.deployments.projectId, projectId), eq(schema.deployments.env, "production"), eq(schema.deployments.isCurrent, true)))

@@ -6,12 +6,7 @@ import { HttpError, notFound } from "@/server/http";
 import { orgRoleOf } from "@/server/organizations";
 import { assertProjectAccess } from "@/server/permissions";
 
-/**
- * Project members, with the roles from permissions.ts: admin (everything),
- * member (view and edit), viewer (view). Only a project admin manages members.
- * On an organization project the person must already belong to the organization;
- * removing them from the organization removes their access regardless.
- */
+/** Project roles grant admin, edit, or view access; organization members must remain in the organization. */
 
 export type ProjectMemberRow = { userId: string; name: string; email: string | null; role: ProjectRole; addedAt: Date };
 
@@ -30,7 +25,6 @@ async function projectRow(projectId: string) {
   return row;
 }
 
-/** Everyone with a project role. Anyone who can view the project can see the list. */
 export async function listProjectMembers(actorId: string, projectId: string): Promise<ProjectMemberRow[]> {
   await assertProjectAccess(actorId, projectId, "view");
   const db = await getDb();
@@ -48,11 +42,7 @@ export async function listProjectMembers(actorId: string, projectId: string): Pr
     .orderBy(schema.projectMembers.createdAt);
 }
 
-/**
- * Add a person by their account email. Unknown email: 404. The owner cannot be
- * added (they already have every level). On an organization project the person
- * must already be in the organization.
- */
+/** Adds an existing account; org projects require membership and the owner cannot be added as a member. */
 export async function addProjectMember(
   actorId: string,
   projectId: string,

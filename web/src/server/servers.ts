@@ -198,13 +198,8 @@ export async function rotateServerKey(userId: string, serverId: string) {
 /** What the owner chose in the disconnect confirmation. Keeping the projects is the default. */
 export const disconnectBody = z.object({ deleteProjects: z.boolean().default(false) });
 
-/**
- * Disconnect a server. Terminals opened with its key close and Egg's key is
- * removed either way. The projects are the owner's call: by default they are
- * kept, still tied to the server record, and stop being managed until the
- * same Nest account is connected again. With `deleteProjects` they, their
- * deployments and logs are removed along with the server record.
- */
+/** Disconnect and remove Egg's key. Keep projects by default, or delete their records and logs when
+ * `deleteProjects` is set. */
 export async function deleteServer(
   userId: string,
   serverId: string,
@@ -299,15 +294,8 @@ export async function deleteServer(
 /** A SHA256 host key fingerprint as `ssh-keygen -l` prints it. */
 export const HOST_KEY_FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}$/;
 
-/**
- * Open an SSH session using the stored key and pinned host key. A server whose
- * host key has not been confirmed has no pinned key, and nothing connects to it
- * until the owner has confirmed the fingerprint: `confirmHostKey` is that
- * fingerprint, as the owner saw it. The connection must present exactly that key,
- * and only then is it recorded. Without a confirmation an unpinned server is
- * refused, so a deploy, a file change or a shell can never be the first
- * connection that trusts whatever answered.
- */
+/** Connect only after the owner confirms the host fingerprint, then require SSH to present that exact
+ * key before any deploy, file change, or shell trusts the server. */
 export async function connectToServer(
   server: ServerRow,
   opts: { confirmHostKey?: string; allowDuringCleanup?: boolean; cleanupExecutor?: boolean; adoptionExecutor?: boolean } = {}
@@ -419,13 +407,8 @@ export type TestResult =
   /** First connection: the owner has to confirm `hostKey` before anything else is sent. */
   | { ok: false; error: string; kind: "host-key-unconfirmed"; hostKey: string };
 
-/**
- * Connect, probe the container and save the outcome. The first time, the host
- * key is not trusted on sight: the call reaches the host, reports its
- * fingerprint and stops. The owner confirms it (the same call with
- * `confirmHostKey` set to what they saw) and only then is it pinned. Never
- * throws for connection problems; they are returned.
- */
+/** Probe and report an unconfirmed host fingerprint first; pin it only after the owner confirms the
+ * exact value. Connection failures are returned. */
 export async function testServer(
   userId: string,
   serverId: string,

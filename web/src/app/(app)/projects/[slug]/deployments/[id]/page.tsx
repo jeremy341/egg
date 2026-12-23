@@ -16,6 +16,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/server/auth/current";
 import { deploymentTimeline } from "@/server/deployment-timeline";
+import { HttpError } from "@/server/http";
 import { deploymentLogs } from "@/server/projects";
 import { deploymentView } from "@/server/queries";
 
@@ -41,8 +42,9 @@ async function Content({ params }: Props) {
   let data;
   try {
     data = await deploymentView(user.id, id);
-  } catch {
-    notFound();
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) notFound();
+    throw error;
   }
   const { deployment: d, project, domains, postDeployCheck, postDeployWaiting } = data;
   if (project.slug !== slug) notFound();

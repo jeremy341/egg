@@ -1,15 +1,7 @@
 import { promises as dns } from "node:dns";
 import { isIP } from "node:net";
 
-/**
- * Guards for server-side requests to user-supplied hostnames (SSRF).
- *
- * A request is only allowed when every address the name resolves to is a
- * public, globally routable address. Loopback, private, link-local, carrier
- * grade NAT, documentation, multicast and reserved ranges are all refused, and
- * so are IPv6 forms that embed an IPv4 address (mapped, NAT64, 6to4) when the
- * embedded address is not public.
- */
+/** SSRF guard: only globally routable addresses are allowed, including IPv6 forms that embed IPv4. */
 
 function parseV4(ip: string): number[] | null {
   const parts = ip.split(".");
@@ -126,13 +118,7 @@ export class UnsafeAddressError extends Error {
   }
 }
 
-/**
- * Resolve a hostname and return the address to connect to. Throws
- * UnsafeAddressError if it resolves to nothing, or to any address that is not
- * public (one bad record is enough to refuse, so a mixed answer cannot be used
- * to reach an internal host). Connect to the returned address, not the name, so
- * a second lookup cannot return something different (DNS rebinding).
- */
+/** Rejects mixed or non-public DNS answers and returns the checked IP to prevent a second lookup rebinding. */
 export async function resolvePublicAddress(
   host: string,
   lookup: Lookup = defaultLookup

@@ -75,15 +75,32 @@ export function normalizePush(kind: ProviderKind, headers: Headers, body: string
   const event = header(headers, github ? "x-github-event" : gitlab ? "x-gitlab-event" : "x-forgejo-event") ?? (!github && !gitlab ? header(headers, "x-gitea-event") : undefined);
   const deliveryId = header(headers, github ? "x-github-delivery" : gitlab ? "x-gitlab-event-uuid" : "x-forgejo-delivery") ?? (!github && !gitlab ? header(headers, "x-gitea-delivery") : undefined);
   if (event !== (gitlab ? "Push Hook" : "push") || !deliveryId || deliveryId.length > 256) return null;
-  let value: unknown;
-  try { value = JSON.parse(body.toString()); } catch { return null; }
-  if (!value || typeof value !== "object") return null;
-  const data = value as Record<string, unknown>;
-  const repo = data.repository && typeof data.repository === "object" ? data.repository as Record<string, unknown> : {};
-  const project = data.project && typeof data.project === "object" ? data.project as Record<string, unknown> : {};
-  const repository = gitlab ? project.path_with_namespace : repo.full_name;
-  if (typeof repository !== "string" || !/^[^\s/]+(?:\/[^\s/]+)+$/.test(repository) || typeof data.ref !== "string" || !data.ref.startsWith("refs/heads/") || data.ref.length <= 11 || typeof data.after !== "string" || !/^[a-f0-9]{40}$/i.test(data.after) || /^0+$/.test(data.after)) return null;
-  return { deliveryId, repository, branch: data.ref.slice(11), commit: data.after };
+  let payload: unknown;
+  try { payload = JSON.parse(body.toString()); } catch { return null; }
+  if (!payload || typeof payload !== "object") return null;
+  const pushPayload = payload as Record<string, unknown>;
+  const repositoryPayload =
+    pushPayload.repository && typeof pushPayload.repository === "object"
+      ? pushPayload.repository as Record<string, unknown>
+      : {};
+  const projectPayload =
+    pushPayload.project && typeof pushPayload.project === "object"
+      ? pushPayload.project as Record<string, unknown>
+      : {};
+  const repository = gitlab ? projectPayload.path_with_namespace : repositoryPayload.full_name;
+  const ref = pushPayload.ref;
+  const commit = pushPayload.after;
+  if (
+    typeof repository !== "string" ||
+    !/^[^\s/]+(?:\/[^\s/]+)+$/.test(repository) ||
+    typeof ref !== "string" ||
+    !ref.startsWith("refs/heads/") ||
+    ref.length <= 11 ||
+    typeof commit !== "string" ||
+    !/^[a-f0-9]{40}$/i.test(commit) ||
+    /^0+$/.test(commit)
+  ) return null;
+  return { deliveryId, repository, branch: ref.slice(11), commit };
 }
 
 export function verifiedPush(kind: ProviderKind, headers: Headers, body: string | Buffer, secret: string): PushEvent | null {

@@ -2,16 +2,8 @@ import { SH_MARKER_HELPERS, isValidSlug } from "@/server/deploy/layout";
 import { PORTS_SNIPPET, parseNetstatLine, parseSsLine } from "@/server/ssh/inventory-probe";
 import { shellQuote } from "@/server/ssh/connection";
 
-/**
- * A read-only look at one project's place on a container, before anything is
- * written there: is its service name, folder or port already taken, and is the
- * same repository already running by hand? Like the inventory probe it only
- * reads, and its output is tab-separated lines that parseAdoption turns into a
- * plain object, so the parsing is testable without a container.
- *
- * Never emitted: command lines, environment, file contents or git remote URLs
- * (a remote can carry a token). Only names, pids and home-relative paths.
- */
+/** Read-only adoption checks report resource conflicts without exposing command lines, environment,
+ * file contents, or remote URLs that may contain credentials. */
 
 export type AdoptionProbeArgs = {
   /** Where Egg installs units. */

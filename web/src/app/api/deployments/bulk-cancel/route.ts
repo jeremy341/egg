@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_BULK, cancelPreview, runBulk } from "@/server/deployments-bulk";
+import { MAX_BULK, cancelPreview, runBulkDeploymentActions } from "@/server/deployments-bulk";
 import { authed, handle, ok, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
 
@@ -13,6 +13,6 @@ export const POST = handle(async (req) => {
   // dedicated per-item bucket so one request cannot open up to MAX_BULK sessions in one minute.
   enforceRateLimit("sshCall", user.id);
   for (let i = 0; i < ids.length; i++) enforceRateLimit("bulkSsh", user.id);
-  const results = await runBulk(ids, (id) => cancelPreview(user.id, id));
+  const results = await runBulkDeploymentActions(ids, (id) => cancelPreview(user.id, id));
   return ok({ results });
 });

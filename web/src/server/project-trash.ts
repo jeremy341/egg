@@ -13,12 +13,7 @@ export const TRASH_KEEP_MS = 30 * 86_400_000;
 type Tx = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
 type Row = Record<string, unknown>;
 
-/**
- * What a deleted app is restored from: its own row and the rows that cascade from
- * it. Sealed fields stay sealed, and the ids are kept so the rows point back at
- * the same project. Scheduled jobs, deployment history and env vars are kept;
- * analytics, samples, alert history and deployment logs are not.
- */
+/** Restore the project and selected child rows with sealed fields and ids intact; omit analytics and log history. */
 export type TrashSnapshot = {
   project: Row;
   envVars: Row[];
@@ -57,11 +52,7 @@ export function decodeSnapshot(text: string): TrashSnapshot {
 }
 
 
-/**
- * Move a project out of the live tables and into the trash, inside the caller's
- * transaction. Deleting the project row cascades to its deployments and env vars,
- * so the snapshot is taken first.
- */
+/** Snapshot before deleting the live project row, since cascades remove deployments and environment rows. */
 export async function moveProjectToTrash(tx: Tx, userId: string, project: ProjectRow, now = new Date()) {
   const deployments = await tx.select().from(schema.deployments).where(eq(schema.deployments.projectId, project.id));
   const envVars = await tx.select().from(schema.envVars).where(eq(schema.envVars.projectId, project.id));
@@ -137,12 +128,7 @@ export async function listTrashedProjects(userId: string): Promise<TrashedProjec
 }
 
 
-/**
- * Put a trashed app back with its rows. A name, port, webhook or domain that
- * another app has taken since then is refused, so nothing is overwritten.
- * Records come back, but the service on the server does not: an app removed
- * from the server must be deployed again.
- */
+/** Restore records only if names, ports, webhooks, and domains remain free; remote services must be redeployed. */
 export async function restoreTrashedProject(userId: string, projectId: string): Promise<ProjectRow> {
   const db = await getDb();
   const trashed = await db

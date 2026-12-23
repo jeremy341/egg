@@ -7,18 +7,9 @@ import { getDb, schema } from "@/server/db";
 import { getReadableProject } from "@/server/projects";
 import { MIN_SAMPLE } from "@/server/stats";
 
-/**
- * Opt-in analytics events: clicks, time on page, funnel goals, custom events
- * (a name and an optional value), speed measurements and the live view heartbeat.
- *
- * Click and time events store the project and the UTC day, and a short label or
- * a time bucket. They store no visitor id, no timestamp, no IP address, no
- * cookie and no browser details. A goal event (a funnel step the owner named)
- * also stores the same daily salted visitor hash a page view has, and the time,
- * because a funnel has to count a visitor once and in order. A custom event stores
- * its name, its value and the day. A speed summary stores a declared route template,
- * the time and rounded measurements. A heartbeat stores the project, the time and
- * the salted retention code, and is deleted after an hour.
+/** Opt-in events store daily labels or values; goals use the daily visitor hash and live view the retention code.
+ * Vitals keep declared routes and rounded values. No IP, cookie or browser details are stored.
+ * Heartbeats expire after an hour.
  */
 
 export const TIME_BUCKETS = ["lt10", "10-60", "60-300", "gt300"] as const;
@@ -83,12 +74,7 @@ function overLimit(key: string, now: number): boolean {
   return w.n > WINDOW_MAX;
 }
 
-/**
- * Record one report from the script: a page view (the default) or, when the
- * project has switched the feature on, a click, time, goal, custom event,
- * speed summary or heartbeat. Any other report is dropped, and so is one
- * for a switch that is off.
- */
+/** Store only page views and event types enabled for the project. */
 export async function recordHit(
   key: string,
   raw: unknown,
@@ -107,9 +93,7 @@ export async function recordHit(
   // (UNKNOWN_IP) must not throttle the whole project as a single visitor.
   const hold = who.ip === UNKNOWN_IP ? null : `${projectId}|${who.ip}`;
   const t = now.getTime();
-  // The per-project cap bounds the total whatever the addresses (it is the only
-  // rule with none of them trusted); the per-address one keeps a single visitor
-  // from using a project's whole minute.
+  // The project cap also applies when proxy addresses are untrusted; the other cap limits one visitor.
   const atCapacity = () => overProjectWriteLimit(projectId, t) || (hold ? overLimit(hold, t) : false);
   const e = parsed.data;
   const day = now.toISOString().slice(0, 10);

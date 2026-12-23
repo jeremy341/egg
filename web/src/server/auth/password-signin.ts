@@ -7,11 +7,7 @@ import { hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-pass
 import { revokeOtherSessions } from "@/server/account";
 import { mailConfigured } from "@/server/mail";
 
-/**
- * Optional password sign-in. Each person turns it on for their own account; it is
- * off until then. Only a salted scrypt hash of the password and of the recovery
- * key is stored. The credential row is the switch: no row means off.
- */
+/** Password sign-in is opt-in per account; only salted scrypt hashes are stored. */
 
 /** The one message for a wrong password or recovery key, known or unknown account. */
 export const PASSWORD_AUTH_ERROR = "That password or recovery key is not right.";
@@ -70,19 +66,7 @@ export function signInEnvironment(): SignInEnvironment {
   };
 }
 
-/**
- * The lockout rule. A password may be turned off only while the account has
- * another way to sign in:
- * - a Hack Club account (any id that is not `dev:`, `local:`, `pw:` or `oidc:`) needs Hack Club
- *   sign-in to be set up on this installation;
- * - an account made with an email and a password (`pw:`) has no other way, so it is never allowed;
- * - an OpenID Connect account (`oidc:`) needs the provider to be set up on this installation;
- * - a development account (`dev:`) needs the development sign-in, which exists
- *   only with DEV_LOGIN, outside production, and with local mode off (local
- *   mode puts a password in front of it);
- * - an account that signs in with a code sent by email (`em:`) needs that sign-in to be on;
- * - the local-mode owner (`local:`) has no other way, so it is never allowed.
- */
+/** A password can be disabled only when another configured sign-in method remains available. */
 export function hasOtherSignIn(user: { hackClubId: string }, env: SignInEnvironment): boolean {
   if (user.hackClubId.startsWith("local:") || user.hackClubId.startsWith("pw:")) return false;
   if (user.hackClubId.startsWith("em:")) return env.emailCode === true;
@@ -214,11 +198,7 @@ export function decoyPasswordHash(): Promise<string> {
 
 export type PasswordAccount = { userId: string; credential: PasswordCredential };
 
-/**
- * Find the account whose email matches and whose password or recovery key
- * checks out. Unknown email, no password turned on, and a wrong secret all give
- * null after the same hashing work, so the result does not reveal which it was.
- */
+/** Unknown accounts and wrong secrets return the same result after the same hashing work. */
 export async function authenticatePasswordAccount(
   email: string,
   proof: { password?: string; recoveryKey?: string }

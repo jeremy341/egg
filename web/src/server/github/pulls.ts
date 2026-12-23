@@ -7,15 +7,8 @@ import { GithubError, headers, installationToken } from "@/server/github/app";
 import { withServerSession } from "@/server/servers";
 import { probeSession } from "@/server/ssh/probe";
 
-/**
- * Pull-request previews.
- *
- * A same-repository pull request builds as a preview like any other branch.
- * This module adds the parts that belong to the pull request itself: one
- * comment that is updated in place as previews finish, and cleanup when the
- * pull request closes. Pull requests from forks are never built, because that
- * would run a stranger's code with the project's environment variables.
- */
+/** Same-repository pull requests use preview builds and an updated-in-place status comment. Forks are
+ * excluded so untrusted code never runs with project environment variables. */
 
 const API = "https://api.github.com";
 const MARKER = "<!-- egg-preview -->";
@@ -23,11 +16,7 @@ const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 type FetchLike = typeof fetch;
 
-/**
- * The comment text. It is visible to everyone who can read the repository, so
- * it carries no error output, no server name and no environment values: just
- * the state, the commit and a link that only the project's owner can open.
- */
+/** Public comment text contains only state, commit, and an owner-only link. */
 export function previewComment(args: {
   projectName: string;
   branch: string;
@@ -123,11 +112,7 @@ export async function commentDeploymentOnPr(deploymentId: string, fetchImpl: Fet
   }
 }
 
-/**
- * A pull request closed: stop anything of its still building and remove the
- * previews it left on the server. Canceled rows retain cleanup intent across
- * worker completion and restarts; the monitor retries unfinished removals.
- */
+/** Closing a pull request cancels builds and queues preview cleanup for monitor retries. */
 export async function closePullRequestPreviews(projectId: string, prNumber: number) {
   const db = await getDb();
   const project = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get();

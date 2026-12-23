@@ -24,13 +24,8 @@ export type ProjectDeleteDeps = {
   removeRemote?: (userId: string, projectId: string, opts: { deleteData: boolean }) => Promise<void>;
 };
 
-/**
- * Delete a project, optionally removing its service and releases from the Nest server first.
- *
- * With `remote`, a cleanup row is written before anything touches the server. Every path that
- * starts work checks that row, so no deployment can be queued between the check and the removal.
- * If the removal fails, the row is deleted again and the project records stay.
- */
+/** Optionally clean remote resources before deleting a project; the cleanup row blocks new deploys
+ * until removal succeeds, and is rolled back on failure. */
 export async function deleteProject(
   userId: string,
   projectId: string,

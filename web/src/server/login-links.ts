@@ -40,11 +40,7 @@ export async function createLoginLink(
 /** Links minted by the host CLI carry this creator; only those start a freshly authenticated session. */
 export const HOST_CLI_CREATOR = "host-cli";
 
-/**
- * Atomically spend a link. The conditional update lets at most one concurrent request win.
- * `hostIssued` is true only for a link made on the host: a link an administrator made in the app
- * signs the person in but does not count as a fresh sign-in, so it cannot unlock sensitive steps.
- */
+/** Links are single-use; only host-issued links count as fresh sign-ins for sensitive steps. */
 export async function redeemLoginLinkDetailed(token: string): Promise<{ userId: string; hostIssued: boolean } | null> {
   if (!token || token.length > 200) return null;
   const db = await getDb();

@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
-import { assertInstallationOwned } from "@/server/github/app";
+import { assertInstallationOwned, GithubError } from "@/server/github/app";
 import { isRepoFullName, repoVisibility, type RepoVisibility } from "@/server/github/visibility";
 import { HttpError } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
@@ -10,21 +10,8 @@ import { uiState } from "@/lib/status";
 import { PUBLIC_FALLBACK_NAME } from "@/lib/preferences";
 import { publicNamesFor } from "@/server/preferences";
 
-/**
- * The deployments feed on the public Egg homepage.
- *
- * What is public, and nothing more: the first line of the commit message, the short commit, the
- * branch, the state, the environment, the time, the repository's public `owner/name`, and the owner's
- * public name (their display name, or "Someone" when they have turned the switch off or have no display
- * name; never their Hack Club name). No project id, server, port, user id, email, environment variable,
- * error text or log ever enters this module's output.
- *
- * A project is listed only when ALL of these hold, checked again every time the feed is built:
- *  - its owner switched `homepageFeed` on (off by default, owner only);
- *  - it was imported through the GitHub App, so Egg can ask GitHub about the repository;
- *  - GitHub says the repository is public right now. A private, internal, renamed, unreachable or
- *    unknown repository is never listed, so making a repository private removes it within the
- *    feed's cache time (60 seconds).
+/** Public homepage feed with an explicit field allowlist.
+ * Only opted-in projects with a GitHub App repository verified as public are listed; private data stays out.
  */
 
 /** How many rows the homepage feed holds. */
@@ -194,9 +181,7 @@ function refusal(repo: string, v: RepoVisibility): HttpError {
 }
 
 /**
- * Switch the homepage listing on or off. Owner only (anyone else, a collaborator included, gets the
- * same "not found" as for any project they do not own). Switching on needs a GitHub App
- * repository that GitHub confirms is public right now; switching off always works.
+ * Owner-only opt-in. Enabling requires a public GitHub App repository; disabling always works.
  */
 export async function setHomepageFeed(
   userId: string,
@@ -211,13 +196,14 @@ export async function setHomepageFeed(
     if (!project.repoFullName || project.installationId === null || !isRepoFullName(project.repoFullName)) {
       throw new HttpError(
         409,
-        "Only a project imported through the GitHub App can be shown on the homepage, because Egg has to confirm with GitHub that the repository is public.",
+        "Import the project through the GitHub App so Egg can verify that the repository is public.",
         "repo_not_checkable"
       );
     }
     try {
       await assertInstallationOwned(userId, project.installationId);
-    } catch {
+    } catch (error) {
+      if (!(error instanceof GithubError)) throw error;
       throw new HttpError(403, "That GitHub installation is not linked to your account.", "forbidden");
     }
     const v = await (options.visibility ?? repoVisibility)(project.installationId, project.repoFullName).catch(

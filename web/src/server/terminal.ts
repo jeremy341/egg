@@ -9,16 +9,8 @@ import { probeSession } from "@/server/ssh/probe";
 import type { ShellHandle } from "@/server/ssh/shell";
 import { serverAddress } from "@/lib/site";
 
-/**
- * Terminal sessions: an interactive shell on a user's container, held in this
- * process's memory and driven from the browser over HTTP (see
- * app/api/projects/[id]/terminal).
- *
- * This is a root shell in a browser, so everything here is conservative:
- * one session per user per project, a session id nobody can guess, server
- * enforced idle and total limits, an owner check on every call, and a log of
- * when a session opened and closed. Keystrokes and output are never logged.
- */
+/** Browser terminal sessions run a root shell, so every call checks ownership and enforces idle and total
+ * limits. Keystrokes and output are never logged. */
 
 export const TERMINAL_LIMITS = {
   /** No input for this long ends the session. */
@@ -380,11 +372,7 @@ export class TerminalManager {
     void this.end(session, "closed");
   }
 
-  /**
-   * Output since byte offset `since`, for callers that poll instead of
-   * streaming. Not activity (reading must not keep a session alive). The buffer
-   * holds the last 64 KB; a caller that waited too long is told it missed some.
-   */
+  /** Read from a byte offset without extending the idle deadline; report when the 64 KB buffer was overrun. */
   read(userId: string, projectId: string, sessionId: string, since: number): TerminalRead {
     this.forgetOld();
     const gone = this.closedMemory.get(sessionId);
@@ -409,11 +397,7 @@ export class TerminalManager {
     return { data: bytes, offset: from + whole, start, missed, ended: null, expiresAt: this.deadline(s) };
   }
 
-  /**
-   * Listen to a session's output. The reply starts with the buffered tail so a
-   * reload resumes, then everything after it. A session that already ended
-   * answers with its reason for a short while.
-   */
+  /** Stream from the buffered tail so reloads resume; recently closed sessions return their close reason. */
   subscribe(userId: string, projectId: string, sessionId: string, sub: Subscriber): Subscription {
     this.forgetOld();
     const gone = this.closedMemory.get(sessionId);
@@ -435,13 +419,7 @@ export class TerminalManager {
     };
   }
 
-  /**
-   * Close every terminal a user has open (on one server when `serverId` is
-   * given), and cancel any that are still connecting. Used when a session is
-   * revoked, the user signs out, the account is deleted, or the terminal is
-   * switched off. Resolves once each close has been written to the audit log,
-   * with the number of open sessions that were closed.
-   */
+  /** Close matching sessions, including in-progress connections; resolve after each close is audited. */
   async closeAllForUser(userId: string, reason: CloseReason, opts: { serverId?: string } = {}): Promise<number> {
     const logs: Promise<void>[] = [];
     for (const s of [...this.sessions.values()]) {
@@ -543,11 +521,11 @@ export class TerminalManager {
     if (s.closed) return;
     if (s.timer) clearTimeout(s.timer);
     const delay = Math.max(0, this.deadline(s) - this.deps.now());
-    s.timer = setTimeout(() => this.check(s), delay);
+    s.timer = setTimeout(() => this.checkSessionDeadline(s), delay);
     s.timer.unref?.();
   }
 
-  private check(s: Session) {
+  private checkSessionDeadline(s: Session) {
     if (s.closed) return;
     const now = this.deps.now();
     if (now >= s.openedAt + TERMINAL_LIMITS.maxAgeMs) void this.end(s, "limit");

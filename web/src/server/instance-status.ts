@@ -54,17 +54,17 @@ function signInCheck(): InstanceStatusCheck {
 }
 
 async function signupCheck(): Promise<InstanceStatusCheck> {
-  const c = config();
+  const settings = config();
   try {
     if (await instanceUnclaimed()) {
       return result("signup-policy", "Sign-up policy", "warn", "No administrator: this instance is unclaimed.", "Sign in and claim it at /setup.");
     }
 
     const enabled = await getFlag("signups_enabled") !== "false";
-    if (c.SIGNUP_MODE === "closed" || !enabled) {
+    if (settings.SIGNUP_MODE === "closed" || !enabled) {
       return result("signup-policy", "Sign-up policy", "ok", "Sign-ups are closed.");
     }
-    if (c.SIGNUP_MODE === "invite_only") {
+    if (settings.SIGNUP_MODE === "invite_only") {
       return result("signup-policy", "Sign-up policy", "ok", "New accounts need an invitation.");
     }
     return result("signup-policy", "Sign-up policy", "warn", "Sign-ups are open to anyone who can reach this instance.", "Set SIGNUP_MODE=closed or invite_only when registration should be restricted.");
@@ -85,9 +85,9 @@ function appUrlCheck(): InstanceStatusCheck {
 }
 
 function trustProxyCheck(): InstanceStatusCheck {
-  const c = config();
+  const settings = config();
   const enabled = trustProxyEnabled();
-  if (enabled !== c.TRUST_PROXY) {
+  if (enabled !== settings.TRUST_PROXY) {
     return result("trust-proxy", "Trusted proxy", "fail", "TRUST_PROXY is parsed differently by the request and application configuration.", "Use TRUST_PROXY=1 or TRUST_PROXY=0, then restart Egg.");
   }
   if (enabled) {
@@ -142,9 +142,9 @@ async function migrationsCheck(): Promise<InstanceStatusCheck> {
 }
 
 async function mailCheck(): Promise<InstanceStatusCheck> {
-  const c = config();
-  const emailCodesRequired = c.EMAIL_CODE_SIGNIN;
-  const invitationsMatter = c.SIGNUP_MODE === "invite_only";
+  const settings = config();
+  const emailCodesRequired = settings.EMAIL_CODE_SIGNIN;
+  const invitationsMatter = settings.SIGNUP_MODE === "invite_only";
   if (!emailCodesRequired && !invitationsMatter) {
     return result("mail-transport", "Mail transport", "ok", "Mail is optional for the current sign-in and sign-up settings.");
   }
@@ -193,9 +193,9 @@ async function mailCheck(): Promise<InstanceStatusCheck> {
 }
 
 function localModeCheck(): InstanceStatusCheck {
-  const c = config();
-  if (!c.LOCAL_MODE) return result("local-mode", "Local mode", "ok", "LOCAL_MODE is off.");
-  if (!isLoopbackHost(new URL(c.APP_URL).hostname)) {
+  const settings = config();
+  if (!settings.LOCAL_MODE) return result("local-mode", "Local mode", "ok", "LOCAL_MODE is off.");
+  if (!isLoopbackHost(new URL(settings.APP_URL).hostname)) {
     return result("local-mode", "Local mode", "fail", "LOCAL_MODE is enabled for a remote APP_URL.", "Turn LOCAL_MODE off or use a loopback APP_URL.");
   }
   return result("local-mode", "Local mode", "ok", "LOCAL_MODE is limited to a loopback APP_URL.");
@@ -227,7 +227,7 @@ export function backupCheck(status: { enabled: boolean; intervalHours: number | 
 }
 
 export async function instanceStatus(): Promise<InstanceStatusCheck[]> {
-  const c = config();
+  const settings = config();
   const [signup, worker, migrations, mail, backups] = await Promise.all([
     signupCheck(),
     workerCheck(),
@@ -240,7 +240,7 @@ export async function instanceStatus(): Promise<InstanceStatusCheck[]> {
     signup,
     appUrlCheck(),
     trustProxyCheck(),
-    appSecretCheck(c.APP_SECRET),
+    appSecretCheck(settings.APP_SECRET),
     worker,
     migrations,
     mail,

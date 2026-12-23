@@ -53,15 +53,15 @@ function baseUrl(options: Options): URL {
   return url;
 }
 function summary(value: unknown, kind: Kind, origin: string): RepoSummary {
-  const r = object(value); const gitlab = kind === "gitlab";
-  const id = r.id; const fullName = string(gitlab ? r.path_with_namespace : r.full_name);
-  const cloneUrl = string(gitlab ? r.http_url_to_repo : r.clone_url);
+  const repositoryData = object(value); const gitlab = kind === "gitlab";
+  const id = repositoryData.id; const fullName = string(gitlab ? repositoryData.path_with_namespace : repositoryData.full_name);
+  const cloneUrl = string(gitlab ? repositoryData.http_url_to_repo : repositoryData.clone_url);
   const clone = new URL(cloneUrl);
   if (!Number.isSafeInteger(id) || (id as number) <= 0 || !validPath(fullName) || clone.protocol !== "https:" || clone.origin !== origin || clone.username || clone.password || clone.search || clone.hash || clone.pathname !== `/${fullName}.git`) return fail();
-  const visibility = gitlab ? r.visibility : r.private;
+  const visibility = gitlab ? repositoryData.visibility : repositoryData.private;
   if (gitlab ? !["private", "internal", "public"].includes(String(visibility)) : typeof visibility !== "boolean") return fail();
-  const pushed = gitlab ? r.last_activity_at : r.pushed_at;
-  return { id: id as number, fullName, private: gitlab ? visibility !== "public" : visibility as boolean, defaultBranch: string(r.default_branch), pushedAt: typeof pushed === "string" ? pushed : null, cloneUrl };
+  const pushed = gitlab ? repositoryData.last_activity_at : repositoryData.pushed_at;
+  return { id: id as number, fullName, private: gitlab ? visibility !== "public" : visibility as boolean, defaultBranch: string(repositoryData.default_branch), pushedAt: typeof pushed === "string" ? pushed : null, cloneUrl };
 }
 export function createProviderApi(options: Options) {
   const instance = baseUrl(options); const host = instance.hostname; const port = Number(instance.port || 443);
@@ -94,20 +94,26 @@ export function createProviderApi(options: Options) {
       return Buffer.concat(chunks);
     });
   }
-  async function json(path: string, limit = 2_000_000): Promise<unknown> { try { return JSON.parse((await get(path, limit)).toString("utf8")); } catch { return fail(); } }
+  async function fetchJson(path: string, limit = 2_000_000): Promise<unknown> {
+    try {
+      return JSON.parse((await get(path, limit)).toString("utf8"));
+    } catch {
+      return fail();
+    }
+  }
   const prefix = options.kind === "gitlab" ? "/api/v4" : "/api/v1";
   return {
     async getRepository(repo: string): Promise<RepoSummary> {
       const id = repoPath(repo, options.kind);
       const path = options.kind === "gitlab" ? `${prefix}/projects/${id}` : `${prefix}/repos/${id}`;
-      const result = summary(await json(path), options.kind, instance.origin);
+      const result = summary(await fetchJson(path), options.kind, instance.origin);
       if (result.fullName !== repo) return fail();
       return result;
     },
     async branchCommit(repo: string, ref: string): Promise<string> {
       const id = repoPath(repo, options.kind); const branch = refValue(ref);
       const path = options.kind === "gitlab" ? `${prefix}/projects/${id}/repository/branches/${branch}` : `${prefix}/repos/${id}/branches/${branch}`;
-      const data = object(await json(path)); const commit = object(data.commit);
+      const branchPayload = object(await fetchJson(path)); const commit = object(branchPayload.commit);
       const sha = string(commit.id);
       if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha)) return fail();
       return sha.toLowerCase();
@@ -177,7 +183,7 @@ export function createProviderApi(options: Options) {
     async listRepositories(page = 1): Promise<RepoPage> {
       if (!Number.isSafeInteger(page) || page < 1 || page > 1000) return fail();
       const path = options.kind === "gitlab" ? `${prefix}/projects?membership=true&per_page=100&page=${page}` : `${prefix}/user/repos?limit=100&page=${page}`;
-      const raw = await json(path); if (!Array.isArray(raw) || raw.length > 100) return fail();
+      const raw = await fetchJson(path); if (!Array.isArray(raw) || raw.length > 100) return fail();
       return { repositories: raw.map((r) => summary(r, options.kind, instance.origin)), nextPage: (options.kind === "gitlab" ? raw.length === 100 : raw.length > 0) && page < 1000 ? page + 1 : null };
     },
     async readTree(repo: string, ref: string): Promise<Tree> {
@@ -185,16 +191,16 @@ export function createProviderApi(options: Options) {
       if (options.kind === "gitlab") {
         const paths: string[] = [];
         for (let page = 1; page <= 20; page++) {
-          const raw = await json(`${prefix}/projects/${id}/repository/tree?recursive=true&per_page=100&page=${page}&ref=${branch}`, 10_000_000);
+          const raw = await fetchJson(`${prefix}/projects/${id}/repository/tree?recursive=true&per_page=100&page=${page}&ref=${branch}`, 10_000_000);
           if (!Array.isArray(raw) || raw.length > 100) return fail();
           for (const item of raw) { const entry = object(item); if (entry.type === "blob") paths.push(string(entry.path)); }
           if (raw.length < 100) return { paths, truncated: false };
         }
         return { paths, truncated: true };
       }
-      const data = object(await json(`${prefix}/repos/${id}/git/trees/${branch}?recursive=true`, 10_000_000));
-      if (!Array.isArray(data.tree) || typeof data.truncated !== "boolean") return fail();
-      return { paths: data.tree.map(object).filter((entry) => entry.type === "blob").map((entry) => string(entry.path)), truncated: data.truncated };
+      const treePayload = object(await fetchJson(`${prefix}/repos/${id}/git/trees/${branch}?recursive=true`, 10_000_000));
+      if (!Array.isArray(treePayload.tree) || typeof treePayload.truncated !== "boolean") return fail();
+      return { paths: treePayload.tree.map(object).filter((entry) => entry.type === "blob").map((entry) => string(entry.path)), truncated: treePayload.truncated };
     },
     async readFile(repo: string, ref: string, path: string): Promise<string> {
       const id = repoPath(repo, options.kind); const branch = refValue(ref);

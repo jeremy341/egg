@@ -32,10 +32,7 @@ export const ACCOUNT_EXPORT_USER_ID_TABLES = {
   statusPageCollections: "status_page_collections",
 } as const;
 
-/**
- * Credential artifacts and transient cleanup state do not belong in a personal-data download.
- * Keep a reason beside every excluded `user_id` table; account-export.test.ts checks the schema.
- */
+/** Excludes credentials and transient state; the export test checks every omitted user-owned table. */
 export const ACCOUNT_EXPORT_EXCLUDED_USER_ID_TABLES = {
   oauthCodes: { table: "oauth_codes", reason: "Short-lived OAuth consent and authorization codes contain PKCE or bearer material." },
   cleanupJobs: { table: "cleanup_jobs", reason: "Operational deletion progress is transient and may contain remote cleanup details." },

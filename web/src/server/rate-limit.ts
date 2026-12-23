@@ -23,14 +23,7 @@ export type PersistentRateBucket = (typeof PERSISTENT_BUCKETS)[number];
 let lastPersistentCleanupAt = Number.NEGATIVE_INFINITY;
 let persistentFailureLogged = false;
 
-/**
- * The limiter itself lives in rate-limit-core.ts (no imports, so the proxy can use it). It is re-exported here so
- * route code keeps importing everything from one place.
- *
- * A small in-process sliding-window limiter, a safeguard against runaway
- * clients and abuse of the container features. It is per process (like the
- * terminal sessions) and forgets everything on restart.
- */
+/** Re-exports the import-free limiter shared by the proxy and route helpers. */
 export {
   INGRESS_BAN,
   RATE_LIMITS,
@@ -77,11 +70,7 @@ export function enforceRateLimit(bucket: RateBucket, userId: string): void {
   throw tooMany(what, result.retryAfterSeconds);
 }
 
-/**
- * Count a security-sensitive request in a fixed-window database counter shared by app processes.
- * Routes keep the synchronous in-memory check as their first gate and await this second check.
- * If persistence is unavailable, the in-memory result remains authoritative for that request.
- */
+/** Adds a cross-process counter after the in-memory gate; on storage failure, the in-memory result remains authoritative. */
 export async function enforcePersistentRateLimit(bucket: PersistentRateBucket, key: string): Promise<void> {
   const { limit, windowMs, what } = RATE_LIMITS[bucket];
   const now = Date.now();
@@ -139,10 +128,7 @@ function logPersistentRateLimitFailure() {
   console.error("Persistent rate-limit storage failed; using the in-memory result.");
 }
 
-/**
- * The per-address gate for a route the proxy does not see (the matcher in src/proxy.ts skips it). Call it after
- * the route's own cheap refusals. Throws 429 with Retry-After when refused.
- */
+/** Apply address limits to routes skipped by the proxy, after their cheap refusals. */
 export function enforceIngress(headers: Headers, bucket: IngressBucket): void {
   const adm = admitRequest(headers, { trustProxy: trustProxyEnabled(), bucket });
   if (!adm.refused) return;

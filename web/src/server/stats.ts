@@ -5,22 +5,8 @@ import { getDb, schema } from "@/server/db";
 export { formatCount };
 export type { Count, Direction };
 
-/**
- * Public usage statistics: totals only. Nothing in here names a person or a
- * project, and every figure that leaves this module is already rounded, so the
- * page and the JSON route cannot show more than the rules allow.
- *
- * Rules, applied to every figure below:
- *  - a count under 10 becomes "fewer than 10"; a larger one keeps two
- *    significant figures;
- *  - a series (per day, weekday, hour, runtime) hides any bucket under 10 the
- *    same way, so no bucket can point at one person or one project. Only a day
- *    with no deployments at all is shown as an exact zero;
- *  - a percentage names its denominator and is withheld ("Not enough data")
- *    below the minimum sample of 50;
- *  - a median or percentile needs at least 50 builds behind it.
- *
- * All days, weekdays and hours are UTC.
+/** Public aggregate stats. Counts under 10 are hidden; percentages and percentiles need 50 samples.
+ * All time buckets use UTC, and no response includes person- or project-level data.
  */
 
 /** Below this a count could point at one person, so it is not shown. */
@@ -113,10 +99,7 @@ export type PublicStats = {
   };
 };
 
-/**
- * Round a count for public display. Under 10 (including 0) becomes
- * "fewer than 10"; otherwise two significant figures, so 1,234 is 1,200.
- */
+/** Hide counts under 10; round larger values to two significant figures. */
 export function roundCount(n: number): Count {
   const v = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
   if (v < SMALL_COUNT) return { lessThan: SMALL_COUNT };
@@ -131,7 +114,7 @@ export function roundDaily(n: number): Count {
   return v === 0 ? { approx: 0 } : roundCount(v);
 }
 
-/** A bucket of a series: under MIN_BUCKET (including 0) is "fewer than 10", so an empty hour cannot single anyone out. */
+/** Hide low-volume series buckets. */
 export function roundBucket(n: number): Count {
   return roundCount(n);
 }
@@ -149,11 +132,7 @@ export function windowStart(now: Date, days = WINDOW_DAYS): Date {
   return new Date(today - (days - 1) * DAY_MS);
 }
 
-/**
- * Lay per-day totals out on a fixed run of UTC days ending today, oldest
- * first. Days with no row become 0 rather than being left out, and rows
- * outside the window or with a malformed day are ignored. Pure.
- */
+/** Return a fixed UTC window, oldest first; missing days are zero and malformed rows are ignored. */
 export function bucketDaily(
   rows: { day: string; n: number }[],
   now: Date,
@@ -168,11 +147,7 @@ export function bucketDaily(
   });
 }
 
-/**
- * Fold per-weekday totals into seven buckets, Monday first. The input is the
- * number SQLite's strftime('%w') gives (0 is Sunday, in UTC). Rows with an
- * unknown weekday are ignored and repeated rows add up. Pure.
- */
+/** Fold SQLite UTC weekdays into seven Monday-first buckets; ignore invalid days and sum repeats. */
 export function bucketWeekdays(rows: { w: string | number; n: number }[]): number[] {
   const out = new Array<number>(7).fill(0);
   for (const r of rows) {
@@ -183,7 +158,7 @@ export function bucketWeekdays(rows: { w: string | number; n: number }[]): numbe
   return out;
 }
 
-/** Fold per-hour totals into 24 buckets (strftime('%H'), in UTC). Rows with an unknown hour are ignored. Pure. */
+/** Fold SQLite UTC hours into 24 buckets, ignoring invalid values. */
 export function bucketHours(rows: { h: string | number; n: number }[]): number[] {
   const out = new Array<number>(24).fill(0);
   for (const r of rows) {
@@ -194,11 +169,7 @@ export function bucketHours(rows: { h: string | number; n: number }[]): number[]
   return out;
 }
 
-/**
- * A percentage of `part` out of `part + other`, withheld below `minimum`
- * items. It is never rounded up to 100 while `other` is not zero, or down to 0
- * while `part` is not zero. Pure.
- */
+/** Withhold small samples and keep nonzero categories visible after rounding. */
 export function percentShare(part: number, other: number, minimum = MIN_SAMPLE) {
   const total = Math.max(0, part) + Math.max(0, other);
   if (total < minimum) return { percent: null as number | null, total };
@@ -208,21 +179,13 @@ export function percentShare(part: number, other: number, minimum = MIN_SAMPLE) 
   return { percent: percent as number | null, total };
 }
 
-/**
- * Share of finished deployments that succeeded. Canceled deployments are not
- * finished work and are left out. Under MIN_FINISHED finished deployments the
- * percentage is withheld. Pure.
- */
+/** Success share excludes canceled deployments and uses the public sample threshold. */
 export function successShare(ready: number, failed: number, minimum = MIN_FINISHED) {
   const { percent, total } = percentShare(ready, failed, minimum);
   return { percent, finished: total };
 }
 
-/**
- * The p-th percentile (0 to 1) of an ascending list by linear interpolation
- * between the two nearest values, so with an even count the median is the
- * mean of the middle pair. Returns null for an empty list. Pure.
- */
+/** Return a linearly interpolated percentile of sorted values, or null when empty. */
 export function percentile(sortedAscending: number[], p: number): number | null {
   const n = sortedAscending.length;
   if (n === 0) return null;
@@ -232,12 +195,7 @@ export function percentile(sortedAscending: number[], p: number): number | null 
   return sortedAscending[lo] + (sortedAscending[hi] - sortedAscending[lo]) * (rank - lo);
 }
 
-/**
- * Median and 90th percentile build time in whole seconds from durations in
- * milliseconds. A negative or non-finite duration is a bad row and is left out.
- * Under `minimum` builds neither is returned. `sample` is the number of
- * builds used. Pure.
- */
+/** Summarize valid durations in seconds; withhold both percentiles below `minimum`. */
 export function buildTimes(durationsMs: number[], minimum = MIN_BUILDS) {
   const good = durationsMs.filter((d) => Number.isFinite(d) && d >= 0).sort((a, b) => a - b);
   if (good.length < minimum) return { sample: good.length, medianSeconds: null, p90Seconds: null };
@@ -250,16 +208,7 @@ const SAME_BAND = 0.1;
 /** With a side under 10, a gap smaller than this many sign-ups is "about the same". */
 const SMALL_GAP = 3;
 
-/**
- * Compare this week's sign-ups with last week's. Pure.
- *  - Either week under 10: only a direction, and a gap under 3 is "about the
- *    same", so one extra sign-up never reads as growth.
- *  - Both at least 10: the direction comes from the rounded counts, with a
- *    band of 10 percent around "about the same".
- *  - A whole percent is added only when both weeks have at least
- *    MIN_GROWTH_BASE sign-ups; it is computed from the rounded counts, so it
- *    says no more than the counts beside it.
- */
+/** Compare rounded weekly counts; show a percentage only when both samples meet the threshold. */
 export function growthDirection(current: number, previous: number) {
   const cur = Number.isFinite(current) ? Math.max(0, Math.floor(current)) : 0;
   const prev = Number.isFinite(previous) ? Math.max(0, Math.floor(previous)) : 0;

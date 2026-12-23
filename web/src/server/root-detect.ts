@@ -1,14 +1,7 @@
 import { GithubError, headers, installationToken } from "@/server/github/app";
 import { selectLockfile, type ProjectFiles } from "@/server/deploy/runtime";
 
-/**
- * What is in a project's root directory, for the monorepo hint in settings.
- *
- * The build's own `detectFiles` reads a local checkout, which only exists
- * during a deployment. Here we read the same facts from GitHub instead (a
- * folder listing plus package.json), and keep the same lockfile order so the
- * answer matches what a build would decide.
- */
+/** Detect repository roots from GitHub before deployment using the same lockfile order as the build. */
 
 export type RootDetection = {
   status: "ok" | "missing" | "unavailable";

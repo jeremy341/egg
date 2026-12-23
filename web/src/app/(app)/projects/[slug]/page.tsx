@@ -220,7 +220,6 @@ async function ProjectContent({ params }: Props) {
 
         {live ? (
           <div className="p-4">
-            {/* What is live, in the words of the person who shipped it. */}
             <p className="text-body-lg font-medium tracking-[-0.02em]">
               {live.commit ?? `${live.source} deployment`}
             </p>
@@ -397,7 +396,7 @@ async function ProjectContent({ params }: Props) {
           id="project-activity"
           title="Activity"
           scope="project"
-          // eslint-disable-next-line react-hooks/purity
+          // eslint-disable-next-line react-hooks/purity -- anchor the rolling year to this server render.
           heatmap={buildHeatmap(activity, Date.now())}
           caption="Deployments and opened pull requests per UTC day, over the last 365 days. Pull requests are counted from the day this feature started recording them."
         />

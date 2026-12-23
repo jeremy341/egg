@@ -2,17 +2,10 @@ import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { maybePruneAuditLog } from "@/server/audit-retention";
 
-/**
- * Who did what. Written next to the change itself and never allowed to break
- * it: if the log cannot be written, the action still goes through.
- */
+/** Audit writes are best-effort so a logging failure cannot block the action. */
 export type AuditLevel = "app" | "organization" | "instance";
 
-/**
- * Which scope an entry belongs to. Defaults to "app". An "organization" entry
- * names its organization in `orgId`. Entries are kept for AUDIT_KEEP_DAYS
- * (audit-retention.ts).
- */
+/** `app` by default; organization entries include `orgId`. */
 export type AuditScope = { level: AuditLevel; orgId?: string | null };
 
 /** A readable, value-free list of environment variable names for an audit row. */

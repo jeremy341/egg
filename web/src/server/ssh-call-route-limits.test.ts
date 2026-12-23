@@ -54,7 +54,7 @@ vi.mock("@/server/deployments-bulk", () => ({
   MAX_BULK: 50,
   deletePreview: mocks.preview,
   cancelPreview: mocks.preview,
-  runBulk: mocks.bulk,
+  runBulkDeploymentActions: mocks.bulk,
 }));
 vi.mock("@/server/notify", () => ({ sendTestNotification: mocks.notify }));
 vi.mock("@/server/repo-read", () => ({ readRepo: mocks.readRepo }));

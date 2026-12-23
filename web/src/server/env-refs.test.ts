@@ -96,6 +96,17 @@ describe("resolveEnvReferences", () => {
     expect(resolveEnvReferences({})).toEqual({});
   });
 
+  it("surfaces failures while reading environment values", () => {
+    const values = Object.defineProperty({}, "VALUE", {
+      enumerable: true,
+      get() {
+        throw new Error("Could not read the environment value.");
+      },
+    });
+
+    expect(() => resolveEnvReferences(values)).toThrow("Could not read the environment value.");
+  });
+
   it("does not mutate the input", () => {
     const values = { A: "${B}", B: "value" };
 

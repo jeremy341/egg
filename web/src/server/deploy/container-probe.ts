@@ -1,11 +1,7 @@
 import { shellQuote, type NestSession } from "@/server/ssh/connection";
 import type { ProjectFiles, RuntimeInput, RuntimeSpec } from "@/server/deploy/runtime";
 
-/**
- * What a build on the Nest container needs, checked before anything is uploaded. The
- * facts come from one read-only script; the decisions are pure functions so each rule
- * can be tested without a container.
- */
+/** Check build prerequisites with one read-only probe before uploading source. */
 
 /** The Node.js version a project needs when its package.json does not say. */
 export const MIN_NODE_VERSION = "22.13";

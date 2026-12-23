@@ -90,7 +90,7 @@ type Page = (p: {
 
 async function render(page: Page, tab?: string | string[]): Promise<string> {
   const searchParams = Promise.resolve(tab === undefined ? {} : { tab });
-  const stream = await renderToReadableStream(page({ params: Promise.resolve({ slug: "demo" }), searchParams }) as never);
+  const stream = await renderToReadableStream(page({ params: Promise.resolve({ slug: "demo" }), searchParams }));
   await stream.allReady;
   return new Response(stream).text();
 }

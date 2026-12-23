@@ -1,12 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { config } from "@/server/config";
 
-/**
- * Email is optional. With EMAIL_WEBHOOK_URL set, each message is POSTed as JSON
- * to that URL; without it, `mailConfigured()` is false and callers fall back to
- * showing a link once. Nothing here logs the message body, because invitation
- * links are bearer secrets.
- */
+/** Email is optional; when configured, messages go to the webhook and are never logged because invite links are bearer secrets. */
 export type MailMessage = { to: string; subject: string; text: string };
 export type MailSender = (message: MailMessage) => Promise<void>;
 

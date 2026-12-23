@@ -1,11 +1,6 @@
 import { z } from "zod";
 
-/**
- * A same-site path to send someone to after sign-in, or `fallback`. A bare
- * "starts with / and not //" check is not enough: browsers read a backslash as a
- * slash and drop tabs and line breaks, so "/\evil.example" and "/<tab>/evil.example"
- * both leave the site. Reject those, then confirm the path still resolves to our own origin.
- */
+/** Reject backslashes and control characters before resolving the redirect against our own origin. */
 export function safeNextPath(raw: unknown, fallback = "/account"): string {
   if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//")) return fallback;
   if (/[\\\u0000-\u001f\u007f]/.test(raw)) return fallback;

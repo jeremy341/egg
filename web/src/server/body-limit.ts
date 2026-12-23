@@ -1,24 +1,16 @@
 import { HttpError } from "@/server/http";
 
-/**
- * Read a request body, refusing more than `maxBytes`. The declared
- * Content-Length is checked first, but a client can lie or use chunked
- * encoding, so the bytes are counted as they arrive and the read stops at the
- * limit. For routes that read a body before anything else has bounded it.
- */
+/** Enforces the byte cap while streaming, regardless of Content-Length or transfer encoding. */
 export type ReadBytesOptions = {
-  /** Sees each chunk as it arrives, before it is kept (for example to feed an HMAC). */
+  /** Receives each chunk before it is stored, for example to update an HMAC. */
   onChunk?: (chunk: Uint8Array) => void;
-  /** Give up, with 408, when no new bytes arrive for this long. Off unless set. */
+  /** Return 408 after this long without new bytes; unset means no idle timeout. */
   idleTimeoutMs?: number;
-  /**
-   * Give up, with 408, when the whole body has not arrived within this long. Off unless set.
-   * The idle timeout alone does not stop a client that sends one byte at a time.
-   */
+  /** A total deadline also stops slow trickles that keep resetting the idle timeout. */
   deadlineMs?: number;
 };
 
-/** Takes a request, or a fetch response when the bytes come from another server (headers and body are all it reads). */
+/** Reads a request or fetch response. */
 export async function readBytesLimited(req: Pick<Request, "headers" | "body">, maxBytes: number, opts: ReadBytesOptions = {}): Promise<Buffer> {
   const tooLarge = () => new HttpError(413, "That request is too large.", "too_large");
   const declared = Number(req.headers.get("content-length"));
@@ -76,19 +68,13 @@ export async function readBytesLimited(req: Pick<Request, "headers" | "body">, m
   return Buffer.concat(chunks);
 }
 
-/**
- * Counts requests in flight through a body read and refuses new ones past
- * `max`, so a burst of unauthenticated uploads cannot buffer more than
- * `max` bodies at once. Take a slot with `acquire()`; give it back by calling
- * the returned function, in a `finally`.
- */
+/** Bounds concurrent reads so unauthenticated uploads cannot exceed `max` buffered bodies per process. */
 export class InFlightLimit {
   private active = 0;
   private epoch = 0;
 
   constructor(readonly max: number) {}
 
-  /** A release function when a slot is free, or null when all are taken. */
   acquire(): (() => void) | null {
     if (this.active >= this.max) return null;
     this.active++;
@@ -105,29 +91,23 @@ export class InFlightLimit {
     return this.active;
   }
 
-  /** Forget all held slots (tests only). Old release handles become no-ops. */
+  /** Reset the gate between tests. */
   reset(): void {
     this.active = 0;
     this.epoch++;
   }
 }
 
-/** Unauthenticated webhook body reads in progress at once. Each can hold up to its route's cap. */
+/** Per-address gate for concurrent unauthenticated webhook body reads. */
 export const webhookBodyReads = new InFlightLimit(4);
 
-/**
- * The same idea, keyed: at most `perKey` slots may be held at once for any one
- * key. Used by the webhook's pre-read gate so a single client address cannot
- * fill the shared unverified budget. Keys are derived from trusted addresses
- * (or a claim), never from raw user input stored anywhere.
- */
+/** Prevents one trusted address from occupying the shared unauthenticated read budget. */
 export class KeyedInFlight {
   private readonly active = new Map<string, number>();
   private epoch = 0;
 
   constructor(readonly perKey: number) {}
 
-  /** A release function when this key has room, or null when it is at its cap. */
   acquire(key: string): (() => void) | null {
     const n = this.active.get(key) ?? 0;
     if (n >= this.perKey) return null;
@@ -143,39 +123,32 @@ export class KeyedInFlight {
     };
   }
 
-  /** Forget all held keys (tests only). Old release handles become no-ops. */
+  /** Reset the per-key gate between tests. */
   reset(): void {
     this.active.clear();
     this.epoch++;
   }
 
-  /** How many keys currently hold a slot (for observability/tests). */
   get size(): number {
     return this.active.size;
   }
 
-  /** Slots currently held by one key. */
   inFlight(key: string): number {
     return this.active.get(key) ?? 0;
   }
 }
 
-/** Timing knobs shared by the body-reading helpers; undefined keeps the old, unbounded behaviour. */
+/** Optional idle timeout and total deadline for a body read. */
 export type ReadTiming = Pick<ReadBytesOptions, "idleTimeoutMs" | "deadlineMs">;
 
-/** The same, as UTF-8 text. Timing options are forwarded to the byte reader. */
 export async function readTextLimited(req: Request, maxBytes: number, opts: ReadTiming = {}): Promise<string> {
   return (await readBytesLimited(req, maxBytes, opts)).toString("utf8");
 }
 
-/** Default cap for JSON bodies on signed-in routes. File uploads keep their own, larger limits. */
+/** Default JSON cap for signed-in routes; uploads use route-specific limits. */
 export const JSON_BODY_LIMIT = 256 * 1024;
 
-/**
- * Read a JSON body with a size cap (256 KB unless told otherwise). Over the cap
- * is a 413. Text that is not JSON is a 400, unless `fallback` is given, in which
- * case that value is returned instead (for routes whose body is optional).
- */
+/** Reads bounded JSON; malformed bodies return 400 unless an optional fallback is provided. */
 export async function readJsonLimited(
   req: Request,
   opts: { maxBytes?: number; fallback?: unknown } & ReadTiming = {}

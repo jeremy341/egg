@@ -1,14 +1,7 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 
-/**
- * Environment configuration. Read lazily so `next build` works without
- * secrets; the first request (or the worker start) validates everything.
- * Normalize case and whitespace here so every boolean uses one parser: the
- * rate-limit path reads TRUST_PROXY straight from the environment with the
- * same trimming, and a value like "TRUE" must not be accepted there and
- * rejected here (which used to 500 every request on startup).
- */
+/** Reads lazily for builds; runtime access validates settings, and TRUST_PROXY matches the limiter's direct env parsing. */
 const bool = z
   .string()
   .trim()
@@ -22,12 +15,7 @@ const bool = z
 /** An environment line left empty (`NAME=`) counts as not set, which is how compose files disable an option. */
 const blankIsUnset = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
 
-/**
- * Whether to believe the proxy headers (X-Forwarded-For, X-Real-IP) for client addresses.
- * Off unless TRUST_PROXY is 1 or true. Turn it on only when every request reaches Egg
- * through a reverse proxy you run, which sets those headers itself. Read straight from the
- * environment so a rate limit never depends on the rest of the configuration being valid.
- */
+/** Trust forwarded addresses only behind a proxy you control; read directly so rate limits work before full config validation. */
 export function trustProxyEnabled(env: Record<string, string | undefined> = process.env): boolean {
   const v = env.TRUST_PROXY?.trim().toLowerCase();
   return v === "1" || v === "true";
@@ -67,10 +55,7 @@ const schema = z
     /** Optional executable called directly with the finished backup path as its only argument. */
     BACKUP_REMOTE_HOOK: z.preprocess(blankIsUnset, z.string().trim().min(1).optional()),
 
-    /**
-     * Optional email delivery: Egg POSTs {to, subject, text} as JSON here. Unset
-     * means no email; invitations then show a one-time link instead.
-     */
+    /** Optional email webhook; without one, invitations use a one-time link. */
     EMAIL_WEBHOOK_URL: z.string().url().optional(),
     /** Optional HMAC secret for the email webhook receiver. Security events use their own secret below. */
     EMAIL_WEBHOOK_SECRET: z.preprocess(
@@ -79,7 +64,7 @@ const schema = z
     ),
     /** Optional destination for security events; delivery is best effort. */
     SECURITY_EVENT_WEBHOOK_URL: z.string().url().optional(),
-    /** Optional HMAC secret for the security event receiver. It must differ from EMAIL_WEBHOOK_SECRET: the receiver of events (often a third party) learns it, and must not be able to forge mail requests. */
+    /** Use a separate HMAC secret so an event receiver cannot forge email requests. */
     SECURITY_EVENT_WEBHOOK_SECRET: z.preprocess(
       blankIsUnset,
       z.string().trim().min(16, "SECURITY_EVENT_WEBHOOK_SECRET must be at least 16 characters").optional()
@@ -88,29 +73,13 @@ const schema = z
     HACKCLUB_CLIENT_ID: z.string().optional(),
     HACKCLUB_CLIENT_SECRET: z.string().optional(),
 
-    /**
-     * Who may create a new account. `open` allows anyone to sign up (the admin switch
-     * `signups_enabled` can still close it). `invite_only` requires an email-bound invite;
-     * `closed` refuses every new account. Existing people keep signing in, and an unclaimed
-     * instance stays open so its owner can create the first administrator.
-     */
+    /** `open`, email-bound `invite_only`, or `closed`; unclaimed instances stay open for the first administrator. */
     SIGNUP_MODE: z.preprocess(blankIsUnset, z.enum(["open", "invite_only", "closed"]).default("open")),
-    /**
-     * Let people make an account with an email address and a password, with no outside
-     * identity provider. Off unless set. Accounts made this way use the `pw:` id prefix.
-     */
+    /** Allow email-and-password accounts (`pw:`). Off unless enabled. */
     PASSWORD_ACCOUNTS: bool,
-    /**
-     * Let people sign in with a six-digit code sent to their email address, with no outside
-     * identity provider. Off unless set. It works only with a mail transport: EMAIL_WEBHOOK_URL
-     * or the instance SMTP settings. Accounts made this way use the `em:` id prefix.
-     */
+    /** Allow email-code accounts (`em:`); requires the email webhook or instance SMTP settings. */
     EMAIL_CODE_SIGNIN: bool,
-    /**
-     * Any OpenID Connect provider (Keycloak, Authentik, Google, Dex, Zitadel, Okta, ...).
-     * Set the issuer, client id and client secret together; Egg finds the endpoints from
-     * `<issuer>/.well-known/openid-configuration`. Accounts use the `oidc:` id prefix.
-     */
+    /** Configure an OIDC issuer, client id and secret together; accounts use the `oidc:` prefix. */
     AUTH_OIDC_ISSUER: z.preprocess(blankIsUnset, z.string().trim().url().optional()),
     AUTH_OIDC_CLIENT_ID: z.preprocess(blankIsUnset, z.string().trim().optional()),
     AUTH_OIDC_CLIENT_SECRET: z.preprocess(blankIsUnset, z.string().optional()),
@@ -121,18 +90,11 @@ const schema = z
     AUTH_OIDC_TRUST_EMAIL: bool,
     /** Comma-separated email domains allowed to sign in. Empty means any account at the provider. */
     AUTH_OIDC_ALLOWED_DOMAINS: z.preprocess(blankIsUnset, z.string().optional()),
-    /**
-     * Lets the first person claim an empty instance as its administrator. If unset, Egg makes
-     * one when it starts with no administrator and prints it to the server log. 16+ characters.
-     */
+    /** First-admin claim secret; when unset, one is generated and logged on an unclaimed instance. Minimum 16 characters. */
     SETUP_TOKEN: z.preprocess(blankIsUnset, z.string().trim().min(16, "SETUP_TOKEN must be at least 16 characters").optional()),
     /** Local development only: sign in as a fake user without Hack Club Auth. */
     DEV_LOGIN: bool,
-    /**
-     * Self-hosting on your own computer: sign in without any external account.
-     * Off unless set. Refused when APP_URL is not a local address, because anyone
-     * who can reach the site could then sign in as the owner.
-     */
+    /** Allow owner sign-in without an external account; remote APP_URL needs LOCAL_MODE_ALLOW_REMOTE. */
     LOCAL_MODE: bool,
     /** Private first-sign-in and password-reset key; created by setup, never the regular password. */
     LOCAL_MODE_SECRET: z.string().min(32, "LOCAL_MODE_SECRET must be at least 32 characters").optional(),
@@ -178,9 +140,7 @@ const schema = z
           "LOCAL_MODE requires a private LOCAL_MODE_SECRET. Existing installs must add a random secret of at least 32 characters to .env.local; the setup command will not overwrite that file.",
       });
     }
-    // LOCAL_MODE signs people in without an external account. If Hack Club credentials
-    // are also present, the OAuth login and reauth routes become reachable again, so a
-    // self-hosted install could silently drift into Hack Club sign-in. Refuse the mix.
+    // Refuse mixed local/Hack Club auth so OAuth routes cannot become reachable on a local install.
     // Empty strings are how an install disables an OAuth app; treat those as absent.
     if (c.LOCAL_MODE && (c.HACKCLUB_CLIENT_ID || c.HACKCLUB_CLIENT_SECRET)) {
       ctx.addIssue({
@@ -214,8 +174,7 @@ const schema = z
     try {
       hostname = new URL(c.APP_URL).hostname;
     } catch {
-      // The .url() check on APP_URL already reports the invalid value; don't
-      // throw a raw TypeError out of the refinement and hide that message.
+      // `.url()` already reports invalid APP_URL values.
       return;
     }
     if (isLoopbackHost(hostname)) return;
@@ -264,14 +223,14 @@ export function localModeEnabled() {
 }
 
 export function hackClubConfigured() {
-  const c = config();
-  return Boolean(c.HACKCLUB_CLIENT_ID && c.HACKCLUB_CLIENT_SECRET);
+  const settings = config();
+  return Boolean(settings.HACKCLUB_CLIENT_ID && settings.HACKCLUB_CLIENT_SECRET);
 }
 
 /** True when a generic OpenID Connect provider is fully configured. */
 export function oidcConfigured() {
-  const c = config();
-  return Boolean(c.AUTH_OIDC_ISSUER && c.AUTH_OIDC_CLIENT_ID && c.AUTH_OIDC_CLIENT_SECRET);
+  const settings = config();
+  return Boolean(settings.AUTH_OIDC_ISSUER && settings.AUTH_OIDC_CLIENT_ID && settings.AUTH_OIDC_CLIENT_SECRET);
 }
 
 /** True when people can make an account with an email and a password. */
@@ -279,19 +238,12 @@ export function passwordAccountsEnabled() {
   return config().PASSWORD_ACCOUNTS;
 }
 
-/**
- * True when sign-in by an emailed code is switched on. This only reads the flag. Whether a mail
- * transport exists is checked where a code is sent (emailCodeAvailable in auth/email-code.ts),
- * because SMTP settings live in the database.
- */
+/** Reads the sign-in flag; transport availability is checked when a code is sent because SMTP settings are stored in the database. */
 export function emailCodeSigninEnabled() {
   return config().EMAIL_CODE_SIGNIN;
 }
 
-/**
- * Every way someone can sign in on this instance. Used by the login page, the sign-in lockout
- * rule and the doctor, so they cannot disagree about what is available.
- */
+/** Shared by the login page, password lockout rule, and instance doctor. */
 export function signInMethods() {
   return {
     hackClub: hackClubConfigured(),

@@ -6,14 +6,8 @@ import { HttpError } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
 import { repoFromProject } from "@/server/root-detect";
 
-/**
- * "Test connection" for a project that builds on GitHub. Every check is something Egg can really do with what
- * it has: its own records, and the GitHub app's installation token (repository permissions Contents and Metadata,
- * read only). A check that cannot be done is not in the list of checks; `NOT_CHECKED` says so in plain words, and a
- * check that was skipped because an earlier one failed is "not_checked", never "pass".
- *
- * Nothing here returns or logs a token, a credential or the contents of the workflow file.
- */
+/** Check only GitHub facts available through read-only installation permissions; unrun checks stay unverified.
+ * Tokens, credentials, and workflow contents never leave this module or its logs. */
 
 export type CheckStatus = "pass" | "fail" | "not_checked";
 

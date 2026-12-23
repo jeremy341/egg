@@ -11,12 +11,8 @@ export interface DockerCapabilities {
 }
 export interface DockerRelease { kind: DockerMode; releaseId: string }
 
-/** Implementations execute on the target, never through a control-plane socket.
- * prepare and check must leave the active release and its data untouched.
- * activate must atomically route traffic to the healthy candidate, or restore the
- * previous route before reporting failure. An ambiguous failure requires reconciliation.
- * discard removes only candidate resources and must never remove persistent data.
- */
+/** Target operations must leave the live release intact until atomic activation; ambiguous failures need
+ * reconciliation, and discard must preserve persistent data. */
 export interface DockerTarget {
   preflight(release: DockerRelease): Promise<DockerCapabilities>;
   prepare(release: DockerRelease): Promise<void>;
@@ -59,14 +55,8 @@ const IMAGE_REF = /^[a-zA-Z0-9][a-zA-Z0-9._/-]*(?::[0-9]+)?(?::[a-zA-Z0-9_][a-zA
 /** A Docker ARG name, the same shape Egg already requires of variable names. */
 const BUILD_ARG_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/**
- * The `--target` and `--build-arg` flags of a Dockerfile build, in a fixed
- * order, dropping anything that would not survive into the real command. No
- * value is ever part of these flags: each build argument's value rides the
- * build variables file the capped build script loads before Docker runs, so
- * `--build-arg KEY` (no value) inherits it and neither the echoed command nor
- * the log ever carries the value.
- */
+/** Emit validated Dockerfile flags; build-argument values travel through the private env file so they
+ * never appear in the echoed command or logs. */
 export function dockerfileBuildFlags(o: {
   targetStage?: string | null;
   buildArgNames?: string[] | null;
@@ -79,11 +69,7 @@ export function dockerfileBuildFlags(o: {
   return flags;
 }
 
-/**
- * The ARG names stored for a project: its build-arguments JSON blob with each
- * value sealed, so only the names are usable here. Anything malformed yields
- * no names rather than a guess.
- */
+/** Read build-argument names from the sealed project blob; malformed data yields no names. */
 export function buildArgNames(blob: unknown): string[] {
   let args: unknown = blob;
   if (typeof blob === "string") {
@@ -103,13 +89,8 @@ export function buildArgNames(blob: unknown): string[] {
 
 export type ComposeMount = { volume: string; target: string; readOnly: boolean };
 
-/**
- * The one parse of a Compose volume entry, shared by validation and rendering,
- * so a mount can never validate as one thing and deploy as another. Short
- * syntax only: a volume by name at an absolute container path, with an
- * optional :ro. Anything else — extra segments, syntactic binds, `.` parts —
- * is invalid.
- */
+/** Use one volume parser for validation and rendering; accept only named volumes at absolute paths,
+ * with an optional `:ro`, so the checked mount is the deployed mount. */
 export function parseComposeMount(mount: unknown): ComposeMount | null {
   if (typeof mount === "string") {
     const parts = mount.split(":");
@@ -139,13 +120,8 @@ export function parseComposeMount(mount: unknown): ComposeMount | null {
   return null;
 }
 
-/**
- * The single field policy for Compose services. Only these keys are allowed at
- * all, and the dangerous ones are called out explicitly so an operator reading
- * an error knows why a deployment was refused. This replaces the old source-form
- * deny-list, which happily accepted container_name, depends_on, extra_hosts and
- * the rest and could let a user-defined Compose file escape Egg's isolation.
- */
+/** Allow only fields in the supported Compose subset; refusing unknown fields prevents options such as
+ * `container_name` or `extra_hosts` from escaping Egg's isolation. */
 const ALLOWED_SERVICE_FIELDS = new Set([
   "image", "ports", "volumes", "environment", "networks", "restart",
   "command", "entrypoint", "user", "working_dir", "extra_hosts", "dns", "dns_search",
@@ -169,11 +145,7 @@ function serviceFieldErrors(service: string, value: Record<string, unknown>): st
   return errors;
 }
 
-/**
- * Compatibility adapter for callers still holding a source-form Compose file.
- * It never decides anything on its own: the same validator that guards the
- * resolved form Docker executes guards this one too.
- */
+/** Validate source-form Compose through the same policy used for Docker's resolved config. */
 export function validateComposeSpec(input: unknown): string[] {
   if (!record(input) || !record(input.services) || Object.keys(input.services).length === 0) return ["Compose requires services"];
   const services: Record<string, unknown> = {};
@@ -191,17 +163,8 @@ export function validateComposeSpec(input: unknown): string[] {
 
 const COMPOSE_SERVICE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-/**
- * Validate the canonical, resolved Compose form that `docker compose config`
- * emitted on the target. The original file is never executed; what runs is this
- * resolved output, so validating it bounds exactly what a deploy may do.
- *
- * The supported subset: services with prebuilt images, loopback-only host
- * ports, no build steps, no privileged options, and named volumes declared at
- * the top level. The main service gets its port from Egg and publishes nothing
- * itself; aux services stay private to the project's Compose network except
- * for their loopback ports.
- */
+/** Validate the resolved Compose config that will run on the target. Only prebuilt images, loopback
+ * ports, unprivileged services, and declared named volumes are supported. */
 export function validateResolvedCompose(
   input: unknown,
   main: { service: string; containerPort: number | null; project: string },
@@ -295,11 +258,7 @@ export function validateResolvedCompose(
   return { errors, aux };
 }
 
-/**
- * The image Docker resolved for the main service. The same validated subset is
- * used for the image and for the mounts, so an image that passed validation is
- * the one that gets tagged and run.
- */
+/** Use the validated image from the resolved Compose subset that will be tagged and run. */
 export function composeMainImage(input: unknown, mainService: string): string | null {
   if (!record(input) || !record(input.services)) return null;
   const service = (input.services as Record<string, unknown>)[mainService];
@@ -307,25 +266,15 @@ export function composeMainImage(input: unknown, mainService: string): string | 
   return service.image;
 }
 
-/**
- * Compose resolves the user's YAML itself, so no YAML parser runs on the control
- * plane. Still refuse parser-level escape hatches in the canonical output Egg
- * is about to execute: custom tags (`!include`, `!!python/...`), anchors/aliases
- * and merge keys. None appear in a plain `docker compose config` result, and
- * each of them could change what a later tool sees without changing the JSON
- * Egg validated.
- */
+/** Reject parser escape hatches in Compose's canonical output; tags, aliases, and merge keys could make
+ * later tools interpret something different from the JSON Egg validated. */
 export function unsafeComposeYaml(canonical: string): string | null {
   if (/(^|:\s+|-\s+)!{1,2}[a-zA-Z]/.test(canonical)) return "YAML tags are not allowed in a Compose file";
   if (/(^|:\s+|-\s+)[&*][a-zA-Z0-9_-]+|^\s*<<\s*:/m.test(canonical)) return "YAML anchors, aliases and merge keys are not allowed in a Compose file";
   return null;
 }
 
-/**
- * The `docker create` volume flags for the main Compose service. Compose itself
- * prefixes named volumes with the project, so the mount uses the same real
- * name the aux services would see.
- */
+/** Prefix named volume flags with the Compose project so main and auxiliary services share the same volumes. */
 export function composeMainVolumes(input: unknown, mainService: string, project: string): string[] {
   if (!record(input) || !record(input.services) || !record((input.services as Record<string, unknown>)[mainService])) return [];
   const service = (input.services as Record<string, unknown>)[mainService] as Record<string, unknown>;

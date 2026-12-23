@@ -7,19 +7,8 @@ import {
   type ConfigFindingSeverity,
 } from "@/server/db/schema";
 
-/**
- * The per-project configuration review behind the security view. Unlike the
- * private vulnerability-report inbox, this scans the project's own stored
- * settings - the fields on the projects row - for things a deploy will run
- * with or expose. It is a projection: every scan recomputes the findings from
- * the current settings and diffs them into `config_security_findings`, so the
- * rows always describe the configuration as it is now, with `firstSeenAt` and
- * `resolvedAt` remembering the history.
- *
- * What it looks at is deliberately bounded to what Egg stores on the control
- * plane. A prebuilt image reference is stored here and checked for mutable
- * tags; arbitrary image references inside a Compose file are only available
- * on the container at deploy time and remain out of scope.
+/** Findings are recomputed from stored project settings; timestamps preserve history.
+ * Compose image references stay out of scope because they are unavailable until deploy.
  */
 
 // ---------------------------------------------------------------- the checks
@@ -44,10 +33,7 @@ export type ConfigFindingDraft = {
   detail: string;
 };
 
-/**
- * Token formats that are unambiguous on sight. The label names the family
- * without repeating any part of the matched value.
- */
+/** Recognizes token formats with clear prefixes; labels never include matched values. */
 const TOKEN_FAMILIES: [RegExp, string][] = [
   [/github_pat_[A-Za-z0-9_]{20,}/g, "a GitHub fine-grained personal access token"],
   [/gh[pousr]_[A-Za-z0-9]{20,}/g, "a GitHub token"],
@@ -64,12 +50,7 @@ const TOKEN_FAMILIES: [RegExp, string][] = [
 /** `scheme://user:password@host` in any command. */
 const URL_PASSWORD = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/;
 
-/**
- * `--api-key=...`, `--password ...`, and their environment-assignment shape
- * `API_KEY=...`. The name must say credential; the value must be long enough
- * to be one, look random rather than a placeholder, and not be a shell
- * variable reference like `$MY_TOKEN`.
- */
+/** Match credential-like flags and assignments only when values look secret, not like placeholders or variables. */
 const FLAG_ASSIGNMENT =
   /(?:^|[\s])(--[A-Za-z0-9_-]*(?:password|passwd|secret|token|api-?key|access-?key|private-?key))(?:=|\s+)("([^"]+)"|'([^']+)'|[^\s;&'|]{8,})/gi;
 const ENV_ASSIGNMENT =
@@ -94,18 +75,15 @@ const CREDENTIAL_VALUE_MIN = 8;
 
 /** A value that plausibly is a secret rather than a placeholder or a variable reference. */
 function looksLikeSecretValue(raw: string): boolean {
-  const value = raw.replace(/^["']|["']$/g, "");
-  if (value.length < CREDENTIAL_VALUE_MIN) return false;
-  if (PLACEHOLDER_VALUES.test(value)) return false;
-  return entropyPerChar(value) >= 3;
+  const credential = raw.replace(/^["']|["']$/g, "");
+  if (credential.length < CREDENTIAL_VALUE_MIN) return false;
+  if (PLACEHOLDER_VALUES.test(credential)) return false;
+  return entropyPerChar(credential) >= 3;
 }
 
 type Spot = { label: string };
 
-/**
- * One spot per credential-looking fragment, in the order the text mentions
- * them. Labels describe what was found and never quote it back.
- */
+/** Returns ordered labels without exposing matched credential text. */
 export function secretSpots(command: string): Spot[] {
   const spots: Spot[] = [];
   const covered: [number, number][] = [];
@@ -281,11 +259,7 @@ function inputFor(project: typeof schema.projects.$inferSelect): ConfigScanInput
   };
 }
 
-/**
- * Write one scan's findings for a project. Findings that are still produced
- * stay open (and get their severity and wording refreshed); ones that stopped
- * being produced are resolved; a resolved one that returns reopens.
- */
+/** Refreshes active findings and resolves findings no longer produced by current settings. */
 async function applyFindings(
   db: Db,
   projectId: string,
@@ -367,12 +341,7 @@ export async function listProjectConfigFindings(projectId: string): Promise<Conf
   return sortFindings(rows.map(toView));
 }
 
-/**
- * The scan refresh wired after project settings change. A failed review must
- * never fail the settings change that triggered it, so every error is
- * swallowed with a warning - including a database that does not have the
- * findings table yet.
- */
+/** Background refresh after a settings change; failures are logged and retried on a later scan. */
 export async function refreshConfigSecurityForProject(projectId: string): Promise<void> {
   try {
     await scanProjectConfigSecurity(projectId);

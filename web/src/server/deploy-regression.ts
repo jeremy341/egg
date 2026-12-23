@@ -1,8 +1,4 @@
-/**
- * Post-deploy regression check, pure part. Compares the 15 minutes before a
- * deploy became ready with the 15 minutes after, using the health checks the
- * monitor already makes once a minute. No database access here.
- */
+/** Compare pre/post-deploy health windows using monitor samples; this module has no database access. */
 
 export const REGRESSION_WINDOW_MS = 15 * 60_000;
 /** Fewer checks than this on either side means nothing can be said either way. */
@@ -73,16 +69,8 @@ export function windowStats(samples: CheckSample[]): WindowStats {
   };
 }
 
-/**
- * Pure: is the "after" window a regression of the "before" window?
- *
- * Regressed when any of these hold:
- * - P95 latency rises by at least 25% and by at least 50 ms;
- * - the error rate doubles and rises by at least 0.5 percentage points;
- * - the service restarts at least twice after the deploy.
- *
- * Not enough checks on either side gives "insufficient_data", never "ok".
- */
+/** A regression is P95 latency +25% and 50 ms, doubled error rate +0.5 percentage points, or two restarts.
+ * Missing measurements return `insufficient_data`, never `ok`. */
 export function compareWindows(before: WindowStats, after: WindowStats): RegressionResult {
   if (before.samples < MIN_WINDOW_SAMPLES || after.samples < MIN_WINDOW_SAMPLES) {
     return { verdict: "insufficient_data", reasons: [], before, after };

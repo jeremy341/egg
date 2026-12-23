@@ -1,10 +1,4 @@
-/**
- * The Activity page's pure logic: kinds, date ranges, URL parameters, search,
- * grouping by day and turning an audit row's `meta` into readable fields.
- *
- * No database and no other server import lives here, so client components can
- * use it too. The query that fills it in is `activity-query.ts`.
- */
+/** Pure activity filters and formatting; database reads live in `activity-query.ts`. */
 
 export const PAGE_SIZE = 50;
 
@@ -235,10 +229,7 @@ export function groupByDay<T extends { at: string }>(items: T[], now: Date): Act
 
 // ------------------------------------------------------- secrets and meta
 
-/**
- * Key names that hold or point at a secret. Audit meta should never carry one,
- * but this page is the last line of defence, so they are dropped on sight.
- */
+/** Filter secret-bearing audit keys before display. */
 const SECRET_KEY =
   /(secret|passw|pwd|passphrase|token|credential|cookie|bearer|signature|authoriz|auth|hash|salt|jwt|cipher|sealed|webhook|apikey|accesskey|private|sshkey|session|otp|recaptcha|seed|mnemonic|clientid)/;
 
@@ -256,12 +247,7 @@ const URL_USERINFO = /:\/\/[^/\s:@]+:[^/\s@]+@/;
 const URL_SECRET_QUERY = /[?&](token|key|secret|sig|signature|password|pass|auth|access_token|api_key)=/i;
 const WEBHOOK_URL = /(discord(app)?\.com\/api\/webhooks|hooks\.slack\.com|hooks\.zapier\.com)/i;
 
-/**
- * Whether a value looks like a secret, whatever its key. Conservative about
- * ordinary text: file paths, branch names, dates, slugs and words pass; long
- * random-looking runs, prefixed keys, credentials in URLs and key=value
- * pairs do not.
- */
+/** Catch secret-like values while keeping ordinary descriptions readable. */
 export function isSecretValue(value: string): boolean {
   const v = value.trim();
   if (!v) return false;
@@ -269,27 +255,14 @@ export function isSecretValue(value: string): boolean {
   if (SECRET_ASSIGNMENT.test(v)) return true;
   if (URL_USERINFO.test(v) || URL_SECRET_QUERY.test(v) || WEBHOOK_URL.test(v)) return true;
   if (/^[a-f0-9]{32,}$/i.test(v)) return true;
-  // The longest whitespace-free run decides, so a token pasted into a sentence
-  // is caught and whitespace alone hides nothing. Dashed UUIDs are the app's
-  // own resource ids (jobs, plans, deployments); they are not
-  // masked wholesale or every entry would lose the very id it is about — a
-  // secret is caught by its key or by looking like a random token below.
+  // Check each run so pasted secrets are caught; app UUIDs stay readable because keys are checked separately.
   return v.split(/\s+/).some(isRandomToken);
 }
 
 const TOKEN_CHARS = /^[A-Za-z0-9+/_=._:-]+$/;
 const LONG_CLASS_RUN = /(?:[a-z]{6,}|[A-Z]{6,}|[0-9]{6,})/;
 
-/**
- * A bare random token: one whitespace-free run of at least 15 characters drawn
- * from at least two of lower/upper/digits, using the spacers real token formats
- * use (`.` and `:` join JWT-style segments, `-` and `_` sit inside base64, `+ / =`
- * appear in standard base64). Everything shaped like a word, a name, a date, a
- * version, a slug or a path stays visible: a random token never carries a long
- * run of a single character class, a thick sprinkle of separators, or the vowel
- * rhythm of real words, and the app's own `egg-…` unit and scope names are
- * never tokens.
- */
+/** Detect random-looking tokens without hiding words, app IDs, dates or paths. */
 function isRandomToken(run: string): boolean {
   if (run.length < 15) return false;
   if (run.startsWith("egg-")) return false;
@@ -316,10 +289,7 @@ const MAX_VALUE = 200;
 
 type Scalar = string | number | boolean;
 
-/**
- * The meta a person may see: scalar values only, no secret-looking keys and no
- * secret-looking values, trimmed. Insertion order is kept.
- */
+/** Keep trimmed scalar metadata in insertion order after secret filtering. */
 export function cleanMeta(meta: unknown): Record<string, Scalar> {
   const out: Record<string, Scalar> = {};
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) return out;

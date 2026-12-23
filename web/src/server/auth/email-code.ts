@@ -12,25 +12,11 @@ import { assertSignupsEnabled } from "@/server/instance-flags";
 import { mailConfigured, sendMail } from "@/server/mail";
 import { getSmtpSettings, sendMail as sendSmtpMail, SmtpSendError } from "@/server/smtp";
 
-/**
- * Sign in with a six-digit code sent to an email address. No outside identity provider is involved.
- *
- * - A code is valid for ten minutes and works once.
- * - Only a keyed digest of the code is stored, bound to its address, so a copy of the database does not
- *   reveal codes. The code is compared in constant time.
- * - After five wrong guesses the code is burned and a new one must be requested.
- * - A new code retires the older ones for the same address, so at most one code is live per address.
- * - Accounts are `em:` accounts, found by a verified address. An address held by any other kind of account
- *   is never merged with it: the sign-in is refused instead.
- */
+/** Codes are single-use, short-lived, and stored as address-bound keyed digests; other account types never merge by email. */
 
 export const EMAIL_CODE_TTL_MS = 10 * 60_000;
 export const EMAIL_CODE_MAX_WRONG_GUESSES = 5;
-/**
- * At most this many codes are issued per address in an hour, counted in the database so it holds across
- * restarts and processes. With five guesses per code, an attacker gets at most 25 guesses an hour per address
- * (25 in 10^6), however many requests they send.
- */
+/** The database limit survives restarts; five guesses per code caps online guessing at 25 tries per address per hour. */
 export const EMAIL_CODE_MAX_PER_HOUR = 5;
 const HOUR_MS = 60 * 60_000;
 /** Expired and spent rows are kept this long, then removed on the next request for a code. */
@@ -51,10 +37,7 @@ function codeDigest(email: string, code: string): string {
   return keyedDigestHex("email-sign-in-code", `${email}\n${code}`);
 }
 
-/**
- * True when the flag is on and a mail transport exists: EMAIL_WEBHOOK_URL, or the instance SMTP
- * settings. Without a transport the flag alone does nothing.
- */
+/** Requires the feature flag and an email webhook or instance SMTP transport. */
 export async function emailCodeAvailable(): Promise<boolean> {
   if (!emailCodeSigninEnabled()) return false;
   if (mailConfigured()) return true;
@@ -79,10 +62,7 @@ async function deliverCode(email: string, code: string): Promise<boolean> {
   }
 }
 
-/**
- * Step one: make a new code for this address, retire the older ones and send it. Returns nothing, so
- * the caller answers the same way whether or not an account exists or the mail arrived.
- */
+/** Replaces older codes and sends a new one; the caller responds identically for known and unknown addresses. */
 export async function issueEmailCode(rawEmail: string, now = Date.now()): Promise<void> {
   const email = normalizeEmail(rawEmail);
   if (!EMAIL_RE.test(email)) return;
@@ -117,11 +97,7 @@ export async function issueEmailCode(rawEmail: string, now = Date.now()): Promis
   await deliverCode(email, code);
 }
 
-/**
- * Step two, the check: spend the live code for this address if the guess is right. Every failure (no
- * live code, expired, burned, already used, wrong) returns false, so callers cannot tell them apart.
- * A wrong guess counts against the code; the fifth one burns it.
- */
+/** Every failure returns false to avoid revealing address state; the fifth wrong guess burns the code. */
 export async function spendEmailCode(rawEmail: string, rawCode: string, now = Date.now()): Promise<boolean> {
   const email = normalizeEmail(rawEmail);
   const code = rawCode.replace(/\s+/g, "");
@@ -183,10 +159,7 @@ export async function spendEmailCode(rawEmail: string, rawCode: string, now = Da
   return false;
 }
 
-/**
- * The `em:` account for a verified address. Creates it only when the signup policy allows.
- * An address held by an account of any other kind is refused, never merged.
- */
+/** Creates an `em:` account only when signup is allowed; addresses owned by other account types are never merged. */
 export async function emailAccountUserId(email: string, inviteToken?: string | null): Promise<string> {
   const db = await getDb();
   const sameAddress = sql`lower(${schema.users.email}) = ${email}`;
@@ -229,10 +202,7 @@ export async function emailAccountUserId(email: string, inviteToken?: string | n
   return id;
 }
 
-/**
- * Spend a code and return the account it signs in to. A wrong, expired, burned or reused code gives the
- * same error, so nothing about the address is revealed.
- */
+/** Spends a code and returns its account; every invalid code produces the same error. */
 export async function signInWithEmailCode(
   rawEmail: string,
   rawCode: string,

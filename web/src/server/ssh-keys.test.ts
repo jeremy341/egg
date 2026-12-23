@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { open } from "@/server/crypto";
 import { resetConfigForTests } from "@/server/config";
@@ -121,6 +121,16 @@ beforeEach(() => {
 });
 
 describe("personal keys", () => {
+  it("uses the supplied timestamp when creating keys", async () => {
+    const now = new Date("2024-01-02T03:04:05.000Z");
+    const personal = await createPersonalKey(ownerId, { name: "dated" }, now);
+    const project = await gitHostProject("dated-key");
+    const gitKey = await createProjectKey(ownerId, project.id, { kind: "git_key", name: "dated" }, now);
+
+    expect(personal.key.createdAt).toBe(now.toISOString());
+    expect(gitKey.key.createdAt).toBe(now.toISOString());
+  });
+
   it("seals the private key under the row id and returns it once", async () => {
     const { key, privateKey } = await createPersonalKey(ownerId, { name: "laptop" });
     const row = await rowOf(key.id);
@@ -152,6 +162,28 @@ describe("personal keys", () => {
 });
 
 describe("git keys", () => {
+  it("reports when rollback cannot remove a new deploy key from GitHub", async () => {
+    const project = await linkedGithubProject("create-cleanup-failed");
+    await ctx.db.run(sql.raw("CREATE TRIGGER reject_created_key BEFORE INSERT ON ssh_keys BEGIN SELECT RAISE(ABORT, 'create transaction failed'); END"));
+
+    const gh = fakeGithub((call) => (call.method === "POST" ? created(888) : failed(503)));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), gh.fetcher)
+      ).rejects.toThrow(/Failed query: insert into "ssh_keys"/);
+      expect(warning).toHaveBeenCalledWith(
+        "GitHub deploy key cleanup after creation rollback failed",
+        expect.stringContaining("(503)")
+      );
+      expect(gh.calls.map((call) => call.method)).toEqual(["POST", "DELETE"]);
+      expect((await listKeysForUser(ownerId)).some((key) => key.projectId === project.id)).toBe(false);
+    } finally {
+      await ctx.db.run(sql.raw("DROP TRIGGER IF EXISTS reject_created_key"));
+      warning.mockRestore();
+    }
+  });
+
   it("gives a git host project a key whose private half is returned once", async () => {
     const project = await gitHostProject("git-one");
     const { key, privateKey } = await createProjectKey(ownerId, project.id, { kind: "git_key", name: "Forge" });
@@ -324,6 +356,32 @@ describe("rotating a project key", () => {
     expect(old!.revokedAt).toBeNull();
     expect(old!.externalId).toBe("555");
     expect(gh.calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("reports when rollback cannot remove the new deploy key from GitHub", async () => {
+    const project = await linkedGithubProject("rotate-cleanup-failed");
+    const first = await createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub(() => created(666)).fetcher);
+    await ctx.db.run(sql.raw("CREATE TRIGGER reject_rotated_key BEFORE INSERT ON ssh_keys BEGIN SELECT RAISE(ABORT, 'rotation transaction failed'); END"));
+
+    const gh = fakeGithub((call) => (call.method === "POST" ? created(777) : failed(503)));
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        rotateProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), gh.fetcher)
+      ).rejects.toThrow(/Failed query: insert into "ssh_keys"/);
+      expect(warning).toHaveBeenCalledWith(
+        "GitHub deploy key cleanup after rotation rollback failed",
+        expect.stringContaining("(503)")
+      );
+
+      expect(gh.calls.map((call) => call.method)).toEqual(["POST", "DELETE"]);
+      const old = await rowOf(first.key.id);
+      expect(old?.revokedAt).toBeNull();
+      expect(old?.externalId).toBe("666");
+    } finally {
+      await ctx.db.run(sql.raw("DROP TRIGGER IF EXISTS reject_rotated_key"));
+      warning.mockRestore();
+    }
   });
 
   it("returns a fresh git key once and revokes the old one", async () => {

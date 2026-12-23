@@ -71,12 +71,7 @@ export const CLONE_WATCH_MS = 2000;
 
 export class BuildError extends Error {}
 
-/**
- * A single captured output line is bounded. Git can be asked to print a commit
- * subject or author of arbitrary size; without a ceiling, accumulating one
- * line with no newline (100-500 MB is easy to commit) OOM-kills the shared
- * worker. Well below that while still leaving room for legitimate long output.
- */
+/** Bound log lines so an untrusted, newline-free Git subject cannot exhaust worker memory. */
 export const MAX_LOG_LINE_CHARS = 1024 * 1024;
 const LOG_TRUNCATION_MARKER = "… [truncated]";
 
@@ -109,12 +104,7 @@ export function assertCloneUrl(url: string) {
 
 const within = (root: string, full: string) => full === root || full.startsWith(root + path.sep);
 
-/**
- * Resolve a user-supplied folder inside `base`, refusing `..` escapes and
- * links. A cloned repository can hold a link to any path on this machine; the
- * folder that gets archived is read here, so the real location must stay inside
- * `base` too.
- */
+/** Resolve a user-supplied folder inside `base`; cloned symlinks must not let archive reads escape it. */
 export function resolveInside(base: string, rel: string): string {
   const full = path.resolve(base, rel || ".");
   const root = path.resolve(base);
@@ -161,12 +151,7 @@ const GIT_ENV_KEEP = /^(?:PATH|PATHEXT|LANG|LC_[A-Z_]+|HOME|USERPROFILE|TMPDIR|T
 /** No inherited Git, proxy or curl setting, the same protection the generic clone path applies. */
 const GIT_ENV_DROP = /^(?:git_|.*proxy$|curl_)/i;
 
-/**
- * Configure Git authentication through its environment, keeping the token out
- * of argv. The clone itself is of a repository somebody else chose, so git gets
- * a minimal environment with the server's own configuration, credentials and
- * secrets left out, just as `genericGitEnvironment` does for the generic path.
- */
+/** Keep Git tokens out of argv and give untrusted clones a minimal environment without server secrets. */
 export function gitEnvironment(token?: string | null): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of Object.keys(env)) {
@@ -194,7 +179,7 @@ type RunOptions = {
 };
 
 /** Spawn a process, stream its output by line, and resolve with the exit code. */
-export function runProcess(
+export function runBuildProcess(
   command: string,
   args: string[],
   opts: RunOptions = {}
@@ -469,11 +454,7 @@ export function watchCloneSize(
   return { stop };
 }
 
-/**
- * Clone the repository into `srcDir` (the branch tip, or the exact commit asked for) and read the commit,
- * after the checks on the URL, branch and commit and before git runs. The work folder is watched while git
- * runs, and git is stopped if it grows past the limit or the disk runs low.
- */
+/** Clone the validated branch or commit into `srcDir`, stopping Git if its work folder exceeds disk limits. */
 export async function cloneSource(
   req: BuildRequest,
   srcDir: string,
@@ -508,18 +489,18 @@ export async function cloneSource(
   try {
     if (req.source.provider === "generic") {
       const version: string[] = [];
-      if (await runProcess("git", ["--version"], { env: gitEnv, onLine: (s) => version.push(s), timeoutMs: 10_000, signal }) !== 0) throw new BuildError("Could not check Git version.");
+      if (await runBuildProcess("git", ["--version"], { env: gitEnv, onLine: (s) => version.push(s), timeoutMs: 10_000, signal }) !== 0) throw new BuildError("Could not check Git version.");
       validateGitVersion(version[0] ?? "");
       const refs: string[] = [];
       const branchRef = `refs/heads/${req.source.branch}`;
-      if (await runProcess("git", ["ls-remote", "--exit-code", "--heads", "--", req.source.cloneUrl, branchRef], { env: gitEnv, onLine: (s) => refs.push(s), timeoutMs: 30_000, signal }) !== 0) throw new BuildError("Could not read the public repository branch.");
+      if (await runBuildProcess("git", ["ls-remote", "--exit-code", "--heads", "--", req.source.cloneUrl, branchRef], { env: gitEnv, onLine: (s) => refs.push(s), timeoutMs: 30_000, signal }) !== 0) throw new BuildError("Could not read the public repository branch.");
       const match = refs.map((line) => line.split(/\s+/)).find((parts) => parts[1] === branchRef);
       if (!match) throw new BuildError("Could not verify the public repository branch.");
       req = { ...req, source: { ...req.source, sha: req.source.sha ?? assertGitSha(match[0]) } };
     }
     let cloneCode: number;
     try {
-      cloneCode = await runProcess(
+      cloneCode = await runBuildProcess(
         "git",
         [
           "clone",
@@ -550,7 +531,7 @@ export async function cloneSource(
         await ensureRequestedCommit(req.source.sha, {
           readHead: async () => {
             const output: string[] = [];
-            const code = await runProcess("git", ["rev-parse", "HEAD"], {
+            const code = await runBuildProcess("git", ["rev-parse", "HEAD"], {
               cwd: srcDir,
               env: gitEnv,
               onLine: (l) => output.push(l.trim()),
@@ -562,14 +543,14 @@ export async function cloneSource(
             if (code !== 0 || !output[0]) throw new BuildError("Could not verify the requested commit. The branch tip was not used.");
             return output[0];
           },
-          fetch: () => runProcess("git", ["fetch", "--depth", "1", "origin", assertGitSha(req.source.sha!)], {
+          fetch: () => runBuildProcess("git", ["fetch", "--depth", "1", "origin", assertGitSha(req.source.sha!)], {
             cwd: srcDir,
             env: gitEnv,
             onLine: line,
             timeoutMs: 3 * 60_000,
             signal,
           }),
-          checkout: () => runProcess("git", ["checkout", "--detach", "FETCH_HEAD"], {
+          checkout: () => runBuildProcess("git", ["checkout", "--detach", "FETCH_HEAD"], {
             cwd: srcDir,
             env: gitEnv,
             onLine: line,
@@ -594,7 +575,7 @@ export async function cloneSource(
   }
 
   const info: string[] = [];
-  const commitCode = await runProcess("git", ["log", "-1", "--format=%H%n%an%n%s"], {
+  const commitCode = await runBuildProcess("git", ["log", "-1", "--format=%H%n%an%n%s"], {
     cwd: srcDir,
     env: gitEnv,
     onLine: (l) => info.push(l),
@@ -693,11 +674,7 @@ export async function packArchive(
   return (await packArchiveWithHash(root, archivePath, excludeNodeModules, what, log, limits)).sizeBytes;
 }
 
-/**
- * Clone and pack the source only. No install and no build run on this machine: the archive is the
- * project folder as it is in the repository, and the build runs later on the Nest container.
- * The GitHub token is used for the clone here and never leaves this machine.
- */
+/** Clone and pack source for the Nest build; the GitHub token is used only for the clone. */
 export const defaultSourceBuilder: Builder = async (req) => {
   const c = config();
   const workDir = path.resolve(c.DEPLOY_WORK_DIR, req.deploymentId);

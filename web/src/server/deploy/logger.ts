@@ -15,11 +15,7 @@ const LIMIT_MESSAGE = "Further log output was dropped: this deployment reached i
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
-/**
- * Writes deployment log lines to the database in small batches, so a noisy
- * build does not turn into thousands of single-row inserts. Secret values are
- * masked before anything is stored.
- */
+/** Batch deployment log writes and mask secrets before storing them. */
 export class DeploymentLogger {
   private buffer: { at: Date; level: Level; message: string }[] = [];
   private timer: NodeJS.Timeout | undefined;

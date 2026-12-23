@@ -36,11 +36,7 @@ export async function cancelPreview(userId: string, deploymentId: string) {
   await cancelDeployment(userId, deploymentId);
 }
 
-/**
- * Stop and remove one old preview from the server, then mark it cleaned up.
- * The record stays in the list, as it does when previews are cleaned up
- * automatically.
- */
+/** Remove one old preview from the server while keeping its deployment record. */
 export async function deletePreview(userId: string, deploymentId: string) {
   // Deleting is admin-only; cancelling a preview is an edit.
   const { dep, project } = await ownedDeployment(userId, deploymentId, "admin");
@@ -55,7 +51,7 @@ export async function deletePreview(userId: string, deploymentId: string) {
     }
     throw err;
   });
-  const res = await withServerSession(server, async (s) => {
+  const result = await withServerSession(server, async (s) => {
     const probe = await probeSession(s);
     return s.script(
       removePreview({
@@ -70,7 +66,7 @@ export async function deletePreview(userId: string, deploymentId: string) {
       { timeoutMs: 60_000 }
     );
   });
-  if (res.code !== 0) {
+  if (result.code !== 0) {
     throw new HttpError(502, "Could not remove the preview from your container.", "upstream");
   }
   const db = await getDb();
@@ -82,7 +78,7 @@ export async function deletePreview(userId: string, deploymentId: string) {
 export const BULK_BUDGET_MS = 300_000;
 
 /** Run `fn` for each id in turn. One failure never stops the rest. */
-export async function runBulk(
+export async function runBulkDeploymentActions(
   ids: string[],
   fn: (id: string) => Promise<void>,
   opts: { budgetMs?: number } = {}

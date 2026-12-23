@@ -1,13 +1,5 @@
-/**
- * Reserved names copied from hackclub/nest (MIT, https://github.com/hackclub/nest), with the Egg additions below.
- *
- * Egg does not route traffic: Nest does, on its own dashboard. What Egg controls is which
- * domains it will record and show as active. These rules follow Nest's own checks
- * (mocinno/backend: addDomain, isWhitelisted, checkDNSVerification, isPublicDomain) and add
- * a reserved-name block so nobody records nest.hackclub.app or admin.hackclub.app as theirs.
- * Names under Hack Club's other suffixes (hackclub.com/.dev) are denied outright unless the
- * user has already verified them, so they cannot be claimed as custom domains either.
- */
+/** Reserved names follow hackclub/nest (MIT: https://github.com/hackclub/nest), with Egg-specific additions.
+ * Nest routes traffic; Egg decides which names it records as active, including verified-domain carve-outs. */
 
 import { isIP } from "node:net";
 
@@ -201,20 +193,8 @@ export function ownedParentOf<T extends { domain: string; status: string }>(
   return best;
 }
 
-/**
- * Whether Egg will record this domain for this Nest account. Pure: no DNS, no database.
- * Rules, in order:
- *  1. A bare reserved word is refused (call this before normalizeDomain, which rejects bare
- *     words before they reach here).
- *  2. Every subdomain of a protected suffix is refused: those names belong to Hack Club, not
- *     to a user. Two exceptions: the account's own Nest name under hackclub.app (and anything
- *     under it), and a domain the user has already verified on this server, which is an
- *     explicit carve-out for legitimate user-owned names under those suffixes.
- *     Under hackclub.app the reserved-label check looks only at the label right under the
- *     suffix (the account name), so `api.sam-r.hackclub.app` stays open to sam-r. A `.localhost`
- *     name is likewise checked for reserved labels, then refused as non-public.
- *  3. Anything else is a custom domain and must be a public domain name.
- */
+/** Decide whether Egg may record a domain. Protected suffixes belong to Hack Club, except for the
+ * account's Nest name and domains that the user already verified. */
 export function checkDomainPolicy(
   domain: string,
   nestUsername: string,

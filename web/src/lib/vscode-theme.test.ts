@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { THEME_TOKENS, checkContrast, parseThemeInput, tokenProblem, type ThemeScheme } from "@/lib/custom-theme";
+import { THEME_TOKENS, checkContrast, parseThemeInput, tokenProblem } from "@/lib/custom-theme";
 import defaults from "@/lib/vscode-theme/registry-defaults.json";
 import {
   VSCODE_FILE_MAX_BYTES,
@@ -99,20 +99,19 @@ describe("the VS Code mapping", () => {
 });
 
 describe("the selected text and the button hover colour", () => {
-  const files = defaults.files as Record<string, string>;
-  const D = defaults as unknown as Record<ThemeScheme, Record<string, unknown>>;
+  const sourceFileFor = (key: string) => Object.entries(defaults.files).find(([name]) => name === key)?.[1];
 
   it("has VS Code's own values, with their source files, and the inactive selection Light+ uses", () => {
-    expect(D.dark["list.activeSelectionForeground"]).toBe("#FFFFFF");
-    expect(D.light["list.activeSelectionForeground"]).toBe("#FFFFFF");
-    expect(D.dark["list.inactiveSelectionBackground"]).toBe("#37373D");
-    expect(D.light["list.inactiveSelectionBackground"]).toBe("#E4E6F1");
+    expect(vscodeDefault("list.activeSelectionForeground", "dark")).toBe("#FFFFFF");
+    expect(vscodeDefault("list.activeSelectionForeground", "light")).toBe("#FFFFFF");
+    expect(vscodeDefault("list.inactiveSelectionBackground", "dark")).toBe("#37373D");
+    expect(vscodeDefault("list.inactiveSelectionBackground", "light")).toBe("#E4E6F1");
     // inputColors.ts: dark lighten(buttonBackground, 0.2), light darken(buttonBackground, 0.2)
-    expect(D.dark["button.hoverBackground"]).toEqual({ of: "button.background", lighten: 0.2 });
-    expect(D.light["button.hoverBackground"]).toEqual({ of: "button.background", darken: 0.2 });
-    expect(files["list.activeSelectionForeground"]).toMatch(/listColors\.ts$/);
-    expect(files["list.inactiveSelectionBackground"]).toMatch(/listColors\.ts$/);
-    expect(files["button.hoverBackground"]).toMatch(/inputColors\.ts$/);
+    expect(vscodeDefault("button.hoverBackground", "dark")).toEqual({ of: "button.background", lighten: 0.2 });
+    expect(vscodeDefault("button.hoverBackground", "light")).toEqual({ of: "button.background", darken: 0.2 });
+    expect(sourceFileFor("list.activeSelectionForeground")).toMatch(/listColors\.ts$/);
+    expect(sourceFileFor("list.inactiveSelectionBackground")).toMatch(/listColors\.ts$/);
+    expect(sourceFileFor("button.hoverBackground")).toMatch(/inputColors\.ts$/);
   });
 
   it("works the button hover colour out from the button colour, as VS Code does", () => {
@@ -137,7 +136,6 @@ describe("the selected text and the button hover colour", () => {
 // ------------------------------------------------------- the built-in presets
 
 describe("VS Code Dark+ and Light+ are VS Code's own colours", () => {
-  const D = defaults as unknown as Record<ThemeScheme, Record<string, string | { of: string; alpha: number }>>;
   const blend = (fg: string, bg: string, alpha: number) => {
     const n = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16);
     return `#${[0, 1, 2].map((i) => Math.round(n(fg, i) * alpha + n(bg, i) * (1 - alpha)).toString(16).padStart(2, "0")).join("")}`;
@@ -154,7 +152,7 @@ describe("VS Code Dark+ and Light+ are VS Code's own colours", () => {
       const value = (key: string): string => {
         const fromFile = source.colors[key];
         if (fromFile !== undefined) return fromFile.toLowerCase();
-        const d = D[scheme][key];
+        const d = vscodeDefault(key, scheme);
         if (typeof d !== "string") throw new Error(`${key} has no plain default`);
         return d.toLowerCase();
       };

@@ -23,7 +23,6 @@ import { maintenanceBlocksUser } from "@/server/maintenance";
 import { assertAccountCanWrite } from "@/server/account-standing";
 import { projectReadableBy } from "@/server/project-roles";
 import { assertProjectAccess, type ProjectLevel } from "@/server/permissions";
-import { forgetDeliveriesForDeployments } from "@/server/webhooks";
 import { providerClientForUser, publicProviderClient, repositoryNameFromUrl, validateProviderSource } from "@/server/providers/connections";
 import { genericGitEnvironment } from "@/server/providers/generic";
 import { PREBUILT_COMPOSE_FILE_PATH, PREBUILT_COMPOSE_SERVICE } from "@/server/deploy/prebuilt-compose";
@@ -217,11 +216,7 @@ const projectInputShape = z.object({
   listenPort: port.nullable().optional(),
   healthPath: z.string().trim().max(200).regex(/^\//, "Must start with /").default("/"),
   autoDeploy: z.boolean().default(true),
-  /**
-   * The project is being adopted from a container that already runs things
-   * (an existing checkout, or a cleared conflict). It starts with auto deploy
-   * off, so nothing ships until the first deploy has been confirmed by hand.
-   */
+  /** Adoption starts with auto-deploy off so the first release is manually confirmed. */
   adopted: z.boolean().default(false),
 });
 
@@ -234,11 +229,7 @@ export const createProjectInput = projectInputShape.superRefine((input, ctx) => 
   }
 });
 
-/**
- * An update changes only what it sends. Zod 4 fills a default into a key that is left out, even
- * under .partial(), so the defaults of the create schema are removed here first. Otherwise a rename
- * would silently reset the branch, root folder, health path and auto deploy.
- */
+/** Remove create-schema defaults before partial updates; otherwise omitted fields would reset saved settings. */
 export const updateProjectInput = projectInputShape
   .omit({ serverId: true, slug: true, repoFullName: true, installationId: true, sourceProvider: true, providerConnectionId: true, adopted: true })
   .extend({
@@ -289,12 +280,7 @@ export async function assertOwned(userId: string, projectId: string): Promise<Pr
 }
 export const getProjectForUser = assertOwned;
 
-/**
- * Load a project at the level the user holds (permissions.ts): view, edit or
- * admin. Owners, organization owners and admins, and project members with the
- * role for that level all pass. Anyone else gets 404; a missing level gets 403.
- * Callers still on getProjectForUser are owner-only until they move here.
- */
+/** Load a project at the requested access level; unauthorized projects return 404 and missing roles return 403. */
 export async function getProjectAtLevel(userId: string, projectId: string, level: ProjectLevel): Promise<ProjectRow> {
   await assertProjectAccess(userId, projectId, level);
   const db = await getDb();
@@ -327,12 +313,7 @@ export async function listProjects(userId: string) {
     .orderBy(desc(schema.projects.createdAt));
 }
 
-/**
- * The GitHub fields come from the client, and an installation token reads
- * private repositories, so both are checked: the installation must be one this
- * user linked, and the repository name (which routes push events to the
- * project) must be the one in the repository URL.
- */
+/** Bind client-supplied repository data to an installation the user linked; push routing depends on this name. */
 async function assertGithubLinks(
   userId: string,
   input: { installationId?: number | null; repoUrl: string; repoFullName?: string | null }
@@ -1496,11 +1477,7 @@ export async function listCloneSources(userId: string, projectId: string) {
   return rows.filter((r) => r.id !== project.id);
 }
 
-/**
- * The build and run settings of another project on the same server, for the
- * settings form to show. Nothing is written: the caller saves through the
- * normal update, after the user has reviewed the values.
- */
+/** Return another project's build settings for review; the caller must save through the normal update path. */
 export async function getCloneSettings(
   userId: string,
   projectId: string,

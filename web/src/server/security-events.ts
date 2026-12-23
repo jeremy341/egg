@@ -47,11 +47,11 @@ export type SecurityEventInput = {
   detail?: Record<string, unknown>;
 };
 
-/** Best-effort, fire-and-forget delivery. Network errors and invalid local config never reach the caller. */
+/** Best-effort delivery; failures are logged and never reach the caller. */
 export function emitSecurityEvent(event: SecurityEventInput): void {
   try {
-    const c = config();
-    const url = c.SECURITY_EVENT_WEBHOOK_URL;
+    const settings = config();
+    const url = settings.SECURITY_EVENT_WEBHOOK_URL;
     if (!url) return;
 
     const userId = safeUserId(event.userId);
@@ -63,7 +63,7 @@ export function emitSecurityEvent(event: SecurityEventInput): void {
       detail: safeDetail(event.detail),
     });
     const headers: Record<string, string> = { "content-type": "application/json" };
-    const secret = c.SECURITY_EVENT_WEBHOOK_SECRET;
+    const secret = settings.SECURITY_EVENT_WEBHOOK_SECRET;
     if (secret) {
       const timestamp = String(Math.floor(Date.now() / 1000));
       headers["X-Egg-Timestamp"] = timestamp;
@@ -75,8 +75,12 @@ export function emitSecurityEvent(event: SecurityEventInput): void {
       headers,
       body: payload,
       signal: AbortSignal.timeout(5000),
-    }).catch(() => undefined);
+    })
+      .then((response) => {
+        if (!response.ok) console.warn("Security event delivery failed", `HTTP ${response.status}`);
+      })
+      .catch(() => console.warn("Security event delivery failed", "request error"));
   } catch {
-    // Security event delivery must never change the request being handled.
+    console.warn("Security event delivery failed", "request error");
   }
 }

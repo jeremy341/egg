@@ -1,14 +1,4 @@
-/**
- * The in-process limiter, kept free of imports so the proxy (src/proxy.ts) can use it without loading the
- * database or the auth code. src/server/rate-limit.ts re-exports everything here and adds the route helpers.
- *
- * A sliding-window limiter, a safeguard against runaway clients and abuse. It is per process (like the terminal
- * sessions) and forgets everything on restart.
- *
- * Memory is bounded: a key keeps at most `limit` timestamps, and the table holds at most `maxKeys` keys. Expired
- * keys are swept at most once a minute (sweepIfDue, called on every request the proxy admits), and when the table
- * is still full the oldest-inserted key goes (at worst that key gets a fresh window).
- */
+/** Import-free in-process limits shared by proxy and route helpers; the map is bounded and resets on restart. */
 
 export type RateResult = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
@@ -54,10 +44,7 @@ export class SlidingWindowLimiter {
     return { allowed: true };
   }
 
-  /**
-   * Count one event for `key` inside `windowMs` and return how many are counted now. Unlike check(), this always
-   * records. At most `keep` timestamps are kept, so the count tops out at `keep`.
-   */
+  /** Unlike `check()`, this always records the event. */
   countEvent(key: string, windowMs: number, keep: number): number {
     const now = this.now();
     const cutoff = now - windowMs;
@@ -142,10 +129,7 @@ export class SlidingWindowLimiter {
   }
 }
 
-/**
- * Limits for container features and unauthenticated front doors, plus hourly
- * per-account ceilings for password sign-in attempts.
- */
+/** Shared request and account limit definitions. */
 export const RATE_LIMITS = {
   terminalInput: { limit: 300, windowMs: 60_000, what: "terminal input" },
   // Any request that opens an SSH session to the user's container (inventory, usage, server tests, status probes,
@@ -153,9 +137,7 @@ export const RATE_LIMITS = {
   sshSession: { limit: 10, windowMs: 60_000, what: "container sessions" },
   fileWrite: { limit: 60, windowMs: 60_000, what: "file changes" },
   orphanRemoval: { limit: 10, windowMs: 60_000, what: "leftover removals" },
-  // Dashboard routes that open an SSH connection to the user's container, per signed-in user, per minute: a
-  // small shared bucket for the slow container reads (file reads, journal logs, usage, opening a terminal),
-  // and a tighter one for restarting the production service.
+  // Shared bucket for slow container reads; service restarts have a tighter cap.
   sshCall: { limit: 10, windowMs: 60_000, what: "slow calls to your container" },
   // A bulk deployment action opens one fresh SSH session per id (up to MAX_BULK=50). Charge this bucket once per
   // id so a single request, or a burst of them, cannot open dozens of sessions inside a minute.
@@ -198,19 +180,13 @@ export const RATE_LIMITS = {
   // Requests whose address is unknown (TRUST_PROXY off), which all share one key. Only a high safety ceiling, because
   // one shared key cannot be banned per client without locking every user out.
   ingressGlobal: { limit: 6_000, windowMs: 60_000, what: "requests" },
-  // Every session-cookie claim combined (TRUST_PROXY off): a cookie is a claim, not proof, and
-  // anyone can mint unlimited fresh token-shaped cookies, so per-claim gates alone would let a
-  // mint multiply the instance-wide allowance. One aggregate ceiling bounds them all; it is
-  // separate from `ingressGlobal` so an anonymous flood cannot hold a signed-in browser at 429.
+  // Bounds forged cookie claims without sharing the anonymous bucket with signed-in browsers.
   ingressSessionGlobal: { limit: 6_000, windowMs: 60_000, what: "requests with a session cookie" },
 } as const;
 
 export type RateBucket = keyof typeof RATE_LIMITS;
 
-/**
- * A temporary ban for an address that keeps getting refused. `refusals` refusals inside `windowMs` ban the address
- * for `banMs`. While banned, every request from it gets 429 before any other work.
- */
+/** Refusal threshold and duration for address bans, applied before route work. */
 export const INGRESS_BAN = {
   refusals: 300,
   windowMs: 5 * 60_000,
@@ -219,23 +195,13 @@ export const INGRESS_BAN = {
 
 const KEY = Symbol.for("egg.rate-limiter");
 
-/**
- * One fast in-process limiter, shared by separately bundled route modules and the proxy. The auth and administrator
- * routes also apply a database-backed fixed-window check after this first gate; other limits remain process-local.
- */
+/** Shared by proxy and route bundles; auth and admin routes add a persistent check after this in-process gate. */
 export function rateLimiter(): SlidingWindowLimiter {
-  const g = globalThis as unknown as Record<symbol, SlidingWindowLimiter | undefined>;
-  return (g[KEY] ??= new SlidingWindowLimiter());
+  const global = globalThis as typeof globalThis & Record<symbol, SlidingWindowLimiter | undefined>;
+  return (global[KEY] ??= new SlidingWindowLimiter());
 }
 
-/**
- * Pick the caller's address. With the proxy trusted (TRUST_PROXY), it is the
- * right-most X-Forwarded-For entry, which is the one our own proxy appended (the
- * left-most is whatever the client wrote), then X-Real-IP. With it off, the
- * headers are ignored, because anyone can send them, and the socket address is
- * used if the caller has one. Route handlers do not expose the socket, so this
- * is usually null and the address-based limits do not apply.
- */
+/** Use the rightmost forwarded address only behind a trusted proxy; otherwise ignore headers and use the socket address. */
 export function pickClientIp(
   headers: Headers,
   trustProxy: boolean,
@@ -252,13 +218,7 @@ export type Admission =
   | { refused: false }
   | { refused: true; banned: boolean; retryAfterSeconds: number };
 
-/**
- * A stable identity for a request whose address is unknown: the session cookie token. The cookie name must stay in
- * step with SESSION_COOKIE in src/server/auth/session.ts; this import-free module (loaded by the proxy without the
- * auth or database code) cannot import it. Only a token-shaped value counts, so an unrelated cookie cannot claim a
- * bucket. A cookie is a claim, not proof of a valid session - validation needs the database - but it is enough to
- * keep a signed-in browser out of the shared anonymous bucket.
- */
+/** Without a trusted address, a token-shaped session cookie gets a per-session bucket; it remains an unverified claim. */
 function sessionCookieKey(headers: Headers): string | null {
   const cookie = headers.get("cookie");
   if (!cookie) return null;
@@ -271,23 +231,7 @@ function sessionCookieKey(headers: Headers): string | null {
   return null;
 }
 
-/**
- * Decide whether a request may run. Called by the proxy for every request it sees, and by the handlers the proxy
- * does not see (see the matcher in src/proxy.ts).
- *
- * - Address known (TRUST_PROXY on, or a socket address): a ban is checked first. Then `ingress` (and `ingressJson`
- *   for the JSON routes). Every refusal counts toward the ban. The webhook gets only `ingressWebhook` and is never
- *   banned, so a GitHub address cannot be locked out.
- * - No address, `options.userId` given (a route that has validated the session): the same per-route and ingress
- *   gates, keyed by that user id. All of a user's sessions and routes then share one bucket, and an anonymous
- *   flood on the shared key cannot hold them at 429.
- * - No address, session cookie present: the middleware cannot validate a cookie or resolve a user id without the
- *   database, so the cookie token is used as a stable per-session key. It still gets its own per-route and ingress
- *   gates instead of the shared anonymous bucket; a forged token only earns its own bucket, not anyone else's 429.
- * - No address and no identity: all such requests share the `ingress-global` ceiling only, and nothing is banned
- *   for it. The webhook is not limited at all in that case, so no one can block GitHub's deliveries by filling
- *   the shared key.
- */
+/** Unknown-address users, cookie claims, and anonymous requests use separate buckets; webhook traffic cannot trigger address bans. */
 export function admitRequest(
   headers: Headers,
   options: { trustProxy: boolean; bucket: IngressBucket; userId?: string | null }
@@ -303,28 +247,24 @@ export function admitRequest(
   // cookie. Only requests with none of the three fall back to the shared anonymous key.
   const identity = address ?? (options.userId ? `user:${options.userId}` : sessionCookieKey(headers));
   if (!identity) {
-    const g = RATE_LIMITS.ingressGlobal;
-    const r = limiter.check("ingress-global", g.limit, g.windowMs);
-    return r.allowed ? { refused: false } : { refused: true, banned: false, retryAfterSeconds: r.retryAfterSeconds };
+    const globalLimit = RATE_LIMITS.ingressGlobal;
+    const result = limiter.check("ingress-global", globalLimit.limit, globalLimit.windowMs);
+    return result.allowed ? { refused: false } : { refused: true, banned: false, retryAfterSeconds: result.retryAfterSeconds };
   }
 
-  // A cookie key is a claim, not proof: anyone can mint unlimited fresh token-shaped cookies,
-  // and each would otherwise earn its own private ingress (and json) budget. Every cookie-claim
-  // request therefore also counts toward one aggregate ceiling across all claims, so minting can
-  // widen neither a single claim nor the instance-wide allowance. The ceiling is separate from
-  // the anonymous one, so a cookie-less flood cannot hold a signed-in browser at 429 either.
+  // Aggregate claims so forged cookies cannot multiply the ingress allowance; keep this separate from anonymous traffic.
   if (identity.startsWith("session:")) {
-    const g = RATE_LIMITS.ingressSessionGlobal;
-    const r = limiter.check("ingress-session-global", g.limit, g.windowMs);
-    if (!r.allowed) {
-      return { refused: true, banned: false, retryAfterSeconds: r.retryAfterSeconds };
+    const sessionLimit = RATE_LIMITS.ingressSessionGlobal;
+    const result = limiter.check("ingress-session-global", sessionLimit.limit, sessionLimit.windowMs);
+    if (!result.allowed) {
+      return { refused: true, banned: false, retryAfterSeconds: result.retryAfterSeconds };
     }
   }
 
   if (options.bucket === "webhook") {
-    const w = RATE_LIMITS.ingressWebhook;
-    const r = limiter.check(`ingress-webhook:${identity}`, w.limit, w.windowMs);
-    return r.allowed ? { refused: false } : { refused: true, banned: false, retryAfterSeconds: r.retryAfterSeconds };
+    const webhookLimit = RATE_LIMITS.ingressWebhook;
+    const result = limiter.check(`ingress-webhook:${identity}`, webhookLimit.limit, webhookLimit.windowMs);
+    return result.allowed ? { refused: false } : { refused: true, banned: false, retryAfterSeconds: result.retryAfterSeconds };
   }
 
   const ban = limiter.banRemainingMs(`ban:${identity}`);
@@ -334,11 +274,11 @@ export function admitRequest(
   if (options.bucket === "json") rules.push(["json", RATE_LIMITS.ingressJson]);
   if (options.bucket === "metrics") rules.push(["metrics", RATE_LIMITS.ingressMetrics]);
   for (const [name, rule] of rules) {
-    const r = limiter.check(`ingress-${name}:${identity}`, rule.limit, rule.windowMs);
-    if (r.allowed) continue;
+    const result = limiter.check(`ingress-${name}:${identity}`, rule.limit, rule.windowMs);
+    if (result.allowed) continue;
     const refusals = limiter.countEvent(`refused:${identity}`, INGRESS_BAN.windowMs, INGRESS_BAN.refusals);
     if (refusals >= INGRESS_BAN.refusals) limiter.ban(`ban:${identity}`, INGRESS_BAN.banMs);
-    return { refused: true, banned: false, retryAfterSeconds: r.retryAfterSeconds };
+    return { refused: true, banned: false, retryAfterSeconds: result.retryAfterSeconds };
   }
   return { refused: false };
 }

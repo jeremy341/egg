@@ -10,20 +10,12 @@ import { HttpError, notFound } from "@/server/http";
 import { checkDomainPolicy, isNestName, ownedParentOf } from "@/server/domain-policy";
 import { getServerForUser } from "@/server/servers";
 
-/**
- * Nest maps a domain to a container port on its own dashboard, and that step
- * has no API. So this module records what the user intends, tells them exactly
- * what to enter in the Nest dashboard, and checks DNS to see if it is done.
- */
+/** Record domain intent and verify DNS; port mapping remains a manual Nest dashboard step. */
 
 const HOSTNAME =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-/**
- * Hard TTL for an unverified domain claim. It runs from `createdAt`, never from the last
- * action: a squatter can refresh `updatedAt` as often as they like (by pressing Check or
- * re-pointing the domain) and still must not keep a name they never proved they own.
- */
+/** Expire unverified claims from `createdAt`, so repeated checks cannot renew a name the user never proved. */
 export const PENDING_CLAIM_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function normalizeDomain(input: string): string {
@@ -247,11 +239,7 @@ export async function updateDomain(userId: string, domainId: string, raw: unknow
   };
 }
 
-/**
- * A project changed its port: its domains follow it and go back to pending, because the
- * Nest dashboard still maps them to the old port until the owner changes it there.
- * Takes the caller's transaction so the project and its domains change together.
- */
+/** Reset affected domains to pending in the caller's transaction; Nest's port mapping still needs a manual update. */
 export async function moveDomainsToPort(db: Pick<Db, "update">, projectId: string, port: number) {
   await db
     .update(schema.domains)
@@ -273,11 +261,7 @@ const NO_RECORD = new Set(["ENODATA", "ENOTFOUND", "ENODOMAIN"]);
 const LOOKUP_FAILED = "DNS could not be checked right now. Try again in a minute.";
 const NOT_IN_NEST = "The name does not resolve yet. Add it in the Nest dashboard first.";
 
-/**
- * The check Nest runs when a domain is added (checkDNSVerification): a TXT record
- * `domain-verification=<username>` on the name, or a CNAME to `<username>.hackclub.app`.
- * A Nest name has no record we control, so it only has to resolve.
- */
+/** Match Nest verification: TXT ownership proof or a CNAME to the account's Nest name. */
 export async function checkDns(domain: string, nestUsername: string, resolver: Resolver = dns): Promise<DnsCheck> {
   const target = cnameTarget(nestUsername);
 
@@ -335,12 +319,8 @@ export function clearDnsCache() {
   dnsCache.clear();
 }
 
-/**
- * Check DNS and the stored status together. A verified domain whose record is gone
- * becomes "invalid" (never deleted); a domain still waiting stays "pending"; a failed
- * lookup changes nothing and is reported as it is, so it is never mistaken for a
- * verdict about the record.
- */
+/** Recheck DNS without deleting rows: missing records become invalid, pending stays pending, and lookup
+ * failures leave stored status unchanged. */
 export async function verifyDomain(
   userId: string,
   domainId: string,
@@ -402,12 +382,8 @@ export async function verifyDomain(
 
 type ActiveRow = { id: string; domain: string; status: string; nestUsername: string };
 
-/**
- * Domains shown as active whose DNS record no longer matches. The Domains page calls this on
- * every read, so answers are cached for 60 seconds per domain and a slow lookup gives up after
- * a couple of seconds and says nothing. A subdomain that rides on a verified parent follows the
- * parent. Returns the ids to warn about. Nothing is changed or removed.
- */
+/** Find active domains with stale DNS using short cached lookups; inherited subdomains follow their verified
+ * parent, and this check never changes records. */
 export async function activeDomainWarnings(rows: ActiveRow[], resolver: Resolver = dns): Promise<Set<string>> {
   const active = rows.filter((r) => r.status === "valid" && !isNestName(r.domain, r.nestUsername));
   const parentOf = (r: ActiveRow) =>
@@ -463,12 +439,7 @@ export type DomainAppCheck =
   | ({ skipped: false } & AppCheckReport)
   | { skipped: true; reason: string; certificateVerified: false; certificateLabel: string };
 
-/**
- * Ask the app itself: request a domain the user registered over HTTPS and
- * report the status code. Only runs for a recorded domain owned by the user,
- * only for names that resolve to public addresses (see net-guard), and only
- * once DNS already points at Nest.
- */
+/** Probe an owned, DNS-verified domain only after it resolves to public addresses. */
 export async function checkDomainApp(
   userId: string,
   domainId: string,

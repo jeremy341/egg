@@ -9,20 +9,7 @@ import { mailConfigured, sendMail } from "@/server/mail";
 import { HttpError, notFound } from "@/server/http";
 import { assertOrgRole, orgRoleOf } from "@/server/organizations";
 
-/**
- * Email invitations to an organization.
- *
- * - The token is 32 random bytes. Only its SHA-256 is stored, so the database
- *   never holds a usable link.
- * - With no email transport configured, the link is returned once, to the
- *   inviting admin, and cannot be read back later. Resending issues a new token
- *   and kills the old link.
- * - A token works once: acceptedAt is set in the same conditional UPDATE that
- *   checks the invitation is still valid, so two concurrent accepts cannot both win.
- * - It expires after 7 days and dies when cancelled.
- * - Accepting requires a signed-in account whose verified email matches the
- *   invited address. The token alone is not enough.
- */
+/** Invite links are hashed, expire in seven days, and are spent atomically; acceptance also requires a matching verified email. */
 export const INVITATION_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -50,7 +37,7 @@ function normalizeEmail(input: string): string {
   return email;
 }
 
-/** Send the link by email when a transport exists. Otherwise, or if sending fails, return it once. */
+/** Email the link when possible; otherwise return it once to the inviter. */
 async function deliver(to: string, orgName: string, token: string): Promise<InvitationDelivery> {
   const link = linkFor(token);
   if (mailConfigured()) {

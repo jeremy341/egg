@@ -8,12 +8,7 @@ import { checkImageRef } from "@/server/projects";
 import { parseImageRef, registryHostError } from "@/server/deploy/image-ref";
 import { HttpError, notFound } from "@/server/http";
 
-/**
- * Registry logins for private container images. A login belongs to its owner and is used by any of
- * the owner's image apps whose reference is on the same registry host. The username and password are
- * sealed with the instance key. No function in this module returns the password, and the sealed
- * values are never returned either.
- */
+/** Seal registry passwords and return only public credential fields; matching image apps share by host. */
 
 const secretText = (max: number, label: string) =>
   z

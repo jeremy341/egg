@@ -1,26 +1,12 @@
-/**
- * Changed-path filters for auto-deploys: which files a push touched, and
- * whether those paths pass a project's include/exclude watch-path patterns.
- * Pure string work — no database, no GitHub client — so the matching rules can
- * be tested without a repository.
- *
- * Patterns are relative glob paths inside the repository, matched against
- * forward-slash paths: `*` matches within one path segment, `**` across
- * segments, `?` a single character. The include list is a gate (a push must
- * touch at least one pattern, and an empty list matches everything); the
- * exclude list vetoes, and wins over the include list.
- */
+/** Match repository-relative paths against include/exclude globs: `*` stays within a segment, `**`
+ * crosses segments, `?` matches one character, and excludes take precedence. */
 
 /** The project's watch-path rules, or null when it has none. */
 export type WatchPaths = { include: string[]; exclude: string[] };
 
 const WATCH_PATH_MAX = 200;
 
-/**
- * Read a watch-path list from stored JSON (a string) or an already-parsed
- * array, dropping anything that is not a usable pattern. Returns [] for null,
- * junk or an empty store.
- */
+/** Parse stored watch-path JSON and keep usable patterns; invalid or empty input returns []. */
 export function parseWatchPaths(raw: unknown): string[] {
   let list: unknown = raw;
   if (typeof raw === "string") {
@@ -63,12 +49,7 @@ export function watchPathsOf(project: {
   return { include, exclude };
 }
 
-/**
- * The set of repository paths a push touched, or null when the payload does
- * not say. GitHub lists only the newest 20 commits on a push, so a missing or
- * empty commits array is treated as unknown, never as "nothing changed":
- * an unknown change set must not stop a deploy.
- */
+/** Return touched paths, or null when the payload is unknown; never treat missing commit details as no changes. */
 export function changedPathsFromPush(
   commits: unknown
 ): string[] | null {
@@ -89,12 +70,7 @@ export function changedPathsFromPush(
   return [...paths];
 }
 
-/**
- * Does one pattern match one repository path? `*` matches within a segment,
- * `**` across segments, `?` a single character. A bare directory name matches
- * only itself; to match everything under a directory write `dir/**`. Matching
- * is case sensitive, like git's default.
- */
+/** Match git-style case-sensitive globs: `*` stays within a segment, `**` crosses segments, and `?` matches one character. */
 export function watchPathMatches(pattern: string, path: string): boolean {
   const p = normalizePattern(pattern);
   const f = normalizePattern(path);
@@ -123,11 +99,7 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
-/**
- * Would a push that touched exactly these paths pass the rules? A path passes
- * when it matches the include gate (vacuously true when there is no gate) and
- * matches no exclude pattern. Excludes win.
- */
+/** Pass when a path meets the include gate and no exclude pattern; excludes take precedence. */
 export function anyPathWatched(rules: WatchPaths, changed: string[]): boolean {
   return changed.some(
     (file) =>

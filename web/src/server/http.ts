@@ -46,12 +46,7 @@ export function zodToHttp(err: ZodError) {
   return new HttpError(400, `${where}${first?.message ?? "Invalid input"}`, "validation");
 }
 
-/**
- * Browsers attach Origin to cross-site writes. Reject writes whose Origin is
- * not our own, on top of SameSite=Lax cookies. A write with no Origin is let
- * through for curl and webhooks, unless the browser's own Sec-Fetch-Site header
- * says it came from another site.
- */
+/** Reject cross-origin browser writes; allow origin-less CLI/webhook calls only when Fetch Metadata is absent. */
 export function assertSameOrigin(req: NextRequest) {
   const method = req.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;

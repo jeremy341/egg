@@ -24,14 +24,8 @@ import { dockerfileBuildFlags } from "@/server/deploy/docker-target";
 import { SshError, shellQuote, type NestSession } from "@/server/ssh/connection";
 import type { BuildPullAuthPlan } from "@/server/build-pull-secrets";
 
-/**
- * Building on the Nest container. The source is uploaded, unpacked into a new release
- * folder, and installed and built there under a systemd scope that caps memory and CPU,
- * while the running app keeps serving. A build that fails, runs out of memory, times out
- * or is canceled removes its own folder and leaves the running release and the `current`
- * link alone. Switching to the new release is the pipeline's job and happens only after
- * this returns.
- */
+/** Build a new release under memory and CPU caps. Failed or canceled builds leave the running release
+ * and `current` link untouched. */
 
 /** A build stops after this long. */
 export const BUILD_TIMEOUT_SECONDS = 15 * 60;
@@ -44,14 +38,8 @@ export const BUILD_OOM_SCORE_ADJUST = 500;
 /** Written into the app's service file so the app is the last thing the kernel kills. */
 export const APP_OOM_SCORE_ADJUST = -500;
 
-/**
- * The memory cap does not cover disk, so a build is also watched while it runs. Both limits live
- * here and nowhere else (they are not per-server settings). The disk floor keeps room on the
- * container for the app's logs and for any release it still has to write: when the free space on
- * the release area falls below it, the build is stopped. The build budget keeps one build from
- * eating the container's disk: when its release folder grows past it, the build is stopped.
- * The pre-upload check (container-probe.ts) still asks for 2048 MB free before anything is uploaded.
- */
+/** Disk limits are global, not per-server: the free-space floor preserves room for logs and releases,
+ * while the build budget bounds each release. The 2 GB pre-upload check still runs first. */
 export const BUILD_DISK_FLOOR_MB = 1024;
 export const BUILD_DISK_BUDGET_MB = 2048;
 /** The free space is read this often (a cheap `df`), and the folder size every fifth time (a slower `du`). */
@@ -70,12 +58,8 @@ export class ContainerBuildError extends Error {}
 
 // ----------------------------------------------------------------- the cap
 
-/**
- * The memory cap of a build in MB: the server's setting, raised to at least 1024 MB when the
- * project has a build step and the container has room for that (its reported memory minus the
- * 512 MB kept for the app is at least 1024 MB). Never more than the container's own memory minus
- * what is kept for the app. Refuses when that leaves under 256 MB.
- */
+/** Use the server cap, raising builds to 1 GB when possible while preserving 512 MB for the app; refuse
+ * a result below 256 MB. */
 export function containerMemoryCapMb(
   settingMb: number,
   containerMemoryMb: number | null | undefined,
@@ -106,11 +90,7 @@ export function buildScopeName(releaseId: string): string {
   return `egg-build-${releaseId.slice(0, 8)}`;
 }
 
-/**
- * The `systemd-run` command and its arguments, up to and including `--`. The kernel enforces
- * the limits on the scope: MemoryMax (with no swap, so the limit is a real one), CPUQuota, a
- * low CPUWeight so the running app wins when the CPU is busy, and a cap on the number of tasks.
- */
+/** Configure kernel-enforced memory, CPU, and task limits; low CPU weight keeps the live app responsive. */
 export function systemdRunArgs(o: { scope: string; memoryMb: number; cpuPercent: number }): string[] {
   if (!/^egg-build-[0-9a-f]{8}$/.test(o.scope)) throw new ContainerBuildError("The build scope name is not valid.");
   if (!Number.isInteger(o.memoryMb) || o.memoryMb < MIN_CONTAINER_CAP_MB) {
@@ -241,13 +221,8 @@ export function buildSteps(spec: {
   return steps;
 }
 
-/**
- * The Dockerfile build step: tag the release image, end at the target stage
- * when one is set, and forward build arguments by name only. Their decrypted
- * values ride the build variables file (mode 600, sourced and removed inside
- * the build), so `--build-arg KEY` inherits them from the build shell and the
- * command the build script echoes into the log never carries a value.
- */
+/** Build the release image with validated flags; decrypted build-arg values stay in the private env file,
+ * never in the echoed command or logs. */
 export function dockerfileBuildStep(a: {
   image: string;
   dockerfilePath: string;
@@ -265,24 +240,8 @@ export function dockerfileBuildStep(a: {
   };
 }
 
-/**
- * The disk watchdog: a small loop that starts with the build and watches the container's disk.
- * It runs in the build script, outside the build's scope, and uses the script's own `$dir`.
- *
- * Every DISK_WATCH_SECONDS it reads the free space on the release area with `df -Pm`, and every
- * DISK_SIZE_EVERY_TICKS ticks (10 seconds) the size of the release folder with `du -sm`; the
- * cheaper check runs more often. When a limit is crossed it writes the marker file (mode 600, the
- * limit and the numbers) and stops the build scope. The only things it stops are the processes in
- * that scope: it never touches the app's unit or the app's folder. To stop the scope it runs
- * `systemctl stop` on it; if that fails (the scope may not exist yet at the very first check) it
- * retries, and falls back to sending TERM to the processes listed in the scope's own cgroup. A
- * process group is not used, because the build shares the script's group and TERM to it would
- * end the script and the watchdog too. If nothing works after five tries it says so and leaves
- * the build to the time limit; the marker is already written, so the release is still discarded.
- *
- * A `df` or `du` that is missing, fails or prints something unreadable is a warning (once), and
- * that check is skipped: the build is never stopped for what the watchdog could not read.
- */
+/** Watches build disk use outside the build scope so it can stop build processes without touching
+ * the app. Unreadable usage skips that check; a written limit marker still discards the release. */
 export function diskWatchdogStartScript(a: { scope: string; cacheRoot?: string; docker?: boolean }): string {
   if (!/^egg-build-[0-9a-f]{8}$/.test(a.scope)) throw new ContainerBuildError("The build scope name is not valid.");
   const unit = shellQuote(`${a.scope}.scope`);
@@ -371,11 +330,7 @@ export function diskWatchdogStartScript(a: { scope: string; cacheRoot?: string; 
   ].join("\n");
 }
 
-/**
- * Runs once the build has ended, whatever its result: ends the watchdog, then reads the marker
- * (or, if the marker could not be written, the watchdog's own exit status) and turns the exit
- * code into the disk floor or build budget code. `$disk` is empty when the watchdog did not stop the build.
- */
+/** Stop the watchdog and map its marker or exit status to the disk-floor or build-budget result. */
 export function diskWatchdogEndScript(): string {
   return [
     `kill "$egg_wd_pid" 2>/dev/null`,
@@ -398,12 +353,8 @@ export function diskWatchdogEndScript(): string {
   ].join("\n");
 }
 
-/**
- * Run the install and build inside the capped scope, in the release folder. Exit codes the
- * pipeline understands: 0 built, 124 timed out, 137 killed (out of memory, in the cap),
- * 41 the output folder is missing, 43 the disk floor was crossed, 44 the build budget was
- * crossed (both stopped by the disk watchdog), anything else is the build's own exit code.
- */
+/** Run install/build under resource caps; these exit codes distinguish timeout, OOM, missing output,
+ * and disk limits from the build command's own status. */
 export function cappedBuildScript(a: {
   home: string;
   slug: string;
@@ -510,13 +461,8 @@ function scopeStillRunningCheck(unitExpr: string, message: string) {
   );
 }
 
-/**
- * Remove what an unfinished build left: its scope, its release folder, the uploaded archive
- * and the variables file. Never touches a release that `current` points at, and only works
- * inside a project folder Egg created. Exits EXIT_SCOPE_RUNNING (after removing the files) when
- * the build's scope is still running once it was asked to stop, so a caller can tell a
- * confirmed stop from one that is not.
- */
+/** Remove an unfinished build's artifacts only inside an Egg-owned project, never the live release.
+ * Report an unconfirmed stop with `EXIT_SCOPE_RUNNING` so callers keep the build lock. */
 export function discardBuildScript(a: { home: string; slug: string; releaseId: string }) {
   if (!RELEASE_ID.test(a.releaseId)) throw new ContainerBuildError("The release id is not valid.");
   const p = projectDir(a.home, a.slug);
@@ -536,13 +482,7 @@ export function discardBuildScript(a: { home: string; slug: string; releaseId: s
   );
 }
 
-/**
- * Remove the build-variables files that earlier builds of this project left in its `incoming`
- * folder (an interrupted build whose own cleanup could not run), except the one named by
- * `keepReleaseId`. Run at the start of a build, while holding the server's build lock, so no
- * other build of any project is running. Only inside a project folder Egg created, and only
- * files named `<release id>.buildenv`.
- */
+/** Remove stale build-env files under the build lock, excluding the current release and non-Egg paths. */
 export function removeLeftoverBuildEnvScript(a: { home: string; slug: string; keepReleaseId: string }) {
   if (!RELEASE_ID.test(a.keepReleaseId)) throw new ContainerBuildError("The release id is not valid.");
   const p = projectDir(a.home, a.slug);
@@ -561,12 +501,8 @@ export function removeLeftoverBuildEnvScript(a: { home: string; slug: string; ke
   );
 }
 
-/**
- * Check that no build scope is running on the container, stopping any that is, and confirm that
- * each one is gone. Used by a build that finds the lock stale. Exits EXIT_SCOPE_RUNNING when a
- * scope could not be confirmed stopped, or when the scopes could not be listed at all. Touches
- * only units named `egg-build-` plus eight hex digits.
- */
+/** Stop and verify all build scopes before taking a stale lock; refuse if scopes cannot be listed or
+ * confirmed stopped. */
 export function stopAllBuildScopesScript() {
   const named = `^egg-build-[0-9a-f]{8}\\.scope$`;
   const running = `active|activating|deactivating|reloading`;
@@ -626,17 +562,9 @@ export type ContainerBuildInput = {
   recordStage?: StageRecorder;
   cache?: NpmCachePlan | null;
   npmLockHash?: string | null;
-  /**
-   * Dockerfile mode: the command that builds the release image, run inside the
-   * capped scope and the disk watchdog instead of the runtime presets.
-   */
+  /** Dockerfile build command, run under the resource caps and disk watchdog. */
   dockerSteps?: BuildStep[];
-  /**
-   * Compose mode: run after the unpack, under the lock, and return the capped
-   * steps for this release. The script asks Docker on the target to resolve the
-   * Compose file; the JSON it writes is what Egg reads and validates, and the
-   * steps only ever use the resolved output, never the original file.
-   */
+  /** Resolve Compose on the target and validate the same canonical JSON the build will use. */
   dockerPrepare?: { label: string; script: string; jsonPath: string; steps: (json: unknown) => BuildStep[] };
   /** Registry logins used only while this Docker build pulls its base or Compose images. */
   pullAuth?: BuildPullAuthPlan;
@@ -678,14 +606,8 @@ async function releaseOfDeployment(deploymentId: string): Promise<{ releaseId: s
   return row ?? null;
 }
 
-/**
- * Called by a build that finds the build lock stale, before it takes the lock over. Over this
- * build's own SSH session it stops every build scope still running on the container, confirms
- * that none is, and removes what the stale holder's build left (its release folder, archive and
- * variables file). Throws a BuildLockError, and so leaves the lock alone, when any of that cannot be
- * confirmed. A stale holder with no deployment record leaves nothing that can be named, so only the
- * scopes are checked.
- */
+/** Before taking a stale lock, stop and verify build scopes and remove identifiable artifacts over SSH.
+ * Any uncertainty leaves the lock in place; an unrecorded build can only be checked by scope. */
 export async function verifyStaleBuildHolder(a: {
   session: Pick<NestSession, "script">;
   log: Pick<BuildLog, "info" | "warn">;
@@ -720,14 +642,8 @@ export async function verifyStaleBuildHolder(a: {
   log.info("The previous build is confirmed stopped and cleaned up. Taking over the build lock.");
 }
 
-/**
- * Upload the source, then unpack it, and install and build it in the release folder under the
- * cap, one at a time per container: the unpack always runs under the server's build lock, with or
- * without a build step, so two deploys never measure the same free disk space and extract
- * together. Resolves when the release folder holds a finished build; throws a ContainerBuildError
- * (or the cancel error) after removing everything the attempt created. If the build's remote
- * process could not be confirmed stopped, the lock is not released; see build-lock.ts.
- */
+/** Upload, unpack, and build under the per-container lock and resource caps. On failure, remove this
+ * attempt's artifacts; keep the lock if the remote process could not be confirmed stopped. */
 export async function runContainerBuild(a: ContainerBuildInput): Promise<{ memoryCapMb: number }> {
   const { session, log, signal } = a;
   const record = a.recordStage ?? (async () => {});

@@ -1,6 +1,13 @@
 ﻿import { sql } from "drizzle-orm";
 import type { NextRequest } from "next/server";
-import { ACCESS_SESSION_COOKIE, accessProtectionConfigSchema, isExcludedAccessPath, verifyAccessPassword, verifyAccessSession } from "@/server/access-protection";
+import {
+  ACCESS_SESSION_COOKIE,
+  ensureAccessProtectionTable,
+  isExcludedAccessPath,
+  parseStoredAccessProtection,
+  verifyAccessPassword,
+  verifyAccessSession,
+} from "@/server/access-protection";
 import { getDb } from "@/server/db";
 
 export type IngressProtection = {
@@ -13,12 +20,7 @@ export type IngressProtection = {
 export async function resolveIngressProtection(hostname: string, projectId?: string): Promise<IngressProtection | null> {
   const host = hostname.trim().toLowerCase().replace(/\.$/, "").replace(/:\d+$/, "");
   if (!projectId && !host) return null;
-  const db = await getDb();
-  await db.run(sql`CREATE TABLE IF NOT EXISTS project_access_protection (
-    project_id TEXT PRIMARY KEY NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    config_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  )`);
+  const db = await ensureAccessProtectionTable();
   const row = projectId
     ? await db.get<{ project_id: string; config_json: string }>(sql`
         SELECT p.id AS project_id, a.config_json
@@ -34,11 +36,7 @@ export async function resolveIngressProtection(hostname: string, projectId?: str
       `);
   if (!row) return null;
   if (!row.config_json) return { projectId: row.project_id, mode: "off", excludedPaths: [] };
-  let stored: unknown;
-  try { stored = JSON.parse(row.config_json); } catch { throw new Error("Stored project access settings are invalid"); }
-  const parsed = accessProtectionConfigSchema.safeParse(stored);
-  if (!parsed.success) throw new Error("Stored project access settings are invalid");
-  const value = parsed.data;
+  const value = parseStoredAccessProtection(row.config_json);
   return { projectId: row.project_id, mode: value.mode, excludedPaths: value.excludedPaths };
 }
 
@@ -74,11 +72,10 @@ export async function verifyIngressRequest(request: Request | NextRequest, prote
   const db = await getDb();
   const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${protection.projectId}`);
   if (!row) return false;
-  let stored: unknown;
-  try { stored = JSON.parse(row.config_json); } catch { return false; }
-  const parsed = accessProtectionConfigSchema.safeParse(stored);
-  if (!parsed.success || parsed.data.mode !== protection.mode || !("passwordHash" in parsed.data) || !credentials.password) return false;
-  if (protection.mode === "basic-auth" && (parsed.data.mode !== "basic-auth" || credentials.username !== parsed.data.username)) return false;
-  return verifyAccessPassword(credentials.password, parsed.data.passwordHash);
+  let stored: ReturnType<typeof parseStoredAccessProtection>;
+  try { stored = parseStoredAccessProtection(row.config_json); } catch { return false; }
+  if (stored.mode !== protection.mode || !("passwordHash" in stored) || !credentials.password) return false;
+  if (protection.mode === "basic-auth" && (stored.mode !== "basic-auth" || credentials.username !== stored.username)) return false;
+  return verifyAccessPassword(credentials.password, stored.passwordHash);
 }
 

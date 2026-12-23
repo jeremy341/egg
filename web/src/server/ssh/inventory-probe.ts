@@ -1,14 +1,7 @@
 import { SH_MARKER_HELPERS } from "@/server/deploy/layout";
 import { shellQuote } from "@/server/ssh/connection";
 
-/**
- * What is on a Nest container, read in one SSH round trip, and the two small
- * scripts that remove an orphaned service or folder.
- *
- * The inventory script only reads. It never writes, stops or deletes anything.
- * Its output is tab-separated lines that `parseInventory` turns into a plain
- * object, so the parsing is testable without a container.
- */
+/** Read container inventory in one SSH round trip; the probe never changes remote resources. */
 
 export type UnitState = "running" | "starting" | "failed" | "stopped" | "unknown";
 
@@ -26,11 +19,7 @@ export type InventoryUnit = {
   execStart: string | null;
   /** cgroup of the unit, used to tell which listening process belongs to it. */
   controlGroup: string | null;
-  /**
-   * Whether Egg wrote this unit (it carries our marker). False means
-   * someone else made it, so it is never stopped or removed. Missing when the
-   * container's answer did not say.
-   */
+  /** Whether Egg marked the unit; unmarked units are never stopped or removed. */
   managed?: boolean;
 };
 
@@ -210,11 +199,7 @@ export function parseNetstatLine(line: string): PortLine | null {
   return { ...local, process: m ? m[2] : null, pid: m ? Number(m[1]) : null };
 }
 
-/**
- * Turn the script's output into an inventory. Throws when the output is cut
- * short (a timeout, a dropped connection): a half-read inventory would make
- * things look like orphans that are not.
- */
+/** Reject truncated probe output so partial inventory cannot misidentify resources as orphans. */
 export function parseInventory(output: string): RawInventory {
   const kv = new Map<string, string>();
   const units: InventoryUnit[] = [];

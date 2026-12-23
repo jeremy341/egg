@@ -3,12 +3,7 @@ import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { projectReadableBy } from "@/server/project-roles";
 
-/**
- * Keyset paging for deployments. Rows are ordered newest first by `createdAt`,
- * with `id` (descending) breaking a tie, so two rows made in the same
- * millisecond always keep one fixed order and none is skipped or repeated
- * between pages. The cursor names the last row of a page.
- */
+/** Keyset pages order by `createdAt` then descending `id`, so equal timestamps cannot skip or repeat rows. */
 
 export const DEFAULT_PAGE_SIZE = 25;
 export const MAX_PAGE_SIZE = 100;
@@ -80,11 +75,7 @@ function statusWhere(status: StatusFilterValue): SQL | undefined {
   }
 }
 
-/**
- * The same rule as the search box in the browser: each word has to appear
- * (any case) in the project name, branch, commit message, sha, author, source,
- * environment or pull request ("#14" or "pr 14").
- */
+/** Match each case-insensitive search word against project, branch, commit, author, source, environment, or PR. */
 function searchWhere(q: string): SQL | undefined {
   const words = q
     .toLowerCase()

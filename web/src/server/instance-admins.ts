@@ -6,10 +6,7 @@ import { HttpError } from "@/server/http";
 import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
 import { emitSecurityEvent } from "@/server/security-events";
 
-/**
- * Granting and removing administrators. Every change needs an administrator who signed in again recently,
- * and every change is recorded in the audit log. The account named in SECURITY_REPORT_ADMIN_ID cannot be removed.
- */
+/** Admin changes require fresh sign-in and are audited; the configured administrator cannot be removed. */
 
 const emailInput = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
 export const userIdInput = z.object({ userId: z.string().min(1).max(100) });
@@ -53,10 +50,7 @@ export async function listInstanceAdmins(actorId: string) {
   };
 }
 
-/**
- * Grant administration to the account whose verified email matches. Email is the only identifier an
- * administrator types, and only a verified address counts, so a typed address cannot claim someone else's account.
- */
+/** Grants by verified email only, so a typed address cannot claim another person's account. */
 export async function grantInstanceAdmin(actorId: string, raw: unknown, freshSignIn: boolean) {
   await requireAdmin(actorId, freshSignIn);
   const { email } = emailInput.parse(raw);

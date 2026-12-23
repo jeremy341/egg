@@ -6,23 +6,13 @@ import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
 
-/**
- * Docker registry credentials for pulling prebuilt images. A project can store
- * one credential per registry host (ghcr.io, registry.example.com:5000,
- * docker.io, ...). The secret is sealed for its own row exactly like a project
- * variable and is never returned by anything: creating or replacing it answers
- * with the registry host and username only, and the deploy worker turns stored
- * credentials into a temporary Docker config for the Compose image pull.
- */
+/** Store one sealed pull credential per registry host. Return only host and username; deployment writes
+ * the secret to a temporary Docker config. */
 
 /** The most credentials one project can store. */
 export const MAX_REGISTRY_CREDENTIALS = 10;
 
-/**
- * A registry host: lowercase letters, digits, dots and hyphens, with an
- * optional port. No path, scheme, user info or whitespace: this value becomes
- * a key in the Docker config and must be a bare registry address.
- */
+/** A bare registry host used as a Docker config key; reject schemes, paths, credentials, and whitespace. */
 export const registryHostInput = z
   .string()
   .trim()
@@ -50,11 +40,7 @@ function credentialContext(projectId: string, registry: string) {
   return `registry:${projectId}:${registry}`;
 }
 
-/**
- * The key Docker matches an image's registry against in a config.json `auths`
- * map. Docker Hub images are reached as index.docker.io under the hood, so a
- * credential saved for docker.io (or any of its aliases) gets Docker's own key.
- */
+/** Map Docker Hub aliases to the `index.docker.io` auth key Docker uses internally. */
 export function registryAuthKey(registry: string): string {
   const r = registry.trim().toLowerCase();
   if (r === "" || r === "docker.io" || r === "index.docker.io" || r === "registry-1.docker.io") {
@@ -149,11 +135,7 @@ export async function deleteRegistryCredentialForUser(userId: string, projectId:
   return { deleted: true };
 }
 
-/**
- * The deploy worker's view: every credential of the project, opened. A row that
- * cannot be decrypted (for example after an APP_SECRET rotation) is skipped with
- * a warning instead of failing the deploy, like the project's variables are.
- */
+/** Open project credentials for image pulls; undecryptable rows are skipped with a warning. */
 export async function registryCredentialsForDeploy(
   projectId: string
 ): Promise<Array<{ registry: string; username: string; secret: string }>> {

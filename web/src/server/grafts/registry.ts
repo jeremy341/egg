@@ -4,11 +4,7 @@ import { getDb, schema } from "@/server/db";
 import { isInstanceAdmin } from "@/server/admin-identity";
 import { HttpError, notFound } from "@/server/http";
 
-/**
- * This list is the complete set of code Egg can load as a graft. Install state
- * only turns these compiled modules on or off; database rows never name code,
- * import paths, routes, or executable configuration.
- */
+/** Only these compiled modules can load as grafts; database rows never select code, paths, or routes. */
 export const FIRST_PARTY_GRAFTS = [
   {
     id: "announcements",

@@ -19,14 +19,8 @@ export type Job = typeof schema.jobs.$inferSelect;
 const LEASE_RENEW_MS = 15_000;
 const STALE_AFTER_MS = 60_000;
 
-/**
- * Atomically claim the oldest queued job whose project has no running job.
- * The eligibility check and state change happen in one UPDATE, so two workers
- * cannot claim separate jobs for the same project. The claim also stamps the
- * job with its project, so `jobs_running_project_idx` is a second guard: if
- * it ever refuses the claim, another worker already holds that project, and
- * the job is simply left queued (this returns null) for a later tick.
- */
+/** Atomically claim the oldest eligible job; the running-project index is a second guard against two
+ * workers claiming different jobs for the same project. */
 export async function claimNextJob(workerId: string): Promise<Job | null> {
   const db = await getDb();
   const now = new Date();
@@ -115,13 +109,8 @@ export async function countOrphanedJobs(workerId: string): Promise<number> {
   return orphans.length;
 }
 
-/**
- * Run one claimed job to completion, honouring cancellation.
- * An external signal (used by a worker's shutdown deadline) aborts both the
- * pipeline and the lease watcher, so a process that must exit cannot keep a
- * database lease alive after its SSH work has been interrupted.
- */
-export async function processJob(job: Job, deps: PipelineDeps = defaultDeps(), externalSignal?: AbortSignal) {
+/** Run a claimed job; shutdown aborts its pipeline and lease watcher so interrupted SSH work cannot retain a lease. */
+export async function runClaimedJob(job: Job, deps: PipelineDeps = defaultDeps(), externalSignal?: AbortSignal) {
   const db = await getDb();
   const abort = new AbortController();
   const onExternalAbort = () => abort.abort();
@@ -239,7 +228,7 @@ export function startWorker(options: {
   /** Injectable worker operations for deterministic lifecycle tests. */
   workerOps?: {
     claimNextJob?: typeof claimNextJob;
-    processJob?: typeof processJob;
+    runClaimedJob?: typeof runClaimedJob;
   };
 } = {}): WorkerHandle {
   const workerId = options.workerId ?? `worker-${randomUUID().slice(0, 8)}`;
@@ -276,9 +265,9 @@ export function startWorker(options: {
           // even if stop was requested while the database claim was in progress.
           running++;
           inFlightIds.add(job.id);
-          const p = (options.workerOps?.processJob ?? processJob)(job, options.deps, shutdownAbort.signal)
+          const p = (options.workerOps?.runClaimedJob ?? runClaimedJob)(job, options.deps, shutdownAbort.signal)
             .catch((err: unknown) => {
-              // processJob should not reject, but if it does (for example a failed status write
+              // runClaimedJob should not reject, but if it does (for example a failed status write
               // before its own catch), it must not become an unhandled rejection that crashes the web process.
               if (options.onError) {
                 try {

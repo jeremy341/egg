@@ -105,10 +105,7 @@ export async function isSignupInviteValid(token: string | null | undefined, now 
 
 export type SignupInviteWriter = Pick<Db, "update">;
 
-/**
- * Atomically spend a matching invite. Call inside the same transaction that creates its user;
- * the conditional UPDATE makes concurrent attempts race for one changed row.
- */
+/** Spend the invite in the user-creation transaction; the conditional update admits one concurrent winner. */
 export async function consumeSignupInvite(
   tx: SignupInviteWriter,
   email: string | null | undefined,

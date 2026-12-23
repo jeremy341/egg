@@ -1,8 +1,4 @@
-/**
- * Parses a container image reference the way Docker does: [host/]repository[:tag][@sha256:digest].
- * A reference with no host is on Docker Hub. Only the syntax is checked here; whether the image exists
- * is for the registry to say.
- */
+/** Parse Docker image-reference syntax; the registry decides whether the image exists. */
 
 export type ImageRef = {
   /** Registry host with its port, lowercase. "docker.io" when the reference names no host. */

@@ -137,11 +137,7 @@ export async function upsertUser(profile: {
   return { id, name: profile.name, email, hackClubId: profile.id };
 }
 
-/**
- * Returns the raw token to put in the cookie. Only its hash is stored. Pass the
- * token from the request's existing cookie as `replacing` at sign-in: every
- * sign-in gets a new token, and the one it replaces stops working.
- */
+/** Returns the cookie token; only its hash is stored, and signing in revokes the replaced token. */
 export async function createSession(
   userId: string,
   userAgent?: string | null,
@@ -269,12 +265,7 @@ export async function markFreshAuth(token: string, now = new Date()): Promise<vo
     .where(eq(schema.sessions.id, sha256Hex(token)));
 }
 
-/**
- * True when this session confirmed its sign-in within the window (by Hack Club, the OpenID Connect
- * provider, or the account's password, whichever applies to the account).
- * Pass `userId` at every authorization call site so a fresh session belonging
- * to another account can never satisfy someone else's step-up check.
- */
+/** A fresh-auth check is bound to this user so another account's session cannot satisfy step-up auth. */
 export async function isFreshAuth(
   token: string | undefined,
   now = Date.now(),

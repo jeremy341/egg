@@ -135,11 +135,7 @@ export function resolveRuntime(input: RuntimeInput, files: ProjectFiles): Runtim
 
 export class StartCommandError extends Error {}
 
-/**
- * The command systemd runs. Always executed from the release folder with
- * PORT and HOST=0.0.0.0 set, because Nest's proxy reaches the container over
- * its network interface, not over localhost.
- */
+/** Start from the release folder and bind `HOST=0.0.0.0` so Nest's proxy can reach the container. */
 export function resolveStartCommand(
   input: Pick<RuntimeInput, "runtime" | "startCommand">,
   probe: Pick<NestProbe, "has"> | null,
@@ -178,18 +174,8 @@ export function resolveStartCommand(
   }
 }
 
-/**
- * The static servers below are what Egg runs for a static site. Both refuse the same things, on
- * top of the rule that no variables file is ever inside the release folder (see layout.ts):
- *  - a malformed address (a bad percent escape, a NUL byte or a backslash): 400, and the process
- *    keeps running;
- *  - any path segment that starts with a dot (.env, .git, .htaccess, and ".." itself): 404;
- *  - a path whose real location, after following every link, is outside the folder or has a
- *    segment that starts with a dot: 404. A link inside the site cannot point out of it.
- * Only GET and HEAD are answered. A folder is answered with its index.html, never a listing.
- * Neither script uses a backslash or a dollar sign, so it passes through the shell and the
- * systemd unit unchanged.
- */
+/** Only GET and HEAD are answered. Static servers refuse dotfiles and paths escaping the release root, never list
+ * directories. Keep malformed requests process-safe and these scripts free of shell-sensitive bytes. */
 export const STATIC_NODE_SCRIPT = `
 const http=require('http'),fs=require('fs'),path=require('path');
 const root=fs.realpathSync(process.cwd()),port=+process.env.PORT||3000;
@@ -281,11 +267,7 @@ export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Variables Egg generates outside the encrypted env file and must keep authoritative. */
 export const RESERVED_ENV = new Set(["PORT", "HOST", "PATH", "HOME", "NODE_ENV", "EGG"]);
 
-/**
- * systemd EnvironmentFile syntax: KEY="value" with C-style escapes. An empty
- * value is left out: KEY="" would set the variable to an empty string and mask
- * a default the app expects when it is unset.
- */
+/** Use systemd EnvironmentFile escaping; omit empty values so they do not mask app defaults. */
 export function renderEnvFile(vars: Record<string, string>): string {
   const lines: string[] = [];
   for (const [k, v] of Object.entries(vars)) {

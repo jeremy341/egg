@@ -466,7 +466,7 @@ describe("the per-server build lock", () => {
       "new-worker",
       { pollMs: 5, maxWaitMs: 30 * 60_000 },
       async () => "should not run"
-    )).rejects.toThrow(/expired without confirming that its remote process stopped, and nothing here could check/);
+    )).rejects.toThrow(/previous build lock expired, but its remote process could not be verified/);
     const row = await ctx.db.select().from(schema.servers).where(eq(schema.servers.id, id)).get();
     expect(row?.buildLockHolder).toBe("possibly-live-worker");
   });

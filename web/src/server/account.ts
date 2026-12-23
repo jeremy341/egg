@@ -129,10 +129,7 @@ export function browserLabel(ua: string | null): string {
   return os ? `${browser} on ${os}` : browser;
 }
 
-/**
- * Delete the account and everything under it. Apps already running on a Nest
- * container are left alone: we stop managing them, we do not remove them.
- */
+/** Deletes the account's data but leaves already-running apps on Nest containers untouched. */
 export async function deleteAccount(userId: string, userName: string, typedName: unknown) {
   await assertNoCleanupDeletion(userId);
   if (typeof typedName !== "string" || typedName.trim() !== userName.trim()) {

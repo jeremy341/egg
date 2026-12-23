@@ -13,24 +13,7 @@ import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { OAUTH_SCOPES } from "@/server/oauth";
 
-/**
- * The public OAuth authorization server for API-token clients. Its flows use
- * RFC 8414 metadata, RFC 7591 dynamic
- * client registration, an authorization-code grant where PKCE (S256) is
- * mandatory and a plain `code_challenge_method` is refused, and a consent
- * screen the token owner answers in their own browser.
- *
- * An approved grant mints an ordinary access token (`api_tokens` row) through
- * `createApiToken`, with exactly the scopes the owner left checked. The token
- * therefore lives under every rule a hand-made token lives under: the 25-token
- * cap, the 7-day ceiling for container scopes, the same `requireScope` check on
- * every endpoint of the registered API, revocation on the tokens page, and the
- * maintenance read-only mode. Nothing here can reach anything a token could not
- * already reach, and no endpoint policy is special-cased.
- *
- * Public clients only: no client secret is stored or issued, because the PKCE
- * verifier is the client's proof at the token endpoint.
- */
+/** Public OAuth for API-token clients: PKCE S256 and browser consent mint ordinary tokens governed by the existing API caps and scope checks. */
 
 /** One authorization request (and its code) lives this long, start to finish. */
 export const CODE_MINUTES = 10;
@@ -52,12 +35,7 @@ export function baseUrl(): string {
 
 // ------------------------------------------------------------------ registration
 
-/**
- * RFC 7591 allows a server to ignore client metadata it does not understand, so
- * unknown JSON fields are dropped (zod's default) rather than refused. The
- * three optional fields below are validated when present: this server supports
- * public clients and the authorization-code grant, nothing else.
- */
+/** RFC 7591 permits unknown metadata; this server accepts public clients and the authorization-code grant only. */
 const redirectUriInput = z
   .string()
   .trim()
@@ -163,12 +141,7 @@ function requestedScopes(raw: string): { ok: true; scopes: Scope[] } | { ok: fal
 
 // -------------------------------------------------------------------- authorize
 
-/**
- * A validated authorize request, or a redirect that carries an RFC 6749 error
- * back to a client whose redirect URI checked out. An unknown client or
- * redirect URI is an error page instead: RFC 6749 §4.1.2.1 forbids redirecting
- * to a URI that was not verified against the registration.
- */
+/** Only verified client redirects may receive OAuth errors; unknown clients and URIs get an error page. */
 export type AuthorizeCheck =
   | {
       ok: true;
@@ -242,10 +215,6 @@ async function cleanupCodes(now: Date) {
   await db.delete(schema.oauthCodes).where(lt(schema.oauthCodes.expiresAt, now));
 }
 
-/**
- * Start an authorization: write the request down and point the owner's browser
- * at the consent screen. The row is the pending request until it is answered.
- */
 export async function startAuthorization(
   userId: string,
   check: Extract<AuthorizeCheck, { ok: true }>,
@@ -309,12 +278,7 @@ export type ConsentAnswer =
   /** Approved with every scope unchecked: nothing to mint. */
   | { kind: "empty" };
 
-/**
- * Answer a consent screen. The chosen scopes can only ever be a subset of what
- * the client asked for, so unchecking narrows a grant; nothing can widen one.
- * A request answers exactly once: the pending row becomes the code, or is
- * deleted by a denial, and a replayed answer finds nothing to answer.
- */
+/** Consent can only narrow requested scopes, and each pending request can be answered once. */
 export async function decideAuthorization(
   userId: string,
   requestId: string,
@@ -392,13 +356,7 @@ export type TokenGrant = {
   scope: string;
 };
 
-/**
- * Exchange an authorization code for an access token. The code must be unused
- * and unexpired, belong to the client asking, match the redirect URI it was
- * issued for, and carry a verifier whose SHA-256 is the stored challenge. The
- * token is minted by `createApiToken`, so the owner sees it on their tokens
- * page and every endpoint policy applies to it unchanged.
- */
+/** Exchanges a single-use code only for its registered client and redirect URI, after the PKCE verifier matches. */
 export async function exchangeCode(form: URLSearchParams, now = new Date()): Promise<TokenGrant> {
   const want = (key: string) => (form.get(key) ?? "").trim();
   const clientId = want("client_id");
@@ -446,9 +404,7 @@ export async function exchangeCode(form: URLSearchParams, now = new Date()): Pro
     .returning({ id: schema.oauthCodes.id });
   if (spent.length === 0) throw new OAuthTokenError("invalid_grant", "That authorization code is not valid.");
 
-  // `createApiToken` enforces the token cap, the 7-day ceiling for container
-  // scopes, and writes the token.create audit row. Its name records which
-  // client this is so the owner can tell it apart on the tokens page.
+  // Use the shared issuance path so API caps and audit logging stay consistent.
   const scopes = parseScopes(row.scopes);
   const { secret, token } = await createApiToken(
     row.userId,

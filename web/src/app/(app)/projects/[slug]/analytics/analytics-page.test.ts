@@ -8,7 +8,7 @@ const daily = [
   { day: "2026-11-02", views: 0, visitors: 0 },
   { day: "2026-11-03", views: 4050, visitors: 3100 },
 ];
-const empty = [] as never[];
+const empty: never[] = [];
 
 // The tab bar is a client component that reads the router, which does not exist in this render.
 vi.mock("next/navigation", () => ({
@@ -47,7 +47,7 @@ vi.mock("@/components/analytics-setup", () => ({ AnalyticsSetup: () => null }));
 vi.mock("@/components/analytics-features", () => ({ AnalyticsFeatures: () => null }));
 
 async function render(page: (p: { params: Promise<{ slug: string }> }) => React.ReactNode): Promise<string> {
-  const stream = await renderToReadableStream(page({ params: Promise.resolve({ slug: "demo" }) }) as never);
+  const stream = await renderToReadableStream(page({ params: Promise.resolve({ slug: "demo" }) }));
   await stream.allReady;
   return new Response(stream).text();
 }

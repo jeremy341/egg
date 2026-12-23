@@ -239,7 +239,7 @@ describe("import copy: disk space, size budget and partial copy cleanup", () => 
     const { server, project, plan, token } = await planned();
     const c = container(s => { if (s.includes(COPY_MARK)) throw new Error("Command timed out after 120s"); return undefined; });
     await expect(confirmImport(owner, project.id, plan.id, { confirm: true }, token, async () => c.session as never))
-      .rejects.toMatchObject({ status: 409, message: expect.stringMatching(/partial copy was removed.*original service was not touched/) });
+      .rejects.toMatchObject({ status: 409, message: expect.stringMatching(/partial copy was removed; your service is untouched/) });
     const copied = c.scripts.findIndex(s => s.includes(COPY_MARK));
     const cleaned = c.scripts.findIndex(s => s.includes("rm -rf"));
     expect(cleaned).toBeGreaterThan(copied);

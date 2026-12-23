@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { sql } from "drizzle-orm";
 import { createApiToken, type Scope } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
+import { readJsonObject } from "@/server/test/response";
 
 // Never touch the network from a route test: the send itself is replaced.
 vi.mock("@/server/webhook-net", async (orig) => ({
@@ -34,9 +34,6 @@ function call(path: string, method: string, key: string | null, body?: unknown, 
 }
 const idCtx = (webhookId: string) => ({ params: Promise.resolve({ webhookId }) });
 const noCtx = { params: Promise.resolve({}) };
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const bodyOf = async (res: Response) => (await res.json()) as Record<string, any>;
-
 async function key(userId: string, scopes: Scope[]) {
   return (await createApiToken(userId, { name: "t", scopes, expiresInDays: 30 })).secret;
 }
@@ -60,7 +57,7 @@ beforeEach(async () => {
 
 const make = async (k = samKey) => {
   const res = await createRoute(call("/api/v1/webhooks", "POST", k, { url: "https://hooks.example.com/in" }), noCtx);
-  return { res, body: await bodyOf(res) };
+  return { res, body: await readJsonObject<{ webhook: { id: string }; secret: string }>(res) };
 };
 
 describe("webhook routes", () => {
@@ -71,7 +68,7 @@ describe("webhook routes", () => {
     expect(denied.status).toBe(403);
     expect((await listRoute(call("/api/v1/webhooks", "GET", readOnlyKey), noCtx)).status).toBe(200);
 
-    const id = (await make()).body.webhook.id as string;
+    const id = (await make()).body.webhook.id;
     expect((await patchRoute(call(`/api/v1/webhooks/${id}`, "PATCH", readOnlyKey, { active: false }), idCtx(id))).status).toBe(403);
     expect((await deleteRoute(call(`/api/v1/webhooks/${id}`, "DELETE", readOnlyKey), idCtx(id))).status).toBe(403);
     expect((await rotateRoute(call(`/api/v1/webhooks/${id}/rotate`, "POST", readOnlyKey), idCtx(id))).status).toBe(403);
@@ -83,18 +80,18 @@ describe("webhook routes", () => {
     expect(res.status).toBe(201);
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(body.secret).toMatch(/^whsec_/);
-    const id = body.webhook.id as string;
+    const id = body.webhook.id;
     const list = await (await listRoute(call("/api/v1/webhooks", "GET", samKey), noCtx)).text();
     const one = await (await getRoute(call(`/api/v1/webhooks/${id}`, "GET", samKey), idCtx(id))).text();
     expect(list + one).not.toContain(body.secret);
-    const rotated = await bodyOf(await rotateRoute(call(`/api/v1/webhooks/${id}/rotate`, "POST", samKey), idCtx(id)));
+    const rotated = await readJsonObject(await rotateRoute(call(`/api/v1/webhooks/${id}/rotate`, "POST", samKey), idCtx(id)));
     expect(rotated.secret).toMatch(/^whsec_/);
     expect(rotated.secret).not.toBe(body.secret);
   });
 
   it("treats another user's webhook as not found", async () => {
-    const id = (await make()).body.webhook.id as string;
-    expect(await bodyOf(await listRoute(call("/api/v1/webhooks", "GET", kimKey), noCtx))).toEqual({ channels: [], webhooks: [] });
+    const id = (await make()).body.webhook.id;
+    expect(await readJsonObject(await listRoute(call("/api/v1/webhooks", "GET", kimKey), noCtx))).toEqual({ channels: [], webhooks: [] });
     const attempts = [
       getRoute(call(`/api/v1/webhooks/${id}`, "GET", kimKey), idCtx(id)),
       patchRoute(call(`/api/v1/webhooks/${id}`, "PATCH", kimKey, { active: false }), idCtx(id)),
@@ -120,23 +117,23 @@ describe("webhook routes", () => {
   });
 
   it("updates and deletes", async () => {
-    const id = (await make()).body.webhook.id as string;
-    const patched = await bodyOf(await patchRoute(call(`/api/v1/webhooks/${id}`, "PATCH", samKey, { active: false }), idCtx(id)));
+    const id = (await make()).body.webhook.id;
+    const patched = await readJsonObject<{ webhook: { active: boolean } }>(await patchRoute(call(`/api/v1/webhooks/${id}`, "PATCH", samKey, { active: false }), idCtx(id)));
     expect(patched.webhook.active).toBe(false);
     expect((await deleteRoute(call(`/api/v1/webhooks/${id}`, "DELETE", samKey), idCtx(id))).status).toBe(200);
     expect((await getRoute(call(`/api/v1/webhooks/${id}`, "GET", samKey), idCtx(id))).status).toBe(404);
   });
 
   it("sends a test message and lists the delivery", async () => {
-    const id = (await make()).body.webhook.id as string;
-    const sent = await bodyOf(await testRoute(call(`/api/v1/webhooks/${id}/test`, "POST", samKey), idCtx(id)));
+    const id = (await make()).body.webhook.id;
+    const sent = await readJsonObject(await testRoute(call(`/api/v1/webhooks/${id}/test`, "POST", samKey), idCtx(id)));
     expect(sent.delivery).toMatchObject({ status: "success", attempts: 1, event: "webhook.test" });
-    const one = await bodyOf(await getRoute(call(`/api/v1/webhooks/${id}`, "GET", samKey), idCtx(id)));
+    const one = await readJsonObject(await getRoute(call(`/api/v1/webhooks/${id}`, "GET", samKey), idCtx(id)));
     expect(one.deliveries).toHaveLength(1);
   });
 
   it("uses the existing rate limiter, with the small bucket for test sends", async () => {
-    const id = (await make()).body.webhook.id as string;
+    const id = (await make()).body.webhook.id;
     let limited = 0;
     for (let i = 0; i < 12; i++) {
       const res = await testRoute(call(`/api/v1/webhooks/${id}/test`, "POST", samKey), idCtx(id));
@@ -154,12 +151,12 @@ describe("webhook routes", () => {
     const headers = { "Idempotency-Key": "webhook-secret-once" };
     const first = await createRoute(call(path, "POST", samKey, body, headers), noCtx);
     expect(first.status).toBe(201);
-    const secret = (await bodyOf(first)).secret as string;
+    const secret = (await readJsonObject<{ secret: string }>(first)).secret;
     expect(secret).toMatch(/^whsec_/);
 
     const replay = await createRoute(call(path, "POST", samKey, body, headers), noCtx);
     expect(replay.status).toBe(409);
-    const replayBody = await bodyOf(replay);
+    const replayBody = await readJsonObject(replay);
     expect(replayBody).toMatchObject({
       error: { code: "idempotency_secret_not_replayed" },
     });
@@ -168,16 +165,16 @@ describe("webhook routes", () => {
 
 
   it("never stores a rotated signing secret for Idempotency-Key replay", async () => {
-    const id = (await make()).body.webhook.id as string;
+    const id = (await make()).body.webhook.id;
     const headers = { "Idempotency-Key": "webhook-rotation-once" };
     const first = await rotateRoute(call("/api/v1/webhooks/" + id + "/rotate", "POST", samKey, undefined, headers), idCtx(id));
     expect(first.status).toBe(200);
-    const secret = (await bodyOf(first)).secret as string;
+    const secret = (await readJsonObject<{ secret: string }>(first)).secret;
     expect(secret).toMatch(/^whsec_/);
 
     const replay = await rotateRoute(call("/api/v1/webhooks/" + id + "/rotate", "POST", samKey, undefined, headers), idCtx(id));
     expect(replay.status).toBe(409);
-    const body = await bodyOf(replay);
+    const body = await readJsonObject(replay);
     expect(body).toMatchObject({ error: { code: "idempotency_secret_not_replayed" } });
     expect(JSON.stringify(body)).not.toContain(secret);
   });

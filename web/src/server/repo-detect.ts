@@ -1,19 +1,8 @@
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
 import type { Runtime } from "@/server/db/schema";
 
-/**
- * Work out what a repository is, from the files at its root.
- *
- * Pure: the input is a map of path (relative to the chosen root directory) to
- * text. A path may map to an empty string when the file exists but was not
- * read. Only the files in READ_FILES are ever read; everything else is only
- * noticed by name.
- *
- * Secrets: environment files are parsed for NAMES only. No value from any file
- * is ever returned, logged or stored. A committed .env is reported by file name
- * and is never read at all. requirements.txt is read for package NAMES only,
- * the same way, so a bot framework can be recognised.
- */
+/** Detect repositories from a bounded set of root files. Environment values are never returned or
+ * logged; `.env` is not read, and manifests are reduced to package names. */
 
 export type PackageManager = "npm" | "pnpm" | "yarn" | "bun";
 export type Language = "node" | "python" | "go" | "ruby" | "rust" | "php" | "java" | "docker";
@@ -82,12 +71,7 @@ export const COMMITTED_ENV_FILES = [".env", ".env.local", ".env.production", ".e
 export const COMMITTED_ENV_WARNING =
   "A .env file is committed to this repository. Remove it from git and rotate the values.";
 
-/**
- * Bot frameworks a student actually hosts: recognised in dependencies, with
- * the token names their examples read. The env list is a suggestion of names
- * only; Egg never asks for a token anywhere except environment variables, and
- * never creates a variable itself.
- */
+/** Suggest token variable names for detected bot frameworks; Egg never requests or creates the secrets. */
 export const BOT_FRAMEWORKS: {
   id: BotFramework;
   label: string;
@@ -138,11 +122,7 @@ export const BOT_FRAMEWORKS: {
   },
 ];
 
-/**
- * Package names from a requirements.txt. Only the names are looked at; version
- * pins, comments, option lines and VCS URLs are ignored, and nothing but the
- * recognised bot framework names is ever reported.
- */
+/** Read recognized bot framework names from `requirements.txt`; ignore versions, options, and VCS URLs. */
 export function parseRequirementsNames(text: string): string[] {
   const out: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
@@ -218,11 +198,7 @@ export function commandsFor(
   };
 }
 
-/**
- * Names from an env example file. Understands comments, blank lines, an
- * `export` prefix and quoted values. Values are looked at only to tell whether
- * one is present, and are never returned.
- */
+/** Extract names from env examples while discarding all values. */
 export function parseEnvNames(text: string, source: string): DetectedEnv[] {
   const out: DetectedEnv[] = [];
   for (const raw of text.replace(/^﻿/, "").split(/\r?\n/)) {

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/server/db";
 import { upsertUser } from "@/server/auth/session";
 import { DeploymentLogger } from "@/server/deploy/logger";
-import { runProcess } from "@/server/deploy/build";
+import { runBuildProcess } from "@/server/deploy/build";
 import { createProject, deployBranch } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -71,7 +71,7 @@ describe("build output decoding", () => {
     // 70,000 three-byte characters in one write: the pipe hands them over in 64 KiB pieces, and
     // 65,536 is not a multiple of 3, so one character is split across two chunks.
     const lines: string[] = [];
-    const code = await runProcess(
+    const code = await runBuildProcess(
       process.execPath,
       ["-e", "process.stdout.write(String.fromCharCode(8364).repeat(70000))"],
       { onLine: (l) => lines.push(l) }

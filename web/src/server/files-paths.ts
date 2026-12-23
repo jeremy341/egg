@@ -1,15 +1,5 @@
-/**
- * Path rules for the project file manager. Pure: no I/O, so every rule can be
- * tested directly and the same rules run before any SSH call is made.
- *
- * Paths are relative to the project's folder on the container
- * (`<home>/.egg/<slug>/`). The empty string is the folder itself.
- *
- *   shared/**    writable (when the owner has turned file changes on), survives deploys
- *   current/**   readable, never writable: `current` points at the live release,
- *                and a write there changes the code the app runs
- *   releases/**, incoming/**, anything else   read only
- */
+/** Paths are relative to `<home>/.egg/<slug>/`: `shared/` is writable only when enabled; `current/`,
+ * `releases/`, and `incoming/` stay read-only to protect deployed code. */
 
 export const MAX_PATH_LENGTH = 1024;
 /** Text preview and edit cap. */
@@ -33,12 +23,8 @@ export class PathError extends Error {
   }
 }
 
-/**
- * Normalise a relative path. Returns "" for the project folder itself.
- * Throws PathError for NUL bytes, `..`, absolute paths, empty segments
- * (`a//b`, a trailing slash) and anything over 1024 characters. `.` segments
- * are dropped.
- */
+/** Normalize relative paths, dropping `.` segments and rejecting NULs, escapes, empty segments, absolute
+ * paths, or paths over 1024 characters. */
 export function normalizePath(input: unknown): string {
   if (typeof input !== "string") throw new PathError("Path must be text.");
   if (input.length > MAX_PATH_LENGTH) {
@@ -138,22 +124,14 @@ export function assertSimpleName(name: string): string {
   return normalizePath(name);
 }
 
-/**
- * Symlink containment, on resolved (real) paths. `realPath` must already have
- * had every symlink followed (`readlink -f`). Whole-segment prefix match, so
- * `/home/x/.egg/app-evil` is not inside `/home/x/.egg/app`.
- */
+/** Check resolved paths by whole segments so sibling prefixes cannot pass containment. */
 export function isInsideRoot(realRoot: string, realPath: string): boolean {
   const root = realRoot.replace(/\/+$/, "");
   return realPath === root || realPath.startsWith(`${root}/`);
 }
 
-/**
- * Where, physically, a write may land once links are resolved: shared/ only.
- * Not a release folder (which is where `current/` points, so a link inside
- * shared/ cannot be used to reach the live code), the project folder,
- * `releases/`, `incoming/` or `current` itself.
- */
+/** After resolving links, writes must stay in `shared/`; this prevents links from reaching live code or
+ * release/build directories. */
 export function isWritableReal(realRoot: string, realPath: string): boolean {
   const root = realRoot.replace(/\/+$/, "");
   return realPath === `${root}/shared` || realPath.startsWith(`${root}/shared/`);
