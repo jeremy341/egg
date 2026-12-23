@@ -17,7 +17,7 @@ Commands below run from the repository root, next to `compose.yaml`, unless a st
 7. [ ] [Close sign-up with SIGNUP_MODE=closed](#7-close-sign-up-with-signup_modeclosed)
 8. [ ] [Check the administrator list](#8-check-the-administrator-list)
 9. [ ] [Set up email, if you need it](#9-set-up-email-if-you-need-it)
-10. [ ] [Back up with deploy/backup.sh](#10-back-up-with-deploybackupsh)
+10. [ ] [Back up the database](#10-back-up-the-database)
 11. [ ] [Test a restore by hand](#11-test-a-restore-by-hand)
 12. [ ] [Upgrade with deploy/upgrade.sh](#12-upgrade-with-deployupgradesh)
 13. [ ] [Run the doctor](#13-run-the-doctor)
@@ -80,11 +80,12 @@ Commands below run from the repository root, next to `compose.yaml`, unless a st
 - **What the docs say.** Sign-in by email code needs either `EMAIL_WEBHOOK_URL` or SMTP. Security events go only to `SECURITY_EVENT_WEBHOOK_URL`; `EMAIL_WEBHOOK_URL` receives invitation messages only. Read [Outbound connections](OUTBOUND-CONNECTIONS.md) for payload fields and event coverage, and the [self-hosting guide](README.md) for a six-line Node receiver.
 - **If you skip it.** Email and security event delivery remain off. A failed mail delivery is dropped; without a mail transport, Egg shows an invitation link once. An event request without `SECURITY_EVENT_WEBHOOK_SECRET` is unsigned, and the doctor reports that.
 
-### 10. Back up with deploy/backup.sh
+### 10. Back up the database
 
-- **Set.** Run **sh deploy/backup.sh** from the repository root while the stack runs. It makes a consistent SQLite copy, compresses it into **backups/**, sets the folder to mode 700 and keeps the newest 14; set **BACKUP_KEEP** to change the count. Egg does not schedule backups, so arrange a scheduler.
+- **Set.** Run **sh deploy/backup.sh** from the repository root while the stack runs. It makes a consistent SQLite copy, compresses it into **backups/**, sets the folder to mode 700 and keeps the newest 14; set **BACKUP_KEEP** to change the count. To use the app worker instead of cron, set **BACKUP_SCHEDULE_HOURS=24** (or another whole number from 1 to 168). The default **BACKUP_DIR** is a **backups/** folder beside the database file, which is **/data/backups** under Compose. **BACKUP_SCHEDULE_HOURS** is unset by default. Scheduled runs need the worker service to be running.
+- **Inspect or run.** An instance administrator can use **GET /api/admin/backups** to see status and recent runs, and **POST /api/admin/backups** to start a backup. Egg returns names and status; the backup files remain on disk.
 - **Send it off-server.** Set **BACKUP_RCLONE_REMOTE=encrypted:egg-backups** to use rclone directly, or set **BACKUP_REMOTE_HOOK=/path/to/executable-script**. The hook receives the new file path as its only argument. Example hooks are in **deploy/backup-hooks/**. Set **BACKUP_VERIFY=1** to verify the new copy when Node.js and **web/node_modules** are available.
-- **Check.** Confirm a non-empty new file appears in **backups/** and that the remote copy is present. If remote upload fails, the command exits non-zero and keeps the local file. Protect the remote with encryption in transit and at rest. The backup holds sealed values; keep the matching **APP_SECRET** elsewhere.
+- **Check.** Confirm a non-empty new file appears in **backups/** and that the remote copy is present. If a remote hook fails, Egg records the failure and keeps the local file. Protect the remote with encryption in transit and at rest. The backup holds sealed values; keep the matching **APP_SECRET** elsewhere.
 - **If you skip it.** A lost disk can lose every project, server and deployment record. The backup covers the database only, not **.env**, releases or deployed **shared/** folders ([self-hosting guide](README.md#backups)).
 
 ### 11. Test a restore on a spare instance
@@ -135,6 +136,10 @@ These limits come from the existing self-hosting docs.
 ### Audit exports for compliance records
 
 An instance administrator can download the audit log as CSV or NDJSON and filter it by date and action. The export streams in pages, stops at 100,000 rows with a truncation marker, and removes detail fields whose names suggest tokens, secrets, passwords or keys. Audit entries are kept for 180 days.
+
+### Instance health
+
+From `/admin`, an instance administrator can review the running instance's sign-in, sign-up, URL and proxy, worker, migration and mail checks. The report never shows secret values; claim an unclaimed instance at `/setup`. It does not probe OIDC discovery.
 
 ## Related
 

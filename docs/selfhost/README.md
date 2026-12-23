@@ -503,6 +503,15 @@ const event = JSON.parse(rawBody);
 | `NEST_PORT` | `22` | The SSH port that a new server connects to. | A target on another port, or `fake-nest`. |
 | `UNIT_DIR` | `/etc/systemd/system` | Where service files are written on the target. | `fake-nest` only. Leave it alone for a real server. |
 
+### Backups
+
+| Variable | Default | What it does | Needed when |
+| --- | --- | --- | --- |
+| `BACKUP_SCHEDULE_HOURS` | unset | Runs a consistent SQLite backup from the worker every 1 to 168 hours. Blank means off. The first due check runs when the worker starts. | You want backups without cron. |
+| `BACKUP_DIR` | A `backups/` folder beside the database file | Where compressed database copies are kept. | You want backups on another mounted path. |
+| `BACKUP_KEEP` | `14` | How many matching local backup files to keep. | You want a different retention count. |
+| `BACKUP_REMOTE_HOOK` | unset | An executable that receives the new backup file path as its only argument. Egg runs it directly with a five-minute timeout. A failure is recorded while the local copy stays in place. | You want the app worker to send backups off-server. |
+
 ### Read elsewhere in the code, not in `config.ts`
 
 | Variable | Default | What it does | Read in |
@@ -542,14 +551,16 @@ To use Egg from a terminal or a script, make an access token on the Developer pa
 
 Everything Egg stores is in one SQLite file, by default **web/data/egg.db**. That includes users, servers, sealed SSH keys, projects, deployments and logs.
 
-Run **sh deploy/backup.sh** from the repository root while Egg is running. It asks SQLite for a consistent copy, compresses it into **backups/**, sets that folder to mode 700, and keeps the newest 14 local files. Change that count with **BACKUP_KEEP**. Egg does not schedule backups; arrange a cron job or another scheduler yourself.
+Run **sh deploy/backup.sh** from the repository root while Egg is running. It asks SQLite for a consistent copy, compresses it into **backups/**, sets that folder to mode 700, and keeps the newest 14 local files. Change that count with **BACKUP_KEEP**. To back up without cron, set **BACKUP_SCHEDULE_HOURS=24** (or another whole number from 1 to 168); the running worker checks when it starts and then on that interval. The default **BACKUP_DIR** is beside the database file, so under Compose it is **/data/backups**. **BACKUP_SCHEDULE_HOURS** is unset by default, so no automatic backup runs until you turn it on.
+
+An instance administrator can inspect recent runs with **GET /api/admin/backups** or start one with **POST /api/admin/backups**. The API returns backup names and run status; files stay on disk and are not downloadable through Egg. The worker must be running for scheduled backups. With Compose, the worker service is already part of the stack; otherwise run **pnpm worker** from **web/** or set **RUN_WORKER=1**.
 
 The local copy is on the same machine and disk. To send each new backup off-server, choose one of these:
 
 - Set **BACKUP_RCLONE_REMOTE** to an rclone directory. For example, **BACKUP_RCLONE_REMOTE=encrypted:egg-backups sh deploy/backup.sh** runs **rclone copyto** with the backup file and its original name. If rclone is missing or the copy fails, the command exits non-zero and keeps the local file.
 - Set **BACKUP_REMOTE_HOOK** to an executable script. The script receives the new backup file path as its only argument ($1). For rclone, copy **deploy/backup-hooks/rclone.example** and set **BACKUP_HOOK_RCLONE_REMOTE**. For SCP, copy **deploy/backup-hooks/scp.example** and set **BACKUP_SCP_TARGET**; **BACKUP_SCP_IDENTITY_FILE** is optional. Make the copied script executable and keep its configuration in the environment used by the scheduler. A hook failure also exits non-zero while keeping the local file.
 
-Do not pass a shell command string: the hook is executed directly, without eval. Set either **BACKUP_REMOTE_HOOK** or **BACKUP_RCLONE_REMOTE**, not both. **BACKUP_VERIFY=1** asks the script to run **web/scripts/verify-backup.mjs** on the new file when Node.js and **web/node_modules** are available. It prints a skip message if either is missing; a failed check exits non-zero but leaves the local copy in place.
+Do not pass a shell command string: the hook is executed directly, without eval. The in-app worker supports **BACKUP_REMOTE_HOOK**. The shell script supports either **BACKUP_REMOTE_HOOK** or **BACKUP_RCLONE_REMOTE**, not both. **BACKUP_VERIFY=1** asks the script to run **web/scripts/verify-backup.mjs** on the new file when Node.js and **web/node_modules** are available. It prints a skip message if either is missing; a failed check exits non-zero but leaves the local copy in place.
 
 The backup contains sealed SSH keys and environment values. Protect the remote with encryption in transit and at rest (for rclone, use an encrypted remote or provider-side encryption). Keep **APP_SECRET** somewhere separate from the backup; without the matching secret, sealed values cannot be opened.
 

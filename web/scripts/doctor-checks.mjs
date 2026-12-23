@@ -443,6 +443,53 @@ export function checkSetupToken({ env }) {
   return result(name, true, "blocker", "SETUP_TOKEN is set");
 }
 
+/**
+ * Backup configuration is optional and its problems are warnings, never startup blockers.
+ * @param {{ env: Record<string, string | undefined>, hookIsExecutable?: boolean }} options
+ */
+export function checkBackupSettings({ env, hookIsExecutable }) {
+  const checks = [];
+  const schedule = String(env?.BACKUP_SCHEDULE_HOURS ?? "").trim();
+  if (!schedule) {
+    checks.push(result(
+      "Automatic backups",
+      false,
+      "warning",
+      "no automatic backups: set it or run deploy/backup.sh from cron",
+      "Set BACKUP_SCHEDULE_HOURS to a whole number from 1 to 168, or schedule deploy/backup.sh.",
+    ));
+  } else {
+    const hours = Number(schedule);
+    const valid = Number.isInteger(hours) && hours >= 1 && hours <= 168;
+    checks.push(valid
+      ? result("Automatic backups", true, "warning", `Runs every ${hours} hour${hours === 1 ? "" : "s"}`)
+      : result("Automatic backups", false, "warning", "BACKUP_SCHEDULE_HOURS must be an integer from 1 to 168", "Correct or unset BACKUP_SCHEDULE_HOURS."));
+  }
+
+  const keepValue = String(env?.BACKUP_KEEP ?? "").trim();
+  const keep = keepValue ? Number(keepValue) : 14;
+  const validKeep = Number.isInteger(keep) && keep >= 1;
+  checks.push(validKeep
+    ? result("Backup retention", true, "warning", `Keeps ${keep} local copies`)
+    : result("Backup retention", false, "warning", "BACKUP_KEEP must be a positive whole number", "Correct or unset BACKUP_KEEP."));
+
+  const directory = String(env?.BACKUP_DIR ?? "").trim();
+  const validDirectory = !/[\p{Quotation_Mark}`]/u.test(directory);
+  checks.push(validDirectory
+    ? result("Backup directory", true, "warning", directory ? "Configured" : "Uses the database folder's backups directory")
+    : result("Backup directory", false, "warning", "BACKUP_DIR cannot contain quote characters", "Choose a path without quote characters, or unset BACKUP_DIR."));
+
+  const hook = String(env?.BACKUP_REMOTE_HOOK ?? "").trim();
+  if (hook.includes("\0")) {
+    checks.push(result("Remote backup hook", false, "warning", "BACKUP_REMOTE_HOOK contains an invalid null character", "Set it to an executable path or unset BACKUP_REMOTE_HOOK."));
+  } else if (hook) {
+    checks.push(hookIsExecutable === false
+      ? result("Remote backup hook", false, "warning", "BACKUP_REMOTE_HOOK does not point to an executable file", "Set it to an executable path, make the file executable, or unset BACKUP_REMOTE_HOOK.")
+      : result("Remote backup hook", true, "warning", "Configured"));
+  }
+  return checks;
+}
+
 function isNonPublicWebhookHost(hostname) {
   const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (

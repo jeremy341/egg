@@ -264,6 +264,7 @@ export const TOOLSET_OF: Record<string, Toolset> = {
   update_status_collection: "analytics",
   delete_status_collection: "analytics",
   get_instance_flags: "core",
+  get_instance_status: "core",
   set_instance_flag: "core",
   list_security_findings: "alerts",
   scan_security_findings: "alerts",

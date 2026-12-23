@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   checkDatabaseUrl,
+  checkBackupSettings,
   checkDataFolder,
   checkEnvFile,
   checkLocalMode,
@@ -33,6 +34,40 @@ import {
 
 const temp = mkdtempSync(path.join(os.tmpdir(), "egg-doctor-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
+
+describe("backup settings", () => {
+  it("warns when scheduled backups are off with the shell backup as the alternative", () => {
+    const checks = checkBackupSettings({ env: {} });
+    expect(checks[0]).toMatchObject({
+      ok: false,
+      name: "Automatic backups",
+      severity: "warning",
+      message: "no automatic backups: set it or run deploy/backup.sh from cron",
+    });
+    expect(hasBlocker(checks)).toBe(false);
+  });
+
+  it("validates configured backup values without creating blockers", () => {
+    const invalid = checkBackupSettings({
+      env: { BACKUP_SCHEDULE_HOURS: "169", BACKUP_DIR: "./a'b", BACKUP_KEEP: "0" },
+    });
+    expect(invalid.some((check) => !check.ok)).toBe(true);
+    expect(invalid.every((check) => check.severity === "warning")).toBe(true);
+    expect(hasBlocker(invalid)).toBe(false);
+
+    const missingHook = checkBackupSettings({
+      env: { BACKUP_SCHEDULE_HOURS: "24", BACKUP_REMOTE_HOOK: "./missing-hook" },
+      hookIsExecutable: false,
+    });
+    expect(missingHook.find((check) => check.name === "Remote backup hook")).toMatchObject({ ok: false, severity: "warning" });
+    expect(hasBlocker(missingHook)).toBe(false);
+
+    const valid = checkBackupSettings({
+      env: { BACKUP_SCHEDULE_HOURS: "24", BACKUP_DIR: "./backups", BACKUP_KEEP: "2", BACKUP_REMOTE_HOOK: "./hook" },
+    });
+    expect(valid.every((check) => check.ok)).toBe(true);
+  });
+});
 
 describe("APP_URL to port", () => {
   it("uses the port in the URL", () => {

@@ -1605,6 +1605,22 @@ export const maintenanceLeases = sqliteTable("maintenance_leases", {
   expiresAt: ts("expires_at").notNull(), updatedAt: ts("updated_at").notNull(),
 });
 
+/** Local and optional remote outcomes for each database backup attempt. */
+export const backupRuns = sqliteTable(
+  "backup_runs",
+  {
+    id: text("id").primaryKey(),
+    startedAt: ts("started_at").notNull(),
+    finishedAt: ts("finished_at"),
+    ok: integer("ok", { mode: "boolean" }).notNull().default(false),
+    remoteOk: integer("remote_ok", { mode: "boolean" }).notNull().default(true),
+    file: text("file"),
+    bytes: integer("bytes").notNull().default(0),
+    error: text("error"),
+  },
+  (t) => [index("backup_runs_started_idx").on(t.startedAt)]
+);
+
 /** Expiring encrypted import plans; only the server owner may confirm a cutover. */
 export const adoptionPlans = sqliteTable("adoption_plans", {
   id: text("id").primaryKey(), userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),

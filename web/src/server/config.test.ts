@@ -167,3 +167,38 @@ describe("email code sign-in flag", () => {
     expect(() => config()).toThrow(/EMAIL_CODE_SIGNIN/);
   });
 });
+
+describe("backup configuration", () => {
+  it("leaves scheduled backups off for missing or blank schedules and defaults retention to 14", () => {
+    env({ BACKUP_SCHEDULE_HOURS: undefined, BACKUP_DIR: "   ", BACKUP_KEEP: "", BACKUP_REMOTE_HOOK: " " });
+    expect(config().BACKUP_SCHEDULE_HOURS).toBeUndefined();
+    expect(config().BACKUP_DIR).toBeUndefined();
+    expect(config().BACKUP_KEEP).toBe(14);
+    expect(config().BACKUP_REMOTE_HOOK).toBeUndefined();
+  });
+
+  it("accepts schedule boundaries and a configured directory, retention and hook", () => {
+    env({ BACKUP_SCHEDULE_HOURS: "168", BACKUP_DIR: "./private/backups", BACKUP_KEEP: "3", BACKUP_REMOTE_HOOK: "./deploy/backup-hook" });
+    expect(config()).toMatchObject({
+      BACKUP_SCHEDULE_HOURS: 168,
+      BACKUP_DIR: "./private/backups",
+      BACKUP_KEEP: 3,
+      BACKUP_REMOTE_HOOK: "./deploy/backup-hook",
+    });
+    env({ BACKUP_SCHEDULE_HOURS: "1" });
+    expect(config().BACKUP_SCHEDULE_HOURS).toBe(1);
+  });
+
+  it("rejects out-of-range schedules, non-positive retention and quoted backup paths", () => {
+    env({ BACKUP_SCHEDULE_HOURS: "0" });
+    expect(() => config()).toThrow(/BACKUP_SCHEDULE_HOURS/);
+    env({ BACKUP_SCHEDULE_HOURS: "169" });
+    expect(() => config()).toThrow(/BACKUP_SCHEDULE_HOURS/);
+    env({ BACKUP_SCHEDULE_HOURS: "1.5" });
+    expect(() => config()).toThrow(/BACKUP_SCHEDULE_HOURS/);
+    env({ BACKUP_SCHEDULE_HOURS: undefined, BACKUP_KEEP: "0" });
+    expect(() => config()).toThrow(/BACKUP_KEEP/);
+    env({ BACKUP_KEEP: "14", BACKUP_DIR: "./a'b" });
+    expect(() => config()).toThrow(/BACKUP_DIR/);
+  });
+});

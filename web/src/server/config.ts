@@ -51,6 +51,22 @@ const schema = z
     APP_SECRET: z.string().min(32, "APP_SECRET must be at least 32 characters"),
     DATABASE_URL: z.string().default("file:./data/egg.db"),
 
+    /** Optional in-app database backup schedule. Unset means backups run only when requested. */
+    BACKUP_SCHEDULE_HOURS: z.preprocess(
+      blankIsUnset,
+      z.coerce.number().int().min(1).max(168).optional()
+    ),
+    /** Defaults to a `backups` folder beside a local SQLite database. */
+    BACKUP_DIR: z.preprocess(
+      blankIsUnset,
+      z.string().trim().min(1).refine((value) => !/[\p{Quotation_Mark}`]/u.test(value), {
+        message: "BACKUP_DIR cannot contain quote characters",
+      }).optional()
+    ),
+    BACKUP_KEEP: z.preprocess(blankIsUnset, z.coerce.number().int().positive().default(14)),
+    /** Optional executable called directly with the finished backup path as its only argument. */
+    BACKUP_REMOTE_HOOK: z.preprocess(blankIsUnset, z.string().trim().min(1).optional()),
+
     /**
      * Optional email delivery: Egg POSTs {to, subject, text} as JSON here. Unset
      * means no email; invitations then show a one-time link instead.

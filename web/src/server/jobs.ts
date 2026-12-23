@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
+import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
 import { runMonitorPass } from "@/server/monitor";
 import { runStatusProbes } from "@/server/nest-status";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
@@ -230,6 +231,8 @@ export function startWorker(options: {
   monitorMs?: number;
   /** How often to check that Nest and Egg answer, for the public Nest status page. 0 turns it off. */
   statusMs?: number;
+  /** Override the configured database backup interval in tests. 0 turns scheduled backups off. */
+  backupMs?: number;
   deps?: PipelineDeps;
   workerId?: string;
   onError?: (err: unknown) => void;
@@ -347,6 +350,33 @@ export function startWorker(options: {
         }, statusMs)
       : null;
 
+  const backupMs = options.backupMs ?? backupScheduleIntervalMs();
+  let backingUp = false;
+  let activeBackup: Promise<void> | null = null;
+  const scheduleBackup = () => {
+    if (backingUp || stopped) return;
+    backingUp = true;
+    activeBackup = withMaintenanceLease("backup-schedule", () => runScheduledBackupIfDue(), 60_000, backupMs)
+      .then(() => {})
+      .catch((err) => {
+        if (options.onError) {
+          try {
+            options.onError(err);
+          } catch {
+            console.error("Scheduled backup failed and the error reporter also failed.", err);
+          }
+        } else {
+          console.error("Scheduled backup could not acquire its maintenance lease.", err);
+        }
+      })
+      .finally(() => {
+        backingUp = false;
+        activeBackup = null;
+      });
+  };
+  const backupTimer = backupMs > 0 ? setInterval(scheduleBackup, backupMs) : null;
+  if (backupMs > 0) scheduleBackup();
+
   return {
     workerId,
     unfinishedJobIds: () => [...inFlightIds],
@@ -357,7 +387,9 @@ export function startWorker(options: {
       clearInterval(staleTimer);
       if (monitorTimer) clearInterval(monitorTimer);
       if (statusTimer) clearInterval(statusTimer);
+      if (backupTimer) clearInterval(backupTimer);
       await activeTick;
+      if (activeBackup) await activeBackup;
       await Promise.allSettled([...inFlight]);
     },
   };

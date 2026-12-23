@@ -52,6 +52,8 @@ describe("kinds", () => {
     expect(kindOf("token.create")).toBe("access");
     expect(kindOf("account.session_revoke")).toBe("access");
     expect(kindOf("host.set_password")).toBe("access");
+    expect(kindOf("backup.run")).toBe("access");
+    expect(kindOf("backup.failed")).toBe("access");
     expect(kindOf("monitor.down")).toBe("monitoring");
     expect(kindOf("terminal.open")).toBe("terminal");
     expect(kindOf("file.write")).toBe("terminal");

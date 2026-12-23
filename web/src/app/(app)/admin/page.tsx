@@ -6,6 +6,7 @@ import { isInstanceAdmin } from "@/server/admin-identity";
 import { adminOverview } from "@/server/admin";
 import { AdminDashboard } from "@/components/admin-dashboard";
 import { AdminAdministrators } from "@/components/admin-administrators";
+import { AdminInstanceHealth } from "@/components/admin-instance-health";
 import { GenericSkeleton } from "@/components/skeletons/generic";
 import { buttonVariants } from "@/components/ui/button";
 
@@ -24,6 +25,7 @@ async function AdminContent() {
   if (!(await isInstanceAdmin(user.id))) notFound();
   return (
     <div className="space-y-6">
+      <AdminInstanceHealth />
       <div className="flex justify-end">
         <div className="flex gap-2">
           <Link href="/admin/grafts" className={buttonVariants({ variant: "outline", size: "sm" })}>

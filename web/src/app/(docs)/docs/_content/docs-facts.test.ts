@@ -976,6 +976,9 @@ describe("self-hosted database backup and restore instructions", () => {
 
   it("documents remote backup options and protection of the instance secrets", () => {
     for (const phrase of [
+      "BACKUP_SCHEDULE_HOURS",
+      "BACKUP_DIR",
+      "BACKUP_KEEP",
       "BACKUP_REMOTE_HOOK",
       "BACKUP_RCLONE_REMOTE",
       "deploy/backup-hooks/rclone.example",
@@ -994,5 +997,7 @@ describe("self-hosted database backup and restore instructions", () => {
     }
     expect(production).toContain("BACKUP_REMOTE_HOOK");
     expect(production).toContain("BACKUP_RCLONE_REMOTE");
+    expect(guide).toContain("BACKUP_SCHEDULE_HOURS");
+    expect(guide).toContain("BACKUP_KEEP");
   });
 });

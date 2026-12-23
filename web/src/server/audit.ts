@@ -113,6 +113,8 @@ export const LABELS: Record<string, string> = {
   "host.revoke_admin": "Removed instance administration from the host",
   "host.set_password": "Set a password from the host",
   "host.revoke_sessions": "Revoked sessions from the host",
+  "backup.run": "Created a database backup",
+  "backup.failed": "Database backup failed",
   "host.login_link": "Created a sign-in link from the host",
   "account.register": "Created an account",
   "signup_invite.create": "Created a sign-up invitation",

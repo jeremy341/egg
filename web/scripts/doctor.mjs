@@ -4,11 +4,12 @@
 // The checks live in doctor-checks.mjs. This file reads the real machine and passes the facts in.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   checkDatabaseUrl,
+  checkBackupSettings,
   checkDataFolder,
   checkEnvFile,
   checkNode,
@@ -46,6 +47,14 @@ export const realProbes = {
   },
   portFree: isPortFree,
   directory: probeDirectory,
+  executable(file) {
+    try {
+      accessSync(file, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  },
 };
 
 function readEnvFile(file) {
@@ -74,6 +83,8 @@ export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform 
   const merged = { ...file.values, ...Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) };
   const server = resolveServer(merged.APP_URL);
   const dir = dataDirFromDatabaseUrl(merged.DATABASE_URL, webDir);
+  const hook = String(merged.BACKUP_REMOTE_HOOK ?? "").trim();
+  const hookPath = hook ? (path.isAbsolute(hook) ? hook : path.resolve(path.dirname(webDir), hook)) : null;
 
   const results = [
     checkNode({ version: nodeVersion, range: enginesNode(webDir) }),
@@ -90,6 +101,7 @@ export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform 
     checkProxy({ env: merged }),
     checkOs({ platform }),
     checkDatabaseUrl({ url: merged.DATABASE_URL }),
+    ...checkBackupSettings({ env: merged, hookIsExecutable: hookPath && probes.executable ? probes.executable(hookPath) : undefined }),
     ...checkWebhookUrls({ env: merged, allowPrivate: allowPrivateWebhooks }),
   ];
   return { results, server, env: merged };
