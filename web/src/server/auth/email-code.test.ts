@@ -87,6 +87,29 @@ describe("issuing a code", () => {
   });
 });
 
+describe("guess limits", () => {
+  it("lets at most five of many parallel guesses be compared, and never lets the code in after that", async () => {
+    await issueEmailCode(EMAIL);
+    const code = codeFromMail();
+    const bad = wrongCode(code);
+    const results = await Promise.all(Array.from({ length: 20 }, () => spendEmailCode(EMAIL, bad)));
+    expect(results.every((r) => r === false)).toBe(true);
+    const [row] = await ctx.db.select().from(schema.emailLoginCodes);
+    expect(row.attempts).toBe(5);
+    expect(row.usedAt).not.toBeNull();
+    expect(await spendEmailCode(EMAIL, code)).toBe(false);
+  }, 60_000);
+
+  it("issues at most five codes an hour for one address, answering the same way", async () => {
+    for (let i = 0; i < 8; i++) await issueEmailCode(EMAIL);
+    expect(sent).toHaveLength(5);
+    expect(await ctx.db.select().from(schema.emailLoginCodes)).toHaveLength(5);
+    // An hour later it works again.
+    await issueEmailCode(EMAIL, Date.now() + 61 * 60_000);
+    expect(sent).toHaveLength(6);
+  }, 60_000);
+});
+
 describe("checking a code", () => {
   it("counts a wrong guess, and burns the code on the fifth", async () => {
     await issueEmailCode(EMAIL);
@@ -186,6 +209,16 @@ describe("signing in with a code", () => {
     expect(all[0].id).toBe(hc.id);
     expect(all[0].hackClubId).toBe("ident!hc");
   });
+
+  it("is not locked out by an account that only claims the address without verifying it", async () => {
+    const squatter = await upsertUser({ id: "pw!squat", name: "Squatter", email: EMAIL, slackId: null, emailVerified: false });
+    await issueEmailCode(EMAIL);
+    const id = await signInWithEmailCode(EMAIL, codeFromMail());
+    expect(id).not.toBe(squatter.id);
+    const mine = (await users()).find((u) => u.id === id);
+    expect(mine?.hackClubId).toBe(`em:${id}`);
+    expect(mine?.emailVerified).toBe(true);
+  }, 60_000);
 
   it("refuses a wrong code with the same error as an expired one", async () => {
     await issueEmailCode(EMAIL);

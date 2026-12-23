@@ -15,6 +15,7 @@ import { throttleSignIn } from "@/server/auth/throttle";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { safeEqual, sha256Hex } from "@/server/crypto";
+import { emitSecurityEvent } from "@/server/security-events";
 import { HttpError } from "@/server/http";
 
 function clearCookies(res: NextResponse) {
@@ -78,6 +79,7 @@ export async function GET(req: NextRequest) {
       req.cookies.get(SESSION_COOKIE)?.value,
       { freshAuth: true }
     );
+    emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
     const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
     res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
     clearCookies(res);

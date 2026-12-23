@@ -519,6 +519,13 @@
       "when": 1797000500000,
       "tag": "0081_signup_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1797000600000,
+      "tag": "0082_login_links",
+      "breakpoints": true
     }
   ]
 }

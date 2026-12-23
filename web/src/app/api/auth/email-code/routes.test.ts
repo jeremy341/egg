@@ -46,6 +46,7 @@ beforeEach(async () => {
 afterEach(() => {
   setMailSenderForTests(null);
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   resetConfigForTests();
 });
 
@@ -127,6 +128,39 @@ describe("requesting a code", () => {
 });
 
 describe("verifying a code", () => {
+  it("emits a successful sign-in event after consuming a valid code", async () => {
+    await requestFor("events@example.com");
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await verifyFor("events@example.com", codeFromMail());
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const payloads = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(payloads.map((payload) => payload.type)).toEqual(["account.registered", "signin.succeeded"]);
+    expect(payloads[0].userId).toBeTruthy();
+    expect(payloads[1].userId).toBe(payloads[0].userId);
+  }, 60_000);
+
+  it("emits an anonymous failed-sign-in event for an invalid code", async () => {
+    await requestFor("events@example.com");
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await verifyFor("events@example.com", wrongCode(codeFromMail()));
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(payload.type).toBe("signin.failed");
+    expect(payload).not.toHaveProperty("userId");
+    expect(JSON.stringify(payload)).not.toContain("events@example.com");
+  }, 60_000);
+
   it("creates an email account and a fresh session that the browser keeps", async () => {
     await requestFor("sam@example.com");
     const res = await verifyFor("Sam@Example.com", codeFromMail(), { next: "/projects/1" });

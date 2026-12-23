@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { audit } from "@/server/audit";
+import { emitSecurityEvent } from "@/server/security-events";
 import { normalizeEmail } from "@/server/auth/password-signin";
 import { emailCodeSigninEnabled } from "@/server/config";
 import { keyedDigestHex, newId, safeEqual } from "@/server/crypto";
@@ -25,6 +26,13 @@ import { getSmtpSettings, sendMail as sendSmtpMail, SmtpSendError } from "@/serv
 
 export const EMAIL_CODE_TTL_MS = 10 * 60_000;
 export const EMAIL_CODE_MAX_WRONG_GUESSES = 5;
+/**
+ * At most this many codes are issued per address in an hour, counted in the database so it holds across
+ * restarts and processes. With five guesses per code, an attacker gets at most 25 guesses an hour per address
+ * (25 in 10^6), however many requests they send.
+ */
+export const EMAIL_CODE_MAX_PER_HOUR = 5;
+const HOUR_MS = 60 * 60_000;
 /** Expired and spent rows are kept this long, then removed on the next request for a code. */
 const EMAIL_CODE_KEEP_MS = 24 * 60 * 60_000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -80,6 +88,13 @@ export async function issueEmailCode(rawEmail: string, now = Date.now()): Promis
   if (!EMAIL_RE.test(email)) return;
   const code = generateEmailCode();
   const db = await getDb();
+  const recent = await db
+    .select({ n: count() })
+    .from(schema.emailLoginCodes)
+    .where(and(eq(schema.emailLoginCodes.email, email), gt(schema.emailLoginCodes.createdAt, new Date(now - HOUR_MS))))
+    .get();
+  // Over the hourly cap: do nothing, and the caller still answers exactly as it does for any other request.
+  if ((recent?.n ?? 0) >= EMAIL_CODE_MAX_PER_HOUR) return;
   await withLockRetry(() =>
     db.transaction(async (tx) => {
       await tx
@@ -125,27 +140,14 @@ export async function spendEmailCode(rawEmail: string, rawCode: string, now = Da
     .orderBy(desc(schema.emailLoginCodes.createdAt))
     .limit(1)
     .get();
-  if (!row || row.attempts >= EMAIL_CODE_MAX_WRONG_GUESSES) return false;
+  if (!row) return false;
 
-  if (!safeEqual(row.codeHash, codeDigest(email, code))) {
-    // One statement: count the guess, and burn the code on the last allowed wrong one.
-    await withLockRetry(() =>
-      db
-        .update(schema.emailLoginCodes)
-        .set({
-          attempts: sql`${schema.emailLoginCodes.attempts} + 1`,
-          usedAt: sql`CASE WHEN ${schema.emailLoginCodes.attempts} + 1 >= ${EMAIL_CODE_MAX_WRONG_GUESSES} THEN ${now} ELSE ${schema.emailLoginCodes.usedAt} END`,
-        })
-        .where(and(eq(schema.emailLoginCodes.id, row.id), isNull(schema.emailLoginCodes.usedAt)))
-    );
-    return false;
-  }
-
-  // The claim is conditional, so two requests racing with the same right code cannot both succeed.
-  const spent = await withLockRetry(() =>
+  // Claim one guess first, in one statement, and compare only if the claim succeeded. Parallel guesses
+  // therefore cannot all read "0 attempts so far": at most five get to compare, however many arrive at once.
+  const claimed = await withLockRetry(() =>
     db
       .update(schema.emailLoginCodes)
-      .set({ usedAt: new Date(now) })
+      .set({ attempts: sql`${schema.emailLoginCodes.attempts} + 1` })
       .where(
         and(
           eq(schema.emailLoginCodes.id, row.id),
@@ -153,9 +155,32 @@ export async function spendEmailCode(rawEmail: string, rawCode: string, now = Da
           lt(schema.emailLoginCodes.attempts, EMAIL_CODE_MAX_WRONG_GUESSES)
         )
       )
-      .returning({ id: schema.emailLoginCodes.id })
+      .returning({ attempts: schema.emailLoginCodes.attempts })
   );
-  return spent.length === 1;
+  if (claimed.length !== 1) return false;
+
+  if (safeEqual(row.codeHash, codeDigest(email, code))) {
+    // The claim is conditional, so two requests racing with the same right code cannot both succeed.
+    const spent = await withLockRetry(() =>
+      db
+        .update(schema.emailLoginCodes)
+        .set({ usedAt: new Date(now) })
+        .where(and(eq(schema.emailLoginCodes.id, row.id), isNull(schema.emailLoginCodes.usedAt)))
+        .returning({ id: schema.emailLoginCodes.id })
+    );
+    return spent.length === 1;
+  }
+
+  // Wrong guess: the fifth one burns the code.
+  if (claimed[0].attempts >= EMAIL_CODE_MAX_WRONG_GUESSES) {
+    await withLockRetry(() =>
+      db
+        .update(schema.emailLoginCodes)
+        .set({ usedAt: new Date(now) })
+        .where(and(eq(schema.emailLoginCodes.id, row.id), isNull(schema.emailLoginCodes.usedAt)))
+    );
+  }
+  return false;
 }
 
 /**
@@ -173,13 +198,16 @@ export async function emailAccountUserId(email: string, inviteToken?: string | n
     .get();
   if (emailAccount) return emailAccount.id;
 
-  const anyAccount = await db.select({ id: schema.users.id }).from(schema.users).where(sameAddress).limit(1).get();
+  // Only an address another account has VERIFIED is "in use". An unverified claim (a password account made
+  // with someone else's address, say) must not lock the real owner out of signing in by code.
+  const verified = sql`${sameAddress} AND ${schema.users.emailVerified} = 1`;
+  const anyAccount = await db.select({ id: schema.users.id }).from(schema.users).where(verified).limit(1).get();
   if (anyAccount) throw new HttpError(409, LOGIN_ERRORS.email_in_use, "email_in_use");
 
   const id = newId();
   const now = new Date();
   const created = await withLockRetry(() => db.transaction(async (tx) => {
-    const raced = await tx.select({ id: schema.users.id }).from(schema.users).where(sameAddress).limit(1).get();
+    const raced = await tx.select({ id: schema.users.id }).from(schema.users).where(verified).limit(1).get();
     if (raced) return false;
     await tx.insert(schema.users).values({
       id,
@@ -194,6 +222,7 @@ export async function emailAccountUserId(email: string, inviteToken?: string | n
   }));
   if (!created) throw new HttpError(409, LOGIN_ERRORS.email_in_use, "email_in_use");
   await audit(id, "account.register");
+  emitSecurityEvent({ type: "account.registered", userId: id });
   if (created.inviteId) {
     await audit(id, "signup_invite.accept", created.inviteId, undefined, { level: "instance" });
   }

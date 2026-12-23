@@ -16,6 +16,7 @@ const PUBLIC_JSON = [/^\/api\/stats$/, /^\/api\/public\//, /^\/api\/status\//];
 const PUBLIC = [
   /^\/$/,
   /^\/login$/,
+  /^\/login\/link$/,
   /^\/api\/health$/,
   /^\/api\/auth\//,
   /^\/api\/webhooks\//,

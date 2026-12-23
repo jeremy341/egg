@@ -12,6 +12,7 @@ import { readTextLimited } from "@/server/body-limit";
 import { assertSignupsEnabled } from "@/server/instance-flags";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -88,8 +89,10 @@ export const POST = handle(async (req: NextRequest) => {
   if (!created) return back("email_taken");
 
   await audit(userId, "account.register");
+  emitSecurityEvent({ type: "account.registered", userId });
   if (consumedInviteId) await audit(userId, "signup_invite.accept", consumedInviteId, undefined, { level: "instance" });
   const session = await createSession(userId, req.headers.get("user-agent"), req.cookies.get(SESSION_COOKIE)?.value, { freshAuth: true });
+  emitSecurityEvent({ type: "signin.succeeded", userId });
   const res = page(recoveryKey);
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
   return res;

@@ -22,6 +22,7 @@ import {
   checkSetupToken,
   checkSignIn,
   checkSignupMode,
+  checkWebhookUrls,
   dataDirFromDatabaseUrl,
   formatResults,
   hasBlocker,
@@ -68,7 +69,7 @@ function enginesNode(webDir) {
  * Run every check. Returns { results, server, env }: `server` is where the app will listen
  * (from resolveServer), `env` is .env.local overlaid with the real environment, as Next does.
  */
-export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform = process.platform, nodeVersion = process.versions.node, dev = false, probes = realProbes } = {}) {
+export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform = process.platform, nodeVersion = process.versions.node, dev = false, allowPrivateWebhooks = false, probes = realProbes } = {}) {
   const file = readEnvFile(path.join(webDir, ".env.local"));
   const merged = { ...file.values, ...Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) };
   const server = resolveServer(merged.APP_URL);
@@ -89,6 +90,7 @@ export async function runDoctor({ webDir = WEB_DIR, env = process.env, platform 
     checkProxy({ env: merged }),
     checkOs({ platform }),
     checkDatabaseUrl({ url: merged.DATABASE_URL }),
+    ...checkWebhookUrls({ env: merged, allowPrivate: allowPrivateWebhooks }),
   ];
   return { results, server, env: merged };
 }
@@ -109,7 +111,7 @@ function isMain() {
 }
 
 if (isMain()) {
-  doctorCommand().then(
+  doctorCommand({ allowPrivateWebhooks: process.argv.includes("--allow-private-webhooks") }).then(
     (code) => {
       process.exitCode = code;
     },

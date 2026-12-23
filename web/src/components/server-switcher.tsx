@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import Link from "next/link";
 import { CaretUpDownIcon, CheckIcon, PlusIcon } from "@phosphor-icons/react";
 import { useAccount } from "@/components/account-context";
@@ -49,11 +50,16 @@ export function ServerSwitcher({ className }: { className?: string }) {
             <p className="px-2 py-1.5 text-muted-foreground">Nothing connected yet.</p>
           ) : (
             servers.map((s, i) => (
-              <DropdownMenuItem key={s.id} render={<Link href="/connect" />}>
-                <PixelAvatar seed={s.nestUsername} size={20} />
-                <span className="truncate">{serverAddress(s)}</span>
-                {i === 0 ? <CheckIcon className="ml-auto" /> : null}
-              </DropdownMenuItem>
+              <Fragment key={s.id}>
+                <DropdownMenuItem render={<Link href="/connect" />}>
+                  <PixelAvatar seed={s.nestUsername} size={20} />
+                  <span className="truncate">{serverAddress(s)}</span>
+                  {i === 0 ? <CheckIcon className="ml-auto" /> : null}
+                </DropdownMenuItem>
+                <DropdownMenuItem render={<Link href={`/container/${s.id}`} />} className="pl-9">
+                  <span className="truncate">Container contents · {serverAddress(s)}</span>
+                </DropdownMenuItem>
+              </Fragment>
             ))
           )}
         </DropdownMenuGroup>

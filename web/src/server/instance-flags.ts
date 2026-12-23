@@ -100,8 +100,8 @@ export async function instanceUnclaimed(): Promise<boolean> {
 
 /**
  * Block new account provisioning when closed, or consume an email-matched invite in invite-only mode.
- * The administrator's `signups_enabled` switch also closes it. An unclaimed instance always lets its
- * owner create the first account needed to claim it.
+ * The administrator's `signups_enabled` switch also closes it. An unclaimed instance lets its owner create the
+ * first account needed to claim it, and only that one while signups are restricted.
  */
 export async function assertSignupsEnabled(context?: {
   tx?: SignupInviteWriter;
@@ -111,7 +111,14 @@ export async function assertSignupsEnabled(context?: {
 }): Promise<string | undefined> {
   const mode = config().SIGNUP_MODE;
   const closed = mode === "closed" || (await getFlag("signups_enabled")) === "false";
-  if (await instanceUnclaimed()) return;
+  if (await instanceUnclaimed()) {
+    // Waiting for its owner: open signups stay open, and a restricted instance lets exactly the first
+    // account in so that someone can claim it. Nobody else gets in on the strength of "unclaimed".
+    if (!closed && mode !== "invite_only") return;
+    const db = await getDb();
+    const existing = await db.select({ id: schema.users.id }).from(schema.users).limit(1).get();
+    if (!existing) return;
+  }
   if (closed) {
     throw new HttpError(403, "Signups are disabled on this Egg instance.", "forbidden");
   }

@@ -7,6 +7,7 @@ import { localModeEnabled } from "@/server/config";
 import { revokeOtherSessions } from "@/server/account";
 import { authed, handle, HttpError, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const input = z.object({
   currentPassword: z.string().max(256),
@@ -43,6 +44,7 @@ export const POST = handle(async (req: NextRequest) => {
     throw new HttpError(409, "The password changed again. Sign in with the new password.", "conflict");
   }
   await revokeOtherSessions(user.id, undefined);
+  emitSecurityEvent({ type: "account.password_changed", userId: user.id });
   const session = await createSession(user.id, req.headers.get("user-agent"));
   const res = NextResponse.json({ changed: true });
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));

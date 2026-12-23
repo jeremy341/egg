@@ -13,6 +13,7 @@ import {
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, readJson } from "@/server/http";
 import { clientIp, enforceRateLimit, rateLimiter } from "@/server/rate-limit";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const input = z.object({
   email: z.string().max(254),
@@ -78,5 +79,6 @@ export const POST = handle(async (req: NextRequest) => {
   if (!replaced) throw new HttpError(403, PASSWORD_AUTH_ERROR, "forbidden");
   await revokeAllSessions(account.userId);
   await audit(account.userId, "account.password_reset");
+  emitSecurityEvent({ type: "account.password_changed", userId: account.userId });
   return NextResponse.json({ reset: true, recoveryKey });
 });

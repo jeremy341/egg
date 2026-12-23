@@ -307,7 +307,7 @@ export const DOCS_NAV: DocsGroup[] = [
         subsections: [
           { id: "account-settings", title: "The Settings page" },
           { id: "account-signin", title: "Signing in and out" },
-          { id: "account-sessions", title: "Signed-in browsers" },
+          { id: "account-sessions", title: "Where you are signed in" },
           { id: "account-delete", title: "Deleting your account" },
         ],
       },

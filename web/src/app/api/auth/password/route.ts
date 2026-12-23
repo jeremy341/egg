@@ -6,6 +6,7 @@ import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle } from "@/server/http";
 import { readTextLimited } from "@/server/body-limit";
 import { clientIp, enforceRateLimit, rateLimiter } from "@/server/rate-limit";
+import { emitSecurityEvent } from "@/server/security-events";
 
 function back(code: string, headers?: Record<string, string>) {
   const url = new URL("/login", config().APP_URL);
@@ -54,7 +55,10 @@ export const POST = handle(async (req: NextRequest) => {
     return back("rate_limited", err.headers);
   }
   const account = await authenticatePasswordAccount(email, { password });
-  if (!account) return back("password_invalid");
+  if (!account) {
+    emitSecurityEvent({ type: "signin.failed" });
+    return back("password_invalid");
+  }
 
   // The session this browser already has ends only once the sign-in is certain,
   // so a raced sign-in that fails never loses it.
@@ -64,9 +68,11 @@ export const POST = handle(async (req: NextRequest) => {
   const latest = await passwordCredential(account.userId);
   if (latest?.passwordHash !== account.credential.passwordHash) {
     await deleteSession(session.token);
+    emitSecurityEvent({ type: "signin.failed" });
     return back("password_invalid");
   }
   await deleteSession(oldToken);
+  emitSecurityEvent({ type: "signin.succeeded", userId: account.userId });
   const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
   return res;

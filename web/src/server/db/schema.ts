@@ -2096,6 +2096,28 @@ export const emailLoginCodes = sqliteTable(
   (t) => [index("email_login_codes_email_idx").on(t.email, t.createdAt)]
 );
 
+/** One-time links that let an operator sign an existing account in without its identity provider. */
+export const loginLinks = sqliteTable(
+  "login_links",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** SHA-256 of the token shown once when the link is created. */
+    tokenHash: text("token_hash").notNull(),
+    /** A users.id for an administrator, or host-cli for an operator using the host command. */
+    createdBy: text("created_by").notNull(),
+    createdAt: ts("created_at").notNull(),
+    expiresAt: ts("expires_at").notNull().default(sql`(strftime('%s','now') * 1000 + 900000)`),
+    usedAt: ts("used_at"),
+  },
+  (t) => [
+    uniqueIndex("login_links_token_hash_unique").on(t.tokenHash),
+    index("login_links_user_created_idx").on(t.userId, t.createdAt),
+  ]
+);
+
 /** One-time links that let an administrator admit a single account in invite-only signup mode. */
 export const signupInvites = sqliteTable(
   "signup_invites",

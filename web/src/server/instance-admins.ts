@@ -4,6 +4,7 @@ import { getDb, schema } from "@/server/db";
 import { audit } from "@/server/audit";
 import { HttpError } from "@/server/http";
 import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
+import { emitSecurityEvent } from "@/server/security-events";
 
 /**
  * Granting and removing administrators. Every change needs an administrator who signed in again recently,
@@ -95,6 +96,7 @@ async function grantAdminTo(actorId: string, targetId: string) {
 
   await db.insert(schema.instanceAdmins).values({ userId: target.id, grantedBy: actorId, grantedAt: new Date() });
   await audit(actorId, "admin.grant", target.id, undefined, { level: "instance" });
+  emitSecurityEvent({ type: "admin.granted", userId: actorId });
   return { userId: target.id, name: target.name, changed: true };
 }
 
@@ -106,11 +108,20 @@ export async function revokeInstanceAdmin(actorId: string, raw: unknown, freshSi
     throw new HttpError(400, "The account set in SECURITY_REPORT_ADMIN_ID cannot be removed here.", "invalid");
   }
   const db = await getDb();
+  // Without an account named in the environment, removing the last granted administrator would leave the
+  // instance unclaimed again: signups would reopen and anyone with the setup token could take it over.
+  if (!instanceAdminId()) {
+    const granted = await db.select({ userId: schema.instanceAdmins.userId }).from(schema.instanceAdmins).limit(2).all();
+    if (granted.length <= 1 && granted.some((row) => row.userId === userId)) {
+      throw new HttpError(400, "That is the last administrator. Make someone else an administrator first.", "invalid");
+    }
+  }
   const removed = await db
     .delete(schema.instanceAdmins)
     .where(eq(schema.instanceAdmins.userId, userId))
     .returning({ userId: schema.instanceAdmins.userId });
   if (removed.length === 0) return { userId, changed: false };
   await audit(actorId, "admin.revoke", userId, undefined, { level: "instance" });
+  emitSecurityEvent({ type: "admin.revoked", userId: actorId });
   return { userId, changed: true };
 }

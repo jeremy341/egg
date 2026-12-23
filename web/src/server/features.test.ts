@@ -237,9 +237,9 @@ describe("account", () => {
     expect(list.filter((s) => s.current)).toHaveLength(1);
 
     const other = list.find((s) => !s.current)!;
-    await expect(revokeSession(otherId, list.find((s) => s.current)!.id, a.token)).rejects.toThrow();
-    await expect(revokeSession(userId, other.id, undefined)).rejects.toThrow(); // not theirs
-    await revokeSession(otherId, other.id, a.token);
+    await expect(revokeSession(otherId, list.find((s) => s.current)!.handle, a.token)).rejects.toThrow();
+    await expect(revokeSession(userId, other.handle, undefined)).rejects.toThrow(); // not theirs
+    await revokeSession(otherId, other.handle, a.token);
     expect(await listSessions(otherId, a.token)).toHaveLength(2);
 
     expect(await revokeOtherSessions(otherId, a.token)).toBe(1);

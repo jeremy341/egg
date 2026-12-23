@@ -37,6 +37,7 @@ describe("pages that stay public", () => {
   it.each([
     "/",
     "/login",
+    "/login/link",
     "/stats",
     "/nest-status",
     "/api/status/nest",

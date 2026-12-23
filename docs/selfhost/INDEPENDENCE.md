@@ -161,6 +161,10 @@ Claiming is a single database step. Two people claiming at the same time cannot 
 
 If nobody can sign in, an operator with shell access can run `pnpm run admin -- list-users` from `web/`, then use `grant-admin <email-or-id>`, `set-password <email-or-id>` or `revoke-sessions <email-or-id>`. The tool reads `DATABASE_URL` from `web/.env.local`, defaulting to `file:./data/egg.db`; pass `--db <path>` for another database file. Passwords come from `EGG_NEW_PASSWORD` or a hidden terminal prompt, and setting one ends that account's sessions. Every change is recorded in the audit log as `host-cli`. `revoke-admin` protects the configured `SECURITY_REPORT_ADMIN_ID` and the last administrator unless you pass `--force`.
 
+## Sign in with a one-time link
+
+An operator can sign an existing account in without its identity provider by running `pnpm run admin -- login-link <email-or-id> [--minutes N]` from `web/`. The command prints a single-use URL once; it expires after 15 minutes by default and can last up to 24 hours. Opening the link shows a confirmation page, and the token is spent only when the person presses **Sign in**. The audit log records the host action as `host.login_link`.
+
 ## Signup modes
 
 The environment chooses whether sign-up is open, invitation-only, or closed. The administrator switch can also close sign-up.

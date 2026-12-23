@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Host-side recovery commands for an Egg instance. */
 import { createClient } from "@libsql/client";
-import { randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
+import { createHash, randomBytes, randomUUID, scrypt as scryptCallback } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,8 @@ const USAGE = `Usage:
   pnpm run admin -- [--db <path>] grant-admin <email-or-id>
   pnpm run admin -- [--db <path>] revoke-admin <email-or-id> [--force]
   pnpm run admin -- [--db <path>] set-password <email-or-id>
-  pnpm run admin -- [--db <path>] revoke-sessions <email-or-id>`;
+  pnpm run admin -- [--db <path>] revoke-sessions <email-or-id>
+  pnpm run admin -- [--db <path>] login-link <email-or-id> [--minutes N]`;
 
 class CliError extends Error {}
 class UsageError extends Error {}
@@ -31,6 +32,7 @@ function parseArgs(argv) {
   const positional = [];
   let dbPath;
   let force = false;
+  let minutes;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--db") {
@@ -40,6 +42,15 @@ function parseArgs(argv) {
       dbPath = argv[++i];
     } else if (arg === "--force") {
       force = true;
+    } else if (arg === "--minutes") {
+      if (minutes !== undefined || !argv[i + 1] || argv[i + 1].startsWith("--")) {
+        throw new UsageError("--minutes requires one value and may be specified once.");
+      }
+      const value = Number(argv[++i]);
+      if (!Number.isInteger(value) || value < 1 || value > 1440) {
+        throw new UsageError("--minutes must be a whole number from 1 to 1440.");
+      }
+      minutes = value;
     } else if (arg.startsWith("-")) {
       throw new UsageError(`Unknown option: ${arg}`);
     } else {
@@ -55,12 +66,14 @@ function parseArgs(argv) {
     "revoke-admin": 1,
     "set-password": 1,
     "revoke-sessions": 1,
+    "login-link": 1,
   };
   if (!command || !Object.hasOwn(counts, command)) throw new UsageError(command ? `Unknown command: ${command}` : "Missing command.");
   if (operands.length !== counts[command]) throw new UsageError(`${command} expects ${counts[command]} argument(s).`);
   if (operands.some((operand) => !operand.trim())) throw new UsageError("The account email or ID cannot be empty.");
   if (force && command !== "revoke-admin") throw new UsageError("--force is only available for revoke-admin.");
-  return { command, operands, dbPath, force };
+  if (minutes !== undefined && command !== "login-link") throw new UsageError("--minutes is only available for login-link.");
+  return { command, operands, dbPath, force, minutes };
 }
 
 function readEnvironment() {
@@ -391,6 +404,34 @@ async function revokeSessions(db, user) {
   console.log(`Revoked ${count} session(s).`);
 }
 
+async function createLoginLink(db, user, requestedMinutes, env) {
+  const minutes = requestedMinutes ?? 15;
+  let appUrl;
+  try {
+    appUrl = new URL(String(env.APP_URL || "http://localhost:3000").trim());
+  } catch {
+    throw new CliError("APP_URL is not a valid URL.");
+  }
+
+  const token = randomBytes(32).toString("base64url");
+  const now = Date.now();
+  const tokenHash = createHash("sha256").update(token, "utf8").digest("hex");
+  await withWriteTransaction(db, async (transaction) => {
+    await transaction.execute({
+      sql: `INSERT INTO login_links (id, user_id, token_hash, created_by, created_at, expires_at, used_at)
+            VALUES (?, ?, ?, 'host-cli', ?, ?, NULL)`,
+      args: [randomUUID(), user.id, tokenHash, now, now + minutes * 60_000],
+    });
+    await writeAudit(transaction, "host.login_link", user.id, { minutes });
+  });
+
+  appUrl.pathname = "/login/link";
+  appUrl.search = "";
+  appUrl.hash = "";
+  appUrl.searchParams.set("token", token);
+  console.log(appUrl.toString());
+}
+
 async function runCommand(db, parsed, env) {
   if (parsed.command === "list-users") return listUsers(db, env);
   if (parsed.command === "list-admins") return listAdmins(db, env);
@@ -400,6 +441,7 @@ async function runCommand(db, parsed, env) {
   if (parsed.command === "revoke-admin") return revokeAdmin(db, user, env, parsed.force);
   if (parsed.command === "set-password") return setPassword(db, user, env);
   if (parsed.command === "revoke-sessions") return revokeSessions(db, user);
+  if (parsed.command === "login-link") return createLoginLink(db, user, parsed.minutes, env);
 }
 
 async function main(argv) {

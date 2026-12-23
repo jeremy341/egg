@@ -1,6 +1,7 @@
 import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
+import { emitSecurityEvent } from "@/server/security-events";
 import { config } from "@/server/config";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
 import { getDb, schema, type Db } from "@/server/db";
@@ -45,6 +46,7 @@ export async function createSignupInvite(
     usedBy: null,
   });
   await audit(actorId, "signup_invite.create", id, { days }, { level: "instance" });
+  emitSecurityEvent({ type: "signup_invite.created", userId: actorId });
   const url = new URL("/login", config().APP_URL);
   url.searchParams.set("invite", token);
   return { id, email, url: url.toString(), createdAt: now, expiresAt };

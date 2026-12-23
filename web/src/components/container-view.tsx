@@ -790,6 +790,13 @@ export function ContainerView({ servers }: { servers: ContainerServer[] }) {
               </>
             ) : null}
             <Button
+              variant="outline"
+              render={<Link href={`/container/${serverId}`} />}
+              className="max-sm:flex-1"
+            >
+              Container contents
+            </Button>
+            <Button
               type="button"
               variant="outline"
               onClick={refresh}

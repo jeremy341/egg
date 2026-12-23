@@ -73,12 +73,12 @@ Commands below run from the repository root, next to `compose.yaml`, unless a st
 - **Check.** Open `/admin`. The Administrators section shows the configured administrator, if `SECURITY_REPORT_ADMIN_ID` is set. It also lists the administrators that were granted in the app. Every name should be a person you know. You can remove a granted administrator from this list. The configured one cannot be removed there. If nobody can sign in to repair the list, use the host recovery commands in [INDEPENDENCE.md](INDEPENDENCE.md#recover-access-from-the-host).
 - **If you skip it.** An administrator you do not know can change instance settings and open the administrator area. The [self-hosting guide](README.md#more-than-one-person) says `/admin` belongs to the account named in `SECURITY_REPORT_ADMIN_ID`. If you use that variable instead of the claim, check the id with `/api/me` while signed in.
 
-### 9. Set up email, if you need it
+### 9. Set up email and security events, if you need them
 
-- **Set.** Email is optional. Two settings exist. SMTP is set in the administrator settings. `EMAIL_WEBHOOK_URL` is an `https` address in `.env`. Use the secure option for SMTP, or a server that offers STARTTLS. If neither is true, Egg still sends the SMTP password, without encryption.
-- **Check.** The docs do not say which features send email. Test the feature you plan to use, and confirm the message arrives.
-- **What the docs say.** Email is optional. The docs say Egg sends email through SMTP or `EMAIL_WEBHOOK_URL` when you set one of them. Sign-in does not need either ([INDEPENDENCE.md](INDEPENDENCE.md)).
-- **If you skip it.** Nothing breaks. Email does not arrive. Note what `EMAIL_WEBHOOK_URL` covers: it is used only for organisation invitation emails (`web/src/server/invitations.ts`), and the POST carries no signature (`web/src/server/mail.ts`). Do not rely on it for security alerts. A failed delivery is dropped.
+- **Set.** Email is optional. SMTP is set in the administrator settings. `EMAIL_WEBHOOK_URL` receives organisation invitation emails. For best-effort sign-in and account events, set `SECURITY_EVENT_WEBHOOK_URL`. Use public `https` destinations. Set `EMAIL_WEBHOOK_SECRET` (mail) and a different `SECURITY_EVENT_WEBHOOK_SECRET` (events), each at least 16 characters, to sign the requests; blank means unset. The doctor warns if a destination is not `https`, points to a private host, or is unsigned. In `web/`, use `pnpm run doctor -- --allow-private-webhooks` only for an intentional private destination during local setup.
+- **Check.** Create an organisation invitation and confirm the mail receiver gets its JSON POST. Sign in, then check the event receiver for `signin.succeeded`. Confirm it rejects a stale or invalid signature when the shared secret is configured. The event delivery has a 5-second timeout and does not delay the app request.
+- **What the docs say.** Sign-in by email code needs either `EMAIL_WEBHOOK_URL` or SMTP. Security events go only to `SECURITY_EVENT_WEBHOOK_URL`; `EMAIL_WEBHOOK_URL` receives invitation messages only. Read [Outbound connections](OUTBOUND-CONNECTIONS.md) for payload fields and event coverage, and the [self-hosting guide](README.md) for a six-line Node receiver.
+- **If you skip it.** Email and security event delivery remain off. A failed mail delivery is dropped; without a mail transport, Egg shows an invitation link once. An event request without `SECURITY_EVENT_WEBHOOK_SECRET` is unsigned, and the doctor reports that.
 
 ### 10. Back up with deploy/backup.sh
 
@@ -131,6 +131,10 @@ These limits come from the existing self-hosting docs.
 - **Failed webhooks.** GitHub does not resend a failed delivery by itself. Redeliver from the App's recent deliveries list ([TROUBLESHOOTING](TROUBLESHOOTING.md#9-webhook-delivery-failures)).
 - **Backups.** Backups hold only Egg's database. Releases and `shared/` folders on deploy targets are outside the backup ([self-hosting guide](README.md#backups)).
 - **Restore.** There is no automatic restore check and no restore script (step 11).
+
+### Audit exports for compliance records
+
+An instance administrator can download the audit log as CSV or NDJSON and filter it by date and action. The export streams in pages, stops at 100,000 rows with a truncation marker, and removes detail fields whose names suggest tokens, secrets, passwords or keys. Audit entries are kept for 180 days.
 
 ## Related
 

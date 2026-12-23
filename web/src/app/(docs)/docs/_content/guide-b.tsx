@@ -943,7 +943,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
     >
       <P>
         Open Account from the account menu. It has cards for Profile, GitHub, Container permissions, Webhooks,
-        Signed-in browsers and Delete account. How Egg looks and what new projects start with are on a separate
+        Where you are signed in and Delete account. How Egg looks and what new projects start with are on a separate
         page, Settings, which is in the same menu.
       </P>
       <List>
@@ -1095,10 +1095,11 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       )}
       <H2 id="account-sessions" />
       <P>
-        The Signed-in browsers card lists each session with a label such as “Chrome on Windows” and when it was
-        signed in. This one has a “This browser” badge. Press <B>Sign out</B> on another to end it, or{" "}
-        <B>Sign out everywhere else</B> to end them all. Ending another session closes every terminal your account
-        has open, because a terminal belongs to the account and not to one browser.
+        The “Where you are signed in” card lists active sessions with a short browser label, when each signed in and
+        when it expires. “This browser” marks the current session; “Fresh sign-in” means it was confirmed in the last
+        five minutes. Press <B>Sign out</B> on another browser to end it, or <B>Sign out everywhere else</B> to end
+        them all. Ending another session closes every terminal your account has open, because a terminal belongs to
+        the account and not to one browser.
       </P>
       <H2 id="account-delete" />
       {steps("account-delete-steps", "Delete your account", [
@@ -1149,7 +1150,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         title: "End a lost laptop’s session",
         given: "You signed in on a laptop you no longer have.",
         steps: [
-          { title: "Open Account", body: "Find the other row under Signed-in browsers." },
+          { title: "Open Account", body: "Find the other row under Where you are signed in." },
           { title: "Press Sign out", body: "Use the button on that row." },
         ],
         result: "The row disappears and any terminal that session had open closes. This browser stays signed in.",
@@ -1158,7 +1159,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         title: "Start clean after a scare",
         given: "You think a token or a cookie may have leaked.",
         steps: [
-          { title: "Sign out everywhere else", body: "Press it on the Signed-in browsers card. Every other session ends and your terminals close." },
+          { title: "Sign out everywhere else", body: "Press it on the Where you are signed in card. Every other session ends and your terminals close." },
           { title: "Revoke the tokens", body: "On the Developer page, press Revoke on each token you do not recognise." },
           { title: "Read Activity", body: "Set Kind to Access and tokens and look for entries you did not make." },
         ],

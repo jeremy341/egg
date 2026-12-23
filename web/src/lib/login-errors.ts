@@ -24,6 +24,7 @@ export const LOGIN_ERRORS: Record<string, string> = {
   local_password_conflict: "The local password changed in another request. Try again or sign in.",
   email_code_invalid: "That code is not right, or it has expired or run out. Ask for a new code.",
   email_code_unavailable: "Sign-in by email code is not set up on this installation yet.",
+  login_link_invalid: "That sign-in link is invalid, expired, already used, or cannot sign in this account. Ask whoever runs this instance for a new one.",
   email_in_use: "This email address already signs in another way on this instance. Use that sign-in instead.",
 };
 

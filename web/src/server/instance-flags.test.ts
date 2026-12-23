@@ -215,23 +215,33 @@ describe("unclaimed instance and signups", () => {
     await expect(assertSignupsEnabled()).rejects.toMatchObject({ status: 403, code: "forbidden" });
   });
 
-  it("allows signups when SIGNUP_MODE is closed but the instance is unclaimed", async () => {
+  it("refuses a second account when SIGNUP_MODE is closed on an unclaimed instance", async () => {
+    // The test database already has accounts, so this is not the first one.
     setEnv("SIGNUP_MODE", "closed");
-    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
-  });
-
-  it("allows invite-only signup while an instance is unclaimed", async () => {
-    setEnv("SIGNUP_MODE", "invite_only");
     expect(await instanceUnclaimed()).toBe(true);
-    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
+    await expect(assertSignupsEnabled()).rejects.toMatchObject({ status: 403, code: "forbidden" });
   });
 
-  it("allows signups when signups_enabled is false but the instance is unclaimed", async () => {
+  it("requires an invite for a second account when invite-only and unclaimed", async () => {
+    setEnv("SIGNUP_MODE", "invite_only");
+    await expect(assertSignupsEnabled()).rejects.toMatchObject({ status: 403, code: "signup_invite_invalid" });
+  });
+
+  it("refuses a second account when signups_enabled is false and the instance is unclaimed", async () => {
     // Set the flag while the environment administrator exists, then leave the instance unclaimed.
     setEnv("SECURITY_REPORT_ADMIN_ID", adminId);
     await setFlag("signups_enabled", "false", adminId);
     setEnv("SECURITY_REPORT_ADMIN_ID", "");
     expect(await instanceUnclaimed()).toBe(true);
-    await expect(assertSignupsEnabled()).resolves.toBeUndefined();
+    await expect(assertSignupsEnabled()).rejects.toMatchObject({ status: 403, code: "forbidden" });
+  });
+
+  it("lets the very first account in on a restricted, unclaimed instance, so someone can claim it", async () => {
+    await ctx.db.delete(schema.users);
+    for (const mode of ["closed", "invite_only"]) {
+      setEnv("SIGNUP_MODE", mode);
+      expect(await instanceUnclaimed()).toBe(true);
+      await expect(assertSignupsEnabled()).resolves.toBeUndefined();
+    }
   });
 });

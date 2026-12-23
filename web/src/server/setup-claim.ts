@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { instanceAdminId } from "@/server/admin-identity";
 import { audit } from "@/server/audit";
+import { emitSecurityEvent } from "@/server/security-events";
 import { config } from "@/server/config";
 import { safeEqual } from "@/server/crypto";
 import { getDb } from "@/server/db";
@@ -60,4 +61,5 @@ export async function claimInstance(userId: string, token: string): Promise<void
     throw new HttpError(403, "The setup token is not right, or this instance already has an administrator.", "forbidden");
   }
   await audit(userId, "instance.claim", userId, undefined, { level: "instance" });
+  emitSecurityEvent({ type: "instance.claimed", userId });
 }

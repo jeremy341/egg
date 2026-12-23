@@ -443,6 +443,81 @@ export function checkSetupToken({ env }) {
   return result(name, true, "blocker", "SETUP_TOKEN is set");
 }
 
+function isNonPublicWebhookHost(hostname) {
+  const host = String(hostname).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".lan") ||
+    host.endsWith(".home.arpa")
+  ) return true;
+
+  const version = net.isIP(host);
+  if (version === 4) {
+    const [a, b] = host.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127);
+  }
+  if (version === 6) {
+    if (host === "::" || host === "::1") return true;
+    if (/^f[cd]/.test(host) || /^fe[89ab]/.test(host)) return true;
+    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(host);
+    return mapped ? isNonPublicWebhookHost(mapped[1]) : false;
+  }
+  return false;
+}
+
+/** Webhook destinations are optional; unsafe schemes and private hosts warn without blocking startup. */
+export function checkWebhookUrls({ env, allowPrivate = false }) {
+  const results = [];
+  const destinations = [
+    ["EMAIL_WEBHOOK_URL", "Email webhook", "EMAIL_WEBHOOK_SECRET"],
+    ["SECURITY_EVENT_WEBHOOK_URL", "Security event webhook", "SECURITY_EVENT_WEBHOOK_SECRET"],
+  ];
+  const configuredSecrets = [];
+  for (const [key, name, secretKey] of destinations) {
+    const text = String(env?.[key] ?? "").trim();
+    if (!text) continue;
+    configuredSecrets.push(secretKey);
+    let url;
+    try {
+      url = new URL(text);
+    } catch {
+      results.push(result(name, false, "warning", `${key} must be a valid https URL`, `Correct or unset ${key}.`));
+      continue;
+    }
+    const problems = [];
+    if (url.protocol !== "https:") problems.push("must use https");
+    if (!allowPrivate && isNonPublicWebhookHost(url.hostname)) problems.push("must use a public host");
+    const fix = [
+      ...(url.protocol !== "https:" ? [`Use https for ${key}.`] : []),
+      ...(!allowPrivate && isNonPublicWebhookHost(url.hostname) ? ["Use a public host, or pass --allow-private-webhooks for an intentional private destination."] : []),
+    ].join(" ");
+    results.push(
+      problems.length === 0
+        ? result(name, true, "warning", allowPrivate ? "Uses https; private destinations are allowed" : "Uses https and a public host")
+        : result(name, false, "warning", `${key} ${problems.join(" and ")}`, fix)
+    );
+  }
+  for (const secretKey of configuredSecrets) {
+    const secret = String(env?.[secretKey] ?? "").trim();
+    if (!secret) {
+      results.push(result("Webhook signature", false, "warning", `${secretKey} is not set: requests are unsigned`, `Set ${secretKey} to a secret of at least 16 characters.`));
+    } else if (secret.length < 16) {
+      results.push(result("Webhook signature", false, "warning", `${secretKey} is shorter than 16 characters`, "Use a secret of at least 16 characters."));
+    }
+  }
+  const emailSecret = String(env?.EMAIL_WEBHOOK_SECRET ?? "").trim();
+  const eventSecret = String(env?.SECURITY_EVENT_WEBHOOK_SECRET ?? "").trim();
+  if (emailSecret && emailSecret === eventSecret) {
+    results.push(result("Webhook signature", false, "warning", "EMAIL_WEBHOOK_SECRET and SECURITY_EVENT_WEBHOOK_SECRET are the same", "Use two different secrets: whoever receives events must not be able to sign mail requests."));
+  }
+  return results;
+}
+
 // --------------------------------------------------------------------- output
 
 export const hasBlocker = (results) => results.some((r) => !r.ok && r.severity === "blocker");

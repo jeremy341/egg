@@ -12,6 +12,7 @@ import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { readTextLimited } from "@/server/body-limit";
 import { localCredential } from "@/server/auth/local-credential";
 import { verifyLocalPassword } from "@/server/auth/local-password";
+import { emitSecurityEvent } from "@/server/security-events";
 
 /**
  * Local development only. Signs in as a made-up user so the app can be used
@@ -28,6 +29,7 @@ export const POST = handle(async (req: NextRequest) => {
   if (localModeEnabled()) {
     const credential = await localCredential();
     if (!credential || !(await verifyLocalPassword(form.get("password") ?? "", credential.passwordHash))) {
+      emitSecurityEvent({ type: "signin.failed" });
       throw new HttpError(403, "The local password is incorrect.", "forbidden");
     }
   }
@@ -41,6 +43,7 @@ export const POST = handle(async (req: NextRequest) => {
     slackId: null,
   }, req.cookies.get(SIGNUP_INVITE_COOKIE)?.value);
   const session = await createSession(user.id, req.headers.get("user-agent"), req.cookies.get(SESSION_COOKIE)?.value);
+  emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
   const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
   return res;

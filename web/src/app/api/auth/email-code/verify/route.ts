@@ -10,6 +10,7 @@ import { HttpError, handle, notFound, readJson } from "@/server/http";
 import { LOGIN_ERRORS } from "@/lib/login-errors";
 import { clientIp, enforceRateLimit } from "@/server/rate-limit";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const input = z.object({
   email: z.string().max(320),
@@ -34,9 +35,18 @@ export const POST = handle(async (req: NextRequest) => {
   enforceRateLimit("signIn", ip ?? `email-code-verify:${digest}`);
   enforceRateLimit("signIn", `email-code-verify-email:${digest}`);
 
-  const userId = await signInWithEmailCode(email, body.code, Date.now(), req.cookies.get(SIGNUP_INVITE_COOKIE)?.value);
+  let userId: string;
+  try {
+    userId = await signInWithEmailCode(email, body.code, Date.now(), req.cookies.get(SIGNUP_INVITE_COOKIE)?.value);
+  } catch (error) {
+    if (error instanceof HttpError && error.code === "email_code_invalid") {
+      emitSecurityEvent({ type: "signin.failed" });
+    }
+    throw error;
+  }
   const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
   const session = await createSession(userId, req.headers.get("user-agent"), oldToken, { freshAuth: true });
+  emitSecurityEvent({ type: "signin.succeeded", userId });
   const res = NextResponse.json({ signedIn: true, next: safeNextPath(body.next, "/projects") });
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
   return res;

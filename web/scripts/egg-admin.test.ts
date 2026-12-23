@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LOCAL_PASSWORD_MAX_BYTES, LOCAL_PASSWORD_MIN_CHARS, hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-password";
 import { createSession, upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
-import { newId } from "@/server/crypto";
+import { newId, sha256Hex } from "@/server/crypto";
+import { redeemLoginLink } from "@/server/login-links";
 import { useFreshDb } from "@/server/test/db";
 
 const SCRIPT = path.resolve("scripts/egg-admin.mjs");
@@ -181,6 +182,23 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     expect(rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ userId: "host-cli", action: "host.revoke_sessions", target: account.id }),
     ]));
+  });
+
+  it("mints a login link the app can redeem and audits it as the host operator", async () => {
+    const account = await user({ signInId: "hc:host-login-link", email: "host-login-link@example.test" });
+
+    const result = run(["login-link", account.email!, "--minutes", "10"], { APP_URL: "https://egg.example.test" });
+    expect(result.status, result.out).toBe(0);
+    const url = new URL(result.out.trim().split(/\r?\n/).at(-1)!);
+    const token = url.searchParams.get("token")!;
+    expect(url.origin).toBe("https://egg.example.test");
+    expect(url.pathname).toBe("/login/link");
+    expect(await redeemLoginLink(token)).toBe(account.id);
+
+    const loginLink = await db.select().from(schema.loginLinks).where(eq(schema.loginLinks.userId, account.id)).get();
+    expect(loginLink?.createdBy).toBe("host-cli");
+    expect(loginLink?.tokenHash).toBe(sha256Hex(token));
+    expect((await db.select().from(schema.auditLog)).map((row) => row.action)).toContain("host.login_link");
   });
 
   it("keeps duplicated password limits aligned with the app", () => {

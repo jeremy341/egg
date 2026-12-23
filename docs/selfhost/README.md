@@ -456,11 +456,29 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `AUTH_OIDC_ISSUER`, `AUTH_OIDC_CLIENT_ID`, `AUTH_OIDC_CLIENT_SECRET` | empty | An OpenID Connect provider. All three must be set together. | You sign in through your own identity provider. |
 | `AUTH_OIDC_NAME` | `your identity provider` | The name on the login button: "Continue with {name}". | You use OpenID Connect. |
 | `AUTH_OIDC_SCOPES` | `openid profile email` | The scopes Egg asks for. `openid` is always added. | Your provider needs different scopes. |
-| `AUTH_OIDC_TRUST_EMAIL` | `0` | `1` accepts the provider's email address as verified even when the provider does not say so. Accounts are never merged by email. | Your provider does not send `email_verified`. |
+| `AUTH_OIDC_TRUST_EMAIL` | `0` | `1` accepts the provider's email address as verified even when the provider does not say so. Accounts are never merged by email. **It also makes `AUTH_OIDC_ALLOWED_DOMAINS` trust an address the provider never verified**, so turn it on only if your provider checks email addresses itself and just omits the claim. | Your provider does not send `email_verified`. |
 | `AUTH_OIDC_ALLOWED_DOMAINS` | empty | A comma-separated list of email domains that may sign in. | You want to limit sign-in to some domains. |
 | `SETUP_TOKEN` | derived from `APP_SECRET` | At least 16 characters. The token that claims an instance with no administrator, shown in the server log while the instance is unclaimed. | You want to choose the claim token yourself. |
 | `SECURITY_REPORT_ADMIN_ID` | empty | The exact database id of the instance administrator. Turns on `/admin` and the private report inbox for that account. | You want an administrator account. |
-| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives each organization invitation email as a JSON POST (`to`, `subject`, `text`). The request is not signed and a failed delivery is dropped; without it, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
+| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives organization invitation emails as JSON POSTs (`to`, `subject`, `text`). Egg signs them when `EMAIL_WEBHOOK_SECRET` is set. A failed delivery is dropped; without a mail transport, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
+| `EMAIL_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters. When set, signs the mail webhook requests with HMAC-SHA256. Blank means unset. | You want the mail receiver to verify requests. |
+| `SECURITY_EVENT_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters, that signs security event requests with HMAC-SHA256. Use a different value from `EMAIL_WEBHOOK_SECRET`: whoever receives events learns this secret and must not be able to sign mail requests. Blank means unset. | You want the event receiver to verify requests. |
+| `SECURITY_EVENT_WEBHOOK_URL` | none | An https endpoint for best-effort security event JSON POSTs. It is signed with `SECURITY_EVENT_WEBHOOK_SECRET` when set; otherwise requests are unsigned and `pnpm run doctor` warns. Delivery times out after 5 seconds and never delays sign-in or account changes. | You want security events sent to your own monitoring service. |
+
+Security events cover successful and failed sign-ins, account registration and password changes, administrator grants and removals, first instance claim, revoking all sessions, and sign-up invitation creation. They include an event id, type and time, plus a user id when the account is known. Failed sign-ins omit the user id. The payload does not contain email addresses, submitted passwords or email codes, tokens, or secret values.
+
+Both webhook request types (each with its own secret) use the exact raw JSON body with `X-Egg-Timestamp` (Unix seconds) and `X-Egg-Signature: sha256=<hex>`. The signature is HMAC-SHA256 of `<timestamp>.<body>` using the secret for that webhook (`EMAIL_WEBHOOK_SECRET` for mail, `SECURITY_EVENT_WEBHOOK_SECRET` for events); receivers should reject timestamps more than five minutes from their clock. `pnpm run doctor` warns for non-https or private destinations. For a private destination during local setup, run `pnpm run doctor -- --allow-private-webhooks`; this does not disable the https check.
+
+Read the request body before parsing JSON. With `req`, `res`, `rawBody` (a UTF-8 string) and `secret` already available, a Node receiver can verify it in six lines:
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+const timestamp = req.headers["x-egg-timestamp"], signature = req.headers["x-egg-signature"];
+const expected = `sha256=${createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex")}`;
+if (!/^\d+$/.test(String(timestamp)) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 || typeof signature !== "string" || signature.length !== expected.length) return res.writeHead(401).end();
+if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return res.writeHead(401).end();
+const event = JSON.parse(rawBody);
+```
 
 ### Behind a proxy
 
@@ -737,6 +755,8 @@ Cleanup checks explicit Egg ownership markers before touching service units or p
 An interrupted executor is **not** reclaimed automatically. If the page says its worker did not confirm completion, first stop the old app/worker and verify that its remote cleanup commands and terminal sessions have stopped on the affected server. Only then check the verified-idle confirmation and retry. This manual check is necessary because a disconnected SSH channel cannot prove detached remote processes have stopped.
 
 Importing an app that already runs measures the preview release before it copies it. It refuses if the release is over 2048 MB, or if the copy would leave under 2048 MB free (the same minimum as the deploy check). Then nothing is changed. A copy that fails part way is removed again (`web/src/server/adoption-import.ts`).
+
+Open **Container contents** from a server in the switcher to review managed, unmanaged and missing services, prepare supported imports, check for missed GitHub pushes, and inspect build recovery (instance administrators only).
 
 Before account deletion finishes, save the manual-removal links shown in its confirmation: remove Egg's public key on the deploy target (on Nest, in the Nest dashboard) and review the GitHub App installation on GitHub. Those permissions can be shared with other projects or people, and this integration cannot safely revoke them automatically. Database backups can retain old records until the operator expires them.
 

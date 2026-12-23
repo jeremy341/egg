@@ -114,6 +114,36 @@ describe("signup mode configuration", () => {
   });
 });
 
+describe("webhook configuration", () => {
+  it("treats a blank email webhook secret as unset", () => {
+    env({ EMAIL_WEBHOOK_SECRET: "   " });
+    expect(config().EMAIL_WEBHOOK_SECRET).toBeUndefined();
+  });
+
+  it("requires at least 16 characters for the email webhook secret", () => {
+    env({ EMAIL_WEBHOOK_SECRET: "x".repeat(15) });
+    expect(() => config()).toThrow(/EMAIL_WEBHOOK_SECRET.*16/);
+    env({ EMAIL_WEBHOOK_SECRET: "x".repeat(16) });
+    expect(config().EMAIL_WEBHOOK_SECRET).toBe("x".repeat(16));
+  });
+
+  it("requires at least 16 characters for the security event webhook secret, and treats blank as unset", () => {
+    env({ SECURITY_EVENT_WEBHOOK_SECRET: "   " });
+    expect(config().SECURITY_EVENT_WEBHOOK_SECRET).toBeUndefined();
+    env({ SECURITY_EVENT_WEBHOOK_SECRET: "x".repeat(15) });
+    expect(() => config()).toThrow(/SECURITY_EVENT_WEBHOOK_SECRET.*16/);
+    env({ SECURITY_EVENT_WEBHOOK_SECRET: "x".repeat(16) });
+    expect(config().SECURITY_EVENT_WEBHOOK_SECRET).toBe("x".repeat(16));
+  });
+
+  it("accepts an optional security event webhook URL", () => {
+    env({ SECURITY_EVENT_WEBHOOK_URL: "https://events.example.test/egg" });
+    expect(config().SECURITY_EVENT_WEBHOOK_URL).toBe("https://events.example.test/egg");
+    env({ SECURITY_EVENT_WEBHOOK_URL: undefined });
+    expect(config().SECURITY_EVENT_WEBHOOK_URL).toBeUndefined();
+  });
+});
+
 describe("email code sign-in flag", () => {
   it("is off unless EMAIL_CODE_SIGNIN is 1 or true", () => {
     env({ EMAIL_CODE_SIGNIN: undefined });

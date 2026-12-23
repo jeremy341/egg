@@ -1,45 +1,64 @@
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, ne } from "drizzle-orm";
 import { audit } from "@/server/audit";
-import { sha256Hex } from "@/server/crypto";
+import { emitSecurityEvent } from "@/server/security-events";
+import { keyedDigestHex, sha256Hex } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { terminals } from "@/server/terminal";
 import { assertNoCleanupDeletion } from "@/server/cleanup-guards";
+import { REAUTH_WINDOW_MS } from "@/server/auth/session";
 
 /** Everything the account page shows and changes. */
 
 export type SessionRow = {
-  id: string;
+  handle: string;
   createdAt: Date;
   expiresAt: Date;
   userAgent: string | null;
   current: boolean;
+  freshlyAuthenticated: boolean;
 };
+
+/** A short, purpose-keyed identifier that can never be used as the session cookie. */
+export function sessionHandle(sessionId: string): string {
+  return keyedDigestHex("account-session-handle", sessionId).slice(0, 24);
+}
 
 export async function listSessions(userId: string, currentToken: string | undefined): Promise<SessionRow[]> {
   const db = await getDb();
   const currentId = currentToken ? sha256Hex(currentToken) : null;
+  const now = Date.now();
   const rows = await db
     .select()
     .from(schema.sessions)
     .where(eq(schema.sessions.userId, userId))
     .orderBy(desc(schema.sessions.createdAt));
   return rows
-    .filter((r) => r.expiresAt.getTime() > Date.now())
+    .filter((r) => r.expiresAt.getTime() > now)
     .map((r) => ({
-      id: r.id,
+      handle: sessionHandle(r.id),
       createdAt: r.createdAt,
       expiresAt: r.expiresAt,
       userAgent: r.userAgent,
       current: r.id === currentId,
+      freshlyAuthenticated: !!r.freshAuthAt && now - r.freshAuthAt.getTime() <= REAUTH_WINDOW_MS,
     }));
 }
 
-export async function revokeSession(userId: string, sessionId: string, currentToken: string | undefined) {
-  if (currentToken && sha256Hex(currentToken) === sessionId) {
+export async function revokeSession(userId: string, handle: string, currentToken: string | undefined) {
+  if (!/^[a-f0-9]{24}$/.test(handle)) throw notFound("Session not found");
+  const db = await getDb();
+  const currentId = currentToken ? sha256Hex(currentToken) : null;
+  const owned = await db
+    .select({ id: schema.sessions.id })
+    .from(schema.sessions)
+    .where(and(eq(schema.sessions.userId, userId), gt(schema.sessions.expiresAt, new Date())));
+  const matching = owned.filter((session) => sessionHandle(session.id) === handle);
+  if (matching.length !== 1) throw notFound("Session not found");
+  const sessionId = matching[0].id;
+  if (currentId && currentId === sessionId) {
     throw new HttpError(400, "That is the session you are using. Sign out instead.", "validation");
   }
-  const db = await getDb();
   const gone = await db
     .delete(schema.sessions)
     .where(and(eq(schema.sessions.id, sessionId), eq(schema.sessions.userId, userId)))
@@ -60,6 +79,7 @@ export async function revokeOtherSessions(userId: string, currentToken: string |
     .returning({ id: schema.sessions.id });
   if (gone.length > 0) await terminals().closeAllForUser(userId, "signed-out");
   await audit(userId, "account.sessions_revoke_all", null, { count: gone.length });
+  emitSecurityEvent({ type: "sessions.revoked_all", userId });
   return gone.length;
 }
 

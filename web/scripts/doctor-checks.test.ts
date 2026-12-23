@@ -18,6 +18,7 @@ import {
   checkSetupToken,
   checkSignIn,
   checkSignupMode,
+  checkWebhookUrls,
   dataDirFromDatabaseUrl,
   formatResults,
   hasBlocker,
@@ -391,6 +392,84 @@ describe("setup token", () => {
     const r = checkSetupToken({ env: { SETUP_TOKEN: token } });
     expect(r.ok).toBe(true);
     expect(JSON.stringify(r)).not.toContain(token);
+  });
+});
+
+describe("outbound webhook URLs", () => {
+  it("does nothing when neither webhook URL is configured", () => {
+    expect(checkWebhookUrls({ env: {} })).toEqual([]);
+  });
+
+  it("accepts public https endpoints when signed", () => {
+    const results = checkWebhookUrls({
+      env: {
+        EMAIL_WEBHOOK_URL: "https://mail.example.test/hook",
+        SECURITY_EVENT_WEBHOOK_URL: "https://events.example.test/hook",
+        EMAIL_WEBHOOK_SECRET: "s".repeat(16),
+        SECURITY_EVENT_WEBHOOK_SECRET: "t".repeat(16),
+      },
+    });
+    expect(results).toHaveLength(2);
+    expect(results.every((check) => check.ok)).toBe(true);
+  });
+
+  it("warns for http and loopback or private destinations without blocking", () => {
+    const results = checkWebhookUrls({
+      env: {
+        EMAIL_WEBHOOK_URL: "http://127.0.0.1:8080/mail",
+        SECURITY_EVENT_WEBHOOK_URL: "https://192.168.1.12/events",
+        EMAIL_WEBHOOK_SECRET: "s".repeat(16),
+        SECURITY_EVENT_WEBHOOK_SECRET: "t".repeat(16),
+      },
+    });
+    expect(results).toHaveLength(2);
+    expect(results.every((check) => !check.ok && check.severity === "warning")).toBe(true);
+    expect(hasBlocker(results)).toBe(false);
+  });
+
+  it.each(["https://10.1.2.3/events", "https://172.31.5.6/events", "https://[::1]:8443/events", "https://hooks.internal/events"])(
+    "warns for non-public host %s",
+    (url) => {
+      const [check] = checkWebhookUrls({ env: { SECURITY_EVENT_WEBHOOK_URL: url, SECURITY_EVENT_WEBHOOK_SECRET: "t".repeat(16) } });
+      expect(check).toMatchObject({ ok: false, severity: "warning" });
+    }
+  );
+
+  it("allows private destinations only when explicitly requested, while still requiring https", () => {
+    const env = { SECURITY_EVENT_WEBHOOK_URL: "https://localhost:8443/events", SECURITY_EVENT_WEBHOOK_SECRET: "t".repeat(16) };
+    expect(checkWebhookUrls({ env, allowPrivate: true })[0].ok).toBe(true);
+    expect(checkWebhookUrls({ env: { ...env, SECURITY_EVENT_WEBHOOK_URL: "http://localhost:8443/events" }, allowPrivate: true })[0].ok).toBe(false);
+  });
+
+  it("warns when a URL is set without its own signing secret", () => {
+    const results = checkWebhookUrls({ env: { SECURITY_EVENT_WEBHOOK_URL: "https://events.example.test/hook" } });
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatchObject({ ok: true, name: "Security event webhook" });
+    expect(results[1]).toMatchObject({ ok: false, severity: "warning", name: "Webhook signature" });
+    expect(JSON.stringify(results)).not.toContain("events.example.test");
+  });
+
+  it("warns when the same secret signs both mail and security events", () => {
+    const same = "q".repeat(20);
+    const results = checkWebhookUrls({
+      env: {
+        EMAIL_WEBHOOK_URL: "https://mail.example.test/hook",
+        SECURITY_EVENT_WEBHOOK_URL: "https://events.example.test/hook",
+        EMAIL_WEBHOOK_SECRET: same,
+        SECURITY_EVENT_WEBHOOK_SECRET: same,
+      },
+    });
+    expect(results.at(-1)).toMatchObject({ ok: false, severity: "warning", name: "Webhook signature" });
+    expect(JSON.stringify(results)).not.toContain(same);
+  });
+
+  it("warns when the signature secret is too short", () => {
+    const secret = "z".repeat(5);
+    const results = checkWebhookUrls({
+      env: { EMAIL_WEBHOOK_URL: "https://mail.example.test/hook", EMAIL_WEBHOOK_SECRET: secret },
+    });
+    expect(results.at(-1)).toMatchObject({ ok: false, severity: "warning", name: "Webhook signature" });
+    expect(JSON.stringify(results)).not.toContain(secret);
   });
 });
 

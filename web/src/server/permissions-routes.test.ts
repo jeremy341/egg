@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import { deleteAccount, revokeOtherSessions, revokeSession } from "@/server/account";
+import { deleteAccount, revokeOtherSessions, revokeSession, sessionHandle } from "@/server/account";
 import { SESSION_COOKIE, createSession, markFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { sha256Hex } from "@/server/crypto";
 import { schema } from "@/server/db";
@@ -593,7 +593,7 @@ describe("terminals end when the account signs out", () => {
     const mine = await createSession(sam.id, "this browser");
     const old = await createSession(sam.id, "old laptop");
 
-    await revokeSession(sam.id, sha256Hex(old.token), mine.token);
+    await revokeSession(sam.id, sessionHandle(sha256Hex(old.token)), mine.token);
 
     expect(manager.active(sam.id, samProject)).toBeNull();
     expect(manager.active(kim.id, kimProject)).not.toBeNull();
@@ -604,7 +604,10 @@ describe("terminals end when the account signs out", () => {
   it("revokeSession leaves terminals alone when nothing was revoked", async () => {
     await openFor(sam, samServer, samProject);
     await expect(revokeSession(sam.id, "no-such-session", undefined)).rejects.toMatchObject({ status: 404 });
-    await expect(revokeSession(sam.id, sha256Hex("current"), "current")).rejects.toMatchObject({ status: 400 });
+    const current = await createSession(sam.id, "this browser");
+    await expect(revokeSession(sam.id, sessionHandle(sha256Hex(current.token)), current.token)).rejects.toMatchObject({ status: 400 });
+    // The raw stored id is not a handle and finds nothing.
+    await expect(revokeSession(sam.id, sha256Hex(current.token), current.token)).rejects.toMatchObject({ status: 404 });
     expect(manager.active(sam.id, samProject)).not.toBeNull();
   });
 

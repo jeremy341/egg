@@ -19,6 +19,7 @@ import { revokeOtherSessions } from "@/server/account";
 import { deleteSession } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
 import { assertSignupsEnabled } from "@/server/instance-flags";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const LOCAL_OWNER_ID = "local:owner";
 
@@ -90,6 +91,7 @@ export const POST = handle(async (req: NextRequest) => {
   } else if (flow === "login") {
     const password = form.get("password") ?? "";
     if (!current || !(await verifyLocalPassword(password, current.passwordHash))) {
+      emitSecurityEvent({ type: "signin.failed" });
       return signInError(c, "local_password");
     }
     verifiedHash = current.passwordHash;
@@ -108,10 +110,12 @@ export const POST = handle(async (req: NextRequest) => {
     const latest = await localCredential();
     if (latest?.passwordHash !== verifiedHash) {
       await deleteSession(session.token);
+      emitSecurityEvent({ type: "signin.failed" });
       return signInError(c, "local_password");
     }
   }
   await deleteSession(oldToken);
+  emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
   const res = NextResponse.redirect(new URL("/projects", c.APP_URL), 303);
   res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
   return res;

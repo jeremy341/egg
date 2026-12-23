@@ -33,6 +33,17 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+function sessionExpiry(value: Date): string {
+  return `${value.toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "UTC",
+  })} UTC`;
+}
+
 export default async function AccountPage() {
   const user = await requireUser();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
@@ -125,10 +136,12 @@ export default async function AccountPage() {
         <AccountView
           name={user.name}
           sessions={sessions.map((s) => ({
-            id: s.id,
+            handle: s.handle,
             label: browserLabel(s.userAgent),
             started: timeAgo(s.createdAt),
+            expires: sessionExpiry(s.expiresAt),
             current: s.current,
+            freshlyAuthenticated: s.freshlyAuthenticated,
           }))}
         />
       </div>

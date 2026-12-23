@@ -18,6 +18,7 @@ import {
 } from "@/server/auth/password-signin";
 import { authed, handle, HttpError, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
+import { emitSecurityEvent } from "@/server/security-events";
 
 const secret = z.string().max(256);
 
@@ -144,6 +145,7 @@ export const POST = handle(async (req: NextRequest) => {
   // Every session ends, this one too: the person signs in again with the new password.
   await revokeAllSessions(user.id);
   await audit(user.id, "account.password_change");
+  emitSecurityEvent({ type: "account.password_changed", userId: user.id });
   const res = NextResponse.json({ changed: true, signedOut: true });
   res.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(new Date(0)), maxAge: 0 });
   return res;

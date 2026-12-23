@@ -56,6 +56,18 @@ const schema = z
      * means no email; invitations then show a one-time link instead.
      */
     EMAIL_WEBHOOK_URL: z.string().url().optional(),
+    /** Optional HMAC secret for the email webhook receiver. Security events use their own secret below. */
+    EMAIL_WEBHOOK_SECRET: z.preprocess(
+      blankIsUnset,
+      z.string().trim().min(16, "EMAIL_WEBHOOK_SECRET must be at least 16 characters").optional()
+    ),
+    /** Optional destination for security events; delivery is best effort. */
+    SECURITY_EVENT_WEBHOOK_URL: z.string().url().optional(),
+    /** Optional HMAC secret for the security event receiver. It must differ from EMAIL_WEBHOOK_SECRET: the receiver of events (often a third party) learns it, and must not be able to forge mail requests. */
+    SECURITY_EVENT_WEBHOOK_SECRET: z.preprocess(
+      blankIsUnset,
+      z.string().trim().min(16, "SECURITY_EVENT_WEBHOOK_SECRET must be at least 16 characters").optional()
+    ),
 
     HACKCLUB_CLIENT_ID: z.string().optional(),
     HACKCLUB_CLIENT_SECRET: z.string().optional(),
