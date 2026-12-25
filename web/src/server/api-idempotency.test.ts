@@ -314,3 +314,15 @@ describe("answers that show a secret", () => {
     expect(kept).toEqual([]);
   });
 });
+
+describe("withIdempotency: a rate limited request", () => {
+  it("does not keep a 429, so a retry with the same key runs the write", async () => {
+    let runs = 0;
+    const run = async () => (++runs === 1 ? json(429, { error: { code: "rate_limited" } }) : json(201, { ok: true }));
+    const first = await withIdempotency({ scope: "tok", key: "limited", fingerprint: "fp", run });
+    const second = await withIdempotency({ scope: "tok", key: "limited", fingerprint: "fp", run });
+    expect(first.status).toBe(429);
+    expect(second.status).toBe(201);
+    expect(runs).toBe(2);
+  });
+});
