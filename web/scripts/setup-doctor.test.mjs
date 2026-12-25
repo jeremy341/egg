@@ -87,6 +87,18 @@ describe("checks are pure and report one result each", () => {
     // One key alone is not a complete sign-in method.
     expect(checkSignInChoice({ settings: { HACKCLUB_CLIENT_ID: "id" } }).message).toContain("no sign-in set yet");
   });
+
+  it("blocks every sign-in setting the app refuses next to LOCAL_MODE", () => {
+    for (const other of [
+      { HACKCLUB_CLIENT_ID: "id" },
+      { HACKCLUB_CLIENT_SECRET: "secret" },
+      { PASSWORD_ACCOUNTS: "1" },
+      { AUTH_OIDC_ISSUER: "https://id.example.com", AUTH_OIDC_CLIENT_ID: "id", AUTH_OIDC_CLIENT_SECRET: "secret" },
+    ]) {
+      const check = checkSignInChoice({ settings: { LOCAL_MODE: "1", ...other } });
+      expect(check, Object.keys(other).join()).toMatchObject({ ok: false, severity: "blocker" });
+    }
+  });
 });
 
 describe("injected checks and probes", () => {
