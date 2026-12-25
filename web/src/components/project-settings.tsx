@@ -6,6 +6,7 @@ import Link from "next/link";
 import { CaretRightIcon, PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
 import { Swap } from "@/components/motion/swap";
+import { BitbucketWebhookCard } from "@/components/bitbucket-webhook-card";
 import { GitConnectionCard, hasGitConnection } from "@/components/git-connection-card";
 import { GithubBuildCard } from "@/components/github-build-card";
 import { HomepageFeedCard } from "@/components/homepage-feed-card";
@@ -205,6 +206,13 @@ export function ProjectSettings({
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const githubPush = project.repoUrl.startsWith("https://github.com/") && project.repo !== null;
+  const pushDeploys = githubPush || project.bitbucketWebhook?.configured === true;
+  // The webhook card switches push deploys on and off, so a later save must not undo it.
+  const [savedAutoDeploy, setSavedAutoDeploy] = useState(project.autoDeploy);
+  if (savedAutoDeploy !== project.autoDeploy) {
+    setSavedAutoDeploy(project.autoDeploy);
+    setForm((f) => ({ ...f, autoDeploy: project.autoDeploy }));
+  }
   useEffect(() => {
     let live = true;
     async function loadCapabilities() {
@@ -250,7 +258,7 @@ export function ProjectSettings({
                 healthDeployWaitSeconds: Number(form.healthDeployWait),
               }
             : {}),
-          autoDeploy: githubPush && form.autoDeploy,
+          autoDeploy: pushDeploys && form.autoDeploy,
           ...(build ? buildBody(build) : {}),
         },
       });
@@ -434,12 +442,12 @@ export function ProjectSettings({
                 <input
                   type="checkbox"
                   checked={form.autoDeploy}
-                  disabled={!githubPush}
+                  disabled={!pushDeploys}
                   onChange={(e) => setForm({ ...form, autoDeploy: e.target.checked })}
                 />
                 Deploy automatically on push
               </label>
-              {!githubPush && <p className="text-label text-muted-foreground sm:col-span-2">Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook.</p>}
+              {!pushDeploys && <p className="text-label text-muted-foreground sm:col-span-2">{project.bitbucketWebhook ? "Set up the Bitbucket push webhook below to deploy automatically." : "Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook."}</p>}
 
               <SettingsGroup
                 title="Build and run settings"
@@ -577,6 +585,7 @@ export function ProjectSettings({
 
           <GithubBuildCard project={project} />
           {hasGitConnection(project) ? <GitConnectionCard project={project} /> : null}
+          {project.bitbucketWebhook && project.deploymentMode !== "image" ? <BitbucketWebhookCard project={project} /> : null}
           </Section>
 
           <Section id="section-env" title="Environment">

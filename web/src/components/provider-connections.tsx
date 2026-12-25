@@ -13,6 +13,9 @@ import { NativeSelect } from "@/components/ui/native-select";
 export type ProviderRepository = { id: string | number; fullName: string; cloneUrl: string; defaultBranch: string; private: boolean };
 type Connection = { id: string; provider: SourceProvider; label: string; host: string; username?: string; createdAt: string };
 
+/** The usual address of each hosted service. Forgejo is always self-hosted. */
+const HOSTS: Partial<Record<SourceProvider, string>> = { gitlab: "https://gitlab.com", bitbucket: "https://bitbucket.org", codeberg: "https://codeberg.org" };
+
 export function ProviderConnections({ provider, onPick }: {
   provider: Exclude<SourceProvider, "github" | "generic">;
   onPick: (repository: ProviderRepository, connectionId: string) => void;
@@ -22,7 +25,8 @@ export function ProviderConnections({ provider, onPick }: {
   const [repositories, setRepositories] = useState<ProviderRepository[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
-  const [host, setHost] = useState(provider === "gitlab" ? "https://gitlab.com" : provider === "codeberg" ? "https://codeberg.org" : "");
+  const [host, setHost] = useState(HOSTS[provider] ?? "");
+  const [scope, setScope] = useState("");
   const tokenRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,12 +84,12 @@ export function ProviderConnections({ provider, onPick }: {
     e.preventDefault();
     setBusy(true); setError(null); setNotice(null);
     try {
-      const result = await api<{ connection: Connection }>("/api/providers/connections", { body: { provider, label: label.trim(), host: host.trim() || undefined, accessToken: tokenRef.current?.value || undefined } });
+      const result = await api<{ connection: Connection }>("/api/providers/connections", { body: { provider, label: label.trim(), host: host.trim() || undefined, accessToken: tokenRef.current?.value || undefined, scope: (provider === "bitbucket" && scope.trim()) || undefined } });
       if (tokenRef.current) tokenRef.current.value = "";
       setConnections((all) => [...(all ?? []), result.connection]);
       setLoading(true);
       setConnectionId(result.connection.id);
-      setAdding(false); setLabel("");
+      setAdding(false); setLabel(""); setScope("");
       setNotice(`${name} connected. Choose a repository below.`);
     } catch (e) { setError(e instanceof Error ? e.message : `Could not connect ${name}.`); }
     finally { if (tokenRef.current) tokenRef.current.value = ""; setBusy(false); }
@@ -116,8 +120,9 @@ export function ProviderConnections({ provider, onPick }: {
     </div>}
     {adding || connections?.length === 0 ? <form onSubmit={connect} className="grid gap-3 sm:grid-cols-2">
       <div><Label htmlFor="provider-label">Connection name</Label><Input id="provider-label" required value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Personal account" /></div>
-      <div><Label htmlFor="provider-host">Server URL</Label><Input id="provider-host" type="url" required readOnly={provider === "codeberg"} value={host} onChange={(e) => setHost(e.target.value)} placeholder="https://git.example.org" autoComplete="off" /></div>
-      <div className="sm:col-span-2"><Label htmlFor="provider-token">Access token</Label><Input id="provider-token" ref={tokenRef} type="password" required autoComplete="off" spellCheck={false} aria-describedby="provider-token-help" /><p id="provider-token-help" className="mt-1.5 text-label text-muted-foreground">Use a token with repository read access. It is cleared after every connection attempt.</p></div>
+      <div><Label htmlFor="provider-host">Server URL</Label><Input id="provider-host" type="url" required readOnly={provider === "codeberg" || provider === "bitbucket"} value={host} onChange={(e) => setHost(e.target.value)} placeholder="https://git.example.org" autoComplete="off" /></div>
+      <div className="sm:col-span-2"><Label htmlFor="provider-token">Access token</Label><Input id="provider-token" ref={tokenRef} type="password" required autoComplete="off" spellCheck={false} aria-describedby="provider-token-help" /><p id="provider-token-help" className="mt-1.5 text-label text-muted-foreground">{provider === "bitbucket" ? "Use an API token or an access token with repository read access. An API token also needs workspace read access to list your repositories." : "Use a token with repository read access."} It is cleared after every connection attempt.</p></div>
+      {provider === "bitbucket" && <div className="sm:col-span-2"><Label htmlFor="provider-scope">Workspace or repository (optional)</Label><Input id="provider-scope" value={scope} onChange={(e) => setScope(e.target.value)} placeholder="workspace or workspace/repository" autoComplete="off" spellCheck={false} aria-describedby="provider-scope-help" /><p id="provider-scope-help" className="mt-1.5 text-label text-muted-foreground">Needed for a workspace, project or repository access token, which cannot list your workspaces by itself.</p></div>}
       <div className="flex gap-2 sm:col-span-2"><Button type="submit" loading={busy} disabled={!label.trim() || !host.trim()}>{busy ? "Connecting…" : `Connect ${name}`}</Button>{connections && connections.length > 0 && <Button variant="ghost" onClick={() => setAdding(false)}>Cancel</Button>}</div>
     </form> : <Button variant="outline" disabled={!connections} onClick={() => setAdding(true)}>Add a connection</Button>}
     {loading && <p role="status" className="text-label text-muted-foreground">Loading repositories…</p>}

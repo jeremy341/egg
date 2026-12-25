@@ -19,7 +19,7 @@ export type KindFilter = "all" | Exclude<ActivityKind, "other">;
 /** Action name prefixes per kind. An action that matches none is "other" and only shows under All. */
 export const KIND_PREFIXES: Record<Exclude<ActivityKind, "other">, readonly string[]> = {
   projects: ["project.", "env.", "envset.", "security.", "analytics.", "statistics.", "status.", "job.", "adoption.", "homepage_feed.", "resource-limits."],
-  deployments: ["deploy.", "deployment.", "hook.", "build_token.", "build_credentials."],
+  deployments: ["deploy.", "deployment.", "hook.", "push_webhook.", "build_token.", "build_credentials."],
   domains: ["domain."],
   servers: ["server.", "container."],
   access: ["token.", "account.", "auth.", "oauth.", "webhook.", "admin.", "host.", "instance.", "settings.", "signup_invite.", "graft.", "security_report.", "provider.", "key.", "registry.", "org.", "destination.", "backup."],

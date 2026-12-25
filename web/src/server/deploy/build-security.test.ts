@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -10,6 +11,7 @@ import {
   gitEnvironment,
   resolveInside,
 } from "@/server/deploy/build";
+import { GIT_NO_CONFIG } from "@/server/providers/generic";
 
 let dir: string;
 let repo: string;
@@ -98,12 +100,17 @@ describe("gitEnvironment", () => {
       const env = gitEnvironment("token");
       for (const name of names) expect(env[name], name).toBeUndefined();
       expect(env.GIT_CONFIG_NOSYSTEM).toBe("1");
-      expect(env.GIT_CONFIG_GLOBAL).toBe(devNull);
+      expect(env.GIT_CONFIG_GLOBAL).toBe(GIT_NO_CONFIG);
       expect(env.GIT_TERMINAL_PROMPT).toBe("0");
       expect(env.GIT_ASKPASS).toBe("echo");
     } finally {
       for (const name of names) delete process.env[name];
     }
+  });
+
+  it("gives git an empty global config that it can open on this platform", () => {
+    const listed = spawnSync("git", ["config", "--global", "--list"], { env: gitEnvironment(), encoding: "utf8" });
+    expect(listed.stderr).not.toContain("unable to access");
   });
 
   it("keeps the path and locale git runs from, and no other Git, proxy or curl setting", () => {

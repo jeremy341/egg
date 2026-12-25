@@ -82,6 +82,8 @@ export const LABELS: Record<string, string> = {
   "hook.trigger": "Deployed through the deploy hook for",
   "hook.create": "Created a deploy hook for",
   "hook.revoke": "Revoked the deploy hook for",
+  "push_webhook.create": "Made a new push webhook secret for",
+  "push_webhook.remove": "Turned off push deploys for",
   "job.create": "Added a scheduled job to",
   "job.update": "Changed a scheduled job of",
   "job.delete": "Removed a scheduled job from",

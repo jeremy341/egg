@@ -2,7 +2,7 @@ import { providerClientForUser, publicProviderClient, repositoryNameFromUrl } fr
 
 export type CommitStatusState = "pending" | "success" | "failure";
 export type CommitStatusProject = {
-  sourceProvider: "github" | "gitlab" | "forgejo" | "codeberg" | "generic";
+  sourceProvider: "github" | "gitlab" | "forgejo" | "codeberg" | "bitbucket" | "generic";
   providerConnectionId?: string | null;
   userId: string;
   repoFullName?: string | null;
@@ -20,7 +20,7 @@ export async function reportCommitStatus(
 ): Promise<{ reported: true } | { reported: false }> {
   const provider = input.sourceProvider;
   if (provider === "github" || provider === "generic") return { reported: false };
-  if (provider !== "gitlab" && provider !== "forgejo" && provider !== "codeberg") throw new Error("Unsupported commit status provider");
+  if (provider !== "gitlab" && provider !== "forgejo" && provider !== "codeberg" && provider !== "bitbucket") throw new Error("Unsupported commit status provider");
 
   const repoFullName = input.repoFullName?.trim() || (input.repoUrl ? repositoryNameFromUrl(input.repoUrl) : "");
   if (!repoFullName) throw new Error("Repository identity is required to report commit status");
@@ -31,7 +31,7 @@ export async function reportCommitStatus(
     if (providerOrigin(input.providerHost) !== new URL(repoUrl).origin) throw new Error("Provider host does not match repository URL");
   }
   if (!hasConnection && !repoUrl) {
-    const host = input.providerHost ?? (provider === "gitlab" ? "https://gitlab.com" : provider === "codeberg" ? "https://codeberg.org" : undefined);
+    const host = input.providerHost ?? { gitlab: "https://gitlab.com", codeberg: "https://codeberg.org", bitbucket: "https://bitbucket.org", forgejo: undefined }[provider];
     if (!host) throw new Error("Provider host or repository URL is required for a public repository");
     repoUrl = `${providerOrigin(host)}/${repoFullName}.git`;
   }

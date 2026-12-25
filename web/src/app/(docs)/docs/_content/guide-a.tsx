@@ -1119,6 +1119,37 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           ],
         ]}
       />
+      <H3 id="projects-submodules" />
+      <P>
+        When a repository has Git submodules, Egg fetches them before it builds, each at the commit the repository
+        pins, including submodules inside submodules. It fetches a submodule only from the same host as the
+        repository. It signs in to that host with the project’s GitHub installation or Git connection, and never
+        sends that token to another host.
+      </P>
+      <List>
+        <li>
+          The address in <C>.gitmodules</C> may be relative (<C>../library.git</C>), <C>https</C>,{" "}
+          <C>git@host:owner/name.git</C> or <C>ssh://</C>. The SSH forms are fetched over HTTPS from the same host.
+        </li>
+        <li>A submodule on another host is not fetched. The build log says so, and its folder stays empty.</li>
+        <li>
+          With a connection, a same-host submodule that cannot be read fails the deployment. Without one, it is
+          skipped with a warning.
+        </li>
+        <li>
+          The connection must be able to read each submodule’s repository: share it with the GitHub App, or give the
+          token access to it. A GitLab token needs <C>read_repository</C>.
+        </li>
+        <li>
+          At most 50 submodules, nested 5 deep. Only those inside or around the project’s root directory are
+          fetched, and <C>update = none</C> is skipped.
+        </li>
+        <li>
+          Anyone who can push to the repository can add a submodule that points at any repository on the same host
+          that the connection can read, so give the connection only the access it needs.
+        </li>
+        <li>A build on GitHub Actions uses the workflow’s own checkout, which this does not change.</li>
+      </List>
       <H3 id="projects-runtimes" />
       <Table
         caption="Runtimes"
@@ -2850,8 +2881,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       <P>
         The payload needs a branch <C>ref</C> and a valid commit in <C>after</C>. <C>commits</C>,{" "}
         <C>head_commit</C> and <C>pusher</C> are optional. Tags and deleted branches are ignored. Automatic
-        deployments must already be enabled. The current Settings switch enables them only for GitHub-connected
-        projects. If <C>autoDeploy</C> is off, the route still returns <C>202</C> but queues no deployment. When
+        deployments must already be enabled. The current Settings switch enables them for GitHub-connected projects,
+        and for Bitbucket projects with the webhook below, not for the hosts this route serves. If <C>autoDeploy</C> is off, the route still returns <C>202</C> but queues no deployment. When
         enabled, the production branch creates a production deployment, and other branches create previews.
       </P>
       <P>
@@ -2868,6 +2899,22 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         For a generic Git project, the worker clones anonymously but pins the build to the reported commit named by{" "}
         <C>after</C>. The branch can move before the worker starts and the deployment still uses that
         commit. The ordinary <C>/api/hooks/deploy/</C> URL cannot name a commit and builds the branch tip.
+      </P>
+      <H3 id="hooks-bitbucket" />
+      <P>
+        A project imported from Bitbucket Cloud has its own webhook and does not use the <C>ndh_</C> token. Open the
+        project’s Settings, <B>Bitbucket Push Webhook</B>, and press <B>Set up push deploys</B>. The card shows a URL
+        and a secret, and the secret is shown once. In Bitbucket, open the repository settings, then Webhooks, add a
+        webhook with that URL and secret, and keep the trigger on repository push.
+      </P>
+      <P>
+        Setting it up turns <B>Deploy automatically on push</B> on. Egg checks the <C>X-Hub-Signature</C> header
+        against the secret before it reads the body, and builds the commit each branch update names. Tags and deleted
+        branches are ignored. Bitbucket sends no list of changed files, so watch paths do not filter these pushes.
+      </P>
+      <P>
+        A processed request answers <C>202</C>. A missing or wrong signature answers 401, and a project with no
+        webhook set up answers 404.
       </P>
       <H3 id="hooks-reference" />
       <Callout tone="warning" title="Treat it like a password">
@@ -2886,6 +2933,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         ["Ordinary deploy-hook call during a deployment", "One per project at a time", "409 “A deployment is already running for this project.”", "server/hooks.ts"],
         ["Deploy-hook request body", "4 KB", "413 “That request is too large.”", "app/api/hooks/deploy/[token]/route.ts"],
         ["Push webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/push/[token]/route.ts"],
+        ["Bitbucket webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/bitbucket/[projectId]/route.ts"],
+        ["Branches deployed by one Bitbucket push", "20", "The production branch is kept first; the rest are skipped.", "server/providers/bitbucket-webhook.ts"],
         ["Branch name", "Same rules as a project branch", "400 with the reason.", "server/hooks.ts"],
       ])}
       {wrong("hooks", [

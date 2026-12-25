@@ -174,7 +174,7 @@ const projectInputShape = z.object({
   /** Empty for an image app, which has no repository. */
   repoUrl: z.string().trim().max(300).default(""),
   repoFullName: z.string().trim().max(200).nullable().optional(),
-  sourceProvider: z.enum(["github", "gitlab", "forgejo", "codeberg", "generic"]).default("github"),
+  sourceProvider: z.enum(["github", "gitlab", "forgejo", "codeberg", "bitbucket", "generic"]).default("github"),
   providerConnectionId: z.string().min(1).max(64).nullable().optional(),
   installationId: z.number().int().positive().nullable().optional(),
   productionBranch: branch.default("main"),

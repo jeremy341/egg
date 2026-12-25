@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync } from "node:fs";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { lstat, readdir, statfs } from "node:fs/promises";
-import { devNull } from "node:os";
 import { Readable, Transform } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline as pipelineStream } from "node:stream/promises";
@@ -18,7 +17,7 @@ import {
   type RuntimeSpec,
 } from "@/server/deploy/runtime";
 import { maskSecrets, secretNeedles } from "@/server/deploy/redact";
-import { genericGitEnvironment, validateGitVersion } from "@/server/providers/generic";
+import { genericGitEnvironment, GIT_NO_CONFIG, validateGitVersion } from "@/server/providers/generic";
 
 export type LogFn = (level: "info" | "warn" | "error", message: string) => void;
 
@@ -158,7 +157,7 @@ export function gitEnvironment(token?: string | null): NodeJS.ProcessEnv {
     if (!GIT_ENV_KEEP.test(key) || GIT_ENV_DROP.test(key)) delete env[key];
   }
   env.GIT_CONFIG_NOSYSTEM = "1";
-  env.GIT_CONFIG_GLOBAL = devNull;
+  env.GIT_CONFIG_GLOBAL = GIT_NO_CONFIG;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_ASKPASS = "echo";
   if (token) {
@@ -708,6 +707,11 @@ export const defaultSourceBuilder: Builder = async (req) => {
 
   try {
     const commit = await cloneSource(req, srcDir, log, line);
+    if (existsSync(path.join(srcDir, ".gitmodules"))) {
+      // Loaded here because that module builds on this one.
+      const { fetchCloneSubmodules } = await import("@/server/providers/submodules");
+      await fetchCloneSubmodules(req, srcDir, log);
+    }
 
     const appDir = resolveInside(srcDir, req.rootDir);
     if (!existsSync(appDir)) {

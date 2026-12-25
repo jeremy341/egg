@@ -718,7 +718,9 @@ export function Configure({
                     ? "The first deploy is manual, and automatic deploys start only after you confirm that first deploy works. Egg changes nothing it did not create, so stop your old process yourself if it holds the port."
                     : source.sourceProvider === "github" && source.installationId !== null
                       ? "Tick this if you already run this repository here by hand. Otherwise automatic deploys stay on."
-                      : "Tick this if you already run this repository here by hand. This source uses manual deployments or a deploy hook; automatic push deployments are off."}
+                      : source.sourceProvider === "bitbucket"
+                        ? "Tick this if you already run this repository here by hand. Automatic push deployments stay off until you set up the Bitbucket webhook in the project’s settings."
+                        : "Tick this if you already run this repository here by hand. This source uses manual deployments or a deploy hook; automatic push deployments are off."}
                 </p>
               </div>
 

@@ -63,15 +63,18 @@ function summary(value: unknown, kind: Kind, origin: string): RepoSummary {
   const pushed = gitlab ? repositoryData.last_activity_at : repositoryData.pushed_at;
   return { id: id as number, fullName, private: gitlab ? visibility !== "public" : visibility as boolean, defaultBranch: string(repositoryData.default_branch), pushedAt: typeof pushed === "string" ? pushed : null, cloneUrl };
 }
-export function createProviderApi(options: Options) {
-  const instance = baseUrl(options); const host = instance.hostname; const port = Number(instance.port || 443);
+export type RequesterOptions = { host: string; port: number; headers: Record<string, string>; resolve?: ProviderResolver; transport?: ProviderTransport; timeoutMs?: number };
+type ResponseRequest = { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> };
+
+/** HTTPS requests to one provider host: public addresses only, pinned, bounded in time and size, no redirects. */
+export function createProviderRequester(options: RequesterOptions) {
+  const { host, port, headers } = options;
   const resolve = options.resolve ?? defaultResolver; const transport = options.transport ?? nodeHttpsTransport;
-  const headers = { ...options.headers, accept: "application/json" };
   // Header override of routing and connection semantics could bypass instance binding.
   if (Object.keys(headers).some((key) => /^(host|connection|proxy-authorization|transfer-encoding|content-length)$/i.test(key))) return fail();
   const timeoutMs = options.timeoutMs ?? 10_000;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 30_000) return fail();
-  async function withResponse<T>(path: string, consume: (body: AsyncIterable<Uint8Array>, signal: AbortSignal) => Promise<T>, requestTimeout = timeoutMs, externalSignal?: AbortSignal, request: { method?: "GET" | "POST"; body?: string; headers?: Record<string, string> } = {}): Promise<T> {
+  async function withResponse<T>(path: string, consume: (body: AsyncIterable<Uint8Array>, signal: AbortSignal) => Promise<T>, requestTimeout = timeoutMs, externalSignal?: AbortSignal, request: ResponseRequest = {}): Promise<T> {
     const controller = new AbortController();
     if (externalSignal?.aborted) throw new Error("Provider request canceled");
     const operation = async () => {
@@ -101,6 +104,37 @@ export function createProviderApi(options: Options) {
       return fail();
     }
   }
+  /** Send a small JSON or empty POST and drain a bounded reply. */
+  async function post(path: string, body: string | undefined): Promise<void> {
+    const requestHeaders = body === undefined ? undefined : {
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+    };
+    await withResponse(path, async (responseBody, signal) => {
+      let size = 0;
+      for await (const chunk of responseBody) {
+        if (signal.aborted) return fail();
+        size += chunk.byteLength;
+        if (size > 64_000) return fail();
+      }
+    }, timeoutMs, undefined, { method: "POST", body, headers: requestHeaders });
+  }
+  return { withResponse, get, fetchJson, post };
+}
+
+/** Refuse anything but a full commit hash, a known state and a plain web link before reporting a status. */
+export function assertCommitStatus(sha: string, state: string, targetUrl: string): void {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha) || !["pending", "success", "failure"].includes(state)) return fail();
+  if (typeof targetUrl !== "string" || !targetUrl || targetUrl.length > 2048 || /[\u0000-\u001f\u007f]/.test(targetUrl)) return fail();
+  let target: URL;
+  try { target = new URL(targetUrl); } catch { return fail(); }
+  if ((target.protocol !== "https:" && target.protocol !== "http:") || target.username || target.password) return fail();
+}
+
+export function createProviderApi(options: Options) {
+  const instance = baseUrl(options); const host = instance.hostname; const port = Number(instance.port || 443);
+  const headers = { ...options.headers, accept: "application/json" };
+  const { withResponse, get, fetchJson, post } = createProviderRequester({ host, port, headers, resolve: options.resolve, transport: options.transport, timeoutMs: options.timeoutMs });
   const prefix = options.kind === "gitlab" ? "/api/v4" : "/api/v1";
   return {
     async getRepository(repo: string): Promise<RepoSummary> {
@@ -120,31 +154,14 @@ export function createProviderApi(options: Options) {
     },
     async writeCommitStatus(repo: string, sha: string, state: "pending" | "success" | "failure", targetUrl: string): Promise<void> {
       const id = repoPath(repo, options.kind);
-      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha) || !["pending", "success", "failure"].includes(state)) return fail();
-      if (typeof targetUrl !== "string" || !targetUrl || targetUrl.length > 2048 || /[\u0000-\u001f\u007f]/.test(targetUrl)) return fail();
-      let target: URL;
-      try { target = new URL(targetUrl); } catch { return fail(); }
-      if ((target.protocol !== "https:" && target.protocol !== "http:") || target.username || target.password) return fail();
-
+      assertCommitStatus(sha, state, targetUrl);
       const commit = sha.toLowerCase();
       const gitlab = options.kind === "gitlab";
       const providerState = gitlab && state === "failure" ? "failed" : state;
       const path = gitlab
         ? `${prefix}/projects/${id}/statuses/${commit}?state=${providerState}&name=Egg%20deploy&target_url=${encodeURIComponent(targetUrl)}`
         : `${prefix}/repos/${id}/statuses/${commit}`;
-      const body = gitlab ? undefined : JSON.stringify({ state, context: "egg/deploy", target_url: targetUrl });
-      const requestHeaders = body === undefined ? undefined : {
-        "content-type": "application/json",
-        "content-length": String(Buffer.byteLength(body)),
-      };
-      await withResponse(path, async (responseBody, signal) => {
-        let size = 0;
-        for await (const chunk of responseBody) {
-          if (signal.aborted) return fail();
-          size += chunk.byteLength;
-          if (size > 64_000) return fail();
-        }
-      }, timeoutMs, undefined, { method: "POST", body, headers: requestHeaders });
+      await post(path, gitlab ? undefined : JSON.stringify({ state, context: "egg/deploy", target_url: targetUrl }));
     },
     async downloadArchive(repo: string, sha: string, destination: string, signal?: AbortSignal): Promise<void> {
       const id = repoPath(repo, options.kind);

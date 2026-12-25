@@ -15,7 +15,7 @@ import { providerClientForUser, publicProviderClient, validateProviderSource } f
  * to replace: an organization admin can neither pick the owner's credential nor lend theirs.
  */
 
-const PROVIDERS = ["github", "gitlab", "forgejo", "codeberg"] as const;
+const PROVIDERS = ["github", "gitlab", "forgejo", "codeberg", "bitbucket"] as const;
 type ConnectableProvider = (typeof PROVIDERS)[number];
 
 export type ConnectionView = {

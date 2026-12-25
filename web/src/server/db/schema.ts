@@ -237,7 +237,7 @@ export const githubInstallations = sqliteTable("github_installations", {
 export const providerConnections = sqliteTable("provider_connections", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  provider: text("provider", { enum: ["gitlab", "forgejo", "codeberg"] }).notNull(),
+  provider: text("provider", { enum: ["gitlab", "forgejo", "codeberg", "bitbucket"] }).notNull(),
   label: text("label").notNull(),
   host: text("host").notNull(),
   tokenEnc: text("token_enc").notNull(),
@@ -350,7 +350,7 @@ export const projects = sqliteTable(
     repoFullName: text("repo_full_name"),
     /** Clone URL. For public repos without the App this is all we have. */
     repoUrl: text("repo_url").notNull(),
-    sourceProvider: text("source_provider", { enum: ["github", "gitlab", "forgejo", "codeberg", "generic"] }).notNull().default("github"),
+    sourceProvider: text("source_provider", { enum: ["github", "gitlab", "forgejo", "codeberg", "bitbucket", "generic"] }).notNull().default("github"),
     providerConnectionId: text("provider_connection_id").references(() => providerConnections.id, { onDelete: "restrict" }),
     providerWebhookSecretEnc: text("provider_webhook_secret_enc"),
     installationId: integer("installation_id"),

@@ -395,7 +395,7 @@ You do not need the GitHub App to start. Without it you can:
 - Import a **public** repository by pasting its address (`https://github.com/owner/name`).
 - Deploy by pressing **Deploy**, with a deploy hook (`POST /api/hooks/deploy/<token>`), or from the command line (see "Other commands").
 
-The App handles private GitHub repositories, the repository picker, GitHub push deploys, and pull request previews. It only sees `github.com`. Egg can also use GitLab, Gitea, Forgejo, Codeberg, and public HTTPS Git sources through their provider or generic source settings. Configure push webhooks for those sources in the repository host, as described below.
+The App handles private GitHub repositories, the repository picker, GitHub push deploys, and pull request previews. It only sees `github.com`. Egg can also use GitLab, Bitbucket Cloud, Gitea, Forgejo, Codeberg, and public HTTPS Git sources through their provider or generic source settings. Configure push webhooks for those sources in the repository host, as described below.
 
 ### Create the App
 
@@ -445,6 +445,28 @@ In each repository host, add a push webhook pointed at `<APP_URL>/api/hooks/push
 GitLab sends `X-Gitlab-Event: Push Hook` (Egg also accepts `push`). Gitea and Codeberg send `X-Gitea-Event: push`. Forgejo sends `X-Forgejo-Event: push`. A GitLab body must include `object_kind: "push"`. For a generic host, omit those provider headers and send JSON with `ref` and `after`; `commits`, `head_commit`, `pusher`, and `deleted` are optional. A push-webhook deployment of a generic project pins the pushed commit, so the built source is exactly what the webhook reported.
 
 Turn on auto-deploy in Egg. A push to the production branch deploys production; another branch creates a preview. Include and exclude watch paths still apply. If the host sends no changed-path list, Egg deploys anyway.
+
+## Bitbucket Cloud
+
+On **New project**, set **Code is on** to Bitbucket and add a connection with an API token or an access token.
+
+- **API token.** Give it the scopes `read:repository:bitbucket` and `read:workspace:bitbucket`. The second one is only for listing your repositories.
+- **Repository, project or workspace access token.** Give it repository read access. Such a token cannot list your workspaces, so also fill in **Workspace or repository** with the workspace ID, or `workspace/repository`.
+
+Egg reads the repository through `api.bitbucket.org` and fetches its source with Git over HTTPS from `bitbucket.org`, so the Egg machine needs Git 2.37 or newer. The repository list stops after 40 requests to Bitbucket, about 4,000 repositories; a repository that is missing can be imported by its URL.
+
+Push deploys have their own webhook, not the deploy-hook token. In the project's **Settings**, under **Bitbucket Push Webhook**, press **Set up push deploys**. In Bitbucket, open the repository settings, then **Webhooks**, add a webhook with the URL and secret the card shows, and keep the trigger on repository push. The URL is `<APP_URL>/api/hooks/bitbucket/<project id>`, and Egg refuses any delivery whose `X-Hub-Signature` does not match the secret. Bitbucket sends no list of changed files, so watch paths do not filter these pushes.
+
+## Private Git submodules
+
+A deploy fetches the repository's Git submodules, nested ones too, each at the commit the repository pins. Only submodules on the same host as the repository are fetched, and the project's token is never sent to another host. The others are left empty, with a line in the build log.
+
+- The GitHub installation or Git connection must be able to read each submodule's repository. A GitLab token needs `read_repository`.
+- With a connection, a same-host submodule that cannot be read fails the deployment. Without one, it is skipped with a warning.
+- At most 50 submodules, nested 5 deep, and only those inside or around the project's root directory.
+- Fetching needs `git` on the Egg machine, 2.37 or newer for hosts other than `github.com`.
+- Anyone who can push to the repository can add a submodule that points at any repository on the same host that the credential can read. Give it only the access it needs.
+- A build on GitHub Actions uses the workflow's own checkout, which this does not change.
 
 ## Settings, one by one
 
@@ -887,7 +909,7 @@ Caddy (`deploy/Caddyfile`) refuses an oversized body before the app sees it, and
 | `/api/webhooks/github` | 5 MiB |
 | `/api/security-reports` | 5 MiB |
 
-Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, and `/api/security-reports`.
+Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, `/api/hooks/bitbucket/<project id>`, and `/api/security-reports`.
 
 ### Variables and static sites: rotate old values
 

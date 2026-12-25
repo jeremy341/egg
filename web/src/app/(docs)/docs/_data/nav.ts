@@ -81,6 +81,7 @@ export const DOCS_NAV: DocsGroup[] = [
         title: "Projects and runtimes",
         subsections: [
           { id: "projects-settings", title: "Settings" },
+          { id: "projects-submodules", title: "Private Git submodules" },
           { id: "projects-runtimes", title: "Runtimes" },
           { id: "projects-guarantees", title: "What every app can rely on" },
           { id: "projects-resource-limits", title: "Runtime resource limits" },
@@ -176,6 +177,7 @@ export const DOCS_NAV: DocsGroup[] = [
         subsections: [
           { id: "hooks-deploy-url", title: "The deploy hook URL" },
           { id: "hooks-push-webhooks", title: "Push webhooks from other Git hosts" },
+          { id: "hooks-bitbucket", title: "Bitbucket push webhooks" },
           { id: "hooks-reference", title: "Limits, errors and example" },
         ],
       },

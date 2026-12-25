@@ -173,31 +173,44 @@ export async function handlePushWebhook(
   if (!(await claimDelivery(eventHash))) return { handled: false, deployments: [], note: "duplicate delivery" };
 
   try {
-    if (!project.autoDeploy) return { handled: true, deployments: [] };
-    // A production deploy would start an app its owner stopped, so a push does not.
-    if (project.stoppedAt && push.branch === project.productionBranch) {
-      return { handled: true, deployments: [], note: STOPPED_PUSH_NOTE };
-    }
+    const { deployment, note } = await queuePush(project, push);
+    return { handled: true, deployments: deployment ? [deployment] : [], ...(note ? { note } : {}) };
+  } catch (error) {
+    try {
+      await releaseDelivery(eventHash);
+    } catch {}
+    throw error;
+  }
+}
 
-    const changed = changedPathsFromPush(push.commits);
-    const rules = watchPathsOf(project);
-    // Unknown change lists pass so a provider's truncated payload cannot suppress a required deployment.
-    if (rules && changed && !anyPathWatched(rules, changed)) {
-      return { handled: true, deployments: [], note: "skipped project with no watched path changes" };
-    }
+/** Queue the deployment one verified branch push asks for, or say why there is none. */
+export async function queuePush(
+  project: typeof schema.projects.$inferSelect,
+  push: Pick<NormalizedPush, "branch" | "sha" | "commitMessage" | "author" | "commits">
+): Promise<{ deployment?: string; note?: string }> {
+  if (!project.autoDeploy) return {};
+  // A production deploy would start an app its owner stopped, so a push does not.
+  if (project.stoppedAt && push.branch === project.productionBranch) return { note: STOPPED_PUSH_NOTE };
 
-    const duplicate = await db
-      .select({ id: schema.deployments.id })
-      .from(schema.deployments)
-      .where(and(
-        eq(schema.deployments.projectId, project.id),
-        eq(schema.deployments.branch, push.branch),
-        eq(schema.deployments.commitSha, push.sha),
-        inArray(schema.deployments.state, ["queued", "building", "deploying"])
-      ))
-      .get();
-    if (duplicate) return { handled: true, deployments: [] };
+  const changed = changedPathsFromPush(push.commits);
+  const rules = watchPathsOf(project);
+  // Unknown change lists pass so a provider's truncated payload cannot suppress a required deployment.
+  if (rules && changed && !anyPathWatched(rules, changed)) return { note: "skipped project with no watched path changes" };
 
+  const db = await getDb();
+  const duplicate = await db
+    .select({ id: schema.deployments.id })
+    .from(schema.deployments)
+    .where(and(
+      eq(schema.deployments.projectId, project.id),
+      eq(schema.deployments.branch, push.branch),
+      eq(schema.deployments.commitSha, push.sha),
+      inArray(schema.deployments.state, ["queued", "building", "deploying"])
+    ))
+    .get();
+  if (duplicate) return {};
+
+  try {
     const deployment = await enqueueDeployment(project, {
       env: push.branch === project.productionBranch ? "production" : "preview",
       source: "webhook",
@@ -206,15 +219,11 @@ export async function handlePushWebhook(
       commitMessage: push.commitMessage,
       author: push.author,
     });
-    return { handled: true, deployments: [deployment.id] };
+    return { deployment: deployment.id };
   } catch (error) {
-    if (isUniqueViolation(error)) return { handled: true, deployments: [] };
+    if (isUniqueViolation(error)) return {};
     // Stopped after the project was read: the same answer as above.
-    if (error instanceof HttpError && error.code === APP_STOPPED_CODE) return { handled: true, deployments: [], note: STOPPED_PUSH_NOTE };
-    try {
-      await releaseDelivery(eventHash);
-    } catch {}
-    if (error instanceof HttpError && error.code === "maintenance") throw error;
+    if (error instanceof HttpError && error.code === APP_STOPPED_CODE) return { note: STOPPED_PUSH_NOTE };
     throw error;
   }
 }

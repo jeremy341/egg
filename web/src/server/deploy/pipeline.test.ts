@@ -448,7 +448,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy state races", { timeout: DEPL
     expect(row?.state, row?.error ?? "").toBe("ready");
     expect(row?.cleanedUp).toBe(false);
     expect(await answer(row!.port)).toBe("stays-up:hello-secret-value");
-  }, DEPLOY_LOOP_TIMEOUT);
+  }, DEPLOY_TIMEOUT);
 
   it("does not deploy, or revive, a deployment that was canceled while it was building", async () => {
     files = nodeApp("never-ships");
