@@ -1,7 +1,28 @@
 import { and, asc, eq, inArray, ne, or } from "drizzle-orm";
 import { schema, type Db } from "@/server/db";
+import type { OrgRole } from "@/server/db/schema";
 import { HttpError } from "@/server/http";
 import { isLastInstanceAdmin } from "@/server/instance-admins";
+
+type OwnedOrganization = { id: string; name: string; successor: { userId: string; role: OrgRole } | null; others: number };
+
+/** Who takes over each organization the account owns: an owner, else an admin, else a member. Never a guest. */
+async function ownedOrganizations(tx: Pick<Db, "select">, userId: string): Promise<OwnedOrganization[]> {
+  const owned = await tx.select({ id: schema.organizations.id, name: schema.organizations.name })
+    .from(schema.organizations).where(eq(schema.organizations.ownerId, userId));
+  const result: OwnedOrganization[] = [];
+  for (const organization of owned) {
+    const others = await tx.select({ userId: schema.orgMembers.userId, role: schema.orgMembers.role })
+      .from(schema.orgMembers)
+      .where(and(eq(schema.orgMembers.orgId, organization.id), ne(schema.orgMembers.userId, userId)))
+      .orderBy(asc(schema.orgMembers.createdAt), asc(schema.orgMembers.userId));
+    const successor = (["owner", "admin", "member"] as const)
+      .map((role) => others.find((member) => member.role === role))
+      .find((member) => member !== undefined) ?? null;
+    result.push({ ...organization, successor, others: others.length });
+  }
+  return result;
+}
 
 /** Check before cleanup starts and again in the transaction that removes the account. */
 export async function assertAccountErasureAllowed(tx: Pick<Db, "select">, userId: string): Promise<void> {
@@ -10,6 +31,10 @@ export async function assertAccountErasureAllowed(tx: Pick<Db, "select">, userId
   if (adoption) throw new HttpError(409, "Finish the app cutover before deleting account records.", "adoption_in_progress");
   if (await isLastInstanceAdmin(userId, tx)) {
     throw new HttpError(409, "That is the last administrator. Make someone else an administrator first.", "conflict");
+  }
+  const stranded = (await ownedOrganizations(tx, userId)).find((o) => o.others > 0 && !o.successor);
+  if (stranded) {
+    throw new HttpError(409, `Only guests would be left in ${stranded.name}, and a guest cannot own an organization. Make someone a member or admin, or remove the guests, first.`, "conflict");
   }
 }
 
@@ -28,20 +53,17 @@ export async function eraseAccountRecords(tx: Pick<Db, "select" | "update" | "de
   await tx.update(schema.loginLinks).set({ createdBy: "deleted" })
     .where(eq(schema.loginLinks.createdBy, userId));
 
+  // Projects can restrict deletion of provider and registry credentials, and hold their organization, so
+  // remove owned projects first.
+  await tx.delete(schema.projects).where(eq(schema.projects.userId, userId));
+
   // An organization requires an owner. Promote a remaining member before deleting the old owner; an empty
-  // organization can go away because its projects detach with SET NULL and remain with their own users.
-  const ownedOrganizations = await tx.select({ id: schema.organizations.id })
-    .from(schema.organizations).where(eq(schema.organizations.ownerId, userId));
-  for (const organization of ownedOrganizations) {
-    const members = await tx.select({
-      userId: schema.orgMembers.userId,
-      role: schema.orgMembers.role,
-    })
-      .from(schema.orgMembers)
-      .where(and(eq(schema.orgMembers.orgId, organization.id), ne(schema.orgMembers.userId, userId)))
-      .orderBy(asc(schema.orgMembers.createdAt), asc(schema.orgMembers.userId));
-    const successor = members.find((member) => member.role === "owner") ?? members[0];
+  // organization goes away, and any project still in it stays with its own user.
+  for (const organization of await ownedOrganizations(tx, userId)) {
+    const { successor } = organization;
     if (!successor) {
+      // The database column has no ON DELETE SET NULL, so detach by hand.
+      await tx.update(schema.projects).set({ orgId: null }).where(eq(schema.projects.orgId, organization.id));
       await tx.delete(schema.organizations).where(eq(schema.organizations.id, organization.id));
       continue;
     }
@@ -54,9 +76,6 @@ export async function eraseAccountRecords(tx: Pick<Db, "select" | "update" | "de
     await tx.update(schema.organizations).set({ ownerId: successor.userId, updatedAt: new Date() })
       .where(eq(schema.organizations.id, organization.id));
   }
-
-  // Projects can restrict deletion of provider and registry credentials, so remove owned projects first.
-  await tx.delete(schema.projects).where(eq(schema.projects.userId, userId));
 
   // Both API tokens and OAuth access tokens can leave cached API responses.
   const apiTokenIds = tx.select({ id: schema.apiTokens.id }).from(schema.apiTokens)
