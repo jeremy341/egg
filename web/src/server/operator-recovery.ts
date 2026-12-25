@@ -35,7 +35,7 @@ while read -r unit rest; do
   case "$state" in inactive|failed) ;; *) exit 1;; esac
 done <<< "$listing"
 `;
-/** Stop activated production services before marking recovery failed; preserve the prior release before activation and never tear down preview-shared Compose services. */
+/** Stop half-activated services before marking recovery failed; preserve the prior release before activation and never tear down preview-shared Compose services. */
 function recoveryStopScript(a: {
   slug: string; unit: string; container: string; composeProject: string;
   activationBegun: boolean; production: boolean;
@@ -144,6 +144,10 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
       })();
     }, 20_000);
     const preview = snapshot.row.deployment.env === "preview";
+    // A worker can die after the switch succeeded (while pruning old releases, say) or after it handled
+    // a failure and put the previous release back. What the server runs then must be left alone.
+    const { isCurrent, state } = snapshot.row.deployment;
+    const settled = isCurrent || state === "ready" || state === "error";
     const scope = serverDiscriminator(snapshot.row.server.id);
     const unit = unitName(snapshot.row.project.slug, preview ? { releaseId: snapshot.row.deployment.releaseId } : undefined, scope);
     const container = remote.dockerContainerName(snapshot.row.project.slug, preview ? { releaseId: snapshot.row.deployment.releaseId } : undefined, scope);
@@ -153,7 +157,7 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
       unit,
       container,
       composeProject: remote.dockerComposeProjectName(snapshot.row.project.slug, scope),
-      activationBegun: snapshot.row.deployment.activationStartedAt !== null,
+      activationBegun: snapshot.row.deployment.activationStartedAt !== null && !settled,
       production: !preview,
     }), { timeoutMs: 60_000 });
     if (scriptResult.code !== 0 || lost) throw new Error("Could not confirm remote builds stopped; the recovery guard remains.");
@@ -164,8 +168,11 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
         .where(and(eq(schema.jobs.id, snapshot.row.job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, fence))).returning({ id: schema.jobs.id });
       if (job.length !== 1 || lost) throw new Error("Recovery guard changed; the guard remains in place.");
       if (lock.length !== 1) throw new Error("Recovery guard changed; the guard remains in place.");
-      // Mark only the unchanged live deployment as failed; preserve a cancellation or completion that raced recovery.
-      await tx.update(schema.deployments).set({ state: "error", error: "The operator recovered an interrupted deployment.", finishedAt: new Date() })
+      // Settle only the unchanged in-flight deployment; preserve a cancellation or completion that raced recovery.
+      // One already marked live passed its health check, so it is ready rather than failed.
+      await tx.update(schema.deployments).set(isCurrent
+        ? { state: "ready", finishedAt: new Date() }
+        : { state: "error", error: "The operator recovered an interrupted deployment.", finishedAt: new Date() })
         .where(and(eq(schema.deployments.id, holder), eq(schema.deployments.state, snapshot.row.deployment.state),
           inArray(schema.deployments.state, ["queued", "building", "deploying"])));
     }));
