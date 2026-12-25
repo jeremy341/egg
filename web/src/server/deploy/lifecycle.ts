@@ -8,7 +8,6 @@ import { HttpError } from "@/server/http";
 import { ownedDeployment } from "@/server/projects";
 import { getServerForUser, withServerSession } from "@/server/servers";
 import { forgetServiceStatus } from "@/server/service-status";
-import { probeSession } from "@/server/ssh/probe";
 
 export type LifecycleAction = "start" | "stop" | "restart" | "scale";
 export type LifecycleInput =
@@ -75,10 +74,7 @@ async function ownedProduction(userId: string, deploymentId: string) {
 
 async function run(userId: string, project: Project, script: string, timeoutMs = 30_000) {
   const server = await getServerForUser(userId, project.serverId);
-  const result = await withServerSession(server, async (session) => {
-    await probeSession(session);
-    return session.script(script, { timeoutMs });
-  });
+  const result = await withServerSession(server, (session) => session.script(script, { timeoutMs }));
   if (result.code !== 0) throw new HttpError(502, "The deployment operation failed on your container.", "upstream");
   return result.stdout.trim();
 }

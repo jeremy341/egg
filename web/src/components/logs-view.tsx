@@ -31,7 +31,7 @@ import {
   type LogLevel,
   type LogRange,
 } from "@/lib/log-filter";
-import { newerLines } from "@/lib/log-page";
+import { LOG_REFRESH_MS, newerLines } from "@/lib/log-page";
 import { formatLogLine } from "@/lib/log-time";
 import { cn } from "@/lib/utils";
 
@@ -118,7 +118,7 @@ export function LogsView({
   }, [query]);
 
   // `quiet` is the automatic refresh: it does not touch the Refresh button, so
-  // nothing on screen flickers every five seconds.
+  // nothing on screen flickers on each read.
   const load = useCallback(
     async (quiet = false) => {
       if (!projectId) return;
@@ -130,7 +130,7 @@ export function LogsView({
         );
         if (mine !== latest.current) return;
         // With older lines on screen the automatic refresh only adds what is new
-        // under them, so reading further back is not undone every five seconds.
+        // under them, so reading further back is not undone by the next read.
         const shown = shownRef.current;
         const added =
           quiet && shown.older.length > 0 ? newerLines([...shown.older, ...shown.lines], res.lines) : null;
@@ -218,7 +218,7 @@ export function LogsView({
 
   useEffect(() => {
     if (!auto) return;
-    return visibleInterval(() => void load(true), 5000);
+    return visibleInterval(() => void load(true), LOG_REFRESH_MS);
   }, [auto, load]);
 
   if (projects.length === 0) {
@@ -345,7 +345,7 @@ export function LogsView({
         />
         <label className="touch-target inline-flex min-h-10 items-center gap-2 text-label text-muted-foreground sm:min-h-8">
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-          Refresh every 5s
+          Refresh every {LOG_REFRESH_MS / 1000}s
         </label>
         {auto ? (
           <StatusIndicator tone="ready" label="Live" className="motion-fade text-label" />

@@ -549,7 +549,7 @@ The hero function, its classes and its inline styles do not change. Everything a
 
 ### 6.12 Logs (`/logs`, Dashboard B)
 - `loading.tsx` → `LogsSkeleton`. `PageHeader` with Docs link `/docs#logs`.
-- Toolbar: `NativeSelect` (`w-48 max-sm:w-full`, keep the `sr-only` label), search (`flex-1 max-w-80 max-sm:max-w-none`, placeholder "Search the last 1000 lines…"), checkbox row "Refresh every 5s", Refresh outline button (spinning icon while loading) at the right.
+- Toolbar: `NativeSelect` (`w-48 max-sm:w-full`, keep the `sr-only` label), search (`flex-1 max-w-80 max-sm:max-w-none`, placeholder "Search the last 1000 lines…"), checkbox row "Refresh every 10s", Refresh outline button (spinning icon while loading) at the right.
 - When auto refresh is on, show `StatusIndicator tone="ready" label="Live"` next to the checkbox.
 - Error: `Alert tone="error" role="alert"`.
 - Viewer: `.log-surface rounded-lg shadow-border-small max-h-[70vh] min-h-[320px] overflow-auto py-3`, lines `p.log-line whitespace-pre-wrap break-all`. First load (no lines yet and loading): 14 skeleton line bars inside the viewer instead of "Loading…". Later loads keep the old lines visible. Empty: centred `text-muted-foreground font-sans` existing sentences.

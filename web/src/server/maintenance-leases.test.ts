@@ -31,3 +31,17 @@ it("makes the next scheduled run eligible one interval after start, not completi
     expect(await withMaintenanceLease("cadence", async () => "next", 60_000, 60_000)).toBe("next");
   } finally { vi.useRealTimers(); }
 });
+it("does not skip a pass when the schedule's timer fires slightly early", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const start = Date.parse("2026-11-13T00:00:00Z");
+    const run = () => withMaintenanceLease("timer", async () => "ran", 60_000, 60_000);
+    vi.setSystemTime(start);
+    expect(await run()).toBe("ran");
+    vi.setSystemTime(start + 50_000);
+    expect(await run()).toBeNull();
+    // setInterval and the clock round separately: Node on Linux often fires a millisecond short.
+    vi.setSystemTime(start + 59_999);
+    expect(await run()).toBe("ran");
+  } finally { vi.useRealTimers(); }
+});

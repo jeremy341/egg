@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { dockerTeardownLines, removeProject } from "@/server/deploy/remote";
+import { cleanupOwnedProject, dockerTeardownLines, removeProject } from "@/server/deploy/remote";
+
+describe("account and project cleanup", () => {
+  it("tears down the containers, images and network of this server's scope", () => {
+    const script = cleanupOwnedProject({ home: "/root", slug: "sample-app", units: [], unitDir: "/units", docker: true, scope: "ab12" });
+    expect(script).toContain("label=com.docker.compose.project=egg-sample-app-ab12");
+    expect(script).toContain("'^egg-sample-app-ab12(-pv-[0-9a-f]{8})?$'");
+    expect(script).toContain("'^egg-sample-app-ab12:'");
+    expect(script).toContain("docker network rm -- 'egg-sample-app-ab12_default'");
+  });
+});
 
 describe("dockerTeardownLines quoting", () => {
   it("quotes the compose label filter and the name-matching patterns", () => {

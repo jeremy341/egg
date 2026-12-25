@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
@@ -7,6 +7,7 @@ import {
   claimNextJob,
   countOrphanedJobs,
   recoverStaleJobs,
+  runClaimedJob,
   startWorker,
   type Job,
 } from "@/server/jobs";
@@ -86,6 +87,23 @@ describe("queue", () => {
     expect(first).toBeTruthy();
     const next = await claimNextJob("idle-worker");
     expect(next?.deploymentId).toBe(idle.id);
+  });
+
+  it("does not leave a deployment unfinished when its pipeline throws", async () => {
+    const dep = await queueDeploy(a.id);
+    const job = (await claimNextJob("w1"))!;
+    const spy = vi.spyOn(ctx.db, "select").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    try {
+      await runClaimedJob(job, {} as PipelineDeps);
+    } finally {
+      spy.mockRestore();
+    }
+    const row = await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, dep.id)).get();
+    expect(row?.state).toBe("error");
+    expect(row?.error).toBe("Egg hit an internal error while running this deployment. Deploy again.");
+    expect(row?.finishedAt).toBeInstanceOf(Date);
   });
 
   it("does not run a canceled deployment", async () => {

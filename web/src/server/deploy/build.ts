@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { lstat, readdir, statfs } from "node:fs/promises";
 import { devNull } from "node:os";
 import { Readable, Transform } from "node:stream";
@@ -178,6 +178,24 @@ type RunOptions = {
   signal?: AbortSignal;
 };
 
+/**
+ * Kill a child and whatever it started. Git transfers over HTTP in a helper process that keeps the
+ * output pipes open, so killing only git would leave the run waiting until the server hangs up.
+ */
+function killProcessTree(child: ChildProcess) {
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    const killed = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
+    if (killed.status !== 0) child.kill("SIGKILL");
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
+
 /** Spawn a process, stream its output by line, and resolve with the exit code. */
 export function runBuildProcess(
   command: string,
@@ -197,17 +215,17 @@ export function runBuildProcess(
       env: opts.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      // Its own process group, so that killProcessTree can reach the helpers too.
+      detached: process.platform !== "win32",
     });
     let timedOut = false;
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          child.kill("SIGKILL");
+          killProcessTree(child);
         }, opts.timeoutMs)
       : undefined;
-    const abort = () => {
-      child.kill("SIGKILL");
-    };
+    const abort = () => killProcessTree(child);
     opts.signal?.addEventListener("abort", abort, { once: true });
     const removeAbort = () => opts.signal?.removeEventListener("abort", abort);
 

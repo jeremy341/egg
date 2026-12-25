@@ -2105,7 +2105,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           title: "Follow it live",
           body: (
             <>
-              Tick <B>Refresh every 5s</B> to follow the log, so a “Live” marker appears and the page reads quietly
+              Tick <B>Refresh every 10s</B> to follow the log, so a “Live” marker appears and the page reads quietly
               in the background and adds only new lines at the bottom when older lines are on screen. Each refresh
               reads your container over SSH, so untick it when you stop watching, or press <B>Refresh</B> when you
               want to.
@@ -2163,7 +2163,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         ["Lines the API can be asked for", "1 to 1000", "Other numbers are clamped.", "app/api/projects/[id]/runtime-logs/route.ts"],
         ["Search text", "200 characters", "The rest is cut off.", "server/runtime-info.ts"],
         ["Reading the journal", "30 seconds", "“Could not read the logs from your container.” or a timeout message.", "server/runtime-info.ts"],
-        ["Automatic refresh", "Every 5 seconds", "Untick the box to stop.", "components/logs-view.tsx"],
+        ["Automatic refresh", "Every 10 seconds", "Untick the box to stop.", "components/logs-view.tsx"],
         ["Build log lines per deployment", "20,000", "“Further log output was dropped: this deployment reached its log limit.”", "server/deploy/logger.ts"],
         ["Length of one build log line", "4000 characters", "The rest of the line is cut off.", "server/deploy/logger.ts"],
         ["Build log lines loaded on a page", "1000", "A finished log shows its first 1000 lines.", "server/projects.ts"],

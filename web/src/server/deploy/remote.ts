@@ -197,6 +197,8 @@ export function activateProduction(args: {
   unitFile?: string | null;
   /** Unit content to restore if changing to this release cannot restart. */
   restoreUnitFile?: string | null;
+  /** The container the live service runs, when switching away from a container. */
+  stopContainer?: string;
 }) {
   const link = currentLink(args.home, args.slug);
   const target = releaseDir(args.home, args.slug, args.releaseId);
@@ -240,6 +242,11 @@ export function activateProduction(args: {
     prepareEnv +
     `ln -sfn ${shellQuote(target)} ${shellQuote(link + ".new")}\n` +
     `mv -Tf ${shellQuote(link + ".new")} ${shellQuote(link)}\n` +
+    // A container can outlive the service that ran it and keep answering on the port. Stopped, not
+    // removed: the service restored after a failed restart starts it again.
+    (args.stopContainer
+      ? `systemctl stop ${shellQuote(args.unit)} >/dev/null 2>&1 || true\ndocker stop -- ${shellQuote(args.stopContainer)} >/dev/null 2>&1 || true\n`
+      : "") +
     `if ! systemctl restart ${shellQuote(args.unit)}; then\n` +
     `  if [ -n "$old_link" ]; then ln -sfn "$old_link" ${shellQuote(link + ".new")} && mv -Tf ${shellQuote(link + ".new")} ${shellQuote(link)}; else rm -f ${shellQuote(link)}; fi\n` +
     restoreEnvLink +
@@ -371,11 +378,14 @@ export function pruneReleases(
     `  n=\${f##*/}; id=\${n%.buildenv}\n` +
     `  if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && [[ "$building" != *" $id "* ]]; then rm -f -- "$f"; echo "Removed a leftover build variables file"; fi\n` +
     `done\n` +
-    // The resolved Compose forms of a pruned release go with it.
+    // The resolved Compose forms of a pruned release go with it. A kept or live release
+    // keeps its own: rolling back to it reads them.
+    `composekeep=" ${safeKeep.join(" ")} ${safeBuilding.join(" ")} "\n` +
+    `composelive=$(readlink -- ${shellQuote(currentLink(home, slug))} 2>/dev/null || true)\n` +
     `for f in ${shellQuote(`${projectDir(home, slug)}/incoming`)}/*.compose.yaml ${shellQuote(`${projectDir(home, slug)}/incoming`)}/*.compose.json; do\n` +
     `  [ -e "$f" ] || [ -L "$f" ] || continue\n` +
     `  n=\${f##*/}; id=\${n%.compose.*}\n` +
-    `  if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && [[ "$building" != *" $id "* ]]; then rm -f -- "$f"; fi\n` +
+    `  if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && [[ "$composekeep" != *" $id "* ]] && [[ "\${composelive##*/}" != "$id" ]]; then rm -f -- "$f"; fi\n` +
     `done\n` +
     (unitDir ? migrateEnvCall(home, slug, unitDir) : "") +
     pruneEnvFiles +
@@ -506,7 +516,7 @@ export function cleanupOwnedProject(args: { home: string; slug: string; units: s
     }).join("") +
     `systemctl daemon-reload || exit 45\n` +
     // Containers, images and networks this project's names own. Volumes stay, with the warning below.
-    (args.docker ? dockerTeardownLines(args.slug) : ``) +
+    (args.docker ? dockerTeardownLines(args.slug, args.scope) : ``) +
     `if [ -d "$d" ]; then rm -rf -- "$d/releases" "$d/incoming" "$d/env"; rm -f -- "$d/current" "$d/current.new" "$d/current.env" "$d/current.env.new";\n${removeManagedDownloadCache(folder)}fi\n` +
     `echo 'EGG_CLEANUP_WARNING: Shared application data was preserved. Remove it manually only after making a backup.'\n`;
 }
@@ -691,7 +701,14 @@ export function dockerUpdateLimitsCommand(a: {
 }
 
 /** Create the replacement container before removing the old one, so failed activation preserves the live app. */
-export function dockerActivationScript(a: { unit: string; container: string; candidate: string; create: string }) {
+export function dockerActivationScript(a: {
+  unit: string;
+  container: string;
+  candidate: string;
+  create: string;
+  /** Marked current as a native switch does (not for previews): scheduled jobs and status checks read the links. */
+  release?: { home: string; slug: string; releaseId: string };
+}) {
   if (!DOCKER_NAME.test(a.container) || !DOCKER_NAME.test(a.candidate)) throw new Error("The container name is not valid.");
   // dockerCreateCommand() shell-quotes every argument, so the flag is emitted as '--name', not --name.
   // Matching the unquoted form silently no-ops and stages the live container's name instead of the
@@ -700,9 +717,18 @@ export function dockerActivationScript(a: { unit: string; container: string; can
   const candidateArg = `${shellQuote("--name")} ${shellQuote(a.candidate)}`;
   if (!a.create.includes(nameArg)) throw new Error("The create command does not stage a container name.");
   const createCandidate = a.create.replace(nameArg, candidateArg);
+  const point = (link: string, target: string) =>
+    `ln -sfn ${shellQuote(target)} ${shellQuote(`${link}.new`)}\nmv -Tf ${shellQuote(`${link}.new`)} ${shellQuote(link)}\n`;
+  const r = a.release;
+  const markCurrent = r
+    ? point(currentLink(r.home, r.slug), releaseDir(r.home, r.slug, r.releaseId)) +
+      point(currentEnvLink(r.home, r.slug), envFileOf(r.home, r.slug, r.releaseId))
+    : "";
   return (
     HEAD +
     `command -v docker >/dev/null 2>&1 || { echo "Docker is not available on this container." >&2; exit 1; }\n` +
+    // A switch that was interrupted can leave the candidate behind, and its name would block every later one.
+    `docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
     `if ! ${createCandidate} >/dev/null 2>&1; then\n` +
     `  echo "The image of this release could not create its container." >&2; exit 1;\n` +
     `fi\n` +
@@ -711,6 +737,7 @@ export function dockerActivationScript(a: { unit: string; container: string; can
     `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
     `  echo "The new container could not be swapped in, so the old one was kept." >&2; exit 1;\n` +
     `fi\n` +
+    markCurrent +
     `systemctl restart ${shellQuote(a.unit)} || { echo "The service did not restart." >&2; exit 1; }\n` +
     `echo "Switched to the new container and restarted"\n`
   );

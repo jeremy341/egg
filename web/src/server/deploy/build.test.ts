@@ -77,4 +77,22 @@ describe("runBuildProcess cancellation and timeouts", () => {
     await expect(run("setInterval(() => {}, 1000)", { timeoutMs: 50 }))
       .rejects.toThrow();
   });
+
+  it("also stops a helper that still holds the output, as git-remote-http does", async () => {
+    // Windows ties an attached helper to its parent, so it is detached there; elsewhere it stays in the group.
+    const helper = `const h = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"],
+      { stdio: "inherit", detached: process.platform === "win32" });
+      console.log(h.pid); setInterval(() => {}, 1000);`;
+    const controller = new AbortController();
+    let pid = 0;
+    await expect(run(helper, {
+      signal: controller.signal,
+      onLine: (line) => {
+        pid = Number(line);
+        controller.abort();
+      },
+    })).rejects.toThrow("canceled");
+    expect(pid).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5000 });
+  }, 30_000);
 });

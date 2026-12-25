@@ -390,6 +390,32 @@ async function getProbe(session: NestSession, server: ServerRow): Promise<NestPr
   return probe;
 }
 
+/** The ports a release's container publishes. A preview publishes only the first, on its own host port. */
+function portMappingsFor(project: Project, dep: Deployment) {
+  if (project.servicePorts === null && project.containerPort === null) return [];
+  return servicePortsForProject(project)
+    .filter((_, index) => dep.env !== "preview" || index === 0)
+    .map((port, index) => ({
+      hostPort: index === 0 ? dep.port : port.servicePort,
+      containerPort: port.containerPort,
+      protocol: port.protocol,
+    }))
+    .filter((port) => port.hostPort > 0);
+}
+
+/** What the service file of a container release runs. */
+const CONTAINER_UNIT = "exec docker start -a ";
+
+/** Going back re-creates a container, unless the project has only just left native mode and the live service was native. */
+function revertsToContainer(projectUsesDocker: boolean, previousUnitFile: string | null) {
+  return projectUsesDocker && (previousUnitFile === null || previousUnitFile.includes(CONTAINER_UNIT));
+}
+
+/** A container can outlive the `docker start -a` its service ran, and would keep the port from the native one. */
+function removeContainer(container: string) {
+  return `docker rm -f -- ${shellQuote(container)} >/dev/null 2>&1 || true\n`;
+}
+
 function unitPaths(project: Project, dep: Deployment, home: string, scope: string) {
   const preview = dep.env === "preview" ? { releaseId: dep.releaseId } : undefined;
   const unit = unitName(project.slug, preview, scope);
@@ -450,16 +476,13 @@ async function currentProduction(projectId: string, excludeId?: string) {
 
 async function markCurrent(projectId: string, deploymentId: string) {
   const db = await getDb();
+  // One statement, so a failure cannot leave the project with no current release at all.
   await db
     .update(schema.deployments)
-    .set({ isCurrent: false })
+    .set({ isCurrent: sql`${schema.deployments.id} = ${deploymentId}` })
     .where(
       and(eq(schema.deployments.projectId, projectId), eq(schema.deployments.env, "production"))
     );
-  await db
-    .update(schema.deployments)
-    .set({ isCurrent: true })
-    .where(eq(schema.deployments.id, deploymentId));
 }
 
 /**
@@ -600,8 +623,9 @@ export async function runDeployJob(
   let workDir: string | null = null;
   let session: NestSession | null = null;
   let previewUnitWritten = false;
-  // Set once the release folder exists, so a failure before the switch can remove the folder it built.
+  // Set once the build has handed over the release folder, so a failure before the switch can remove it.
   let releaseBuilt = false;
+  let remoteHome: string | null = null;
   let productionUnitWritten = false;
   let productionActivated = false;
   let activationBegun = false;
@@ -755,6 +779,7 @@ export async function runDeployJob(
     throwIfCanceled(signal);
     const probe = await getProbe(session, server);
     const home = probe.home;
+    remoteHome = home;
     const unitInfo = unitPaths(project, dep, home, scope);
     productionUnitName = unitInfo.unit;
     // Saved project ceilings apply to production deploys only; previews keep the server's.
@@ -770,15 +795,7 @@ export async function runDeployJob(
     const composeProject = remote.dockerComposeProjectName(project.slug, scope);
     const composePaths = composeConfigFiles(home, project.slug, dep.releaseId);
     const composeMode = project.deploymentMode === "compose";
-    const servicePorts = servicePortsForProject(project);
-    const deploymentPortMappings = project.servicePorts === null && project.containerPort === null ? [] : servicePorts
-      .filter((_, index) => dep.env !== "preview" || index === 0)
-      .map((port, index) => ({
-        hostPort: index === 0 ? dep.port : port.servicePort,
-        containerPort: port.containerPort,
-        protocol: port.protocol,
-      }))
-      .filter((port) => port.hostPort > 0);
+    const deploymentPortMappings = portMappingsFor(project, dep);
     // Registry credentials for the prebuilt Compose images. With none stored the
     // pull runs unauthenticated, exactly as it did before they existed.
     const registryAuth = composeMode ? await registryCredentialsForDeploy(project.id) : [];
@@ -792,6 +809,7 @@ export async function runDeployJob(
     // read from the resolved output after the unpack; they steer activation below.
     let composeAux: string[] = [];
     let composeVolumes: string[] = [];
+    let resolvedCompose: unknown;
 
     /** The `docker create` call for one release. Preview releases use the preview image tag. */
     const dockerCreateFor = (releaseId: string, envFile: string) =>
@@ -865,8 +883,7 @@ export async function runDeployJob(
 
     // Install and build in the new release folder, under a cap, while the running app keeps serving.
     // Docker modes build the image (or prepare the Compose stack) in the same scope and watchdog.
-    // From here a failure, or a cancel, can leave the folder behind, so the catch block removes it.
-    releaseBuilt = true;
+    // A build that fails or is canceled removes its own folder.
     await runContainerBuild({
       session,
       log,
@@ -924,6 +941,7 @@ export async function runDeployJob(
                   : ""),
               jsonPath: composePaths.json,
               steps: (json: unknown) => {
+                resolvedCompose = json;
                 const serviceName = project.composeService || PREBUILT_COMPOSE_SERVICE;
                 const validationInput = prebuiltImage
                   ? withoutMainComposeRestart(json, serviceName)
@@ -968,12 +986,9 @@ export async function runDeployJob(
       cache: dockerMode ? null : npmCachePlan({ enabled: project.buildCacheEnabled, env: dep.env, lockHash: "npmLockHash" in built ? built.npmLockHash ?? null : null, buildInstall: built.spec.buildInstall, remoteInstall: built.spec.remoteInstall }),
       npmLockHash: "npmLockHash" in built ? built.npmLockHash ?? null : null,
     });
+    // From here a failure, or a cancel, would leave the folder behind, so the catch block removes it.
+    releaseBuilt = true;
     if (prebuiltImage) {
-      const readCompose = await session.exec(`cat ${shellQuote(composePaths.json)}`, { signal });
-      if (readCompose.code !== 0 || !readCompose.stdout.trim()) throw new ContainerBuildError("The resolved Compose configuration could not be retained for rollback.");
-      let resolvedCompose: unknown;
-      try { resolvedCompose = JSON.parse(readCompose.stdout); }
-      catch { throw new ContainerBuildError("The resolved Compose configuration could not be read for rollback."); }
       const safeCompose = withoutMainComposeRestart(resolvedCompose, project.composeService || PREBUILT_COMPOSE_SERVICE);
       await session.writeFile(composePaths.json, `${JSON.stringify(safeCompose)}\n`, "644", { signal });
     }
@@ -1059,6 +1074,7 @@ export async function runDeployJob(
             container: dockerContainer,
             candidate: `${dockerContainer}-next`,
             create: dockerCreateFor(dep.releaseId, envFileOf(home, project.slug, dep.releaseId)),
+            release: { home, slug: project.slug, releaseId: dep.releaseId },
           })
         );
       } else {
@@ -1071,6 +1087,7 @@ export async function runDeployJob(
             unit: unitInfo.unit,
             unitDir: deps.unitDir,
             restoreUnitFile: previousUnitFile,
+            stopContainer: previousUnitFile?.includes(CONTAINER_UNIT) ? dockerContainer : undefined,
           })
         );
       }
@@ -1120,15 +1137,16 @@ export async function runDeployJob(
           session,
           log,
           "Reverting",
-          dockerMode
+          revertsToContainer(dockerMode, previousUnitFile)
             ? remote.dockerActivationScript({
                 unit: unitInfo.unit,
                 container: dockerContainer,
                 candidate: `${dockerContainer}-revert`,
                 // The previous release's image and variables file are kept with its folder.
                 create: dockerCreateFor(previous.releaseId, envFileOf(home, project.slug, previous.releaseId)),
+                release: { home, slug: project.slug, releaseId: previous.releaseId },
               })
-            : remote.activateProduction({
+            : (dockerMode ? removeContainer(dockerContainer) : "") + remote.activateProduction({
                 home,
                 slug: project.slug,
                 releaseId: previous.releaseId,
@@ -1164,7 +1182,9 @@ export async function runDeployJob(
     // The release is live: scan its image in the background. Preview images are
     // short-lived, so only production ones are scanned.
     if (dockerMode && dep.env === "production") void scanDeploymentImage(project, deploymentId, dockerImage);
-    await cleanup(session, log, project, home, deps.unitDir, dep.env === "production" ? dep.releaseId : (previous?.releaseId ?? null), scope);
+    // A failure while tidying up must not reach the handler below, which would remove the preview that is now live.
+    await cleanup(session, log, project, home, deps.unitDir, dep.env === "production" ? dep.releaseId : (previous?.releaseId ?? null), scope)
+      .catch((err: unknown) => log.warn(`The release is live, but older ones could not be tidied up: ${err instanceof Error ? err.message : String(err)}`));
     await log.flush();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1174,17 +1194,14 @@ export async function runDeployJob(
     // A built release that was never switched on is a folder nothing serves, and its sealed env file would stay
     // behind with it: remove it, or it fills the disk and blocks every later deploy's space check. A live release
     // is never touched here, and neither is one whose activation had already begun.
-    if (releaseBuilt && session && !activationBegun && !productionActivated && !previewUnitWritten) {
-      const home = (await getProbe(session, server).catch(() => null))?.home;
-      if (home) {
-        await session
-          .script(discardBuildScript({ home, slug: project.slug, releaseId: dep.releaseId }), { timeoutMs: 60_000 })
-          .catch(() => {});
-      }
+    if (releaseBuilt && session && remoteHome && !activationBegun && !productionActivated && !previewUnitWritten) {
+      await session
+        .script(discardBuildScript({ home: remoteHome, slug: project.slug, releaseId: dep.releaseId }), { timeoutMs: 60_000 })
+        .catch(() => {});
     }
     if (previewUnitWritten && session) {
       // A preview that did not come up must not stay behind as an enabled, restarting service.
-      const home = (await getProbe(session, server).catch(() => null))?.home;
+      const home = remoteHome;
       if (home) {
         const removed = await session
           .script(
@@ -1299,68 +1316,40 @@ export async function runRollbackJob(
     await assertOwnerHasNotStopped(project.id);
     if (!(await beginActivation(deploymentId))) throw new DeployError("The rollback was canceled before activation.");
     activationBegun = true;
-    // Compose releases need their network and named volumes re-derived from the
-    // stored resolved form instead of being assumed to be defaults. The same
-    // helper is used for the rollback target and for the release restored when
-    // that target does not come back healthy.
-    const composeCreateExtras = async (releaseId: string, required: boolean) => {
-        if (project.deploymentMode !== "compose") return {};
-        const paths = composeConfigFiles(home, project.slug, releaseId);
-        const read = await session!.exec(`cat ${shellQuote(paths.json)}`, { signal });
-        if (read.code !== 0) {
-          if (required) throw new DeployError("The Compose form of that release is no longer on your server. Deploy the branch again instead.");
-          return {};
-        }
-        let json: unknown;
-        try {
-          json = JSON.parse(read.stdout);
-          const parsed = validateResolvedCompose(json, {
-            service: project.composeService ?? "",
-            containerPort: project.containerPort ?? null,
-            project: composeProject,
-          });
-          if (parsed.errors.length > 0) {
-            if (required) throw new DeployError("The Compose form of that release could not be read. Deploy the branch again instead.");
-            return {};
-          }
+    // A Compose release's aux services, network and named volumes come from its stored resolved form.
+    const composeRelease = async (releaseId: string) => {
+      if (project.deploymentMode !== "compose") return { aux: [] as string[], extras: {} };
+      const read = await session!.exec(`cat ${shellQuote(composeConfigFiles(home, project.slug, releaseId).json)}`, { signal });
+      if (read.code !== 0) throw new DeployError("The Compose form of that release is no longer on your server. Deploy the branch again instead.");
+      try {
+        const json: unknown = JSON.parse(read.stdout);
+        const parsed = validateResolvedCompose(json, {
+          service: project.composeService ?? "",
+          containerPort: project.containerPort ?? null,
+          project: composeProject,
+        });
+        if (parsed.errors.length === 0) {
           return {
-            network: `${composeProject}_default`,
-            volumes: composeMainVolumes(json, project.composeService ?? "", composeProject),
+            aux: parsed.aux,
+            extras: { network: `${composeProject}_default`, volumes: composeMainVolumes(json, project.composeService ?? "", composeProject) },
           };
-        } catch (e) {
-          if (e instanceof DeployError) throw e;
-          if (required) throw new DeployError("The Compose form of that release could not be read. Deploy the branch again instead.");
-          return {};
         }
-      };
-      if (dockerMode) {
+      } catch {
+        /* reported below */
+      }
+      throw new DeployError("The Compose form of that release could not be read. Deploy the branch again instead.");
+    };
+    if (dockerMode) {
       // The release folder and its image are kept together, so a rollback re-creates the
       // container from the same image and restarts the unit over it.
-      if (project.deploymentMode === "compose") {
-        const composePaths = composeConfigFiles(home, project.slug, dep.releaseId);
-        const readAux = await session.exec(`cat ${shellQuote(composePaths.json)}`);
-        if (readAux.code !== 0) {
-          throw new DeployError("The Compose form of that release is no longer on your server. Deploy the branch again instead.");
-        }
-        let aux: string[] = [];
-        try {
-          aux = validateResolvedCompose(JSON.parse(readAux.stdout), {
-            service: project.composeService ?? "",
-            containerPort: project.containerPort ?? null,
-            project: composeProject,
-          }).aux;
-        } catch {
-          throw new DeployError("The Compose form of that release could not be read. Deploy the branch again instead.");
-        }
-        if (aux.length > 0) {
-          await runRemoteScript(
-            session, log, "Starting the Compose services",
-            remote.dockerComposeUpScript({ composeFile: composePaths.canonical, project: composeProject, services: aux }),
-            300_000
-          );
-        }
+      const target = await composeRelease(dep.releaseId);
+      if (target.aux.length > 0) {
+        await runRemoteScript(
+          session, log, "Starting the Compose services",
+          remote.dockerComposeUpScript({ composeFile: composeConfigFiles(home, project.slug, dep.releaseId).canonical, project: composeProject, services: target.aux }),
+          300_000
+        );
       }
-      const createExtras = await composeCreateExtras(dep.releaseId, true);
       const container = remote.dockerContainerName(project.slug, undefined, scope);
       await runRemoteScript(
         session,
@@ -1370,19 +1359,21 @@ export async function runRollbackJob(
           unit,
           container,
           candidate: `${container}-back`,
+          release: { home, slug: project.slug, releaseId: dep.releaseId },
           create: remote.dockerCreateCommand({
             container,
             image: remote.dockerImageTag(project.slug, dep.releaseId, false, scope),
             envFile: envFileOf(home, project.slug, dep.releaseId),
             hostPort: dep.port === 0 ? null : dep.port,
             containerPort: project.containerPort ?? null,
+            portMappings: portMappingsFor(project, dep),
             memoryMb: appMemoryMb(probe.memTotalMb ?? undefined, projectLimits.memoryLimitMb),
             cpus: Math.min(
               Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
               projectLimits.cpuCores ?? Number.POSITIVE_INFINITY
             ),
             pidsLimit: 512,
-            ...createExtras,
+            ...target.extras,
           }),
         })
       );
@@ -1398,6 +1389,7 @@ export async function runRollbackJob(
           unit,
           unitDir: deps.unitDir,
           restoreUnitFile: previousUnitFile,
+          stopContainer: previousUnitFile?.includes(CONTAINER_UNIT) ? remote.dockerContainerName(project.slug, undefined, scope) : undefined,
         })
       );
     }
@@ -1411,19 +1403,21 @@ export async function runRollbackJob(
           session,
           log,
           "Restoring",
-          dockerMode
+          revertsToContainer(dockerMode, previousUnitFile)
             ? remote.dockerActivationScript({
                 unit,
                 container: remote.dockerContainerName(project.slug, undefined, scope),
                 candidate: `${remote.dockerContainerName(project.slug, undefined, scope)}-restore`,
+                release: { home, slug: project.slug, releaseId: previous.releaseId },
                 create: await (async () => {
-                  const restoreExtras = await composeCreateExtras(previous.releaseId, false);
+                  const restoreExtras = await composeRelease(previous.releaseId).then((r) => r.extras, () => ({}));
                   return remote.dockerCreateCommand({
                     container: remote.dockerContainerName(project.slug, undefined, scope),
                     image: remote.dockerImageTag(project.slug, previous.releaseId, false, scope),
                     envFile: envFileOf(home, project.slug, previous.releaseId),
                     hostPort: dep.port === 0 ? null : dep.port,
                     containerPort: project.containerPort ?? null,
+                    portMappings: portMappingsFor(project, dep),
                     memoryMb: appMemoryMb(probe.memTotalMb ?? undefined, projectLimits.memoryLimitMb),
                     cpus: Math.min(
                       Math.max(0.5, Number(probe.cpus ?? reportedCpus(server.probe) ?? 1) - 0.5),
@@ -1434,7 +1428,7 @@ export async function runRollbackJob(
                   });
                 })(),
               })
-            : remote.activateProduction({
+            : (dockerMode ? removeContainer(remote.dockerContainerName(project.slug, undefined, scope)) : "") + remote.activateProduction({
                 home,
                 slug: project.slug,
                 releaseId: previous.releaseId,

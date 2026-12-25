@@ -47,6 +47,7 @@ import { GET, POST } from "@/app/api/deployments/[id]/lifecycle/route";
 import { audit } from "@/server/audit";
 import { deploymentVolumes, lifecycleScript, operateDeployment } from "@/server/deploy/lifecycle";
 import { serverDiscriminator } from "@/server/deploy/layout";
+import { probeSession } from "@/server/ssh/probe";
 
 beforeEach(() => {
   state.deployment = { id: "dep", env: "production", state: "ready", isCurrent: true, cleanedUp: false };
@@ -85,6 +86,12 @@ describe("deployment lifecycle access", () => {
     state.deployment = { ...state.deployment, isCurrent: false };
     await expect(deploymentVolumes("owner", "dep")).rejects.toMatchObject({ status: 409 });
     expect(state.session.script).not.toHaveBeenCalled();
+  });
+
+  it("sends an action as a single command, without probing the container first", async () => {
+    await operateDeployment("owner", "dep", { action: "restart" });
+    expect(probeSession).not.toHaveBeenCalled();
+    expect(state.session.script).toHaveBeenCalledOnce();
   });
 
   it("runs the requested action and returns project-scoped volume names", async () => {

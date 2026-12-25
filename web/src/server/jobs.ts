@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
@@ -23,6 +23,9 @@ const STALE_AFTER_MS = 60_000;
  * workers claiming different jobs for the same project. */
 export async function claimNextJob(workerId: string): Promise<Job | null> {
   const db = await getDb();
+  // Polled every second. An UPDATE takes SQLite's write lock even when it matches nothing, so look first.
+  const queued = await db.select({ id: schema.jobs.id }).from(schema.jobs).where(eq(schema.jobs.state, "queued")).limit(1).get();
+  if (!queued) return null;
   const now = new Date();
   const claimed = await db
     .update(schema.jobs)
@@ -179,10 +182,19 @@ export async function runClaimedJob(job: Job, deps: PipelineDeps = defaultDeps()
     await db.update(schema.jobs).set({ state: "done" }).where(and(eq(schema.jobs.id, job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, lockOwner)));
   } catch (err) {
     try {
-      await db
+      const failed = await db
         .update(schema.jobs)
         .set({ state: "failed", error: String((err as Error)?.message ?? err).slice(0, 500) })
-        .where(and(eq(schema.jobs.id, job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, lockOwner)));
+        .where(and(eq(schema.jobs.id, job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, lockOwner)))
+        .returning({ id: schema.jobs.id });
+      // The pipeline records its own failures. One that escapes it would otherwise leave the
+      // deployment unfinished for ever, with monitoring and deploy hooks waiting on it.
+      if (failed.length > 0) {
+        await db
+          .update(schema.deployments)
+          .set({ state: "error", error: "Egg hit an internal error while running this deployment. Deploy again.", finishedAt: new Date() })
+          .where(and(eq(schema.deployments.id, job.deploymentId), inArray(schema.deployments.state, ["queued", "building", "deploying"])));
+      }
     } catch (dbErr) {
       // The failure could not be recorded. Rethrow so the worker logs it and
       // the stale-lease flow takes over, instead of losing the job silently.

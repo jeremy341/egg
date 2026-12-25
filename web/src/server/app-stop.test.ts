@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq, ne } from "drizzle-orm";
+import { eq, ne, sql } from "drizzle-orm";
 import { apiUpdateDeploymentHealthCheck } from "@/server/api-v1-deployments";
 import { upsertUser } from "@/server/auth/session";
 import { newId, sha256Hex } from "@/server/crypto";
@@ -105,6 +105,8 @@ describe("stopping an app on purpose", () => {
   it("stops the service for good, remembers it, and keeps every setting", async () => {
     const before = await project();
     await operateDeployment(userId, deploymentId, { action: "stop" });
+    // One round trip to the container, not a probe followed by the action.
+    expect(scripts).toHaveLength(1);
     const script = scripts.find(isStop)!;
     expect(script).toContain(`systemctl stop '${unit}'`);
     expect(script).toContain(`systemctl disable '${unit}'`);
@@ -223,6 +225,17 @@ describe("health check settings", () => {
     await runMonitorPass(fail, at(600));
     expect(scripts.filter(isCheck)).toEqual([]);
     expect(await ctx.db.select().from(schema.usageSamples)).toHaveLength(1);
+  });
+
+  it("does not rewrite the app's state when a check finds it as before", async () => {
+    await ctx.db.run(sql`create trigger no_state_write before update of monitor_state on projects
+      begin select raise(abort, 'monitor state rewritten'); end`);
+    try {
+      await runMonitorPass(fail, T0);
+    } finally {
+      await ctx.db.run(sql`drop trigger no_state_write`);
+    }
+    expect(scripts.filter(isCheck)).toHaveLength(1);
   });
 
   it("leaves an app without an interval to the regular pass", async () => {

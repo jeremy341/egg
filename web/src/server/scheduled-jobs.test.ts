@@ -216,6 +216,12 @@ sed -i 's|EnvironmentFile=${projectDir}/current.env|EnvironmentFile=${projectDir
     expect(status).toMatchObject({ id: job.id, state: "never", armed: true, lastEndedAt: null });
   });
 
+  it("reads job statuses with a single command on the container", async () => {
+    const before = mock.commands.length;
+    await fetchJobStatuses(userId, project.id);
+    expect(mock.commands.length - before).toBe(1);
+  });
+
   it("runs a job on demand and keeps its output and result", async () => {
     const [job] = await listJobs(userId, project.id);
     await runJob(userId, project.id, job.id);
@@ -446,6 +452,12 @@ describe("scheduled job commit races", () => {
     resetConfigForTests();
     await mock.stop();
     await ctx.cleanup();
+  });
+
+  it("reads every job's status in one command", async () => {
+    await addJob("Status only");
+    await fetchJobStatuses(userId, project.id);
+    expect(scripts).toHaveLength(1);
   });
 
   it("does not commit an update whose row changed during the remote install", async () => {

@@ -67,6 +67,31 @@ describe("durable cleanup requests", () => {
     expect((await getCleanupStatus(userId, job.id)).state).toBe("draining");
   });
 
+  it("leaves no lease heartbeat running when reading the cleanup's items fails", async () => {
+    const job = await requestProjectCleanup(userId, project.id);
+    await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
+    const select = ctx.db.select.bind(ctx.db);
+    const spy = vi.spyOn(ctx.db, "select").mockImplementation(((...args: Parameters<typeof select>) => {
+      const builder = select(...args);
+      const from = builder.from.bind(builder);
+      builder.from = ((table: Parameters<typeof from>[0]) => {
+        if (table === schema.cleanupItems) throw new Error("database is locked");
+        return from(table);
+      }) as typeof builder.from;
+      return builder;
+    }) as typeof ctx.db.select);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await runCleanupOnce({ connect: vi.fn(), closeTerminals: async () => {}, unitDir: "/tmp/units" });
+      // A heartbeat left behind would renew the lease for ever, so the cleanup could never be retried.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      spy.mockRestore();
+    }
+    expect(await getCleanupStatus(userId, job.id)).toMatchObject({ state: "failed", error: "database is locked" });
+  });
+
   it("does not delete a user's data or call GitHub uninstall on failed account cleanup", async () => {
     const job = await requestAccountCleanup(userId, "Cleanup User", "Cleanup User");
     await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));

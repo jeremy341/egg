@@ -191,15 +191,12 @@ function upstream(err: SshError): HttpError {
 async function onContainer<T>(
   userId: string,
   projectId: string,
-  fn: (ctx: { project: ProjectRow; session: NestSession; home: string; scope: string }) => Promise<T>
+  fn: (ctx: { project: ProjectRow; session: NestSession; scope: string }) => Promise<T>
 ): Promise<T> {
   const project = await getProjectForUser(userId, projectId);
   const server = await getServerForUser(userId, project.serverId);
   try {
-    return await withServerSession(server, async (session) => {
-      const probe = await probeSession(session);
-      return fn({ project, session, home: probe.home, scope: serverDiscriminator(server.id) });
-    });
+    return await withServerSession(server, (session) => fn({ project, session, scope: serverDiscriminator(server.id) }));
   } catch (err) {
     if (err instanceof SshError) throw upstream(err);
     throw err;
@@ -588,7 +585,9 @@ async function install(
   const schedule = scheduleOrThrow(row.schedule);
   const timeZone = timeZoneOrThrow(row.timeZone || "UTC");
   const steps = jobSteps(row);
-  await onContainer(userId, projectId, async ({ project, session, home, scope }) => {
+  await onContainer(userId, projectId, async ({ project, session, scope }) => {
+    // Only the unit files need the home folder; other actions skip that round trip.
+    const { home } = await probeSession(session);
     const res = await session.script(
       installJob({
         home,

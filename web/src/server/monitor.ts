@@ -558,14 +558,17 @@ async function checkServer(
       isHealthy(status, p.alertSlowMs),
       p.alertFailures
     );
-    await db
-      .update(schema.projects)
-      .set({
-        monitorState: next.state,
-        monitorFailures: next.failures,
-        ...(next.change ? { monitorSince: now } : {}),
-      })
-      .where(eq(schema.projects.id, p.id));
+    // A healthy app reads the same as last time, and each write holds SQLite's write lock.
+    if (next.state !== p.monitorState || next.failures !== p.monitorFailures) {
+      await db
+        .update(schema.projects)
+        .set({
+          monitorState: next.state,
+          monitorFailures: next.failures,
+          ...(next.change ? { monitorSince: now } : {}),
+        })
+        .where(eq(schema.projects.id, p.id));
+    }
     // The public status page keeps its data for 60 seconds; a change of state should not wait.
     if (next.change || next.state !== p.monitorState) await invalidateStatusPage(p.statusKey);
     if (next.change) {
@@ -610,6 +613,8 @@ export async function runMonitorPass(onError?: (err: unknown) => void, now?: Dat
 
 /** Check the projects whose own interval has passed. Returns how many were due. */
 export async function runHealthPass(onError?: (err: unknown) => void, now = new Date()): Promise<number> {
+  // Nothing due is the usual answer, and finding that out should not take the write lock twice for a lease.
+  if ((await checkable(null, now)).length === 0) return 0;
   return (await withMaintenanceLease("health-checks", () => runOwnedHealthPass(onError, now))) ?? 0;
 }
 

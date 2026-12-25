@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { envForDeployment, mergeEnvForDeployment, runDeployJob, runRollbackJob, type PipelineDeps } from "@/server/deploy/pipeline";
@@ -423,6 +423,28 @@ describe.skipIf(!linuxTestHostAvailable())("deploy state races", () => {
     expect(row?.cleanedUp).toBe(!removalFails);
     expect(await sh(`test -d "$HOME/.egg/demo-app/releases/${dep.releaseId}" && echo exists || echo absent`)).toBe(removalFails ? "exists" : "absent");
     await ctx.db.update(schema.jobs).set({ state: "done" }).where(eq(schema.jobs.deploymentId, dep.id));
+  }, DEPLOY_LOOP_TIMEOUT);
+
+  it("keeps a live preview when tidying up older ones fails afterwards", async () => {
+    files = nodeApp("older-a");
+    await deploy("tidy/a");
+    files = nodeApp("older-b");
+    await deploy("tidy/b");
+    files = nodeApp("stays-up");
+    const dep = await deployBranch(userId, project.id, "tidy/c");
+    // Recording an older preview as removed hits a locked database, after the new one is already live.
+    await ctx.db.run(sql.raw(
+      `CREATE TRIGGER egg_test_lock BEFORE UPDATE OF cleaned_up ON deployments WHEN old.id <> '${dep.id}' BEGIN SELECT RAISE(ABORT, 'database is locked'); END`
+    ));
+    try {
+      await runDeployJob(dep.id, deps);
+    } finally {
+      await ctx.db.run(sql`DROP TRIGGER egg_test_lock`);
+    }
+    const row = await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, dep.id)).get();
+    expect(row?.state, row?.error ?? "").toBe("ready");
+    expect(row?.cleanedUp).toBe(false);
+    expect(await answer(row!.port)).toBe("stays-up:hello-secret-value");
   }, DEPLOY_LOOP_TIMEOUT);
 
   it("does not deploy, or revive, a deployment that was canceled while it was building", async () => {

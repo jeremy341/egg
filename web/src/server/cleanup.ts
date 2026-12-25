@@ -414,6 +414,10 @@ function extractWarnings(output: string) {
 
 async function claimCleanup(workerId: string, now: Date) {
   const db = await getDb();
+  // Polled every few seconds. An UPDATE takes SQLite's write lock even when it matches nothing, so look first.
+  const draining = await db.select({ id: schema.cleanupJobs.id }).from(schema.cleanupJobs)
+    .where(eq(schema.cleanupJobs.state, "draining")).limit(1).get();
+  if (!draining) return null;
   const leaseUntil = new Date(now.getTime() + CLEANUP_LEASE_MS);
   const claimed = await db.update(schema.cleanupJobs).set({
     state: "running", step: "starting", leaseOwner: workerId, leaseUntil,
@@ -470,9 +474,10 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
     void db.update(schema.cleanupJobs).set({ leaseUntil: new Date(Date.now() + CLEANUP_LEASE_MS), updatedAt: new Date() })
       .where(and(eq(schema.cleanupJobs.id, job.id), eq(schema.cleanupJobs.leaseOwner, workerId))).catch(() => {});
   }, 30_000);
-  const items = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.cleanupJobId, job.id));
   const failures: string[] = [];
   try {
+    // Inside the try: the heartbeat must stop, and the job fail, if this read throws.
+    const items = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.cleanupJobId, job.id));
     if (job.scope === "account") {
       await assertAccountErasureAllowed(db, job.userId);
       await deps.closeTerminals(job.userId);
