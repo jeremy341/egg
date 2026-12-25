@@ -14,15 +14,33 @@
 // printed, and if a server echoes it back, it is replaced by [hidden].
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
-import { accountArchiveSize, buildTarArgs, diffLogLines, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
+import { accountArchiveSize, diffLogLines, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
 
 const FINAL_STATES = new Set(["ready", "error", "canceled"]);
 const POLL_MS = 2000;
+// Node stops waiting for an answer, and Egg for a request body, after five minutes.
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 // ---------------------------------------------------------------------- usage
 
@@ -481,18 +499,39 @@ async function projectId(nest, slugOrId) {
   return (await findProject(nest, slugOrId)).id;
 }
 
-/** Yield included regular-file sizes, pruning ignored directories before descending. */
-function* includedFileSizes(root, patterns) {
-  function* walk(directory, relative) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = relative ? `${relative}/${entry.name}` : entry.name;
-      if (isIgnoredPath(path, patterns)) continue;
-      const absolute = join(directory, entry.name);
-      if (entry.isDirectory()) yield* walk(absolute, path);
-      else if (entry.isFile()) yield statSync(absolute).size;
+/** Everything under root that is not ignored, each folder before what is in it. */
+function* includedEntries(root, patterns, relative = "") {
+  for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
+    const path = relative ? `${relative}/${entry.name}` : entry.name;
+    if (isIgnoredPath(path, patterns)) continue;
+    yield { path, entry };
+    if (entry.isDirectory()) yield* includedEntries(root, patterns, path);
+  }
+}
+
+/** Copy exactly these entries to `stage`, so tar never has to interpret an ignore pattern itself. */
+function stageEntries(root, entries, stage) {
+  const makeFolder = (from, to) => {
+    mkdirSync(to);
+    chmodSync(to, statSync(from).mode | 0o700);
+  };
+  makeFolder(root, stage);
+  for (const { path, entry } of entries) {
+    const from = join(root, path);
+    const to = join(stage, path);
+    if (entry.isDirectory()) makeFolder(from, to);
+    else if (entry.isSymbolicLink()) {
+      try {
+        symlinkSync(readlinkSync(from), to);
+      } catch (error) {
+        throw new Failure(`Could not copy the link ${clean(path)} (${error.code}). Add it to .eggignore and try again.`);
+      }
+    } else if (entry.isFile()) {
+      copyFileSync(from, to);
+      const { atime, mtime } = statSync(from);
+      utimesSync(to, atime, mtime);
     }
   }
-  yield* walk(root, "");
 }
 
 function eggignorePatterns(root) {
@@ -509,12 +548,29 @@ function archiveTooLargeMessage() {
 }
 
 async function createTarGzip(root, patterns) {
-  const accounting = accountArchiveSize(includedFileSizes(root, patterns));
-  if (accounting.exceedsLimit) throw new Failure(archiveTooLargeMessage());
+  const entries = [];
+  function* sizes() {
+    for (const item of includedEntries(root, patterns)) {
+      entries.push(item);
+      if (item.entry.isFile()) yield statSync(join(root, item.path)).size;
+    }
+  }
+  if (accountArchiveSize(sizes()).exceedsLimit) throw new Failure(archiveTooLargeMessage());
 
-  const args = buildTarArgs(patterns);
+  // mkdtemp makes the folder readable by this user only.
+  const temporary = mkdtempSync(join(tmpdir(), "egg-up-"));
+  try {
+    const stage = join(temporary, "source");
+    stageEntries(root, entries, stage);
+    return await tarFolder(stage);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+function tarFolder(folder) {
   return new Promise((resolve, reject) => {
-    const child = spawn("tar", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn("tar", ["-czf", "-", "."], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const chunks = [];
     const errorChunks = [];
     let bytes = 0;
@@ -550,12 +606,12 @@ async function createTarGzip(root, patterns) {
   });
 }
 
-async function sendArchive(deps, projectIdValue, archive) {
+async function sendArchive(deps, project, archive) {
   const fetch = deps.fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
   if (!fetch) throw new Failure("No fetch is available here to upload the archive.");
   const root = String(deps.baseUrl ?? "").trim().replace(/\/+$/, "").replace(/\/api\/v1$/, "");
-  const url = `${root}/api/v1/projects/${encodeURIComponent(projectIdValue)}/deploy-archive`;
-  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const url = `${root}/api/v1/projects/${encodeURIComponent(project.id)}/deploy-archive`;
+  const timeoutMs = deps.timeoutMs ?? UPLOAD_TIMEOUT_MS;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let response;
@@ -574,7 +630,11 @@ async function sendArchive(deps, projectIdValue, archive) {
     text = await response.text();
   } catch {
     const timedOut = controller?.signal.aborted === true;
-    throw new Failure(timedOut ? `No answer within ${Math.round(timeoutMs / 1000)} seconds.` : "Could not reach Egg.");
+    throw new Failure(
+      timedOut
+        ? `No answer within ${Math.round(timeoutMs / 1000)} seconds. Egg may still have queued it: check egg deployments list ${project.slug} before trying again.`
+        : "Could not reach Egg."
+    );
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -609,7 +669,7 @@ async function uploadProjectArchive(nest, projectReference, flags, out, deps, fa
   const root = process.cwd();
   const patterns = eggignorePatterns(root);
   const archive = await createTarGzip(root, patterns);
-  const { deploymentId } = await sendArchive(deps, project.id, archive);
+  const { deploymentId } = await sendArchive(deps, project, archive);
   if (flags.json) return out(json({ deploymentId }));
 
   out(`Queued deployment ${clean(deploymentId)}.\n`);

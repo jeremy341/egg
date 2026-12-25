@@ -798,7 +798,7 @@ Do not save the production values as repository secrets: a workflow edited on an
 
 Run `egg up my-app` from the folder you want to send to an existing project. The folder does not need a Git remote. `egg upload my-app` is an alias.
 
-Egg skips paths matched by the project's `.eggignore`-style rules. It sends a gzipped tar archive as the raw `application/gzip` body to `POST /api/v1/projects/{projectId}/deploy-archive`. The body can be up to 64 MiB. The endpoint returns `201` with `{ "deploymentId": "..." }` and requires a bearer token with `projects:write`.
+Egg never sends `.git`, `node_modules`, `.env` or `.env.*` files; names ending in `.example`, `.sample`, `.template` or `.dist` are sent. Set variables with `egg env set` instead. It also skips paths matched by the folder's `.eggignore`: one name or path per line, with `*`, `**`, `?` and `[...]` wildcards. A line matches at any depth unless it starts with `/`; `!` is not supported. It sends a gzipped tar archive as the raw `application/gzip` body to `POST /api/v1/projects/{projectId}/deploy-archive`. The body can be up to 64 MiB. The endpoint returns `201` with `{ "deploymentId": "..." }` and requires a bearer token with `projects:write`.
 
 Projects configured to build on GitHub Actions or to deploy a prebuilt Compose image return `409`; an oversized archive returns `413`. An archive records no commit SHA. It is source, so Egg keeps the project's install, build, and start commands. The CLI then follows the build log.
 

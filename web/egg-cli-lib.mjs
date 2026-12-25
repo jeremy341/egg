@@ -1,6 +1,6 @@
 export const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
-/** Read the supported small .eggignore subset: trimmed names and * wildcards. */
+/** Read the supported small .eggignore subset: trimmed names and paths with *, ** and ? wildcards. */
 export function parseEggignore(contents = "") {
   return String(contents)
     .replace(/^\uFEFF/, "")
@@ -17,31 +17,39 @@ function normalizedPath(value) {
     .replace(/\/+$/, "");
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** `.env` and `.env.<anything>`, except the files that only show which names to set. */
+function isEnvFile(name) {
+  return /^\.env(\..*)?$/i.test(name) && !/\.(example|sample|template|dist)$/i.test(name);
 }
 
-function patternRegex(pattern) {
-  const source = pattern.split("*").map(escapeRegex).join("[^/]*");
-  return new RegExp(`^${source}$`);
+/**
+ * A pattern matches a file or folder of that name or path at any depth, and everything in it.
+ * A leading slash limits it to the top folder.
+ */
+function patternRegex(rawPattern) {
+  const anyDepth = /^(\.?[\\/])?(\*\*[\\/])+/;
+  const rootOnly = /^[\\/]/.test(rawPattern) && !anyDepth.test(rawPattern);
+  const pattern = normalizedPath(rawPattern).replace(anyDepth, "");
+  if (!pattern || pattern.startsWith("#")) return null;
+  const source = pattern.replace(/\/\*\*\/|\*\*|\*|\?|\[([!^]?)([^\]/]+)\]|[.+^${}()|[\]\\]/g, (token, negate, set) => {
+    if (token === "/**/") return "/(?:.*/)?";
+    if (token === "**") return ".*";
+    if (token === "*") return rootOnly ? "[^/]*" : ".*";
+    if (token === "?") return "[^/]";
+    if (set !== undefined) return `[${negate ? "^" : ""}${set.replace(/[\\^]/g, "\\$&")}]`;
+    return `\\${token}`;
+  });
+  return new RegExp(`${rootOnly ? "^" : "(?:^|/)"}${source}(?:/|$)`);
 }
 
-/** Match built-in exclusions and .eggignore names against a relative path. */
+/** Match built-in exclusions and .eggignore patterns against a relative path. */
 export function isIgnoredPath(path, patterns = []) {
   const relative = normalizedPath(path);
   if (!relative) return false;
   const segments = relative.split("/");
-  if (segments.some((segment) => segment === ".git" || segment === "node_modules")) return true;
+  if (segments.some((segment) => segment === ".git" || segment === "node_modules" || isEnvFile(segment))) return true;
 
-  for (const rawPattern of patterns) {
-    const pattern = normalizedPath(rawPattern);
-    if (!pattern || pattern.startsWith("#")) continue;
-    const matches = patternRegex(pattern);
-    if (pattern.includes("/") ? matches.test(relative) : segments.some((segment) => matches.test(segment))) {
-      return true;
-    }
-  }
-  return false;
+  return patterns.some((pattern) => patternRegex(pattern)?.test(relative) === true);
 }
 
 /** Count file bytes and stop as soon as the configured archive source limit is crossed. */
@@ -54,21 +62,6 @@ export function accountArchiveSize(entries, maxBytes = MAX_ARCHIVE_BYTES) {
     if (bytes > maxBytes) return { bytes, exceedsLimit: true };
   }
   return { bytes, exceedsLimit: false };
-}
-
-/** Arguments for tar writing a gzip archive to stdout with no shell interpolation. */
-export function buildTarArgs(patterns = []) {
-  const custom = patterns
-    .map((pattern) => String(pattern).trim())
-    .filter((pattern) => pattern.length > 0 && !pattern.startsWith("#"));
-  return [
-    "-czf",
-    "-",
-    "--exclude=.git",
-    "--exclude=node_modules",
-    ...custom.map((pattern) => `--exclude=${pattern}`),
-    ".",
-  ];
 }
 
 /** Return the tail of a new snapshot after its longest overlap with the old tail. */
