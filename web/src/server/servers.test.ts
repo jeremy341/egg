@@ -327,6 +327,41 @@ describe("disconnecting a server", () => {
   });
 });
 
+describe("disconnecting a server that holds databases", () => {
+  async function serverWithDatabase(name: string) {
+    const owner = (await upsertUser({ id: name, name, email: null, slackId: null })).id;
+    const server = await createServer(owner, name);
+    await ctx.db.insert(schema.databases).values({
+      id: `db-${name}`, userId: owner, serverId: server.id, name: "data", engine: "postgres", version: "17",
+      passwordEnc: "sealed-password", hostPort: 15432, envName: "DATABASE_URL", state: "running",
+      createdAt: new Date(), updatedAt: new Date(),
+    });
+    return { owner, server };
+  }
+  const databaseRow = (name: string) => ctx.db.select().from(schema.databases).where(eq(schema.databases.id, `db-${name}`)).get();
+
+  it("keeps the database record and its password when the server has no apps", async () => {
+    const { owner, server } = await serverWithDatabase("db-only");
+    await deleteServer(owner, server.id);
+    expect(await databaseRow("db-only")).toMatchObject({ passwordEnc: "sealed-password", serverId: server.id });
+    expect((await getServerForUser(owner, server.id)).status).toBe("disconnected");
+    // Connecting the same account again brings the database back under management.
+    expect((await createServer(owner, "db-only")).id).toBe(server.id);
+  });
+
+  it("deletes the apps when asked, but still keeps the databases", async () => {
+    const { owner, server } = await serverWithDatabase("db-and-app");
+    const project = await createProject(owner, {
+      serverId: server.id, repoUrl: "https://github.com/example/demo", runtime: "node", name: "with-db", port: 4400,
+    });
+    await ctx.db.update(schema.databases).set({ projectId: project.id }).where(eq(schema.databases.id, "db-db-and-app"));
+    await deleteServer(owner, server.id, { deleteProjects: true });
+    expect(await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get()).toBeUndefined();
+    expect(await databaseRow("db-and-app")).toMatchObject({ passwordEnc: "sealed-password", projectId: null });
+    expect((await getServerForUser(owner, server.id)).status).toBe("disconnected");
+  });
+});
+
 describe("testing a connection", () => {
   let mock: MockSsh;
   afterAll(async () => {

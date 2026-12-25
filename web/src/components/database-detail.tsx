@@ -301,7 +301,9 @@ function DeleteCard({ db }: { db: DatabaseView }) {
       id="db-delete"
       title="Delete database"
       tone="danger"
-      description="Removes the container and its dump timer, and forgets the database in Egg. The data volume and the dumps stay on the server unless you also tick the box below."
+      description={db.serverConnected
+        ? "Removes the container and its dump timer, and forgets the database in Egg. The data volume and the dumps stay on the server unless you also tick the box below."
+        : "Its server is disconnected. This removes only Egg's record, including the saved password. Nothing on the server is touched."}
       footer={
         <>
           <span />
@@ -309,7 +311,9 @@ function DeleteCard({ db }: { db: DatabaseView }) {
             title={deleteData ? `Delete ${db.name} and all its data?` : `Delete ${db.name}?`}
             description={deleteData
               ? "The data volume and every dump are deleted for good. This cannot be undone."
-              : `The data stays on the server in the volume ${db.volume}.`}
+              : db.serverConnected
+                ? `The data stays on the server in the volume ${db.volume}.`
+                : "Egg forgets the saved password. Copy it first if you still need it."}
             expected={db.name}
             confirmLabel={deleteData ? "Delete with data" : "Delete"}
             pendingLabel="Deleting…"
@@ -319,10 +323,12 @@ function DeleteCard({ db }: { db: DatabaseView }) {
         </>
       }
     >
-      <label htmlFor={checkId} className="flex items-start gap-2 text-label">
-        <input id={checkId} type="checkbox" className="mt-0.5 size-4" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} />
-        <span>Also delete the data volume and every dump. This cannot be undone.</span>
-      </label>
+      {db.serverConnected ? (
+        <label htmlFor={checkId} className="flex items-start gap-2 text-label">
+          <input id={checkId} type="checkbox" className="mt-0.5 size-4" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} />
+          <span>Also delete the data volume and every dump. This cannot be undone.</span>
+        </label>
+      ) : null}
       {db.projectName ? (
         <p className="mt-2 text-label text-muted-foreground">
           {db.projectName} keeps its {db.envName} until its next deploy. Redeploy it afterwards.

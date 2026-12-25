@@ -115,6 +115,8 @@ export type DatabaseView = {
   image: string;
   serverId: string;
   serverAddress: string;
+  /** False after the server was disconnected: only Egg's record can be removed then. */
+  serverConnected: boolean;
   projectId: string | null;
   projectName: string | null;
   projectSlug: string | null;
@@ -137,7 +139,7 @@ export type DatabaseView = {
 
 const passwordContext = (id: string) => `database:${id}`;
 
-function viewOf(row: DatabaseRow, server: Pick<ServerRow, "host" | "nestUsername">, project: Pick<ProjectRow, "name" | "slug"> | null, home = "~"): DatabaseView {
+function viewOf(row: DatabaseRow, server: Pick<ServerRow, "host" | "nestUsername" | "status">, project: Pick<ProjectRow, "name" | "slug"> | null, home = "~"): DatabaseView {
   const stack = databaseStack(row.name, serverDiscriminator(row.serverId));
   return {
     id: row.id,
@@ -147,6 +149,7 @@ function viewOf(row: DatabaseRow, server: Pick<ServerRow, "host" | "nestUsername
     image: databaseImage(row.engine, row.version),
     serverId: row.serverId,
     serverAddress: serverAddress(server),
+    serverConnected: server.status !== "disconnected",
     projectId: row.projectId,
     projectName: project?.name ?? null,
     projectSlug: project?.slug ?? null,
@@ -172,7 +175,7 @@ function viewOf(row: DatabaseRow, server: Pick<ServerRow, "host" | "nestUsername
 export async function listDatabases(userId: string, filter: { projectId?: string; projectIds?: readonly string[] } = {}): Promise<DatabaseView[]> {
   const db = await getDb();
   const rows = await db
-    .select({ row: schema.databases, server: { host: schema.servers.host, nestUsername: schema.servers.nestUsername }, project: { name: schema.projects.name, slug: schema.projects.slug } })
+    .select({ row: schema.databases, server: { host: schema.servers.host, nestUsername: schema.servers.nestUsername, status: schema.servers.status }, project: { name: schema.projects.name, slug: schema.projects.slug } })
     .from(schema.databases)
     .innerJoin(schema.servers, eq(schema.servers.id, schema.databases.serverId))
     .leftJoin(schema.projects, eq(schema.projects.id, schema.databases.projectId))
@@ -467,9 +470,15 @@ export async function deleteDatabase(userId: string, id: string, raw: unknown, d
   const row = await ownedRow(userId, id);
   if (input.confirmName !== row.name) throw new HttpError(400, "Confirmation must exactly match the database name.", "confirmation_failed");
   const deleteData = input.deleteData === true;
-  const out = await withDatabaseSession(row, deps, (session, target) =>
-    run(session, databaseRemoveScript(target, unitDir(), deleteData), "The database could not be removed", 180_000));
   const db = await getDb();
+  const server = await db.select({ status: schema.servers.status }).from(schema.servers).where(eq(schema.servers.id, row.serverId)).get();
+  // A disconnected server cannot be asked for anything, and may be gone for good. Its record must not be stuck.
+  const forget = server?.status === "disconnected";
+  if (forget && deleteData) throw new HttpError(409, "The server is disconnected, so its data cannot be deleted from here. Connect it again, or remove only Egg's record.", "disconnected");
+  const out = forget
+    ? "Removed Egg's record. Nothing on the server was touched."
+    : await withDatabaseSession(row, deps, (session, target) =>
+      run(session, databaseRemoveScript(target, unitDir(), deleteData), "The database could not be removed", 180_000));
   await db.delete(schema.databases).where(eq(schema.databases.id, row.id));
   await audit(userId, "database.delete", row.projectId, { name: row.name, deleteData });
   const stack = databaseStack(row.name, serverDiscriminator(row.serverId));

@@ -7,6 +7,7 @@ import { createProject, getProjectForUser, listProjects, revealEnvVar, setEnvVar
 import { createRule, listRules } from "@/server/alert-rules";
 import { listTrashedProjects, purgeExpiredTrash, restoreTrashedProject, trashProject, TRASH_KEEP_MS } from "@/server/project-trash";
 import { createServer } from "@/server/servers";
+import { createOrganization, leaveOrganization, removeOrgMember } from "@/server/organizations";
 import { useFreshDb } from "@/server/test/db";
 
 // Session auth is replaced; the routes and the real database stay intact.
@@ -167,5 +168,132 @@ describe("project trash", () => {
     expect(await db.select().from(schema.projectTrash).where(eq(schema.projectTrash.projectId, old.id)).get()).toBeUndefined();
     expect(await db.select().from(schema.projectTrash).where(eq(schema.projectTrash.projectId, fresh.id)).get()).toBeDefined();
     await expect(restoreTrashedProject(userId, old.id)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("restoring configuration", () => {
+  const now = new Date("2026-12-01T00:00:00Z");
+
+  it("brings back the settings and links the delete removed", async () => {
+    const db = await getDb();
+    const friend = (await upsertUser({ id: "trash-friend", name: "Friend", email: null, slackId: null })).id;
+    const leaver = (await upsertUser({ id: "trash-leaver", name: "Leaver", email: null, slackId: null })).id;
+    const project = await newProject("configured");
+    const projectId = project.id;
+    const stamps = { createdAt: now, updatedAt: now };
+    await db.insert(schema.projectMembers).values([
+      { projectId, userId: friend, role: "admin", createdAt: now },
+      { projectId, userId: leaver, role: "viewer", createdAt: now },
+    ]);
+    await db.insert(schema.projectResourceLimits).values({ projectId, memoryLimitMb: 256, updatedAt: now });
+    await db.insert(schema.analyticsSettings).values({ projectId, events: true, updatedAt: now });
+    await db.insert(schema.projectStatistics).values({ projectId, buildTime: true, updatedAt: now });
+    await db.insert(schema.projectRegistryCredentials).values({ id: "kept-login", projectId, registry: "ghcr.io", username: "me", secretEnc: "sealed", ...stamps });
+    await db.insert(schema.sshKeys).values({ id: "kept-key", userId, projectId, kind: "git_key", name: "key", publicKey: "pub", privateKeyEnc: "sealed", fingerprint: "fp", createdAt: now });
+    await db.insert(schema.webhooks).values({ id: "kept-hook", userId, projectId, url: "https://example.com/h", secretEnc: "sealed", events: "[]", ...stamps });
+    await db.insert(schema.notificationDestinations).values({ id: "kept-destination", userId, name: "d", kind: "webhook", targetEnc: "sealed", host: "example.com", ...stamps });
+    await db.insert(schema.projectNotificationRoutes).values({ id: "kept-route", projectId, destinationId: "kept-destination", events: "[]", ...stamps });
+    await db.insert(schema.statusPageCollections).values({ id: "kept-page", userId, name: "page", ...stamps });
+    await db.insert(schema.statusPageCollectionMembers).values({ collectionId: "kept-page", projectId, position: 3 });
+    await db.insert(schema.graftGreenhouseWorkspaces).values({ id: "kept-space", userId, projectId, title: "t", goal: "g", ...stamps });
+    await db.insert(schema.graftGreenhouseNotes).values({ id: "kept-note", workspaceId: "kept-space", authorId: userId, body: "b", createdAt: now });
+    await db.insert(schema.databases).values({
+      id: "kept-db", userId, serverId, projectId, name: "kept", engine: "postgres", version: "17",
+      passwordEnc: "sealed", hostPort: 15999, envName: "DATABASE_URL", state: "running", ...stamps,
+    });
+
+    await trashProject(userId, projectId);
+    // Someone who deletes their account meanwhile must not block the restore.
+    await db.delete(schema.users).where(eq(schema.users.id, leaver));
+    await restoreTrashedProject(userId, projectId);
+
+    const mine = async (table: typeof schema.projectMembers | typeof schema.projectResourceLimits | typeof schema.analyticsSettings
+      | typeof schema.projectStatistics | typeof schema.projectRegistryCredentials | typeof schema.sshKeys | typeof schema.webhooks
+      | typeof schema.projectNotificationRoutes | typeof schema.statusPageCollectionMembers | typeof schema.graftGreenhouseWorkspaces
+      | typeof schema.databases) => db.select().from(table).where(eq(table.projectId, projectId));
+    expect(await mine(schema.projectMembers)).toMatchObject([{ userId: friend, role: "admin" }]);
+    expect(await mine(schema.projectResourceLimits)).toMatchObject([{ memoryLimitMb: 256 }]);
+    expect(await mine(schema.analyticsSettings)).toMatchObject([{ events: true }]);
+    expect(await mine(schema.projectStatistics)).toMatchObject([{ buildTime: true }]);
+    expect(await mine(schema.projectRegistryCredentials)).toMatchObject([{ id: "kept-login" }]);
+    expect(await mine(schema.sshKeys)).toMatchObject([{ id: "kept-key" }]);
+    expect(await mine(schema.webhooks)).toMatchObject([{ id: "kept-hook" }]);
+    expect(await mine(schema.projectNotificationRoutes)).toMatchObject([{ id: "kept-route" }]);
+    expect(await mine(schema.statusPageCollectionMembers)).toMatchObject([{ position: 3 }]);
+    expect(await mine(schema.graftGreenhouseWorkspaces)).toMatchObject([{ id: "kept-space" }]);
+    expect(await db.select().from(schema.graftGreenhouseNotes)).toMatchObject([{ id: "kept-note" }]);
+    expect(await mine(schema.databases)).toMatchObject([{ id: "kept-db" }]);
+  });
+
+  it("restores as a personal app, without its old roles, once the owner has left the organization", async () => {
+    const db = await getDb();
+    const boss = (await upsertUser({ id: "trash-boss", name: "Boss", email: null, slackId: null })).id;
+    const { id: orgId } = await createOrganization(boss, "Departed");
+    await db.insert(schema.orgMembers).values({ orgId, userId, role: "member", createdAt: now });
+    const project = await newProject("departed");
+    await db.update(schema.projects).set({ orgId }).where(eq(schema.projects.id, project.id));
+    await db.insert(schema.projectMembers).values({ projectId: project.id, userId: boss, role: "admin", createdAt: now });
+    await trashProject(userId, project.id);
+    await leaveOrganization(userId, orgId);
+
+    expect((await restoreTrashedProject(userId, project.id)).orgId).toBeNull();
+    expect(await db.select().from(schema.projectMembers).where(eq(schema.projectMembers.projectId, project.id))).toEqual([]);
+  });
+
+  it("does not give a role back to someone removed from the organization", async () => {
+    const db = await getDb();
+    const staff = (await upsertUser({ id: "trash-staff", name: "Staff", email: null, slackId: null })).id;
+    const removed = (await upsertUser({ id: "trash-removed", name: "Removed", email: null, slackId: null })).id;
+    const { id: orgId } = await createOrganization(userId, "Staffed");
+    await db.insert(schema.orgMembers).values([
+      { orgId, userId: staff, role: "member", createdAt: now },
+      { orgId, userId: removed, role: "member", createdAt: now },
+    ]);
+    const project = await newProject("staffed");
+    await db.update(schema.projects).set({ orgId }).where(eq(schema.projects.id, project.id));
+    await db.insert(schema.projectMembers).values([
+      { projectId: project.id, userId: staff, role: "member", createdAt: now },
+      { projectId: project.id, userId: removed, role: "member", createdAt: now },
+    ]);
+    await trashProject(userId, project.id);
+    await removeOrgMember(userId, orgId, removed);
+
+    expect((await restoreTrashedProject(userId, project.id)).orgId).toBe(orgId);
+    expect(await db.select().from(schema.projectMembers).where(eq(schema.projectMembers.projectId, project.id)))
+      .toMatchObject([{ userId: staff }]);
+  });
+
+  it("restores without a registry login that was removed meanwhile", async () => {
+    const db = await getDb();
+    const project = await newProject("login-removed");
+    await db.insert(schema.registryCredentials).values({ id: "gone-login", userId, host: "ghcr.io", usernameEnc: "u", passwordEnc: "p", createdAt: now, updatedAt: now });
+    await db.update(schema.projects).set({ registryCredentialId: "gone-login" }).where(eq(schema.projects.id, project.id));
+    await trashProject(userId, project.id);
+    await db.delete(schema.registryCredentials).where(eq(schema.registryCredentials.id, "gone-login"));
+
+    expect((await restoreTrashedProject(userId, project.id)).registryCredentialId).toBeNull();
+  });
+
+  it("refuses a restore onto a port a database now holds", async () => {
+    const db = await getDb();
+    const project = await newProject("port-taken");
+    await trashProject(userId, project.id);
+    await db.insert(schema.databases).values({
+      id: "port-db", userId, serverId, name: "port-holder", engine: "redis", version: "7",
+      passwordEnc: "sealed", hostPort: project.port, envName: "REDIS_URL", createdAt: now, updatedAt: now,
+    });
+    await expect(restoreTrashedProject(userId, project.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("port-holder") });
+    expect((await listTrashedProjects(userId)).map((t) => t.projectId)).toContain(project.id);
+  });
+
+  it("refuses a restore while the account is being cleaned up", async () => {
+    const db = await getDb();
+    const project = await newProject("cleanup-blocked");
+    await trashProject(userId, project.id);
+    await db.insert(schema.cleanupJobs).values({
+      id: "trash-cleanup", userId, scope: "account", state: "draining", requestedAt: now, notBefore: now, step: "draining", updatedAt: now,
+    });
+    await expect(restoreTrashedProject(userId, project.id)).rejects.toMatchObject({ status: 409, code: "cleanup_in_progress" });
+    await db.delete(schema.cleanupJobs).where(eq(schema.cleanupJobs.id, "trash-cleanup"));
   });
 });

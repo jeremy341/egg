@@ -101,6 +101,8 @@ const idCtx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 /** The owner asks to transfer; returns the transfer id. */
 async function request(projectId: string, toUserId: string): Promise<string> {
+  // A transfer is only allowed once the server the app runs on is the recipient's.
+  await ctx.db.update(schema.servers).set({ userId: toUserId }).where(eq(schema.servers.id, "srv"));
   as("owner");
   const res = await requestTransferRoute(req("POST", { toUserId }), idCtx(projectId));
   expect(res.status).toBe(201);
@@ -134,6 +136,14 @@ describe("POST /api/projects/[id]/transfer", () => {
 });
 
 describe("accept, decline and cancel", () => {
+  it("refuses with 409 to move ownership of an app that runs on the owner's server", async () => {
+    await ctx.db.update(schema.servers).set({ userId: "owner" }).where(eq(schema.servers.id, "srv"));
+    const p = await project(null, [["recipient", "member"]]);
+    as("owner");
+    expect((await requestTransferRoute(req("POST", { toUserId: "recipient" }), idCtx(p))).status).toBe(409);
+    expect(await ownerOf(p)).toBe("owner");
+  });
+
   it("lets only the recipient accept; the owner becomes a project admin and the recipient the owner", async () => {
     const p = await project(null, [["recipient", "member"]]);
     const id = await request(p, "recipient");
