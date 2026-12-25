@@ -47,3 +47,15 @@ export function LocalDateTime({ iso, className }: { iso: string; className?: str
     </time>
   );
 }
+
+/** A date alone, the same way as LocalDateTime: the UTC day first, then the reader's own format. */
+export function LocalDate({ iso, className }: { iso: string; className?: string }) {
+  const local = useSyncExternalStore(subscribe, () => true, () => false);
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return (
+    <time dateTime={iso} className={className}>
+      {local ? date.toLocaleDateString() : date.toISOString().slice(0, 10)}
+    </time>
+  );
+}

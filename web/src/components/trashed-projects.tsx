@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/components/api";
+import { LocalDate } from "@/components/local-time";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
@@ -46,8 +47,8 @@ export function TrashedProjects({ rows }: { rows: TrashedRow[] }) {
             <div className="min-w-0">
               <p className="font-medium">{r.name}</p>
               <p className="text-label text-muted-foreground">
-                Deleted {new Date(r.deletedAt).toLocaleDateString()}. Removed for good on{" "}
-                {new Date(r.purgeAt).toLocaleDateString()}. The service on your container is not restored; deploy it again.
+                Deleted <LocalDate iso={r.deletedAt} />. Removed for good on{" "}
+                <LocalDate iso={r.purgeAt} />. The service on your container is not restored; deploy it again.
               </p>
             </div>
             <Button variant="outline" loading={busy === r.projectId} onClick={() => void restore(r.projectId)}>

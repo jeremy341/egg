@@ -1,6 +1,6 @@
 "use client";
 
-import { BklitTimeSeries } from "@/components/charts/bklit-kit";
+import { LazyTimeSeries } from "@/components/charts/lazy-time-series";
 import { bklitThemeStyle } from "@/components/charts/bklit-theme";
 import { readings, readingStats, type TimePoint } from "@/components/charts/bklit-time";
 import type { ProjectSamplePoint } from "@/server/queries";
@@ -32,7 +32,7 @@ function Measure({
       </div>
       {drawn && stats ? (
         <div role="img" aria-label={chartLabel(format(stats.peak))} className="mt-1">
-          <BklitTimeSeries points={points} label={name} height={132} ticks={3} axisWidth={axisWidth} formatValue={format} />
+          <LazyTimeSeries points={points} label={name} height={132} ticks={3} axisWidth={axisWidth} formatValue={format} />
         </div>
       ) : (
         <p className="mt-2 px-2 text-label text-muted-foreground">Not enough readings yet to draw a line.</p>

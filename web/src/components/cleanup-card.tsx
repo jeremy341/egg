@@ -8,6 +8,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
+import { visibleInterval } from "@/components/visible-interval";
 
 type Status = {
   id: string; scope: "account" | "project"; state: "draining" | "running" | "failed" | "done";
@@ -55,8 +56,8 @@ export function CleanupCard({ name, projectId }: { name: string; projectId?: str
         if (result.cleanup.state === "done" && projectId) { router.push("/projects"); router.refresh(); }
       } catch (err) { if (alive) { pollFailed.current = true; setError(err instanceof Error ? err.message : "Could not refresh cleanup status."); } }
     };
-    const timer = setInterval(() => void poll(), 5_000);
-    return () => { alive = false; clearInterval(timer); };
+    const stop = visibleInterval(() => void poll(), 5_000);
+    return () => { alive = false; stop(); };
   }, [cleanupId, cleanupState, projectId, router]);
   async function request() {
     const result = await api<{ cleanup: Status }>(endpoint, { method: "POST", body: { confirm: confirmation } });

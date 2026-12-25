@@ -16,6 +16,9 @@ import {
   toHexAlpha,
   type Rgb,
 } from "@/lib/theme-color";
+import { THEME_TOKENS, type ThemeTokenName, type ThemeTokens } from "@/lib/theme-tokens";
+
+export { THEME_TOKENS, customVarName, customVars, type ThemeTokenName, type ThemeTokens } from "@/lib/theme-tokens";
 
 export type ThemeScheme = "light" | "dark";
 
@@ -38,40 +41,7 @@ export const THEME_NAME_MAX = 40;
 /** A theme file larger than this is refused before it is read. */
 export const THEME_FILE_MAX_BYTES = 8 * 1024;
 
-/**
- * Every colour a theme sets, in globals.css names without the leading `--`.
- * This is the same list a built-in theme block writes out. The ORDER IS PART
- * OF THE FORMAT: the cookie and the `--ct-<n>` variables use the position, so
- * add new tokens at the end and never reorder.
- */
-export const THEME_TOKENS = [
-  "ds-background-100", "ds-background-200",
-  "ds-gray-100", "ds-gray-200", "ds-gray-300", "ds-gray-400", "ds-gray-500",
-  "ds-gray-600", "ds-gray-700", "ds-gray-800", "ds-gray-900", "ds-gray-1000",
-  "ds-gray-alpha-100", "ds-gray-alpha-200", "ds-gray-alpha-300", "ds-gray-alpha-400", "ds-gray-alpha-500", "ds-gray-alpha-600",
-  "ds-blue-100", "ds-blue-700", "ds-blue-900",
-  "ds-red-100", "ds-red-800", "ds-red-900",
-  "ds-green-100", "ds-green-900",
-  "ds-teal-600", "ds-teal-900",
-  "ds-amber-100", "ds-amber-700", "ds-amber-900",
-  "ds-focus-color",
-  "foreground", "muted-foreground", "subtle-foreground",
-  "primary", "primary-foreground",
-  "brand", "brand-foreground", "brand-soft", "brand-text",
-  "link", "selected",
-  "success", "warning", "destructive", "destructive-foreground",
-  "status-ready", "status-building", "status-error",
-  "pixel-dot", "skeleton-highlight",
-  "selected-foreground", "primary-hover",
-] as const;
-
-export type ThemeTokenName = (typeof THEME_TOKENS)[number];
-export type ThemeTokens = Record<ThemeTokenName, string>;
-
 const TOKEN_SET: ReadonlySet<string> = new Set(THEME_TOKENS);
-
-/** The name of the CSS variable the pre-paint script sets for a token: `--ct-<position>`. */
-export const customVarName = (index: number) => `--ct-${index}`;
 
 // ------------------------------------------------------------------- the eight
 
@@ -432,20 +402,4 @@ export function themeFileText(t: ThemeInput): string {
 export function themeFileName(name: string): string {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
   return `${slug || "theme"}.egg-theme.json`;
-}
-
-/**
- * `--ct-<n>` for every token, as the pre-paint script and the app set them, or
- * null unless every colour is present and a valid hex. All or nothing: a
- * half-applied theme would be unreadable.
- */
-export function customVars(tokens: Partial<Record<string, unknown>> | null | undefined): Record<string, string> | null {
-  if (!tokens) return null;
-  const out: Record<string, string> = {};
-  for (let i = 0; i < THEME_TOKENS.length; i++) {
-    const v = tokens[THEME_TOKENS[i]];
-    if (!isHexColor(v)) return null;
-    out[customVarName(i)] = v;
-  }
-  return out;
 }

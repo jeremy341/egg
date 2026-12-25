@@ -16,6 +16,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { visibleInterval } from "@/components/visible-interval";
 import { pushCommand, serviceNameProblem, suggestedBranch, switchOutcome, type SwitchOutcome } from "@/lib/import-guide";
 import type { ImportPlanStatus, ImportPreview, ImportProject, RunningApp } from "@/server/import-setup";
 
@@ -286,8 +287,7 @@ function PreviewStep({
   const waiting = working.length > 0;
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => router.refresh(), POLL_MS);
-    return () => clearInterval(timer);
+    return visibleInterval(() => router.refresh(), POLL_MS);
   }, [waiting, router]);
 
   async function build(event: React.FormEvent) {

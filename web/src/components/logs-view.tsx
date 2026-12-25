@@ -20,6 +20,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { visibleInterval } from "@/components/visible-interval";
 import {
   DEFAULT_LOG_RANGE,
   LOG_RANGES,
@@ -95,7 +96,6 @@ export function LogsView({
   const [range, setRange] = useState<LogRange>(DEFAULT_LOG_RANGE);
   const [level, setLevel] = useState<LogLevel>("all");
   const [auto, setAuto] = useState(false);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   // Only the newest request may write its result, so a slow answer for the
   // project you just left cannot land under the one you are looking at.
   const latest = useRef(0);
@@ -217,11 +217,8 @@ export function LogsView({
   }
 
   useEffect(() => {
-    if (timer.current) clearInterval(timer.current);
-    if (auto) timer.current = setInterval(() => void load(true), 5000);
-    return () => {
-      if (timer.current) clearInterval(timer.current);
-    };
+    if (!auto) return;
+    return visibleInterval(() => void load(true), 5000);
   }, [auto, load]);
 
   if (projects.length === 0) {

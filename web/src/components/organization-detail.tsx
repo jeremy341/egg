@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/components/api";
+import { LocalDate } from "@/components/local-time";
 import { OrgProjects, type OrgProjectView } from "@/components/org-projects";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -179,7 +180,7 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
                   <div className="min-w-0">
                     <div className="truncate font-medium">{inv.email}</div>
                     <div className="text-sm text-muted-foreground">
-                      {ORG_ROLE_LABELS[inv.role]}, expires {new Date(inv.expiresAt).toLocaleDateString()}
+                      {ORG_ROLE_LABELS[inv.role]}, expires <LocalDate iso={inv.expiresAt} />
                     </div>
                   </div>
                   <div className="flex gap-2">

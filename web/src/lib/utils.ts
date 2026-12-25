@@ -1,35 +1,9 @@
-import { createCn } from "cn/config"
+import { createCn } from "cn/engine"
+import tables from "./cn-tables"
 
 /**
- * Class-name merging that knows our own type scale. Without this, the merger
- * reads `text-title-1` as a text colour, so `cn("text-title-1", "text-muted-foreground")`
- * would silently drop the size. Keep this list in step with the `text-*` size
- * utilities in globals.css.
+ * Class-name merging that knows our own type scale. The tables are compiled ahead of time from
+ * cn.config.mjs (see there to change them): building them in the browser with `cn/config` put the
+ * whole default config and its compiler on every page (about 130 KB, 16 KB gzipped).
  */
-export const cn = createCn({
-  extend: {
-    classGroups: {
-      "font-size": [
-        {
-          text: [
-            "title-1",
-            "title-2",
-            "title-3",
-            "body",
-            "body-lg",
-            "label",
-            "caption",
-            "stat",
-            "docs-h1",
-            "docs-lead",
-            "docs-h2",
-            "docs-h3",
-            "docs-small",
-            "prose",
-            "code",
-          ],
-        },
-      ],
-    },
-  },
-})
+export const cn = createCn(tables)

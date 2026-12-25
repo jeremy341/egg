@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   CaretRightIcon,
@@ -10,6 +10,8 @@ import {
 import { useDisplay } from "@/components/display-store";
 import { Input } from "@/components/ui/input";
 import { PixelLoader } from "@/components/ui/pixel-loader";
+import { visibleInterval } from "@/components/visible-interval";
+import type { LogTime } from "@/lib/display";
 import { formatBuildTime } from "@/lib/log-time";
 import { isActive } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -22,6 +24,24 @@ export type LogLine = {
 };
 
 const subscribeNone = () => () => {};
+
+/** Memoised: a streamed line adds one row, and the rows already there are not formatted and drawn again. */
+const BuildLine = memo(function BuildLine({ line, mounted, logTime }: { line: LogLine; mounted: boolean; logTime: LogTime }) {
+  return (
+    <p className="log-line flex gap-4 whitespace-pre-wrap">
+      <span className="tabular shrink-0 text-subtle-foreground">{mounted ? formatBuildTime(line.at, logTime) : "--:--:--.---"}</span>
+      <span
+        className={cn(
+          "break-all",
+          line.level === "error" && "text-[var(--status-error)]",
+          line.level === "warn" && "text-warning"
+        )}
+      >
+        {line.message}
+      </span>
+    </p>
+  );
+});
 
 /**
  * The deployment log. While the deployment is running it streams new lines
@@ -78,8 +98,7 @@ export function BuildLogs({
   // Keep the status badge above the log fresh while a deployment runs.
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(() => router.refresh(), 4000);
-    return () => clearInterval(t);
+    return visibleInterval(() => router.refresh(), 4000);
   }, [active, router]);
 
   useEffect(() => {
@@ -157,20 +176,7 @@ export function BuildLogs({
                 )}
               </p>
             ) : (
-              visible.map((l) => (
-                <p key={l.id} className="log-line flex gap-4 whitespace-pre-wrap">
-                  <span className="tabular shrink-0 text-subtle-foreground">{mounted ? formatBuildTime(l.at, logTime) : "--:--:--.---"}</span>
-                  <span
-                    className={cn(
-                      "break-all",
-                      l.level === "error" && "text-[var(--status-error)]",
-                      l.level === "warn" && "text-warning"
-                    )}
-                  >
-                    {l.message}
-                  </span>
-                </p>
-              ))
+              visible.map((l) => <BuildLine key={l.id} line={l} mounted={mounted} logTime={logTime} />)
             )}
           </div>
         </div>

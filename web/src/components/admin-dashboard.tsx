@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
 import { LocalDateTime } from "@/components/local-time";
@@ -26,6 +26,8 @@ function localDate(value: string | null): string {
   const d = new Date(value);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
+
+const subscribeNone = () => () => {};
 
 const CARD = "overflow-hidden rounded-lg bg-card shadow-border-small";
 
@@ -90,8 +92,13 @@ export function AdminDashboard({
   const [overview, setOverview] = useState(initial);
   const [enabled, setEnabled] = useState(initial.maintenance.enabled);
   const [message, setMessage] = useState(initial.maintenance.message);
-  const [startsAt, setStartsAt] = useState(localDate(initial.maintenance.startsAt));
-  const [endsAt, setEndsAt] = useState(localDate(initial.maintenance.endsAt));
+  // The fields hold times in the browser's zone, which the server does not know: they are filled once
+  // the page is in the browser. Null means the field still shows the saved time.
+  const inBrowser = useSyncExternalStore(subscribeNone, () => true, () => false);
+  const [startsEdit, setStartsAt] = useState<string | null>(null);
+  const [endsEdit, setEndsAt] = useState<string | null>(null);
+  const startsAt = startsEdit ?? (inBrowser ? localDate(initial.maintenance.startsAt) : "");
+  const endsAt = endsEdit ?? (inBrowser ? localDate(initial.maintenance.endsAt) : "");
   /** Which request is running, so only the button that started it shows the loader. */
   const [pending, setPending] = useState<"refresh" | "save" | null>(null);
   const busy = pending !== null;

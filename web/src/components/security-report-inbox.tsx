@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { DownloadSimpleIcon, ShieldCheckIcon, TrashIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { LocalDate } from "@/components/local-time";
 import { SafeReportMarkdown } from "@/components/safe-report-markdown";
 import { Segmented } from "@/components/segmented";
 import { StatusIndicator } from "@/components/status-dot";
@@ -145,9 +146,7 @@ export function SecurityReportInbox({ initial }: { initial: Summary[] }) {
                       <span className="block font-medium break-words">{r.title}</span>
                       <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-muted-foreground">
                         <StatusIndicator tone={STATUS[r.status].tone} label={STATUS[r.status].label} className="font-normal" />
-                        <time dateTime={r.createdAt} className="tabular">
-                          {new Date(r.createdAt).toLocaleDateString()}
-                        </time>
+                        <LocalDate iso={r.createdAt} className="tabular" />
                         <span>{r.anonymous ? "Anonymous" : "Identity supplied"}</span>
                       </span>
                     </button>
