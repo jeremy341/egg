@@ -64,6 +64,16 @@ export function accountArchiveSize(entries, maxBytes = MAX_ARCHIVE_BYTES) {
   return { bytes, exceedsLimit: false };
 }
 
+/** Make a request that sends a secret value, keeping the value out of any error it raises. */
+export async function hidingValue(value, request) {
+  try {
+    return await request();
+  } catch (error) {
+    if (value && error instanceof Error) error.message = error.message.split(value).join("[hidden]");
+    throw error;
+  }
+}
+
 /** Return the tail of a new snapshot after its longest overlap with the old tail. */
 export function diffLogLines(previous = [], current = []) {
   const before = Array.isArray(previous) ? previous : [];

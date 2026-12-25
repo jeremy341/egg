@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
-import { accountArchiveSize, diffLogLines, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
+import { accountArchiveSize, diffLogLines, hidingValue, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
 
 const FINAL_STATES = new Set(["ready", "error", "canceled"]);
 const POLL_MS = 2000;
@@ -1324,7 +1324,7 @@ const COMMAND_RUNNERS = {
 
   async "env sets set"(nest, [name, key, value], flags, out) {
     const set = await findEnvSet(nest, name);
-    const data = await nest.setEnvSetVar(set.id, key, { value, target: flags.target });
+    const data = await hidingValue(value, () => nest.setEnvSetVar(set.id, key, { value, target: flags.target }));
     if (flags.json) return out(json(data));
     out(`Set ${clean(data.env.key)} (${data.env.target}) on ${clean(set.name)}. The value is write-only.\n`);
   },

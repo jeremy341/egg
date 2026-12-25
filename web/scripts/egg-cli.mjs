@@ -16,6 +16,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
+import { hidingValue } from "../egg-cli-lib.mjs";
 
 import { GROUPS } from "./egg-cli-groups/index.mjs";
 import {
@@ -1070,7 +1071,8 @@ const BASE_COMMAND_RUNNERS = {
 
   async envSet(nest, [slug, key, value], flags, out, deps) {
     const target = validateTarget(flags.target);
-    const data = await nest.setEnvVar(await projectId(nest, slug), key, { value, ...(target ? { target } : {}) });
+    const id = await projectId(nest, slug);
+    const data = await hidingValue(value, () => nest.setEnvVar(id, key, { value, ...(target ? { target } : {}) }));
     return printData(data, flags, deps, out, (visible) => `Set ${visible.env.key} (${visible.env.target}).\n`);
   },
 
@@ -1441,7 +1443,6 @@ export async function run(argv, deps = {}) {
   const token = (parsed.ok ? parsed.flags.token : undefined) ?? env.EGG_TOKEN ?? "";
   const selectedToken = String(token).trim();
   const secrets = [selectedToken, String(env.EGG_TOKEN ?? "").trim()];
-  if (parsed.ok && (parsed.command === "env set" || parsed.command === "env sets set")) secrets.push(parsed.args.at(-1));
   const hide = (text) => secrets.filter(Boolean).reduce((result, secret) => result.split(secret).join("[hidden]"), clean(text));
   const out = (text) => void stdout.write(hide(text));
   const err = (text) => void stderr.write(hide(text.endsWith("\n") ? text : `${text}\n`));
