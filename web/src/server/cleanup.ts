@@ -4,7 +4,7 @@ import { assertAccountErasureAllowed, eraseAccountRecords } from "@/server/accou
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { newId } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, type Db } from "@/server/db";
 import { DEFAULT_UNIT_DIR, serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { cleanupOwnedProject } from "@/server/deploy/remote";
 import { jobUnitNames } from "@/server/scheduled-jobs";
@@ -99,6 +99,15 @@ function itemRows(jobId: string, projects: Array<{ id: string; serverId: string;
   }));
 }
 
+/** Cleanup removes apps, not databases, so erasing the account would lose their saved passwords. */
+async function assertNoDatabases(tx: Pick<Db, "select">, userId: string) {
+  const database = await tx.select({ name: schema.databases.name }).from(schema.databases)
+    .where(eq(schema.databases.userId, userId)).limit(1).get();
+  if (database) {
+    throw new HttpError(409, `Account cleanup does not remove databases, and ${database.name} still exists. Cancel any pending cleanup, delete your databases, then try again.`, "databases_exist");
+  }
+}
+
 export async function requestProjectCleanup(userId: string, projectId: string) {
   const db = await getDb();
   const project = await db.select().from(schema.projects)
@@ -145,6 +154,7 @@ export async function requestAccountCleanup(userId: string, userName: string, ty
   const job = createJobRow(userId, "account", null, now);
   await db.transaction(async (tx) => {
     await assertAccountErasureAllowed(tx, userId);
+    await assertNoDatabases(tx, userId);
     if (await userCleanupExists(tx, userId)) {
       throw new HttpError(409, "Cleanup is already in progress for this account.", "cleanup_in_progress");
     }
@@ -480,6 +490,7 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
     const items = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.cleanupJobId, job.id));
     if (job.scope === "account") {
       await assertAccountErasureAllowed(db, job.userId);
+      await assertNoDatabases(db, job.userId);
       await deps.closeTerminals(job.userId);
     }
     for (const item of items) {

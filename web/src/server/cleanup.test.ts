@@ -189,3 +189,33 @@ describe("durable cleanup requests", () => {
     }
   });
 });
+
+describe("account cleanup with databases", () => {
+  async function addDatabase() {
+    await ctx.db.insert(schema.databases).values({
+      id: "cleanup-db", userId, serverId: server.id, projectId: project.id, name: "cleanup-db", engine: "postgres",
+      version: "17", passwordEnc: "sealed", hostPort: 15432, envName: "DATABASE_URL", state: "running",
+      createdAt: new Date(), updatedAt: new Date(),
+    });
+  }
+
+  it("is refused while a database exists, so its record and password are kept", async () => {
+    await addDatabase();
+    await expect(requestAccountCleanup(userId, "Cleanup User", "Cleanup User")).rejects.toMatchObject({
+      status: 409, message: expect.stringContaining("database"),
+    });
+    expect(await ctx.db.select().from(schema.cleanupJobs)).toHaveLength(0);
+  });
+
+  it("stops before removing anything when a queued job finds a database", async () => {
+    const job = await requestAccountCleanup(userId, "Cleanup User", "Cleanup User");
+    // A job queued before this check existed.
+    await addDatabase();
+    await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
+    const connect = vi.fn();
+    await runCleanupOnce({ connect, closeTerminals: async () => {}, unitDir: "/tmp/units" });
+    expect(connect).not.toHaveBeenCalled();
+    expect(await getCleanupStatus(userId, job.id)).toMatchObject({ state: "failed", error: expect.stringContaining("database") });
+    expect(await ctx.db.select().from(schema.databases)).toHaveLength(1);
+  });
+});
