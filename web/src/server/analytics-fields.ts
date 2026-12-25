@@ -196,8 +196,6 @@ export function percentile(values: readonly number[], p: number): number | null 
 
 export const ERROR_MESSAGE_MAX = 200;
 export const ERROR_FILE_MAX = 100;
-/** The script sends at most this many errors for one page view. */
-export const ERRORS_PER_PAGE_VIEW = 5;
 
 const EMAIL_G = /[^\s@]+@[^\s@]+\.[^\s@]+/g;
 const URL_IN_TEXT = /\bhttps?:\/\/[^\s"')]+/gi;

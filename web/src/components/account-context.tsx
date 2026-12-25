@@ -36,10 +36,6 @@ export function useAccount(): Account {
   return v;
 }
 
-export function initials(name: string) {
-  return name.replace(/[^a-zA-Z0-9]/g, "").slice(0, 2).toUpperCase() || "ND";
-}
-
 /** The account when inside the app shell, or null on public pages. */
 export function useOptionalAccount(): Account | null {
   return useContext(AccountContext);

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -167,12 +167,4 @@ export function fakeBuilder(
       workDir: work,
     };
   };
-}
-
-export function removeDir(dir: string) {
-  try {
-    rmSync(dir, { recursive: true, force: true });
-  } catch {
-    /* Windows may still hold files from a stopped process */
-  }
 }

@@ -343,8 +343,6 @@ export function checkThemeName(raw: unknown): { ok: true; name: string } | { ok:
   return { ok: true, name };
 }
 
-export const isThemeToken = (name: string): name is ThemeTokenName => TOKEN_SET.has(name);
-
 /** Why a token set is not acceptable, or null when it is: exactly the known tokens, each one a hex colour. */
 export function tokenProblem(raw: unknown): string | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return "tokens must be an object of colours.";

@@ -3,7 +3,7 @@ import { audit } from "@/server/audit";
 import { assertSignupsEnabled } from "@/server/instance-flags";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { newId } from "@/server/crypto";
-import { upsertUser, type SessionUser } from "@/server/auth/session";
+import type { SessionUser } from "@/server/auth/session";
 
 export type LoginProfile = {
   id: string;

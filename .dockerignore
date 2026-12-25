@@ -13,3 +13,5 @@ backups
 docs
 examples
 reference
+web/.test-temp
+web/.test-tmp

@@ -9,7 +9,6 @@ import {
   listAlertRules,
   updateAlertRule,
   MAX_ALERT_RULES_PER_PROJECT,
-  type AlertRuleView,
 } from "@/server/notify";
 
 /**
@@ -41,8 +40,6 @@ const alertRuleSchema = z
     updatedAt: z.string(),
   })
   .meta({ id: "AlertRule" });
-
-export type PublicAlertRule = AlertRuleView;
 
 export async function apiListAlertRules(p: Principal, projectId: string) {
   requireScope(p, "alerts:read");

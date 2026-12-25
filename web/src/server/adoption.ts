@@ -268,8 +268,6 @@ export const conflictsInput = z.object({
     .optional(),
 });
 
-export type ConflictsInput = z.infer<typeof conflictsInput>;
-
 function upstream(err: unknown): never {
   if (err instanceof SshError) {
     throw new HttpError(err.kind === "timeout" ? 504 : 502, err.message.replace(/\.$/, ""), "upstream");

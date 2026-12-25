@@ -41,9 +41,6 @@ export const updateStatusCollectionInput = z
     message: "Provide a name, projectIds, or published value to update.",
   });
 
-export type CreateStatusCollectionInput = z.infer<typeof createStatusCollectionInput>;
-export type UpdateStatusCollectionInput = z.infer<typeof updateStatusCollectionInput>;
-
 export type StatusCollectionView = {
   id: string;
   name: string;

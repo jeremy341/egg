@@ -206,9 +206,6 @@ const ADDRESS: TourStep[] = [
   },
 ];
 
-/** The tour's copy, exported so the test can check each step against `lib/onboarding.ts`. */
-export const GETTING_STARTED_STEPS = { connect: CONNECT, import: IMPORT, deploy: DEPLOY, address: ADDRESS } as const;
-
 export const GUIDE_C: Record<string, () => ReactNode> = {
   "getting-started": () => (
     <Section

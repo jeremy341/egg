@@ -912,7 +912,7 @@ See "Start with automatic deploys off and container conflict check" under Projec
 
 ## Checked against the existing docs (`web/src/app/(app)/docs/_content/`)
 
-This comparison was written against the old single-page file `web/src/app/(marketing)/docs/_content/sections.tsx`. The docs are now separate pages under `web/src/app/(app)/docs/_content/` (`index.ts`, `sections.tsx`, `guide-a.tsx` to `guide-e.tsx`), so the section numbers below are historical. Items 5 and 6 were fixed in the code; the rest were not rechecked on 2026-11-22.
+This comparison was written against the old single-page file `web/src/app/(marketing)/docs/_content/sections.tsx`. The docs are now separate pages under `web/src/app/(app)/docs/_content/` (`index.ts`, `guide-a.tsx` to `guide-e.tsx`), so the section numbers below are historical. Items 5 and 6 were fixed in the code; the rest were not rechecked on 2026-11-22.
 
 Claims the code contradicts or qualifies:
 

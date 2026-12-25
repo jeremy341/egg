@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ProjectSettings } from "@/components/project-settings";
 import { SettingsSkeleton } from "@/components/skeletons/settings";

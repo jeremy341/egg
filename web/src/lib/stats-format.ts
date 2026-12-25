@@ -33,11 +33,6 @@ export function formatDuration(totalSeconds: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
-/** "00:00" to "23:00" as the start of a UTC hour. */
-export function formatHour(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00`;
-}
-
 export type Direction = "up" | "down" | "same";
 
 export const DIRECTION_WORDS: Record<Direction, string> = {

@@ -19,7 +19,6 @@ const providers: Record<ProviderKind, Provider> = {
   codeberg: { kind: "codeberg", defaultHost: "codeberg.org", capabilities: hosted },
   git: { kind: "git", defaultHost: null, capabilities: basic },
 };
-export function getProvider(kind: ProviderKind): Provider { return providers[kind]; }
 
 /** Lexical validation only. At connection time the caller must resolve and reject private,
  * loopback, link-local and other non-public IP addresses, including on redirects, and pin
@@ -106,5 +105,3 @@ export function normalizePush(kind: ProviderKind, headers: Headers, body: string
 export function verifiedPush(kind: ProviderKind, headers: Headers, body: string | Buffer, secret: string): PushEvent | null {
   return verifyWebhook(kind, body, headers, secret) ? normalizePush(kind, headers, body) : null;
 }
-
-

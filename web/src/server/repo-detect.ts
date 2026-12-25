@@ -150,7 +150,6 @@ const PM_LABEL: Record<PackageManager, string> = {
   yarn: "Yarn",
   bun: "Bun",
 };
-export const packageManagerLabel = (pm: PackageManager) => PM_LABEL[pm];
 
 const LANGUAGE_LABEL: Record<Language, string> = {
   node: "Node.js",
@@ -162,7 +161,6 @@ const LANGUAGE_LABEL: Record<Language, string> = {
   java: "Java",
   docker: "Docker",
 };
-export const languageLabel = (l: Language) => LANGUAGE_LABEL[l];
 
 const asRecord = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};

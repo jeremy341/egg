@@ -1,8 +1,6 @@
 import { z } from "zod";
-import type { ErrorGroupAction } from "@/lib/error-status";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
-import { listGithubRepos } from "@/server/api-v1-github";
 import { DEPLOY_STATES } from "@/server/db/schema";
 import {
   capLogResponse,
@@ -43,8 +41,6 @@ import {
   verifyDomain,
 } from "@/server/domains";
 import { HttpError, notFound } from "@/server/http";
-import { changeErrorGroup, errorGroups } from "@/server/error-groups";
-import { userInstallations } from "@/server/github/app";
 import { createDeployHook, hookStatus, revokeDeployHook } from "@/server/hooks";
 import { getInventory, type Inventory } from "@/server/inventory";
 import { getAlerts, notifySummary, sendTestNotification } from "@/server/notify";
@@ -196,11 +192,6 @@ export async function apiDeleteProject(p: Principal, projectId: string, confirmN
   return { deleted: true, projectId, removedFromServer: removeFromServer };
 }
 
-/** List repositories reachable through this token owner's GitHub App installations. */
-export async function apiListGithubRepos(p: Principal, installationId?: number) {
-  return listGithubRepos(p, installationId);
-}
-
 // ------------------------------------------------------------ build output
 
 const deploymentDetailSchema = deploymentSchema
@@ -251,18 +242,6 @@ const envEntrySchema = z.object({
   key: z.string(),
   target: z.enum(["all", "production", "preview"]).describe("Which deployments get it."),
 });
-
-export async function apiListEnv(p: Principal, projectId: string, limit = 100, cursor?: string) {
-  requireScope(p, "env:read");
-  const rows = await listEnvVars(p.userId, projectId);
-  // The store orders by name; add the target as a tie-breaker so the same name
-  // on two targets always has the same place in the pages.
-  const env = rows
-    .map((r) => ({ key: r.key, target: r.target }))
-    .sort((a, b) => a.key.localeCompare(b.key) || a.target.localeCompare(b.target));
-  // `env` keeps the whole list; `items` is the page requested by limit + cursor.
-  return { env, ...paginateList(env, { limit, cursor }, (r) => `${r.key}|${r.target}`) };
-}
 
 export async function apiSetEnv(p: Principal, projectId: string, key: string, value: string, target: "all" | "production" | "preview") {
   requireScope(p, "env:write");
@@ -497,39 +476,6 @@ export async function apiGetAlerts(p: Principal, projectId: string) {
   requireScope(p, "alerts:read");
   return getAlerts(p.userId, projectId);
 }
-export async function apiListDeploymentErrors(
-  p: Principal,
-  projectId: string,
-  days: number,
-  status: "all" | "open" | "resolved" | "ignored",
-  limit: number,
-) {
-  requireScope(p, "analytics:read");
-  const all = await errorGroups(p.userId, projectId, days);
-  const matching = status === "all" ? all : all.filter((group) => group.status === status);
-  return {
-    projectId,
-    source: "client-analytics" as const,
-    groups: matching.slice(0, limit),
-    truncated: matching.length > limit,
-  };
-}
-
-export async function apiTriageDeploymentError(
-  p: Principal,
-  projectId: string,
-  fingerprint: string,
-  action: ErrorGroupAction,
-  assigneeId: string | null | undefined,
-) {
-  requireScope(p, "projects:write");
-  if (action === "assign" && assigneeId === undefined) {
-    throw new HttpError(400, "Send assigneeId when the action is assign.", "validation");
-  }
-  const groups = await errorGroups(p.userId, projectId, 90);
-  if (!groups.some((group) => group.fingerprint === fingerprint)) throw notFound("Error group not found");
-  return changeErrorGroup(p.userId, projectId, fingerprint, action, assigneeId ?? null);
-}
 
 // -------------------------------------------------------------- status page
 
@@ -697,19 +643,6 @@ export async function apiGetDeploymentNextSteps(p: Principal, deploymentId: stri
   return { deploymentId, projectId: project.id, steps, unavailable };
 }
 
-export async function apiGetGithubStatus(p: Principal) {
-  requireScope(p, "projects:read");
-  const installations = await userInstallations(p.userId);
-  return {
-    connected: installations.length > 0,
-    installations: installations.map((installation) => ({
-      id: installation.id,
-      accountLogin: installation.accountLogin,
-      accountType: installation.accountType,
-      createdAt: installation.createdAt.toISOString(),
-    })),
-  };
-}
 const overviewUsageSchema = z.object({
   at: z.string().describe("ISO 8601 time the sample was taken, UTC."),
   cpuLoad: z.number().nullable().describe("Measured: the 1-minute load average as the container itself reports it."),

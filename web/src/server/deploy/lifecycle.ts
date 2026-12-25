@@ -15,7 +15,6 @@ export type LifecycleInput =
   | { action: "start" | "stop" | "restart" }
   | { action: "scale"; memoryMb?: number; cpuPercent?: number };
 
-type Deployment = typeof schema.deployments.$inferSelect;
 type Project = typeof schema.projects.$inferSelect;
 
 /** Build a command for one managed production service. Every identifier is generated from DB ids. */

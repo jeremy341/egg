@@ -8,3 +8,6 @@ node_modules/
 
 # Local-only captures of Vercel's dashboard (not ours to redistribute)
 reference/
+
+# one-off local review scripts and output
+.tmp-*/

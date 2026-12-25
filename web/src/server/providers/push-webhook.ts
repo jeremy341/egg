@@ -12,15 +12,6 @@ import { enqueueDeployment } from "@/server/projects";
 type Provider = "gitlab" | "gitea" | "forgejo" | "generic";
 type PathCommit = { added: string[]; removed: string[]; modified: string[] };
 
-export type GenericPushWebhookPayload = {
-  ref: string;
-  after: string;
-  deleted?: boolean;
-  commits?: Array<{ added?: string[]; removed?: string[]; modified?: string[] }>;
-  head_commit?: { message?: string; author?: { name?: string; username?: string } };
-  pusher?: string | { name?: string; username?: string; login?: string };
-};
-
 export type NormalizedPush = {
   provider: Provider;
   branch: string;

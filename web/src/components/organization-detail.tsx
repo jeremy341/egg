@@ -12,7 +12,6 @@ import { NativeSelect } from "@/components/ui/native-select";
 import {
   assignableRoles,
   canChangeRoles,
-  canInvite,
   canRemoveMember,
   ORG_ROLE_LABELS,
   type OrgRoleName,

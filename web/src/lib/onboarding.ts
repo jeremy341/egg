@@ -422,15 +422,6 @@ export function resolveSteps(segment: Segment, ctx: Context): TourStep[] {
   return segment.steps.filter((step) => !step.when || step.when(ctx));
 }
 
-/** Every `data-tour` name any step uses, sorted, with no repeats. Derived, never typed twice. */
-export const ANCHORS: readonly string[] = [
-  ...new Set(
-    [...SEGMENTS.flatMap((s) => s.steps), LIVE_CARD_STEP]
-      .map((step) => step.anchor)
-      .filter((name): name is string => typeof name === "string"),
-  ),
-].sort();
-
 /* ------------------------------------------------------------------------------------------ */
 /* Which segment runs now                                                                     */
 /* ------------------------------------------------------------------------------------------ */

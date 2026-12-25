@@ -36,7 +36,6 @@ Built by the Foundation workstream from `ui-spec.md`. Use these instead of writi
   - Client components only. `Toaster` is already mounted in the root layout.
   - Use it for transient results. Form validation stays inline.
 - **`motion/stagger`: `Stagger({ as?: "ul"|"ol"|"div", ... })`.** A one-time staggered entrance for lists. Do not use it on filtered or searched lists, logs or menus.
-- **`motion/reveal`: `Reveal({ as?, delay?, variant?: "rise"|"light" })`.** Scroll reveal, for marketing and docs only.
 - **`motion/swap`: `Swap({ value, children })`.** Crossfades when `value` changes, and never on the first render.
 - **`motion/use-scroll-spy`: `useScrollSpy(ids, { offset? }): string | null`.** `ids` must be in document order. It uses IntersectionObserver, not a scroll listener.
 - **`status-dot`**
@@ -61,7 +60,7 @@ Built by the Foundation workstream from `ui-spec.md`. Use these instead of writi
 
 ## Custom properties
 
-- **Durations:** `--dur-press|fast|base|enter|slow|reveal`, `--stagger-step`.
+- **Durations:** `--dur-press|fast|base|enter|slow`, `--stagger-step`.
 - **Easing:** `--ease-snappy|move|sheet`.
 - **Layers:** `--z-topbar|header|popover|dock|overlay|toast|skip`.
 - **Colour:** `--destructive-foreground`, `--ds-shadow-border-hover`, `--prose`, `--code-bg`, `--skeleton-base|highlight`, `--grid-line`, `--pixel-lit`, `--tone-{note,info,success,warning,error}-{bg,ring,icon}`.

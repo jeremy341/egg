@@ -130,7 +130,6 @@ export function ServiceCard({ projectId, workloadKind = "web", stopped = false }
 
   useEffect(() => {
     // Reading the container is an external side effect, which is what effects are for.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void check();
     const timer = setInterval(() => {
       if (!document.hidden) void check();

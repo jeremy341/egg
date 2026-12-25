@@ -41,12 +41,6 @@ export function toHexAlpha(rgb: readonly number[], alpha: number): string {
   return alpha >= 1 ? toHex(rgb) : `${toHex(rgb)}${pair(alpha * 255)}`;
 }
 
-/** Any valid hex, as lower-case `#rrggbb` or `#rrggbbaa`. Null when invalid. */
-export function normalizeHex(hex: string): string | null {
-  const c = parseHex(hex);
-  return c ? toHexAlpha(c, c[3]) : null;
-}
-
 /** Mix `fg` into `bg`; `amount` is how much of `fg` there is (0 to 1). */
 export function mixRgb(fg: readonly number[], bg: readonly number[], amount: number): Rgb {
   return [0, 1, 2].map((i) => fg[i] * amount + bg[i] * (1 - amount)) as Rgb;

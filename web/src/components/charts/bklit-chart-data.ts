@@ -298,7 +298,3 @@ const clockTime = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2
 export function formatClock(ms: number): string {
   return clockTime.format(ms);
 }
-
-export function liveTable(readings: readonly LiveReading[], caption: string, valueHeader = "Value", format: (n: number) => string = (n) => number.format(n)): Table {
-  return { caption, headers: ["Time", valueHeader], rows: liveReadings(readings).map((r) => [formatClock(r.at), format(r.value)]) };
-}

@@ -1,22 +1,10 @@
-﻿import { createElement, Fragment } from "react";
-import { createRequire } from "node:module";
-import { CONTENT } from "../_content";
-import { DOCS_SECTIONS, getSection, type DocsSection } from "./nav";
-
-// Next bans react-dom/server in the static module graph of route handlers.
-// Load it at runtime through require; this module is only used by server routes.
-const require = createRequire(import.meta.url);
-const { renderToStaticMarkup } = require("react-dom/server") as typeof import("react-dom/server");
-
-/**
- * Every docs page as Markdown, made from the same content the pages render.
- *
- * A page's body is React, so it is first rendered to HTML on the server and
- * then that HTML is read back into a small tree and written out as Markdown.
- * The reader handles only the tags the docs use (headings, paragraphs, lists,
- * links, code, tables, quotes); anything it does not know is read through, so
- * its text is kept. Controls (buttons, icons, the SVG marks) and text that is
- * only for screen readers' decoration are left out.
+﻿/**
+ * Rendered docs HTML as Markdown. `scripts/generate-docs-markdown.ts` renders each
+ * page and passes the HTML here, where it is read back into a small tree and written
+ * out. The reader handles only the tags the docs use (headings, paragraphs, lists,
+ * links, code, tables, quotes); anything it does not know is read through, so its
+ * text is kept. Controls (buttons, icons, the SVG marks) and text that is only for
+ * screen readers' decoration are left out.
  */
 
 type Text = { text: string };
@@ -225,22 +213,4 @@ export function htmlToMarkdown(html: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
-
-function sectionMarkdown(section: DocsSection): string | null {
-  const render = CONTENT[section.id];
-  if (!render) return null;
-  const html = renderToStaticMarkup(createElement(Fragment, null, render()));
-  return `${htmlToMarkdown(html)}\n`;
-}
-
-/** The Markdown of one docs page, or null for an unknown page. */
-export function pageMarkdown(slug: string): string | null {
-  const section = getSection(slug);
-  return section ? sectionMarkdown(section) : null;
-}
-
-export function llmsFullTxt(): string {
-  const pages = DOCS_SECTIONS.map(sectionMarkdown).filter((md): md is string => md !== null);
-  return `# Egg docs\n\n${pages.join("\n\n---\n\n")}\n`;
 }

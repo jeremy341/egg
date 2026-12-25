@@ -125,8 +125,6 @@ export function projectAccess(input: ProjectAccessInput): ProjectAccess {
 }
 
 export const canViewProject = (access: ProjectAccess) => access.view;
-export const canEditProject = (access: ProjectAccess) => access.edit;
-export const canAdminProject = (access: ProjectAccess) => access.admin;
 
 export async function resolveProjectAccess(userId: string, projectId: string): Promise<ProjectAccess> {
   const db = await getDb();

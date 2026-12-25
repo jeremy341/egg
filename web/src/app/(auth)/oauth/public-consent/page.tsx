@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { InfoIcon, WarningCircleIcon } from "@phosphor-icons/react/dist/ssr";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/ssr";
 import { SCOPE_LABEL, SHORT_LIVED_NOTE, holdsShortLivedScope, type Scope } from "@/server/api-tokens";
 import { NestMark } from "@/components/nest-mark";
 import { PixelField } from "@/components/pixel-field";

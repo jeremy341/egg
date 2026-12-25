@@ -7,7 +7,6 @@ export const MIN_LIVE_ROWS = 3;
 
 /** What the caption under the homepage list says, matched to what is shown. */
 export const LIVE_CAPTION = "Live: recent deployments from public projects that chose to show them";
-export const SAMPLE_CAPTION = "Sample data";
 
 /** Whether the homepage shows the live feed or the sample list. */
 export function homepageListMode(rows: readonly unknown[] | null | undefined): "live" | "sample" {

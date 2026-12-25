@@ -118,11 +118,6 @@ function isShown(el: HTMLElement): boolean {
   return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== "hidden";
 }
 
-export function anchorShown(anchor: string): boolean {
-  const el = targetOf(anchor);
-  return el !== null && isShown(el);
-}
-
 /** The thing the person will use: the target itself when focusable, else the first control inside it. */
 function focusTargetOf(el: HTMLElement): HTMLElement | null {
   if (el.matches(FOCUSABLE)) return el;
@@ -355,11 +350,6 @@ function focusPage() {
   if (!target) return;
   if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
   target.focus({ preventScroll: true });
-}
-
-/** Whether a step is on screen now. */
-export function stepVisible(): boolean {
-  return instance !== null;
 }
 
 /**

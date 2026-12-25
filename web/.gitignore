@@ -44,3 +44,7 @@ next-env.d.ts
 /data/
 .env*
 !.env.example
+
+# test temp folders (when TEMP/TMPDIR points inside the project)
+/.test-temp/
+/.test-tmp/
