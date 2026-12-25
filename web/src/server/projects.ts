@@ -15,7 +15,7 @@ import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
-import { assertRepoAccess } from "@/server/github/access";
+import { assertRepoAccess, RepoAccessRefused } from "@/server/github/access";
 import { GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
 import { repoFromProject } from "@/server/root-detect";
 import { HttpError, notFound } from "@/server/http";
@@ -367,7 +367,7 @@ async function assertGithubRepo(userId: string, installationId: number, repoFull
     await assertRepoAccess(userId, installationId, repoFullName);
   } catch (e) {
     if (!(e instanceof GithubError)) throw e;
-    if (e.status === 403 || e.status === 404) throw new HttpError(403, e.message, "forbidden");
+    if (e.status === 403 || e.status === 404) throw new RepoAccessRefused(e.message);
     throw new HttpError(502, e.message, "github");
   }
 }

@@ -1648,7 +1648,8 @@ export async function replayDestinationEvents(
     // Taken before sending, so two replays at once cannot both send it.
     const taken = await db
       .update(schema.notificationDeliveries)
-      .set({ status: "pending" })
+      // The row keeps its age, so finishedAt says when this attempt started.
+      .set({ status: "pending", finishedAt: new Date() })
       .where(and(eq(schema.notificationDeliveries.id, delivery.id), eq(schema.notificationDeliveries.status, "failed")))
       .returning({ id: schema.notificationDeliveries.id });
     if (!taken.length) {
@@ -1715,7 +1716,7 @@ export async function pruneNotificationDeliveries(now = new Date()): Promise<voi
     .where(
       and(
         eq(schema.notificationDeliveries.status, "pending"),
-        lt(schema.notificationDeliveries.createdAt, new Date(now.getTime() - DESTINATION_STALE_PENDING_MS))
+        lt(sql`coalesce(${schema.notificationDeliveries.finishedAt}, ${schema.notificationDeliveries.createdAt})`, sql.param(new Date(now.getTime() - DESTINATION_STALE_PENDING_MS), schema.notificationDeliveries.createdAt))
       )
     );
 }

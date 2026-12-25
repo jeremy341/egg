@@ -5,6 +5,7 @@ import { upsertUser } from "@/server/auth/session";
 import { resetConfigForTests } from "@/server/config";
 import { schema } from "@/server/db";
 import { clearTokenCacheForTests, installationsForCode, saveInstallations } from "@/server/github/app";
+import { assertRepoAccess, projectsAwaitingGithubReconnect } from "@/server/github/access";
 import { handleGithubEvent } from "@/server/github/webhook";
 import { createProject, deployBranch } from "@/server/projects";
 import { createServer } from "@/server/servers";
@@ -23,6 +24,8 @@ let admin: { id: string };
 let serverId: string;
 /** What each GitHub user can read; the installation itself covers both repositories. */
 let grants: Record<string, string[]>;
+/** Set `fail` to n to make the nth access check from now answer 500. */
+const checks = { fail: 0 };
 
 const GITHUB_IDS: Record<string, number> = { guest: 1, boss: 2 };
 
@@ -39,7 +42,14 @@ function github(login: string) {
     const permission = /\/repos\/(acme\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(url);
     if (permission) {
       const [, repo, who] = permission;
+      if (checks.fail > 0 && --checks.fail === 0) return Response.json({}, { status: 500 });
       return Response.json({ permission: grants[who]?.includes(repo) ? "read" : "none", user: { id: GITHUB_IDS[who] } });
+    }
+    // Repositories outside the installation: the token may look them up but not list their collaborators.
+    const outside = /\/repos\/(other\/[^/]+)(\/collaborators\/.*)?$/.exec(url);
+    if (outside) {
+      if (outside[2]) return Response.json({}, { status: 404 });
+      return outside[1] === "other/public" ? Response.json({ private: false }) : Response.json({}, { status: 404 });
     }
     if (url.includes("/installation/repositories")) {
       return Response.json({
@@ -82,6 +92,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   clearTokenCacheForTests();
+  checks.fail = 0;
   grants = { guest: ["acme/open"], boss: ["acme/open", "acme/secret"] };
   vi.stubGlobal("fetch", github("guest"));
   await link(guest.id, "guest");
@@ -130,5 +141,53 @@ describe("an organization installation", () => {
   it("asks for a new link when Egg never learned which GitHub account made it", async () => {
     await ctx.db.update(schema.githubInstallations).set({ githubUserId: null, githubLogin: null, ownAccount: false });
     await expect(create(guest.id, "Old Link", "acme/open")).rejects.toMatchObject({ status: 403, message: expect.stringContaining("Connect GitHub again") });
+  });
+
+  const pushTo = (repo: string, sha: string) =>
+    handleGithubEvent("push", { ref: "refs/heads/main", after: sha.repeat(40), repository: { full_name: repo }, installation: { id: INSTALLATION } });
+  const deploymentsOf = async (projectId: string) =>
+    (await ctx.db.select().from(schema.deployments)).filter((d) => d.projectId === projectId);
+  const forgetWhoLinked = () => ctx.db.update(schema.githubInstallations).set({ githubUserId: null, githubLogin: null, ownAccount: false });
+
+  it.each([["connected", INSTALLATION], ["added by URL", null]])(
+    "shows a failed deployment when a push needs a new link, for a project %s",
+    async (name, installationId) => {
+      await ctx.db.delete(schema.projects);
+      const project = await create(guest.id, `Refused ${name}`, "acme/open", installationId);
+      await ctx.db.update(schema.projects).set({ autoDeploy: true });
+      await forgetWhoLinked();
+      expect((await pushTo("acme/open", "b")).deployments).toEqual([]);
+      expect(await deploymentsOf(project.id)).toEqual([
+        expect.objectContaining({ state: "error", source: "webhook", error: expect.stringContaining("Connect GitHub again") }),
+      ]);
+    }
+  );
+
+  it("names the projects whose pushes wait for a new link", async () => {
+    await ctx.db.delete(schema.projects);
+    const project = await create(guest.id, "Waiting", "acme/open");
+    expect(await projectsAwaitingGithubReconnect(guest.id)).toEqual([]);
+    await forgetWhoLinked();
+    expect(await projectsAwaitingGithubReconnect(guest.id)).toEqual([{ name: "Waiting", slug: project.slug }]);
+  });
+
+  it("does not deploy a project twice when the delivery is sent again for another project", async () => {
+    await ctx.db.delete(schema.projects);
+    const first = await create(guest.id, "First", "acme/open");
+    const second = await create(guest.id, "Second", "acme/open");
+    await ctx.db.update(schema.projects).set({ autoDeploy: true });
+    clearTokenCacheForTests();
+    checks.fail = 2;
+    await expect(pushTo("acme/open", "c")).rejects.toMatchObject({ status: 502 });
+    await ctx.db.update(schema.deployments).set({ state: "ready" });
+    await pushTo("acme/open", "c");
+    expect(await deploymentsOf(first.id)).toHaveLength(1);
+    expect(await deploymentsOf(second.id)).toHaveLength(1);
+  });
+
+  it("lets anyone read a public repository outside the installation, and nobody a private one", async () => {
+    await expect(assertRepoAccess(guest.id, INSTALLATION, "other/public")).resolves.toBeUndefined();
+    await expect(assertRepoAccess(guest.id, INSTALLATION, "other/public", "write")).rejects.toMatchObject({ status: 403 });
+    await expect(assertRepoAccess(guest.id, INSTALLATION, "other/private")).rejects.toMatchObject({ status: 403 });
   });
 });

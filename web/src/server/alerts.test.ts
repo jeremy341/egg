@@ -1267,9 +1267,13 @@ describe("notification destinations", () => {
     await add("old-success", 40 * DAY, "success");
     await add("stale-pending", DAY, "pending");
     await add("fresh-pending", 0, "pending");
+    // An old delivery being sent again is as new as that attempt.
+    await add("replaying", DAY, "pending");
+    await ctx.db.update(schema.notificationDeliveries).set({ finishedAt: now }).where(eq(schema.notificationDeliveries.id, "replaying"));
     await pruneNotificationDeliveries(now);
     const rows = await ctx.db.select().from(schema.notificationDeliveries);
-    expect(rows.map((r) => r.id).sort()).toEqual(["fresh-pending", "stale-pending"]);
+    expect(rows.map((r) => r.id).sort()).toEqual(["fresh-pending", "replaying", "stale-pending"]);
+    expect(rows.find((r) => r.id === "replaying")).toMatchObject({ status: "pending" });
     expect(rows.find((r) => r.id === "stale-pending")).toMatchObject({ status: "failed", lastErrorCode: "interrupted" });
     expect(rows.find((r) => r.id === "stale-pending")?.finishedAt).not.toBeNull();
     expect(rows.find((r) => r.id === "fresh-pending")).toMatchObject({ status: "pending" });
