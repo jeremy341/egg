@@ -432,6 +432,11 @@ function containerLimits(probe: NestProbe, server: ServerRow, project: { cpuCore
   };
 }
 
+/** The main Compose service a release built now would use. */
+function composeServiceOf(project: Project): string {
+  return registryImageOf(project) ? project.composeService || PREBUILT_COMPOSE_SERVICE : project.composeService ?? "";
+}
+
 /** A release's stored resolved Compose form: its aux services, and its container's network and volumes. */
 async function storedCompose(
   session: NestSession,
@@ -439,9 +444,9 @@ async function storedCompose(
   home: string,
   composeProject: string,
   releaseId: string,
+  service: string,
   signal?: AbortSignal
 ): Promise<{ aux: string[]; extras: { network?: string; volumes?: string[] } }> {
-  const service = registryImageOf(project) ? project.composeService || PREBUILT_COMPOSE_SERVICE : project.composeService ?? "";
   const read = await session.exec(`cat ${shellQuote(composeConfigFiles(home, project.slug, releaseId).json)}`, { signal });
   if (read.code !== 0) throw new DeployError("The Compose form of that release is no longer on your server. Deploy the branch again instead.");
   try {
@@ -479,10 +484,12 @@ async function restoreContainerRelease(a: {
   const { session, log, project, previous, home, scope } = a;
   const composeProject = remote.dockerComposeProjectName(project.slug, scope);
   const files = composeConfigFiles(home, project.slug, previous.releaseId);
-  // A release from before the project used Compose has no stored form. One that keeps data in volumes must have it.
-  const hasForm = (await session.exec(`test -e ${shellQuote(files.json)}`)).code === 0;
-  const stored = hasForm || (deploysThroughCompose(project) && project.hasVolumes)
-    ? await storedCompose(session, project, home, composeProject, previous.releaseId)
+  // The release says what it was built as; the project's settings may have changed since. A release from before
+  // that was recorded counts as Compose only if its stored form is still there.
+  const service = previous.composeService
+    ?? ((await session.exec(`test -e ${shellQuote(files.json)}`)).code === 0 ? composeServiceOf(project) : "");
+  const stored = service
+    ? await storedCompose(session, project, home, composeProject, previous.releaseId, service)
     : { aux: [], extras: {} };
   if (stored.aux.length > 0) {
     await runRemoteScript(
@@ -746,7 +753,7 @@ export async function runDeployJob(
   // An image app, or a Compose project with a prebuilt image: nothing is built, a generated Compose file runs the image.
   const prebuiltImage = registryImageOf(project);
   const composeFilePath = prebuiltImage ? project.composeFilePath || PREBUILT_COMPOSE_FILE_PATH : project.composeFilePath ?? "";
-  const composeService = prebuiltImage ? project.composeService || PREBUILT_COMPOSE_SERVICE : project.composeService ?? "";
+  const composeService = composeServiceOf(project);
   const githubBuild = !prebuiltImage && project.buildLocation === "github";
   let ownsUpload = false;
 
@@ -1111,6 +1118,9 @@ export async function runDeployJob(
       await session.writeFile(composePaths.json, `${JSON.stringify(safeCompose)}\n`, "644", { signal });
     }
     throwIfCanceled(signal);
+    await db.update(schema.deployments)
+      .set({ composeService: composeMode ? composeService : "" })
+      .where(eq(schema.deployments.id, deploymentId));
     if (composeMode) {
       // A Compose main service with a named volume must be recreated, never run beside a second copy.
       // Record what this release mounts, and move the app to "recreate" when it does. Never a refusal:
@@ -1283,9 +1293,11 @@ export async function runDeployJob(
           log.error(e instanceof Error ? e.message : String(e));
         }
         log.info(
-          back
-            ? "The previous release is serving traffic again."
-            : "The previous release did not come back either. Check the logs."
+          !back
+            ? "The previous release did not come back either. Check the logs."
+            : previous.port !== dep.port && project.workloadKind !== "worker"
+              ? `The previous release is running again on port ${previous.port}, not port ${dep.port}. A domain mapped to port ${dep.port} will not reach it until you map it back to port ${previous.port}.`
+              : "The previous release is serving traffic again."
         );
       }
       throw new DeployError(
@@ -1444,14 +1456,16 @@ export async function runRollbackJob(
     if (!(await beginActivation(deploymentId))) throw new DeployError("The rollback was canceled before activation.");
     activationBegun = true;
     // A Compose release's aux services, network and named volumes come from its stored resolved form.
-    const composeRelease = async (releaseId: string) =>
-      deploysThroughCompose(project)
-        ? storedCompose(session!, project, home, composeProject, releaseId, signal)
+    const composeRelease = async (releaseId: string, built: string | null) => {
+      const service = built ?? (deploysThroughCompose(project) ? composeServiceOf(project) : "");
+      return service
+        ? storedCompose(session!, project, home, composeProject, releaseId, service, signal)
         : { aux: [] as string[], extras: {} };
+    };
     if (dockerMode) {
       // The release folder and its image are kept together, so a rollback re-creates the
       // container from the same image and restarts the unit over it.
-      const target = await composeRelease(dep.releaseId);
+      const target = await composeRelease(dep.releaseId, dep.composeService);
       if (target.aux.length > 0) {
         await runRemoteScript(
           session, log, "Starting the Compose services",

@@ -177,7 +177,7 @@ export function databaseRestoreScript(t: DatabaseTarget): string {
     : `docker stop "$c" >/dev/null\n` +
       `docker cp "backups/$file" "$c:/data/dump.rdb" >/dev/null\n` +
       `docker start "$c" >/dev/null\n` +
-      `s=""\nfor _ in $(seq 1 30); do s=$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null || true); [ "$s" = healthy ] && break; sleep 1; done\n` +
+      `s=""\nfor _ in $(seq 1 600); do s=$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null || true); [ "$s" = healthy ] && break; sleep 1; done\n` +
       `if [ "$s" != healthy ]; then echo "Redis did not become healthy after loading $file. The data from before the restore is saved as $safety." >&2; exit 1; fi\n`;
   return (
     scriptHead(t, "Restores one dump from backups/. Usage: restore.sh <file>") +

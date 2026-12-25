@@ -284,7 +284,6 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
 
   it("reverts a release from before the switch to Compose as the plain container it was", async () => {
     const { queue, live } = await liveCompose();
-    await ctx.db.update(schema.projects).set({ hasVolumes: false }).where(eq(schema.projects.id, live.projectId));
     const stored = (path: string) => (path.includes(live.releaseId) ? null : withVolume("newdata"));
 
     const { scripts } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, stored);
@@ -293,6 +292,20 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
     expect(revert).toContain(live.releaseId.slice(0, 8));
     expect(revert).not.toContain("_newdata");
     expect(revert).not.toContain("'--network'");
+  });
+
+  it("reverts with the service name the previous release was built with, after the service is renamed", async () => {
+    const { project, queue, live } = await liveCompose();
+    await ctx.db.update(schema.deployments).set({ composeService: "web" }).where(eq(schema.deployments.id, live.id));
+    await ctx.db.update(schema.projects).set({ composeService: "app" }).where(eq(schema.projects.id, project.id));
+    const renamed = withVolume("newdata").replace('"web"', '"app"');
+    const stored = (path: string) => (path.includes(live.releaseId) ? withVolume("olddata") : renamed);
+
+    const { scripts, row } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, stored);
+
+    expect(row.composeService).toBe("app");
+    const [, revert] = scripts.filter(isSwitch);
+    expect(revert).toContain("_olddata:/data");
   });
 
   /** Roll back to an older release while `live` serves. */

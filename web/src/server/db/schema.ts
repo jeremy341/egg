@@ -707,6 +707,8 @@ export const deployments = sqliteTable(
     listenPort: integer("listen_port"),
     /** Directory name under the project's releases folder on the server. */
     releaseId: text("release_id").notNull(),
+    /** The main Compose service the release was built with. Empty: not Compose. Null: built before this was recorded. */
+    composeService: text("compose_service"),
     /** True for the release currently serving the production port. */
     isCurrent: integer("is_current", { mode: "boolean" })
       .notNull()

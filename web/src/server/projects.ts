@@ -1241,6 +1241,8 @@ export type NewDeployment = {
   triggeredBy?: string | null;
   /** Reuse an existing release (rollback). */
   releaseId?: string;
+  /** With a reused release, what it was built as. */
+  composeService?: string | null;
   port?: number;
 };
 
@@ -1292,6 +1294,7 @@ export async function enqueueDeployment(
       port,
       listenPort: port === 0 ? null : port,
       releaseId: input.releaseId ?? newId(),
+      composeService: input.composeService ?? null,
       createdAt: new Date(),
     });
     await tx.insert(schema.jobs).values({
@@ -1379,6 +1382,7 @@ export async function rollback(userId: string, deploymentId: string, via: Action
       author: dep.author,
       triggeredBy: userId,
       releaseId: dep.releaseId,
+      composeService: dep.composeService,
       port: project.port,
     },
     "rollback"
