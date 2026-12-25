@@ -168,6 +168,25 @@ describe("domain records", () => {
     await removeDomain(userId, mine.domain.id);
   });
 
+  it("keeps a verified domain with its owner after a port change, however old it is", async () => {
+    const other = (await upsertUser({ id: "u-verified", name: "Vera", email: null, slackId: null })).id;
+    const otherServer = (await createServer(other, "vera-r")).id;
+    const added = await addDomain(other, { serverId: otherServer, domain: "proven.example.com", port: 3000 });
+    await verifyDomain(other, added.domain.id, {
+      resolveTxt: async () => [["domain-verification=vera-r"]],
+      resolveCname: async () => [],
+      resolve4: async () => [],
+    });
+    const db = await getDb();
+    await db.update(schema.domains)
+      .set({ createdAt: new Date(Date.now() - PENDING_CLAIM_MAX_AGE_MS - 60_000) })
+      .where(eq(schema.domains.id, added.domain.id));
+    await updateDomain(other, added.domain.id, { port: 3001 });
+
+    await expect(addDomain(userId, { serverId, domain: "proven.example.com", port: 3002 })).rejects.toMatchObject({ status: 409 });
+    await removeDomain(other, added.domain.id);
+  });
+
   it("lets the owner reclaim their own stale pending row", async () => {
     const db = await getDb();
     const stale = await addDomain(userId, { serverId, domain: "my-stale.example.net", port: 3000 });

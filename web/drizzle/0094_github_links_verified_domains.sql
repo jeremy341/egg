@@ -16,3 +16,7 @@ INSERT INTO `__new_github_installations`(`id`, `user_id`, `account_login`, `acco
 DROP TABLE `github_installations`;
 --> statement-breakpoint
 ALTER TABLE `__new_github_installations` RENAME TO `github_installations`;
+--> statement-breakpoint
+ALTER TABLE `domains` ADD `verified_at` integer;
+--> statement-breakpoint
+UPDATE `domains` SET `verified_at` = `updated_at` WHERE `status` <> 'pending';

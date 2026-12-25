@@ -816,6 +816,8 @@ export const domains = sqliteTable(
     status: text("status", { enum: ["pending", "valid", "invalid"] })
       .notNull()
       .default("pending"),
+    /** When ownership was first proven. A verified claim never expires, whatever its status now. */
+    verifiedAt: ts("verified_at"),
     lastCheckedAt: ts("last_checked_at"),
     createdAt: ts("created_at").notNull(),
     /** The last owner action on this domain (added, re-pointed, re-verified). The reclaim
