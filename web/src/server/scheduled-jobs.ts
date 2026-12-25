@@ -223,15 +223,31 @@ async function withJobLock<T>(jobId: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
-/** Best-effort undo of a remote change whose database commit did not land. */
-async function removeRemote(userId: string, projectId: string, jobId: string) {
+/** Whether an install reached the container, so a failure may have left part of it there. */
+type InstallAttempt = { sent: boolean };
+
+/** Install refusals that come before anything is written. */
+const NOTHING_WRITTEN = new Set(["not_deployed", "not_ours", "unsupported_time_zone"]);
+
+function mayHaveWritten(attempt: InstallAttempt, err: unknown) {
+  return attempt.sent && !(err instanceof HttpError && NOTHING_WRITTEN.has(err.code));
+}
+
+/** The original failure, plus what the failed undo leaves for the user to deal with. */
+function notUndone(err: unknown, note: string) {
+  return err instanceof HttpError
+    ? new HttpError(err.status, `${err.message} ${note}`, err.code)
+    : new HttpError(500, `The job could not be saved. ${note}`, "internal");
+}
+
+/** Undo of a remote change whose database commit did not land. False when the units may still be there. */
+async function removeRemote(userId: string, projectId: string, jobId: string): Promise<boolean> {
   try {
-    await onContainer(userId, projectId, ({ project, session, scope }) =>
-      session.script(removeJob({ slug: project.slug, jobId, unitDir: unitDir(), scope }), { timeoutMs: 60_000 })
+    return await onContainer(userId, projectId, async ({ project, session, scope }) =>
+      (await session.script(removeJob({ slug: project.slug, jobId, unitDir: unitDir(), scope }), { timeoutMs: 60_000 })).code === 0
     );
   } catch {
-    // The row is authoritative. An unreachable container may keep a unit until
-    // the operator removes it, but it is never silently left with no row.
+    return false;
   }
 }
 
@@ -580,7 +596,8 @@ export async function jobUnitNames(projectId: string, slug: string, scope?: stri
 async function install(
   userId: string,
   projectId: string,
-  row: { id: string; name: string; schedule: string; command: string; steps: string; timeZone: string; enabled: boolean }
+  row: { id: string; name: string; schedule: string; command: string; steps: string; timeZone: string; enabled: boolean },
+  attempt: InstallAttempt = { sent: false }
 ) {
   const schedule = scheduleOrThrow(row.schedule);
   const timeZone = timeZoneOrThrow(row.timeZone || "UTC");
@@ -588,6 +605,7 @@ async function install(
   await onContainer(userId, projectId, async ({ project, session, scope }) => {
     // Only the unit files need the home folder; other actions skip that round trip.
     const { home } = await probeSession(session);
+    attempt.sent = true;
     const res = await session.script(
       installJob({
         home,
@@ -667,8 +685,9 @@ export async function createJob(
     createdAt: now,
     updatedAt: now,
   };
-  await install(userId, project.id, row);
+  const attempt = { sent: false };
   try {
+    await install(userId, project.id, row, attempt);
     // The cap was checked before the slow remote install, so another create that ran
     // in the meantime could have used the last slot. Recheck and insert in one write
     // transaction, and only succeed if the insert actually changed a row. Busy errors
@@ -690,9 +709,10 @@ export async function createJob(
     );
   } catch (err) {
     // Do not leave a timer on the container that the dashboard does not know about.
-    await onContainer(userId, project.id, ({ project: p, session, scope }) =>
-      session.script(removeJob({ slug: p.slug, jobId: row.id, unitDir: unitDir(), scope }), { timeoutMs: 60_000 })
-    ).catch(() => {});
+    if (mayHaveWritten(attempt, err) && !(await removeRemote(userId, project.id, row.id))) {
+      const { service, timer } = jobUnits(project.slug, row.id, serverDiscriminator(project.serverId));
+      throw notUndone(err, `Egg could not remove what it had set up on your container. Remove ${timer} and ${service} there by hand.`);
+    }
     throw err;
   }
   await audit(userId, "job.create", project.id, { job: row.id, schedule: row.schedule, ...auditMeta });
@@ -723,44 +743,60 @@ export async function updateJob(
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       updatedAt: new Date(),
     };
-    await install(userId, project.id, next);
     const db = await getDb();
-    // The database transition is the commit point. Compare both the id and the
-    // version we read, and require a row back: an update that matches nothing means
-    // the job changed or disappeared while the slow install was running.
-    const changed = await db
-      .update(schema.scheduledJobs)
-      .set({ name: next.name, schedule: next.schedule, command: next.command, steps: next.steps, timeZone: next.timeZone, enabled: next.enabled, updatedAt: next.updatedAt })
-      .where(
-        and(
-          eq(schema.scheduledJobs.id, current.id),
-          eq(schema.scheduledJobs.updatedAt, current.updatedAt)
+    const attempt = { sent: false };
+    let changed: { id: string }[];
+    try {
+      await install(userId, project.id, next, attempt);
+      // The database transition is the commit point. Compare both the id and the
+      // version we read, and require a row back: an update that matches nothing means
+      // the job changed or disappeared while the slow install was running.
+      changed = await db
+        .update(schema.scheduledJobs)
+        .set({ name: next.name, schedule: next.schedule, command: next.command, steps: next.steps, timeZone: next.timeZone, enabled: next.enabled, updatedAt: next.updatedAt })
+        .where(
+          and(
+            eq(schema.scheduledJobs.id, current.id),
+            eq(schema.scheduledJobs.updatedAt, current.updatedAt)
+          )
         )
-      )
-      .returning({ id: schema.scheduledJobs.id });
+        .returning({ id: schema.scheduledJobs.id });
+    } catch (err) {
+      if (mayHaveWritten(attempt, err) && !(await restoreRemoteToRow(userId, project.id, db, current.id))) {
+        throw notUndone(err, NOT_RESTORED);
+      }
+      throw err;
+    }
     if (changed.length === 0) {
-      await restoreRemoteToRow(userId, project.id, db, current.id);
-      throw new HttpError(409, "This job changed while it was being saved. Reload and try again.", "conflict");
+      const conflict = new HttpError(409, "This job changed while it was being saved. Reload and try again.", "conflict");
+      throw (await restoreRemoteToRow(userId, project.id, db, current.id)) ? conflict : notUndone(conflict, NOT_RESTORED);
     }
     await audit(userId, "job.update", project.id, { job: current.id, enabled: next.enabled, ...auditMeta });
     return jobView(next);
   });
 }
 
-/** After a failed DB commit, reload the current row before restoring units so concurrent edits are not lost. */
+const NOT_RESTORED = "Egg could not put the previous settings back on your container. Save the job again once it can be reached.";
+
+/** After a failed save, reload the current row before restoring units so concurrent edits are not lost. */
 async function restoreRemoteToRow(
   userId: string,
   projectId: string,
   db: Awaited<ReturnType<typeof getDb>>,
   jobId: string
-) {
-  const authoritative = await db
-    .select()
-    .from(schema.scheduledJobs)
-    .where(eq(schema.scheduledJobs.id, jobId))
-    .get();
-  if (authoritative) await install(userId, projectId, authoritative).catch(() => {});
-  else await removeRemote(userId, projectId, jobId);
+): Promise<boolean> {
+  try {
+    const authoritative = await db
+      .select()
+      .from(schema.scheduledJobs)
+      .where(eq(schema.scheduledJobs.id, jobId))
+      .get();
+    if (!authoritative) return await removeRemote(userId, projectId, jobId);
+    await install(userId, projectId, authoritative);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteJob(userId: string, projectId: string, jobId: string, confirmName?: string) {
@@ -786,8 +822,8 @@ export async function deleteJob(userId: string, projectId: string, jobId: string
       )
       .returning({ id: schema.scheduledJobs.id });
     if (removed.length === 0) {
-      await restoreRemoteToRow(userId, project.id, db, current.id);
-      throw new HttpError(409, "This job changed while it was being removed. Reload and try again.", "conflict");
+      const conflict = new HttpError(409, "This job changed while it was being removed. Reload and try again.", "conflict");
+      throw (await restoreRemoteToRow(userId, project.id, db, current.id)) ? conflict : notUndone(conflict, NOT_RESTORED);
     }
     await audit(userId, "job.delete", project.id, { job: current.id });
   });

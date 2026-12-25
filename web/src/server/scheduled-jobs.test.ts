@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { ZodError } from "zod";
 import { upsertUser } from "@/server/auth/session";
 import { resetConfigForTests } from "@/server/config";
@@ -528,6 +528,45 @@ describe("scheduled job commit races", () => {
     await deleting;
     expect(scripts.filter(isRemove)).toHaveLength(1);
     expect(await listJobs(userId, project.id)).toEqual([]);
+  });
+
+  const failed = { code: 1, stdout: "", stderr: "systemctl refused" };
+  const newJob = { name: "Half made", schedule: "0 4 * * *", command: "true" };
+
+  it("removes the units of a create that failed partway through its install", async () => {
+    hook = (body) => (isInstall(body) ? failed : defaultResponse(body));
+    await expect(createJob(userId, project.id, newJob)).rejects.toMatchObject({ status: 502 });
+    expect(scripts.filter(isRemove)).toHaveLength(1);
+  });
+
+  it("names the units left behind when a failed create cannot be undone", async () => {
+    hook = (body) => (isInstall(body) || isRemove(body) ? failed : defaultResponse(body));
+    await expect(createJob(userId, project.id, newJob)).rejects.toThrow(/systemctl refused.*could not remove.*\.timer/);
+    expect(await listJobs(userId, project.id)).toEqual([]);
+  });
+
+  it("puts the saved job back when an update fails partway through its install", async () => {
+    const row = await addJob();
+    let installs = 0;
+    hook = (body) => (isInstall(body) && installs++ === 0 ? failed : defaultResponse(body));
+    const err = await updateJob(userId, project.id, row.id, { name: "Renamed" }).catch((e: Error) => e);
+    expect(err).toMatchObject({ status: 502 });
+    expect((err as Error).message).not.toContain("previous settings");
+    expect(scripts.filter(isInstall)).toHaveLength(2);
+  });
+
+  it("puts the saved job back when the database refuses the update, and says if it cannot", async () => {
+    const row = await addJob();
+    await ctx.db.run(sql.raw("CREATE TRIGGER egg_test_jobs BEFORE UPDATE ON scheduled_jobs BEGIN SELECT RAISE(ABORT, 'no write'); END"));
+    try {
+      await expect(updateJob(userId, project.id, row.id, { name: "Renamed" })).rejects.toThrow();
+      expect(scripts.filter(isInstall)).toHaveLength(2);
+      let installs = 0;
+      hook = (body) => (isInstall(body) && installs++ === 1 ? failed : defaultResponse(body));
+      await expect(updateJob(userId, project.id, row.id, { name: "Renamed" })).rejects.toThrow(/could not put the previous settings back/);
+    } finally {
+      await ctx.db.run(sql`DROP TRIGGER egg_test_jobs`);
+    }
   });
 
   it("rechecks the job cap after a slow install and removes the timer if the last slot was taken", async () => {
