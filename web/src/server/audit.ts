@@ -171,6 +171,7 @@ export const LABELS: Record<string, string> = {
   "account.passkey_remove": "Removed a passkey",
   "monitor.down": "Detected downtime on",
   "monitor.up": "Detected recovery of",
+  "monitor.stopped": "Ended the recorded downtime of",
   "alert_rule.update": "Changed an alert rule of",
   "alert_rule.delete": "Removed an alert rule from",
   "alert_rule.fire": "Alert rule fired on",

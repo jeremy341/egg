@@ -42,8 +42,8 @@ beforeAll(async () => {
   bob = await upsertUser({ id: "edge-gh-bob", name: "Bob", email: null, slackId: null });
   aliceServer = (await createServer(alice.id, "edge-alice")).id;
   await ctx.db.insert(schema.githubInstallations).values([
-    { id: 1001, userId: alice.id, accountLogin: "alice", accountType: "User", createdAt: new Date() },
-    { id: 2002, userId: bob.id, accountLogin: "bob", accountType: "User", createdAt: new Date() },
+    { id: 1001, userId: alice.id, accountLogin: "alice", accountType: "User", ownAccount: true, createdAt: new Date() },
+    { id: 2002, userId: bob.id, accountLogin: "bob", accountType: "User", ownAccount: true, createdAt: new Date() },
   ]);
 });
 

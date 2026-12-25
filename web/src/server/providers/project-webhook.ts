@@ -1,14 +1,14 @@
 import { eq } from "drizzle-orm";
 import { config } from "@/server/config";
-import { open, randomToken, seal, sha256Hex } from "@/server/crypto";
+import { open, randomToken, seal } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
-import { claimDelivery, isSafeBranch, releaseDelivery } from "@/server/github/webhook";
+import { isSafeBranch, releaseDelivery } from "@/server/github/webhook";
 import { HttpError, notFound } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
 import { getProjectForUser } from "@/server/projects";
 import { verifyWebhook } from "@/server/providers";
 import { CONNECTABLE_PROVIDERS } from "@/server/providers/connections";
-import { normalizePushPayload, queuePush, type NormalizedPush, type PushWebhookResult } from "@/server/providers/push-webhook";
+import { claimPush, normalizePushPayload, queuePush, type NormalizedPush, type PushWebhookResult } from "@/server/providers/push-webhook";
 
 /**
  * Push webhooks for GitLab, Forgejo, Codeberg and Bitbucket Cloud. Each project has its own URL
@@ -110,8 +110,8 @@ export async function handleProjectWebhook(provider: string, projectId: string, 
     .slice(0, MAX_BRANCHES);
   if (!pushes.length) return { handled: false, deployments: [], note: "no branch was updated" };
 
-  const eventHash = sha256Hex(`${provider}:${project.id}:${rawBody}`);
-  if (!(await claimDelivery(eventHash))) return { handled: false, deployments: [], note: "duplicate delivery" };
+  const eventHash = await claimPush(`${provider}:${project.id}`, headers, rawBody);
+  if (!eventHash) return { handled: false, deployments: [], note: "duplicate delivery" };
 
   const deployments: string[] = [];
   const notes = new Set<string>();

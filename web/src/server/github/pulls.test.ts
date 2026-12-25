@@ -39,7 +39,7 @@ beforeAll(async () => {
     userId,
     accountLogin: "sam",
     accountType: "User",
-    createdAt: new Date(),
+    ownAccount: true, createdAt: new Date(),
   });
   project = await createProject(userId, {
     serverId,

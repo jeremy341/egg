@@ -3,6 +3,7 @@ import { requireScope, type Principal } from "@/server/api-tokens";
 import { apiUpdateDeploymentGithubRepository } from "@/server/api-v1-deployments";
 import { endpoint, NOT_FOUND_NOTE, projectIdInput, type Endpoint } from "@/server/api-v1-kit";
 import { deploymentSchema, projectSchema } from "@/server/api-v1-models";
+import { assertRepoAccess } from "@/server/github/access";
 import { getGithubRepositoryDefaultBranch, GithubError } from "@/server/github/app";
 import { HttpError } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
@@ -86,6 +87,7 @@ export async function apiDeployFromGithubUrl(p: Principal, projectId: string, gi
   let productionBranch = parsed.branch;
   if (!productionBranch) {
     try {
+      if (project.installationId) await assertRepoAccess(p.userId, project.installationId, parsed.repoFullName);
       productionBranch = await getGithubRepositoryDefaultBranch(project.installationId, parsed.repoFullName);
     } catch (error) {
       if (error instanceof GithubError) throw defaultBranchError(error);

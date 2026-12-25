@@ -461,7 +461,7 @@ export type AlertSettings = {
 };
 export type AlertEvent = {
   id: string;
-  type: "down" | "cpu" | "memory" | "disk" | "deploy";
+  type: "down" | "cpu" | "memory" | "disk" | "deploy" | "job" | "rule";
   message: string;
   firedAt: string;
   resolvedAt: string | null;

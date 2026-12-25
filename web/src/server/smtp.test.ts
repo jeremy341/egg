@@ -63,7 +63,7 @@ function principal(userId: string): Principal {
   return { userId, tokenId: "smtp-test-token", scopes: ["activity:read", "projects:write"] };
 }
 
-type MockOptions = { startTls?: boolean; authFailure?: boolean; greeting?: boolean };
+type MockOptions = { startTls?: boolean; authFailure?: boolean; greeting?: boolean; quitFailure?: boolean };
 
 function mockSmtp(options: MockOptions = {}) {
   let commandBuffer = "";
@@ -103,7 +103,7 @@ function mockSmtp(options: MockOptions = {}) {
             inData = true;
             response = "354 send message\r\n";
           } else if (line === "QUIT") {
-            response = "221 goodbye\r\n";
+            response = options.quitFailure ? "421 closing\r\n" : "221 goodbye\r\n";
           } else {
             response = "500 unexpected command\r\n";
           }
@@ -244,6 +244,23 @@ describe("SMTP protocol", () => {
       connect: async () => mock.socket,
     })).rejects.toMatchObject({ code: "smtp_auth_failed" });
     expect(mock.commands.some((command) => command.startsWith("MAIL FROM:"))).toBe(false);
+  });
+
+  it("does not send the password over a connection that is not encrypted", async () => {
+    const settings = await configuredSettings({ ...settingsInput, secure: false });
+    const mock = mockSmtp();
+    await expect(sendMail(settings, "builds@example.test", "No", "Do not send", {
+      connect: async () => mock.socket,
+    })).rejects.toMatchObject({ code: "smtp_tls_required" });
+    expect(mock.commands).toEqual(["EHLO localhost"]);
+  });
+
+  it("counts an accepted message as sent when the goodbye fails", async () => {
+    const settings = await configuredSettings();
+    const mock = mockSmtp({ quitFailure: true });
+    await expect(sendMail(settings, "builds@example.test", "Sent", "Accepted", {
+      connect: async () => mock.socket,
+    })).resolves.toBeUndefined();
   });
 
   it("dot-stuffs lines beginning with dots", async () => {

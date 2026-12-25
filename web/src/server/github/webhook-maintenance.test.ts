@@ -33,7 +33,7 @@ beforeAll(async () => {
   const server = await createServer(owner.id, "webhook-maintenance-owner");
   project = await createProject(owner.id, { serverId: server.id, name: "Webhook maintenance", slug: "webhook-maintenance", repoUrl: "https://github.com/sample/app.git", runtime: "node", port: 3000 });
   await ctx.db.update(schema.projects).set({ repoFullName: "sample/app", installationId: 777, autoDeploy: true }).where(eq(schema.projects.id, project.id));
-  await ctx.db.insert(schema.githubInstallations).values({ id: 777, userId: owner.id, accountLogin: "sample", accountType: "User", createdAt: new Date() });
+  await ctx.db.insert(schema.githubInstallations).values({ id: 777, userId: owner.id, accountLogin: "sample", accountType: "User", ownAccount: true, createdAt: new Date() });
 });
 beforeEach(async () => { vi.clearAllMocks(); await saveMaintenance(adminId, { enabled: true, message: "Updating" }); });
 afterAll(async () => { delete process.env.GITHUB_WEBHOOK_SECRET; delete process.env.SECURITY_REPORT_ADMIN_ID; resetConfigForTests(); await ctx.cleanup(); });

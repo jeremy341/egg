@@ -3,10 +3,14 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { assertGitRef, assertGitSha } from "@/server/deploy/build";
+import { assertRepoAccess, RECONNECT_GITHUB, RepoAccessRefused } from "@/server/github/access";
+import { GithubError } from "@/server/github/app";
 import { attachPullRequest, closePullRequestPreviews } from "@/server/github/pulls";
 import { anyPathWatched, changedPathsFromPush, watchPathsOf } from "@/server/github/watch-paths";
 import { APP_STOPPED_CODE } from "@/server/deploy/app-state";
 import { enqueueDeployment } from "@/server/projects";
+import { newId } from "@/server/crypto";
+import { notifyDeploymentFinished } from "@/server/notify";
 import { HttpError } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
 
@@ -30,30 +34,63 @@ type PushPayload = {
 
 const ZERO_SHA = /^0+$/;
 
-/** Repository names are case-insensitive on GitHub; the project may store them as typed. */
+/**
+ * The GitHub projects cloned from this repository. Names are case-insensitive on GitHub and the project may store
+ * them as typed. Another host can have the same owner/name, so its projects are left out.
+ */
 const sameRepo = (fullName: string) =>
-  sql`lower(${schema.projects.repoFullName}) = ${fullName.toLowerCase()}`;
+  and(eq(schema.projects.sourceProvider, "github"), sql`lower(${schema.projects.repoFullName}) = ${fullName.toLowerCase()}`);
 
-/** Bind events to the project's installation or, for URL imports, an installation linked by its owner. */
-async function installationTrusted(
-  db: Awaited<ReturnType<typeof getDb>>,
+/**
+ * Bind events to the project's installation or, for URL imports, to an installation its owner linked and whose
+ * repository their own GitHub account can read. "reconnect": the link is the owner's, made before Egg recorded
+ * which GitHub account made it.
+ */
+async function installationTrust(
   project: { userId: string; installationId: number | null },
-  eventInstallationId: number | undefined
-): Promise<boolean> {
-  if (!eventInstallationId) return true;
-  if (project.installationId) return project.installationId === eventInstallationId;
-  const linked = await db
-    .select({ id: schema.githubInstallations.id })
-    .from(schema.githubInstallations)
-    .where(
-      and(
-        eq(schema.githubInstallations.id, eventInstallationId),
-        eq(schema.githubInstallations.userId, project.userId)
-      )
-    )
-    .get();
-  return !!linked;
+  eventInstallationId: number | undefined,
+  fullName: string
+): Promise<"yes" | "no" | "reconnect"> {
+  if (!eventInstallationId) return "yes";
+  if (project.installationId) return project.installationId === eventInstallationId ? "yes" : "no";
+  try {
+    await assertRepoAccess(project.userId, eventInstallationId, fullName);
+    return "yes";
+  } catch (error) {
+    if (error instanceof GithubError && error.status === 403) return error.message === RECONNECT_GITHUB ? "reconnect" : "no";
+    throw error;
+  }
 }
+
+/** A push that was refused has to be visible: a failed deployment, which its owner can redeploy, and its alert. */
+async function recordRefusedPush(
+  project: typeof schema.projects.$inferSelect,
+  push: { branch: string; commitSha: string; commitMessage: string | null; author: string | null },
+  reason: string
+) {
+  const db = await getDb();
+  const id = newId();
+  const env = push.branch === project.productionBranch ? "production" : "preview";
+  const now = new Date();
+  await db.insert(schema.deployments).values({
+    id,
+    projectId: project.id,
+    env,
+    state: "error",
+    source: "webhook",
+    ...push,
+    port: env === "production" ? project.port : 0,
+    releaseId: id,
+    cleanedUp: true,
+    error: `This push was not deployed. ${reason}`,
+    createdAt: now,
+    finishedAt: now,
+  });
+  void notifyDeploymentFinished(id);
+}
+
+/** Something broke, or GitHub did not answer, as opposed to Egg refusing this project: sending it again may work. */
+const mayWorkLater = (error: unknown) => !(error instanceof HttpError) || error.status === 502;
 
 /** A branch name that cannot be read by git as an option or as revision syntax (the rule the builder applies). */
 export function isSafeBranch(name: unknown): name is string {
@@ -171,12 +208,23 @@ export async function handleGithubEvent(
   // e.g. GitHub truncates the commit list), computed once for every project.
   const changed = changedPathsFromPush(p.commits);
   const created: string[] = [];
+  let failure: unknown = null;
   let skippedByWatchPaths = 0;
   let skippedStopped = 0;
   for (const project of projects) {
+    // One project failing releases the delivery, so remember which projects already had their turn.
+    const turn = `project:${createHash("sha256").update(project.id).update("\0").update(JSON.stringify(p)).digest("hex")}`;
+    let claimed = false;
+    const push = {
+      branch,
+      commitSha: p.after,
+      commitMessage: p.head_commit?.message?.split("\n")[0]?.slice(0, 300) ?? null,
+      author: p.head_commit?.author?.username ?? p.head_commit?.author?.name ?? p.pusher?.name ?? null,
+    };
     try {
       // Only trust events for installations the project's owner can use.
-      if (!(await installationTrusted(db, project, p.installation?.id))) continue;
+      const trust = await installationTrust(project, p.installation?.id, fullName);
+      if (trust === "no") continue;
 
       // A production deploy would start an app its owner stopped, so a push does not.
       if (project.stoppedAt && branch === project.productionBranch) {
@@ -208,16 +256,21 @@ export async function handleGithubEvent(
         .get();
       if (dup) continue;
 
+      claimed = await claimDelivery(turn);
+      if (!claimed) continue;
+
+      if (trust === "reconnect") {
+        await recordRefusedPush(project, push, RECONNECT_GITHUB);
+        continue;
+      }
       const dep = await enqueueDeployment(project, {
         env: branch === project.productionBranch ? "production" : "preview",
         source: "webhook",
-        branch,
-        commitSha: p.after,
-        commitMessage: p.head_commit?.message?.split("\n")[0]?.slice(0, 300) ?? null,
-        author: p.head_commit?.author?.username ?? p.head_commit?.author?.name ?? p.pusher?.name ?? null,
+        ...push,
       });
       created.push(dep.id);
     } catch (err) {
+      if (claimed && !(err instanceof RepoAccessRefused)) await releaseDelivery(turn);
       // Maintenance starting mid-fan-out is a whole-event failure: let the route
       // release the replay digest and answer 503 so GitHub redelivers.
       if (err instanceof HttpError && err.code === "maintenance") throw err;
@@ -229,9 +282,17 @@ export async function handleGithubEvent(
         skippedStopped++;
         continue;
       }
+      if (err instanceof RepoAccessRefused) {
+        await recordRefusedPush(project, push, err.message);
+        continue;
+      }
+      if (mayWorkLater(err)) failure ??= err;
       console.warn("push deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
+  // Thrown only after every project had its turn. The route then forgets the delivery, so it can be sent again;
+  // projects already deployed by it are skipped.
+  if (failure) throw failure;
   const notes = [
     ...(skippedByWatchPaths > 0 ? [`skipped ${skippedByWatchPaths} project(s) with no watched path changes`] : []),
     ...(skippedStopped > 0 ? [`skipped ${skippedStopped} stopped project(s): press Start in their settings to run them again`] : []),
@@ -303,7 +364,7 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
     .where(sameRepo(fullName));
   const trusted: typeof projects = [];
   for (const x of projects) {
-    if (await installationTrusted(db, x, p.installation?.id)) trusted.push(x);
+    if ((await installationTrust(x, p.installation?.id, fullName)) === "yes") trusted.push(x);
   }
   // Recorded before the build path, for every pull request event (forks and drafts too).
   // Build side effects below are unchanged.
@@ -331,6 +392,7 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
   if (pr.draft) return { handled: false, deployments: [], note: "draft pull request" };
 
   const created: string[] = [];
+  let failure: unknown = null;
   for (const project of trusted) {
     if (!project.autoDeploy || branch === project.productionBranch) continue;
     try {
@@ -351,9 +413,11 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
       // The unique index caught a racing duplicate of the same commit. Anything
       // else is one project's failure; log it and keep the rest deploying.
       if (isUniqueViolation(err)) continue;
+      if (mayWorkLater(err)) failure ??= err;
       console.warn("pull request deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
+  if (failure) throw failure;
   return { handled: true, deployments: created };
 }
 
@@ -377,7 +441,7 @@ async function handleRepository(payload: unknown): Promise<WebhookResult> {
   const projects = await db.select().from(schema.projects).where(sameRepo(oldName));
   let renamed = 0;
   for (const project of projects) {
-    if (!(await installationTrusted(db, project, p.installation?.id))) continue;
+    if ((await installationTrust(project, p.installation?.id, newName)) !== "yes") continue;
     // The dispatcher checked maintenance before this event, and this loop awaits
     // between projects; the window can open mid-fan-out, so re-check before every
     // rewrite. A throw releases the replay digest and the delivery is redelivered.

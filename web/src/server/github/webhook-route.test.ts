@@ -1,9 +1,10 @@
 import { createHmac } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { webhookBodyReads } from "@/server/body-limit";
 import { resetConfigForTests } from "@/server/config";
-import { closeDbForTests, getDb } from "@/server/db";
+import { closeDbForTests, getDb, schema } from "@/server/db";
 import {
   POST,
   resetWebhookAdmissionForTests,
@@ -393,5 +394,37 @@ describe("webhook fan-out across projects", () => {
     const retry = await POST(signedPush());
     expect(retry.status).toBe(200);
     expect(await retry.json()).toMatchObject({ handled: true, deployments: ["dep-redelivered"] });
+  });
+});
+
+describe("a push that could not be handled", () => {
+  afterEach(() => enqueueMock.mockReset());
+
+  it("answers 500 and takes the same delivery again, after an error that may not repeat", async () => {
+    resetWebhookAdmissionForTests();
+    const user = await upsertUser({ id: "uretry", name: "Ria", email: null, slackId: null });
+    const serverId = (await createServer(user.id, "ria-r")).id;
+    await createProject(user.id, { repoUrl: "https://github.com/ria/demo", repoFullName: "ria/demo", serverId, runtime: "node", startCommand: "node server.js", name: "Retry", port: 4301 });
+    const body = JSON.stringify({ ref: "refs/heads/main", after: "d".repeat(40), repository: { full_name: "ria/demo" } });
+    enqueueMock.mockRejectedValueOnce(new Error("SQLITE_BUSY: database is locked"));
+    enqueueMock.mockResolvedValue({ id: "dep-retry" });
+
+    expect((await POST(signed(body, { "x-github-event": "push" }))).status).toBe(500);
+    const again = await POST(signed(body, { "x-github-event": "push" }));
+    expect(await again.json()).toEqual({ handled: true, deployments: ["dep-retry"] });
+  });
+
+  it("leaves a project on another host with the same owner and name alone", async () => {
+    const user = await upsertUser({ id: "ulab", name: "Lee", email: null, slackId: null });
+    const serverId = (await createServer(user.id, "lee-r")).id;
+    const project = await createProject(user.id, { repoUrl: "https://github.com/lee/demo", repoFullName: "lee/demo", serverId, runtime: "node", startCommand: "node server.js", name: "Lab", port: 4302 });
+    await (await getDb()).update(schema.projects)
+      .set({ sourceProvider: "gitlab", repoUrl: "https://gitlab.com/lee/demo.git" })
+      .where(eq(schema.projects.id, project.id));
+    enqueueMock.mockResolvedValue({ id: "dep-lab" });
+
+    const r = await handleGithubEvent("push", { ref: "refs/heads/main", after: "e".repeat(40), repository: { full_name: "lee/demo" } });
+    expect(r).toMatchObject({ deployments: [] });
+    expect(enqueueMock).not.toHaveBeenCalled();
   });
 });

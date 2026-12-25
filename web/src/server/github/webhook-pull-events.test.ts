@@ -47,7 +47,7 @@ beforeAll(async () => {
   other = await createProject(owner.id, { ...base, port: 3001, name: "Other", slug: "pr-other" });
   await ctx.db.update(schema.projects).set({ repoFullName: "sample/app", installationId: 777, autoDeploy: true }).where(eq(schema.projects.id, project.id));
   await ctx.db.update(schema.projects).set({ repoFullName: "sample/app", installationId: 888, autoDeploy: true }).where(eq(schema.projects.id, other.id));
-  await ctx.db.insert(schema.githubInstallations).values({ id: 777, userId: owner.id, accountLogin: "sample", accountType: "User", createdAt: new Date() });
+  await ctx.db.insert(schema.githubInstallations).values({ id: 777, userId: owner.id, accountLogin: "sample", accountType: "User", ownAccount: true, createdAt: new Date() });
 });
 
 beforeEach(() => {

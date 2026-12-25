@@ -55,7 +55,7 @@ beforeAll(async () => {
     userId: owner.id,
     accountLogin: "sam",
     accountType: "User",
-    createdAt: new Date("2026-01-02T03:04:05.000Z"),
+    ownAccount: true, createdAt: new Date("2026-01-02T03:04:05.000Z"),
   });
   await ctx.db.update(schema.projects).set({ repoFullName: "sam/sparrow", installationId: 9201 }).where(eq(schema.projects.id, projectId));
   await ctx.db.insert(schema.deploymentLogs).values({

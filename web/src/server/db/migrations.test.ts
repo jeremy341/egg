@@ -109,9 +109,13 @@ describe("database migrations", () => {
     expect(latest).toBeDefined();
     journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < latest.idx);
     writeFileSync(journalFile, JSON.stringify(journal));
-    const client = createClient({ url: `file:${path.join(dir, "test.db").replace(/\\/g, "/")}` });
-    clients.push(client);
-    await client.execute("PRAGMA foreign_keys=ON");
+    const open = async () => {
+      const opened = createClient({ url: `file:${path.join(dir, "test.db").replace(/\\/g, "/")}` });
+      clients.push(opened);
+      await opened.execute("PRAGMA foreign_keys=ON");
+      return opened;
+    };
+    let client = await open();
     await migrateDatabase(client, migrations);
 
     // The first two are what SQLite runs for each deployment a delete removes. The last finds an app's live release.
@@ -125,6 +129,8 @@ describe("database migrations", () => {
       (await client.execute(`EXPLAIN QUERY PLAN ${query}`)).rows.map((row) => String(row.detail)).join("; ");
     for (const [name, query] of Object.entries(queries)) expect(await plan(query)).not.toContain(name);
 
+    // An upgrade starts on a new connection: statements still open on this one would block a table rebuild.
+    client = await open();
     await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
     for (const [name, query] of Object.entries(queries)) expect(await plan(query)).toContain(name);
     // Running it again changes nothing.

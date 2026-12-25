@@ -65,8 +65,8 @@ beforeAll(async () => {
     { orgId: "org", userId: "member", role: "member", createdAt: t0 },
   ]);
   await ctx.db.insert(schema.githubInstallations).values([
-    { id: 11, userId: "owner", accountLogin: "a", accountType: "User", createdAt: t0 },
-    { id: 22, userId: "departed", accountLogin: "a", accountType: "Organization", createdAt: t0 },
+    { id: 11, userId: "owner", accountLogin: "a", accountType: "User", ownAccount: true, createdAt: t0 },
+    { id: 22, userId: "departed", accountLogin: "a", accountType: "Organization", ownAccount: true, createdAt: t0 },
   ]);
   ownerConnection = await connect("owner", "owner-token");
   departedConnection = await connect("departed", "departed-token");

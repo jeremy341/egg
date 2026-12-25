@@ -435,6 +435,39 @@ describe("deliveries, test and replay", () => {
     expect(replayed.delivery?.status).toBe("success");
   });
 
+  async function failedDelivery(webhookId: string) {
+    const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    await ctx.db.insert(schema.webhookDeliveries).values({
+      id, webhookId, event: "deployment.failed", deploymentId, status: "failed", attempts: 3, lastErrorCode: "http_500",
+      createdAt: new Date("2026-01-02T03:04:06.000Z"),
+    });
+    return id;
+  }
+
+  it("does not report a replay on a paused channel as sent", async () => {
+    const { channel } = await create();
+    const id = await failedDelivery(channel.id);
+    await call("update_notification_channel", writer(), { channelId: channel.id, active: false });
+    await expect(
+      call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("does not show an older delivery as the replayed one", async () => {
+    const { channel } = await create();
+    const id = await failedDelivery(channel.id);
+    await ctx.db.insert(schema.webhookDeliveries).values({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", webhookId: channel.id, event: "deployment.failed", deploymentId,
+      status: "success", attempts: 1, createdAt: new Date("2026-01-02T03:04:07.000Z"),
+    });
+    // The channel no longer listens for this event, so the replay sends nothing to it.
+    await ctx.db.update(schema.webhooks).set({ events: JSON.stringify(["deployment.succeeded"]) });
+    const replayed = (await call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id })) as {
+      delivery: Delivery | null;
+    };
+    expect(replayed.delivery).toBeNull();
+  });
+
   it("refuses an unknown delivery and keeps replays private to their owner", async () => {
     const { channel } = await create();
     const { delivery } = (await call("test_notification_channel", writer(), { channelId: channel.id })) as {

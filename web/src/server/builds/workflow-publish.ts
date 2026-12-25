@@ -1,5 +1,6 @@
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
+import { assertRepoAccess } from "@/server/github/access";
 import { assertInstallationOwned, GithubError, headers, installationToken } from "@/server/github/app";
 import { WORKFLOW_PATH, WorkflowError, buildWorkflow } from "@/server/builds/workflow";
 import { isSafeBranch } from "@/server/github/webhook";
@@ -243,6 +244,13 @@ export async function publishWorkflow(userId: string, projectId: string, deps: P
       await assertInstallationOwned(userId, installationId);
     } catch (err) {
       if (err instanceof GithubError) throw new HttpError(400, NOT_GITHUB, "not_a_github_project");
+      throw err;
+    }
+    try {
+      // Publishing commits to the repository, so reading it is not enough.
+      await assertRepoAccess(userId, installationId, repo, "write", fetchImpl);
+    } catch (err) {
+      if (err instanceof GithubError && err.status === 403) throw new HttpError(403, err.message, "forbidden");
       throw err;
     }
     const token = await installationToken(installationId, fetchImpl);

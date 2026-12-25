@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/hooks/push/[token]/route";
 import { upsertUser } from "@/server/auth/session";
 import { newId, sha256Hex } from "@/server/crypto";
@@ -188,6 +188,34 @@ describe("push webhook deployment", () => {
       handled: false,
       deployments: [],
     });
+  });
+
+  it("deploys the same commit again when it is pushed again later", async () => {
+    const { token } = await makeProject();
+    const headers = new Headers({ "x-gitea-event": "push" });
+    const payload = { ref: "refs/heads/main", after: "e".repeat(40) };
+    const send = () => handlePushWebhook(token, headers, payload, JSON.stringify(payload));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      expect((await send()).deployments).toHaveLength(1);
+      await ctx.db.update(schema.deployments).set({ state: "ready" });
+      expect((await send()).note).toBe("duplicate delivery");
+      vi.setSystemTime(Date.now() + 10 * 60_000);
+      expect((await send()).deployments).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells a redelivery from a new push by the delivery id", async () => {
+    const { token } = await makeProject();
+    const payload = { ref: "refs/heads/main", after: "f".repeat(40) };
+    const send = (delivery: string) =>
+      handlePushWebhook(token, new Headers({ "x-gitea-event": "push", "x-gitea-delivery": delivery }), payload, JSON.stringify(payload));
+    expect((await send("one")).deployments).toHaveLength(1);
+    await ctx.db.update(schema.deployments).set({ state: "ready" });
+    expect((await send("one")).note).toBe("duplicate delivery");
+    expect((await send("two")).deployments).toHaveLength(1);
   });
 
   it("skips deleted branches and zero-SHA pushes", async () => {

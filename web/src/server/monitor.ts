@@ -11,7 +11,9 @@ import {
   openAlert,
   pruneAlertEvents,
   pruneNotificationDeliveries,
+  recordRuleAlert,
   resolveAlert,
+  ruleAlertPrefix,
   type DestinationSendDeps,
   type Fetcher,
 } from "@/server/notify";
@@ -22,7 +24,7 @@ import { invalidateStatusPage } from "@/server/status-tags";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
 import { purgeExpiredTrash } from "@/server/project-trash";
 import { runPostDeployChecks } from "@/server/deploy-regression-job";
-import { evaluateRules } from "@/server/alert-rules";
+import { evaluateRules, RULE_METRIC_LABEL as THRESHOLD_LABEL } from "@/server/alert-rules";
 import { captureCrashFromStatus } from "@/server/service-status";
 import { evaluateJobFailureAlerts } from "@/server/monitor-job-alerts";
 import { durationText } from "@/lib/status";
@@ -542,7 +544,7 @@ async function checkServer(
       healthMs: reading.healthMs,
       healthOk: isHealthy(status, null),
     });
-    await evaluateRules(p.id, reading, now);
+    await announceThresholdRules(p, await evaluateRules(p.id, reading, now), now);
     if (status.result !== p.lastExitResult) {
       await db.update(schema.projects).set({ lastExitResult: status.result }).where(eq(schema.projects.id, p.id));
     }
@@ -579,6 +581,31 @@ async function checkServer(
       if (next.change === "down") await openAlert(p, "down", detail, now);
       else await resolveAlert(p, "down", detail, now);
     }
+  }
+}
+
+/**
+ * Tell the owner about the Settings threshold rules that just fired, and about the announced ones that are fine
+ * again. The open history entry says which were announced, so a rule that lost its reading in between still resolves.
+ */
+async function announceThresholdRules(p: ProjectRow, result: { fired: string[] }, now: Date) {
+  const db = await getDb();
+  const open = await db
+    .select({ id: schema.alertEvents.id })
+    .from(schema.alertEvents)
+    .where(and(eq(schema.alertEvents.projectId, p.id), eq(schema.alertEvents.type, "rule"), isNull(schema.alertEvents.resolvedAt)));
+  if (!result.fired.length && !open.length) return;
+  const rules = await db.select().from(schema.alertRules).where(eq(schema.alertRules.projectId, p.id));
+  for (const rule of rules) {
+    const announced = open.some((event) => event.id.startsWith(ruleAlertPrefix(rule.id)));
+    const phase = result.fired.includes(rule.id) && !announced ? "fire" : announced && rule.status === "ok" ? "resolve" : null;
+    if (!phase) continue;
+    const label = THRESHOLD_LABEL[rule.metric];
+    const value = rule.lastValue === null ? "" : ` (now ${Math.round(rule.lastValue)})`;
+    const detail = phase === "fire"
+      ? `${label} is ${rule.comparison} ${rule.threshold}${value}.`
+      : `${label} is no longer ${rule.comparison} ${rule.threshold}${value}.`;
+    await recordRuleAlert(p, { id: rule.id, name: label }, phase, detail, now);
   }
 }
 

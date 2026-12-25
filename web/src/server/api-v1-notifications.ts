@@ -237,8 +237,12 @@ export async function apiReplayNotificationChannel(p: Principal, channel: string
   requireScope(p, "webhooks:write");
   // The log is per channel and capped at 100 recent rows, so only a delivery we
   // can still see is replayable. This also checks that the channel is ours.
-  const original = (await listDeliveries(p.userId, channel, 100)).find((row) => row.id === delivery);
+  const before = await listDeliveries(p.userId, channel, 100);
+  const original = before.find((row) => row.id === delivery);
   if (!original) throw notFound("Notification delivery not found");
+  if (!(await getWebhook(p.userId, channel)).active) {
+    throw new HttpError(409, "Resume this notification channel before replaying deliveries.", "conflict");
+  }
 
   if (original.event === "webhook.test" || !original.deploymentId) {
     // No recorded payload to resend: send the same signed sample the test button sends.
@@ -263,9 +267,9 @@ export async function apiReplayNotificationChannel(p: Principal, channel: string
     ...(isEvent(event) ? { event } : {}),
     ...(state ? { state } : {}),
   });
-  const sent = (await listDeliveries(p.userId, channel, 100)).find(
-    (row) => row.id !== delivery && row.id !== original.id && row.event === event
-  );
+  // Only a delivery made by this call: an older one would read as a send that did not happen.
+  const earlier = new Set(before.map((row) => row.id));
+  const sent = (await listDeliveries(p.userId, channel, 100)).find((row) => !earlier.has(row.id) && row.event === event);
   return {
     replayed: true,
     channelId: channel,

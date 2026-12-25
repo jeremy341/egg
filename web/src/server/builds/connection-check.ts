@@ -1,3 +1,4 @@
+import { assertRepoAccess } from "@/server/github/access";
 import { GithubError, assertInstallationOwned, headers, installationToken, listInstallationRepos } from "@/server/github/app";
 import { buildCredentialInfoForUser, type BuildCredentialInfo } from "@/server/builds/token";
 import { PRODUCTION_ENVIRONMENT, WORKFLOW_PATH, WORKFLOW_SECRETS } from "@/server/builds/workflow";
@@ -134,6 +135,7 @@ export async function checkGithubConnection(userId: string, projectId: string, d
     checks.push(result("repository", REPO, "fail", "Only repositories on github.com can be checked. Use a github.com repository for this project."));
   } else {
     try {
+      await assertRepoAccess(userId, project.installationId as number, repo, "read", fetchImpl);
       const repos = await listInstallationRepos(project.installationId as number, fetchImpl);
       repoVisible = repos.some((r) => r.fullName.toLowerCase() === repo.toLowerCase());
       if (repoVisible) {
@@ -145,7 +147,8 @@ export async function checkGithubConnection(userId: string, projectId: string, d
       }
     } catch (err) {
       if (err instanceof HttpError) throw err;
-      checks.push(result("repository", REPO, "fail", "GitHub did not list the app's repositories. Try again in a minute."));
+      const denied = err instanceof GithubError && err.status === 403;
+      checks.push(result("repository", REPO, "fail", denied ? err.message : "GitHub did not list the app's repositories. Try again in a minute."));
     }
   }
 

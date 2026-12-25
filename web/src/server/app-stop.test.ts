@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, ne, sql } from "drizzle-orm";
+import { createRule, setRulePaused } from "@/server/alert-rules";
 import { apiUpdateDeploymentHealthCheck } from "@/server/api-v1-deployments";
 import { upsertUser } from "@/server/auth/session";
 import { newId, sha256Hex } from "@/server/crypto";
@@ -17,6 +18,7 @@ import { currentProductionId } from "@/server/deploy/app-state";
 import { serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { operateDeployment } from "@/server/deploy/lifecycle";
 import { HEALTH_TICK_MS, runHealthPass, runMonitorPass } from "@/server/monitor";
+import { clearNotifications, setNotifications } from "@/server/notify";
 import { createProject, enqueueDeployment, updateProject } from "@/server/projects";
 import { projectViews } from "@/server/queries";
 import { createServer } from "@/server/servers";
@@ -208,6 +210,67 @@ describe("stopping an app on purpose", () => {
     await set({ stoppedAt: null });
     expect((await currentProblems(userId, projectId)).length).toBeGreaterThan(0);
     await set({ lastExitResult: null });
+  });
+});
+
+describe("an outage that is open when the app is stopped", () => {
+  it("does not reopen on the public status page after Start", async () => {
+    await set({ alertFailures: 1, statusKey: "outage-status-key" });
+    reading = DOWN;
+    await runMonitorPass(fail, T0);
+    const open = async () => (await publicStatus("outage-status-key"))!.incidents.filter((i) => i.to === null);
+    expect(await open()).toHaveLength(1);
+    await operateDeployment(userId, deploymentId, { action: "stop" });
+    await operateDeployment(userId, deploymentId, { action: "start" });
+    reading = UP;
+    await runMonitorPass(fail, at(300));
+    expect(await open()).toEqual([]);
+  });
+});
+
+describe("threshold rules from Settings", () => {
+  const HOOK = "https://discord.com/api/webhooks/123456789012345678/abc_DEF-123";
+  const ruleEvents = async () => (await downAlerts()).filter((e) => e.type === "rule");
+
+  it("tell the owner once when they fire and once when they recover", async () => {
+    await setNotifications(userId, projectId, { url: HOOK, on: "all" });
+    // The check below answers in 10 ms.
+    const rule = await createRule(userId, projectId, { metric: "latency_ms", comparison: "above", threshold: 5, durationMinutes: 0 });
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 204 }));
+    const sent = () => spy.mock.calls.map(([, init]) => String(init?.body));
+    try {
+      await runMonitorPass(fail, T0);
+      await runMonitorPass(fail, at(300));
+      expect(sent()).toEqual([expect.stringContaining("Health check time (ms) fired")]);
+      expect(await ruleEvents()).toEqual([expect.objectContaining({ resolvedAt: null })]);
+
+      await ctx.db.update(schema.alertRules).set({ threshold: 500 }).where(eq(schema.alertRules.id, rule.id));
+      await runMonitorPass(fail, at(600));
+      await runMonitorPass(fail, at(900));
+      expect(sent().at(-1)).toContain("Health check time (ms) recovered");
+      expect(sent()).toHaveLength(2);
+      expect((await ruleEvents())[0].resolvedAt).toBeInstanceOf(Date);
+    } finally {
+      spy.mockRestore();
+      await ctx.db.delete(schema.alertRules);
+      await clearNotifications(userId, projectId);
+    }
+  });
+
+  it("leave no open history entry when the rule is paused or the app stopped", async () => {
+    const rule = await createRule(userId, projectId, { metric: "latency_ms", comparison: "above", threshold: 5, durationMinutes: 0 });
+    try {
+      await runMonitorPass(fail, T0);
+      await setRulePaused(userId, projectId, rule.id, true);
+      expect(await ruleEvents()).toEqual([expect.objectContaining({ resolvedAt: expect.any(Date) })]);
+      await setRulePaused(userId, projectId, rule.id, false);
+      await runMonitorPass(fail, at(300));
+      await operateDeployment(userId, deploymentId, { action: "stop" });
+      expect((await ruleEvents()).filter((e) => e.resolvedAt === null)).toEqual([]);
+      expect(await ctx.db.select().from(schema.alertRules)).toEqual([expect.objectContaining({ status: "ok", breachSince: null })]);
+    } finally {
+      await ctx.db.delete(schema.alertRules);
+    }
   });
 });
 

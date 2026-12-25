@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { assertInstallationOwned, GithubError } from "@/server/github/app";
+import { assertRepoAccess } from "@/server/github/access";
+import { GithubError } from "@/server/github/app";
 import { authed, handle, HttpError, ok, zodToHttp } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { getProjectForUser } from "@/server/projects";
@@ -46,6 +47,15 @@ async function cachedDetect<T>(key: string, load: () => Promise<T>): Promise<T> 
   }
   detectCache.set(key, { at: Date.now(), value });
   return value;
+}
+
+async function assertAccess(userId: string, installationId: number, repo: string) {
+  try {
+    await assertRepoAccess(userId, installationId, repo);
+  } catch (err) {
+    if (err instanceof GithubError) throw new HttpError(err.status === 403 ? 403 : 502, err.message, "forbidden");
+    throw err;
+  }
 }
 
 /**
@@ -97,6 +107,7 @@ export const GET = handle(async (req) => {
     }
     const repo = repoFromProject(project);
     if (!repo) throw new HttpError(400, "Only GitHub repositories can be inspected here.", "validation");
+    if (project.installationId) await assertAccess(user.id, project.installationId, repo);
     source = {
       repo,
       branch: project.productionBranch,
@@ -104,14 +115,7 @@ export const GET = handle(async (req) => {
       rootDir: project.rootDir,
     };
   } else {
-    if (q.installation) {
-      try {
-        await assertInstallationOwned(user.id, q.installation);
-      } catch (err) {
-        if (err instanceof GithubError) throw new HttpError(403, err.message, "forbidden");
-        throw err;
-      }
-    }
+    if (q.installation) await assertAccess(user.id, q.installation, q.repo);
     source = {
       repo: q.repo,
       branch: q.branch,
