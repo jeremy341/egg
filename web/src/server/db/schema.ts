@@ -1321,7 +1321,7 @@ export const projectTrash = sqliteTable(
   (t) => [index("project_trash_user_idx").on(t.userId), index("project_trash_purge_idx").on(t.purgeAt)]
 );
 
-export const ALERT_TYPES = ["down", "disk", "memory", "cpu", "deploy", "job"] as const;
+export const ALERT_TYPES = ["down", "disk", "memory", "cpu", "deploy", "job", "rule"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
 /**

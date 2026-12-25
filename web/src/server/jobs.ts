@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
@@ -13,6 +14,10 @@ import {
   runRollbackJob,
   type PipelineDeps,
 } from "@/server/deploy/pipeline";
+import { reportCommitStatus } from "@/server/deploy/commit-status";
+import { commentDeploymentOnPr } from "@/server/github/pulls";
+import { notifyDeploymentFinished } from "@/server/notify";
+import { dispatchDeploymentEvent } from "@/server/webhooks";
 
 export type Job = typeof schema.jobs.$inferSelect;
 
@@ -114,6 +119,34 @@ export async function countOrphanedJobs(workerId: string): Promise<number> {
 }
 
 /** Run a claimed job; shutdown aborts its pipeline and lease watcher so interrupted SSH work cannot retain a lease. */
+/** Tell everyone who would have heard about any other failed deployment. Never throws. */
+async function announceInternalFailure(deploymentId: string): Promise<void> {
+  void dispatchDeploymentEvent(deploymentId, { state: "error" });
+  void notifyDeploymentFinished(deploymentId);
+  void commentDeploymentOnPr(deploymentId);
+  try {
+    const db = await getDb();
+    const dep = await db.select().from(schema.deployments).where(eq(schema.deployments.id, deploymentId)).get();
+    if (!dep?.commitSha) return;
+    const project = await db.select().from(schema.projects).where(eq(schema.projects.id, dep.projectId)).get();
+    if (!project || project.sourceProvider === "github" || project.sourceProvider === "generic") return;
+    await reportCommitStatus(
+      {
+        sourceProvider: project.sourceProvider,
+        providerConnectionId: project.providerConnectionId,
+        userId: project.userId,
+        repoFullName: project.repoFullName,
+        repoUrl: project.repoUrl,
+      },
+      dep.commitSha,
+      "failure",
+      `${config().APP_URL}/projects/${project.slug}/deployments/${deploymentId}`
+    );
+  } catch (err) {
+    console.warn(`Could not report the failure commit status for deployment ${deploymentId}:`, err instanceof Error ? err.message : err);
+  }
+}
+
 export async function runClaimedJob(job: Job, deps: PipelineDeps = defaultDeps(), externalSignal?: AbortSignal) {
   const db = await getDb();
   const abort = new AbortController();
@@ -191,10 +224,12 @@ export async function runClaimedJob(job: Job, deps: PipelineDeps = defaultDeps()
       // The pipeline records its own failures. One that escapes it would otherwise leave the
       // deployment unfinished for ever, with monitoring and deploy hooks waiting on it.
       if (failed.length > 0) {
-        await db
+        const ended = await db
           .update(schema.deployments)
           .set({ state: "error", error: "Egg hit an internal error while running this deployment. Deploy again.", finishedAt: new Date() })
-          .where(and(eq(schema.deployments.id, job.deploymentId), inArray(schema.deployments.state, ["queued", "building", "deploying"])));
+          .where(and(eq(schema.deployments.id, job.deploymentId), inArray(schema.deployments.state, ["queued", "building", "deploying"])))
+          .returning({ id: schema.deployments.id });
+        if (ended.length > 0) void announceInternalFailure(job.deploymentId);
       }
     } catch (dbErr) {
       // The failure could not be recorded. Rethrow so the worker logs it and

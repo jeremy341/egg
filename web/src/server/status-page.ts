@@ -60,7 +60,7 @@ export function incidentsFrom(events: { action: string; at: Date }[]): Incident[
     if (e.action === "monitor.down" && !open) {
       open = { from: e.at, to: null };
       out.push(open);
-    } else if (e.action === "monitor.up" && open) {
+    } else if (e.action !== "monitor.down" && open) {
       open.to = e.at;
       open = null;
     }
@@ -160,7 +160,7 @@ export async function publicStatus(key: string, now = new Date()): Promise<Publi
     .where(
       and(
         eq(schema.auditLog.target, project.id),
-        inArray(schema.auditLog.action, ["monitor.down", "monitor.up"]),
+        inArray(schema.auditLog.action, ["monitor.down", "monitor.up", "monitor.stopped"]),
         // Start a little early so an outage that began before the window still pairs up.
         gte(schema.auditLog.at, new Date(windowStart.getTime() - 7 * 86_400_000))
       )
@@ -168,7 +168,7 @@ export async function publicStatus(key: string, now = new Date()): Promise<Publi
     .orderBy(schema.auditLog.at, schema.auditLog.id);
   // An up at the start of this list closes an outage whose down we did not
   // fetch, so fetch that down and let the pairing see the whole outage.
-  if (events[0]?.action === "monitor.up") {
+  if (events[0] && events[0].action !== "monitor.down") {
     const started = await db
       .select({ action: schema.auditLog.action, at: schema.auditLog.at })
       .from(schema.auditLog)

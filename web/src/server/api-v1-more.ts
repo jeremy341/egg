@@ -468,7 +468,7 @@ const alertSettingsSchema = z.object({
 
 const alertEventSchema = z.object({
   id: z.string(),
-  type: z.enum(["down", "cpu", "memory", "disk", "deploy", "job"]),
+  type: z.enum(["down", "cpu", "memory", "disk", "deploy", "job", "rule"]),
   message: z.string(),
   firedAt: z.string(),
   resolvedAt: z.string().nullable(),

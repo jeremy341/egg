@@ -364,7 +364,7 @@ type AlertSettings = {
 
 type AlertEvent = {
   id: string;
-  type: "down" | "disk" | "memory" | "cpu" | "deploy";
+  type: "down" | "disk" | "memory" | "cpu" | "deploy" | "job" | "rule";
   message: string;
   firedAt: string;
   resolvedAt: string | null;
@@ -377,6 +377,8 @@ const EVENT_LABEL: Record<AlertEvent["type"], string> = {
   memory: "Memory",
   cpu: "CPU load",
   deploy: "Deploy result",
+  job: "Scheduled job",
+  rule: "Alert rule",
 };
 
 const CHANNELS = [

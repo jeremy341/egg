@@ -38,6 +38,7 @@ import {
   MAX_ROUTES_PER_PROJECT,
   muteFields,
   notifyDeploymentFinished,
+  notifyDeployRegressed,
   notifyDestinations,
   openAlert,
   pruneAlertEvents,
@@ -1087,7 +1088,7 @@ describe("notification destinations", () => {
     expect(result.skipped).toBe(0);
     expect(result.failures).toHaveLength(1);
     expect(result.failures[0]).toMatchObject({ errorCode: "notify_failed" });
-    expect(originalFailureIds).not.toContain(result.failures[0].deliveryId);
+    expect(originalFailureIds).toEqual([result.failures[0].deliveryId]);
   });
 
   it("posts JSON to a generic webhook receiver over the checked transport", async () => {
@@ -1169,6 +1170,83 @@ describe("notification destinations", () => {
     const left = await listProjectNotificationDestinations(userId, project.id);
     expect(left).toHaveLength(1);
     expect(left[0].destination.id).toBe(alertD.id);
+  });
+
+  async function routed(events: ("deployments" | "alerts")[]) {
+    const d = await createNotificationDestination(userId, { name: "Ops", kind: "slack", url: SLACK });
+    await setProjectNotificationDestination(userId, project.id, d.id, { events });
+    return d;
+  }
+  /** The project's own webhook is gone (404); everything else answers. */
+  const deadWebhook = (sent: string[]): Fetcher => (url) => {
+    sent.push(url);
+    return Promise.resolve(new Response(null, { status: url === DISCORD ? 404 : 204 }));
+  };
+
+  it("still reaches destinations when the project webhook is dead", async () => {
+    await clean();
+    await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
+    await routed(["deployments", "alerts"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const sent: string[] = [];
+    await notifyDeploymentFinished(await finishedDeployment("error", "dead-hook"), deadWebhook(sent));
+    expect(sent).toEqual([DISCORD, SLACK]);
+    sent.length = 0;
+    await openAlert(await row(), "down", "No answer.", new Date(), deadWebhook(sent));
+    expect(sent).toEqual([DISCORD, SLACK]);
+    warn.mockRestore();
+  });
+
+  it("drops the webhook's failures-only choice once the webhook is removed", async () => {
+    await clean();
+    await setNotifications(userId, project.id, { url: DISCORD, on: "failures" });
+    await clearNotifications(userId, project.id);
+    await routed(["deployments"]);
+    const fetcher = vi.fn(okFetch);
+    await notifyDeploymentFinished(await finishedDeployment("ready", "no-hook"), fetcher);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([SLACK]);
+    await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
+  });
+
+  it("sends a regression to destinations without a project webhook, and can replay it", async () => {
+    await clean();
+    await clearNotifications(userId, project.id);
+    const d = await routed(["deployments"]);
+    const dep = await finishedDeployment("ready", "regressed");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await notifyDeployRegressed(dep, ["Response time doubled."], failingFetch);
+    warn.mockRestore();
+    const bodies: string[] = [];
+    const fetcher: Fetcher = (_url, init) => {
+      bodies.push(String(init.body));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    };
+    await expect(replayDestinationEvents(userId, d.id, { fetcher })).resolves.toMatchObject({ replayed: 1, skipped: 0 });
+    expect(bodies[0]).toContain("Response time doubled.");
+    await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
+  });
+
+  it("replays a failed delivery only until it gets through", async () => {
+    await clean();
+    await clearNotifications(userId, project.id);
+    const d = await routed(["deployments"]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await notifyDeploymentFinished(await finishedDeployment("error", "replay-once"), failingFetch);
+    await replayDestinationEvents(userId, d.id, { fetcher: failingFetch });
+    warn.mockRestore();
+    const rows = () => ctx.db.select().from(schema.notificationDeliveries);
+    expect(await rows()).toEqual([expect.objectContaining({ status: "failed", attempts: 2 })]);
+
+    const fetcher = vi.fn(okFetch);
+    const both = await Promise.all([
+      replayDestinationEvents(userId, d.id, { fetcher }),
+      replayDestinationEvents(userId, d.id, { fetcher }),
+    ]);
+    expect(both.reduce((n, r) => n + r.replayed, 0)).toBe(1);
+    await expect(replayDestinationEvents(userId, d.id, { fetcher })).resolves.toMatchObject({ replayed: 0 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await rows()).toEqual([expect.objectContaining({ status: "success", attempts: 3, lastErrorCode: null })]);
+    await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
   });
 
   it("keeps 30 days of deliveries and closes cut-off pendings", async () => {
