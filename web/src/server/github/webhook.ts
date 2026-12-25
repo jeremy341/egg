@@ -171,10 +171,17 @@ export async function handleGithubEvent(
   const changed = changedPathsFromPush(p.commits);
   const created: string[] = [];
   let skippedByWatchPaths = 0;
+  let skippedStopped = 0;
   for (const project of projects) {
     try {
       // Only trust events for installations the project's owner can use.
       if (!(await installationTrusted(db, project, p.installation?.id))) continue;
+
+      // A production deploy would start an app its owner stopped, so a push does not.
+      if (project.stoppedAt && branch === project.productionBranch) {
+        skippedStopped++;
+        continue;
+      }
 
       // A project with watch paths only deploys for pushes that touch a watched
       // path; an unknown change set deploys anyway, so filtering never loses a
@@ -219,11 +226,11 @@ export async function handleGithubEvent(
       console.warn("push deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
-  return {
-    handled: true,
-    deployments: created,
-    ...(skippedByWatchPaths > 0 ? { note: `skipped ${skippedByWatchPaths} project(s) with no watched path changes` } : {}),
-  };
+  const notes = [
+    ...(skippedByWatchPaths > 0 ? [`skipped ${skippedByWatchPaths} project(s) with no watched path changes`] : []),
+    ...(skippedStopped > 0 ? [`skipped ${skippedStopped} stopped project(s)`] : []),
+  ];
+  return { handled: true, deployments: created, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) };
 }
 
 type PullPayload = {

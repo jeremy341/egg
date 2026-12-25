@@ -61,6 +61,43 @@ describe("database migrations", () => {
     }
     expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   });
+  it("adds the health check and stop columns to a database at the previous schema", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "egg-health-migration-"));
+    dirs.push(dir);
+    const migrations = path.join(dir, "drizzle");
+    cpSync(path.join(process.cwd(), "drizzle"), migrations, { recursive: true });
+    const journalFile = path.join(migrations, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalFile, "utf8"));
+    const latest = journal.entries.find((entry: { tag: string }) => entry.tag === "0086_health_checks_and_stop");
+    expect(latest).toBeDefined();
+    // The schema before this migration: every earlier entry, none of the new columns.
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < latest.idx);
+    writeFileSync(journalFile, JSON.stringify(journal));
+    const client = createClient({ url: `file:${path.join(dir, "test.db").replace(/\\/g, "/")}` });
+    clients.push(client);
+    await client.execute("PRAGMA foreign_keys=ON");
+    await migrateDatabase(client, migrations);
+    const before = (await client.execute("PRAGMA table_info(projects)")).rows.map((row) => row.name);
+    expect(before).not.toContain("health_timeout_seconds");
+    expect(before).not.toContain("stopped_at");
+    await client.execute("INSERT INTO users (id, hack_club_id, name, created_at) VALUES ('u', 'hc', 'User', 1)");
+    await client.execute("INSERT INTO servers (id, user_id, nest_username, host, public_key, private_key_enc, key_fingerprint, created_at) VALUES ('s', 'u', 'user', 'host', 'pub', 'private', 'fingerprint', 1)");
+    await client.execute("INSERT INTO projects (id, user_id, server_id, slug, name, repo_url, runtime, port, health_path, created_at, updated_at) VALUES ('p', 'u', 's', 'app', 'App', 'https://github.com/a/b', 'node', 3000, '/up', 1, 1)");
+
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    // Existing projects keep the behaviour they had: the old 3 second request, a 1 second pause, a 45 second wait,
+    // the server's own schedule, and not stopped.
+    expect((await client.execute(
+      "SELECT health_path, health_timeout_seconds, health_interval_seconds, health_deploy_interval_seconds, health_deploy_wait_seconds, health_checked_at, stopped_at FROM projects WHERE id='p'"
+    )).rows[0]).toMatchObject({
+      health_path: "/up", health_timeout_seconds: 3, health_interval_seconds: null, health_deploy_interval_seconds: 1,
+      health_deploy_wait_seconds: 45, health_checked_at: null, stopped_at: null,
+    });
+    // Running it again changes nothing.
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+  }, 90_000);
+
   it("recovers when first migrations compete across separate connections", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "egg-migration-race-"));
     dirs.push(dir);

@@ -2,6 +2,7 @@ import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { randomToken } from "@/server/crypto";
+import { shownMonitorState } from "@/server/deploy/app-state";
 import { getDb, schema } from "@/server/db";
 import { publicNameFor } from "@/server/preferences";
 import { getProjectForUser } from "@/server/projects";
@@ -132,6 +133,8 @@ export type PublicStatus = {
   owner: string;
   workloadKind: "web" | "worker";
   state: "up" | "down" | "unknown";
+  /** The owner stopped the app on purpose. */
+  stopped: boolean;
   since: Date | null;
   uptime: number | null;
   windowDays: number;
@@ -180,7 +183,10 @@ export async function publicStatus(key: string, now = new Date()): Promise<Publi
       .limit(1);
     if (started[0]) events.unshift(started[0]);
   }
-  const incidents = incidentsFrom(events).filter((i) => (i.to ?? now) >= windowStart);
+  const incidents = incidentsFrom(events)
+    // An outage that was still open ends when the owner stops the app.
+    .map((i) => (i.to === null && project.stoppedAt ? { ...i, to: project.stoppedAt } : i))
+    .filter((i) => (i.to ?? now) >= windowStart);
   const owner = await publicNameFor(project.userId);
 
   // Without checks there is nothing honest to say about uptime.
@@ -189,7 +195,8 @@ export async function publicStatus(key: string, now = new Date()): Promise<Publi
     name: project.name,
     owner,
     workloadKind: project.workloadKind,
-    state: project.monitorState,
+    state: shownMonitorState(project),
+    stopped: project.stoppedAt !== null,
     since: project.monitorSince,
     uptime: hasData ? uptimePercent(incidents, windowStart, now) : null,
     windowDays,

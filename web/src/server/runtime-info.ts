@@ -2,9 +2,10 @@ import { and, eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { captureCrashFromJournalLines } from "@/server/crash-events";
 import { getDb, schema } from "@/server/db";
+import { markAppStarted } from "@/server/deploy/app-state";
 import { DEFAULT_UNIT_DIR, serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { config } from "@/server/config";
-import { removePreview, removeProject, runtimeLogs, startUnit } from "@/server/deploy/remote";
+import { removePreview, removeProject, resumeUnit, runtimeLogs } from "@/server/deploy/remote";
 import { journalSince, type LogLevel, type LogRange } from "@/lib/log-filter";
 import { decodeLogCursor, pageLogLines } from "@/lib/log-page";
 import { capExport, EXPORT_LINE_CAP } from "@/lib/log-export";
@@ -173,11 +174,13 @@ export async function restartService(userId: string, projectId: string) {
   const project = await getReadableProject(userId, projectId);
   const server = await getServerForUser(project.userId, project.serverId);
   const res = await withServerSession(server, (s) =>
-    s.script(startUnit(unitName(project.slug, undefined, serverDiscriminator(server.id))), { timeoutMs: 30_000 })
+    s.script(resumeUnit(unitName(project.slug, undefined, serverDiscriminator(server.id))), { timeoutMs: 30_000 })
   );
   if (res.code !== 0) {
     throw new HttpError(502, "Could not restart the service. It may not be deployed yet.", "upstream");
   }
+  // Restarting an app that was stopped starts it.
+  if (project.stoppedAt) await markAppStarted(project.id);
   const db = await getDb();
   const deployment = await db
     .select({ id: schema.deployments.id })

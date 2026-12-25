@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ProjectSettings } from "@/components/project-settings";
 import { SettingsSkeleton } from "@/components/skeletons/settings";
 import { requireUser } from "@/server/auth/current";
+import { currentProductionId } from "@/server/deploy/app-state";
 import { listEnvVars } from "@/server/projects";
 import { projectViews } from "@/server/queries";
 
@@ -20,8 +21,8 @@ async function Content({ params }: Props) {
   const project = (await projectViews(user.id)).find((p) => p.slug === slug);
   if (!project) notFound();
 
-  const env = await listEnvVars(user.id, project.id);
-  return <ProjectSettings project={project} env={env} />;
+  const [env, currentDeploymentId] = await Promise.all([listEnvVars(user.id, project.id), currentProductionId(project.id)]);
+  return <ProjectSettings project={project} env={env} currentDeploymentId={currentDeploymentId} />;
 }
 
 export default function ProjectSettingsPage({ params }: Props) {

@@ -182,6 +182,10 @@ export async function handlePushWebhook(
 
   try {
     if (!project.autoDeploy) return { handled: true, deployments: [] };
+    // A production deploy would start an app its owner stopped, so a push does not.
+    if (project.stoppedAt && push.branch === project.productionBranch) {
+      return { handled: true, deployments: [], note: "skipped stopped project" };
+    }
 
     const changed = changedPathsFromPush(push.commits);
     const rules = watchPathsOf(project);

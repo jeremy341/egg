@@ -55,8 +55,8 @@ export const commands = [
   {
     name: "deploy health-check set",
     args: ["id"],
-    options: ["path"],
-    description: "Set the supported deployment health-check path.",
+    options: ["path", "answer-timeout", "interval", "retries", "deploy-interval", "deploy-wait"],
+    description: "Update how an app is checked while it runs and while a new release starts. Times are in seconds.",
     runner: "deployHealthCheckSet",
   },
   {
@@ -86,6 +86,11 @@ export const optionTypes = {
   type: "value",
   policy: "value",
   path: "value",
+  "answer-timeout": "value",
+  interval: "value",
+  retries: "value",
+  "deploy-interval": "value",
+  "deploy-wait": "value",
   depot: "flag",
   "persistent-cache": "flag",
   "start-cmd": "value",
@@ -276,9 +281,30 @@ export const runners = {
   },
 
   async deployHealthCheckSet(nest, [id], flags, out, deps, _fail, kit) {
-    if (flags.path === undefined) throw new kit.UsageError("Egg currently supports only --path for deployment health checks.");
-    const data = await nest.updateDeploymentHealthCheck(id, { path: flags.path });
-    return printSummary(data, flags, out, deps, kit, () => `Updated health-check path for deployment ${id}.\n`);
+    const changes = {};
+    if (flags.path !== undefined) changes.healthPath = flags.path;
+    const numbers = {
+      answerTimeout: "healthTimeoutSeconds",
+      interval: "healthIntervalSeconds",
+      retries: "failuresBeforeDown",
+      deployInterval: "healthDeployIntervalSeconds",
+      deployWait: "healthDeployWaitSeconds",
+    };
+    for (const [flag, field] of Object.entries(numbers)) {
+      if (flags[flag] === undefined) continue;
+      if (flag === "interval" && flags.interval === "default") {
+        changes[field] = null;
+        continue;
+      }
+      const name = flag.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+      if (!/^\d+$/.test(flags[flag])) throw new kit.UsageError(`--${name} needs a whole number${flag === "interval" ? " or default" : ""}.`);
+      changes[field] = Number(flags[flag]);
+    }
+    if (Object.keys(changes).length === 0) {
+      throw new kit.UsageError("Pass at least one of --path, --answer-timeout, --interval, --retries, --deploy-interval or --deploy-wait.");
+    }
+    const data = await nest.updateDeploymentHealthCheck(id, changes);
+    return printSummary(data, flags, out, deps, kit, () => `Updated the health check for deployment ${id}.\n`);
   },
 
   async deployBuildRootSet(nest, [id, mode], flags, out, deps, _fail, kit) {

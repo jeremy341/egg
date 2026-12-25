@@ -162,7 +162,7 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
           ],
           [
             <C key="k147">PATCH /api/v1/deployments/{"{deploymentId}"}/health-check</C>,
-            "The path that health checks request. Future monitoring runs check the new path.",
+            "How the app is checked: the path, the answer timeout in seconds (healthTimeoutSeconds), the seconds between checks of the running app (healthIntervalSeconds, 60 to 900, or null for the server’s schedule), the failed checks in a row that count as down (failuresBeforeDown), and the pause and wait while a new release starts (healthDeployIntervalSeconds, healthDeployWaitSeconds). Send at least one; the rest keep their value. Monitoring uses a change from its next check, deploys from the next deploy.",
           ],
           [
             <C key="k151">PATCH /api/v1/deployments/{"{deploymentId}"}/image</C>,

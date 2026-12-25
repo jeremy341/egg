@@ -81,6 +81,18 @@ export type Project = {
   deploymentMode: "native" | "dockerfile" | "compose";
   startCommand: string | null;
   healthPath: string | null;
+  /** Seconds one health check request may take. */
+  healthTimeoutSeconds: number;
+  /** Seconds between checks of the running app, or null for the server's schedule. */
+  healthIntervalSeconds: number | null;
+  /** Seconds between tries while a new release starts. */
+  healthDeployIntervalSeconds: number;
+  /** Seconds a new release may take to answer before the deploy fails. */
+  healthDeployWaitSeconds: number;
+  /** Failed checks in a row before the app counts as down. */
+  failuresBeforeDown: number;
+  /** When the app was stopped on purpose, or null while it is meant to run. */
+  stoppedAt: string | null;
   autoDeploy: boolean;
   /** Where builds run: container (your Nest container, under a memory and CPU cap) or github (your GitHub Actions workflow). */
   buildLocation: BuildLocation;
@@ -557,6 +569,17 @@ export type UpdateProjectInput = Partial<
   composeService?: string | null;
   containerPort?: number | null;
   buildLocation?: BuildLocation;
+};
+
+/** Settings left out keep their value. */
+export type HealthCheckInput = {
+  healthPath?: string;
+  healthTimeoutSeconds?: number;
+  /** Null follows the server's schedule. */
+  healthIntervalSeconds?: number | null;
+  failuresBeforeDown?: number;
+  healthDeployIntervalSeconds?: number;
+  healthDeployWaitSeconds?: number;
 };
 
 export type EnvTarget = "all" | "production" | "preview";
@@ -2100,7 +2123,7 @@ export class Egg {
   renameDeployment(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/name`, {}, input); }
   retryDeploymentApply(deploymentId: string): Promise<unknown> { return this.request("POST", `/deployments/${seg(deploymentId)}/retry-apply`, {}, {}); }
   updateDeploymentBuildConfig(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/build-config`, {}, input); }
-  updateDeploymentHealthCheck(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/health-check`, {}, input); }
+  updateDeploymentHealthCheck(deploymentId: string, input: HealthCheckInput): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/health-check`, {}, input); }
   updateDeploymentImage(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/image`, {}, input); }
   updateDeploymentPullPolicy(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/pull-policy`, {}, input); }
   updateDeploymentResources(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/resources`, {}, input); }

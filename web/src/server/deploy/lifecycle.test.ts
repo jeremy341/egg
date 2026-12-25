@@ -23,6 +23,9 @@ vi.mock("@/server/servers", () => ({
   getServerForUser: vi.fn(async () => state.server),
   withServerSession: vi.fn(async (_server: unknown, callback: (s: unknown) => unknown) => callback(state.session)),
 }));
+// Real behaviour is covered with a database in app-stop.test.ts.
+vi.mock("@/server/deploy/app-state", () => ({ STOP_TIMEOUT_MS: 120_000, assertNoActiveDeployment: vi.fn(), markAppStarted: vi.fn(), markAppStopped: vi.fn() }));
+vi.mock("@/server/service-status", () => ({ forgetServiceStatus: vi.fn() }));
 vi.mock("@/server/ssh/probe", () => ({ probeSession: vi.fn(async () => ({ home: "/home/owner" })) }));
 vi.mock("@/server/http", () => ({
   HttpError: class HttpError extends Error { constructor(readonly status: number, message: string, readonly code?: string) { super(message); } },

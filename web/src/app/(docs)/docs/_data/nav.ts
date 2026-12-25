@@ -84,6 +84,7 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "projects-runtimes", title: "Runtimes" },
           { id: "projects-guarantees", title: "What every app can rely on" },
           { id: "projects-resource-limits", title: "Runtime resource limits" },
+          { id: "projects-stop", title: "Stopping and starting an app" },
           { id: "projects-docker", title: "Dockerfile and Compose modes" },
           { id: "projects-build-args", title: "Build arguments and target stage" },
           { id: "projects-private-images", title: "Private image pulls" },

@@ -155,7 +155,7 @@ const updateBody = {
   startCommand: create.startCommand.describe("Start command, one line. Null restores the runtime's default."),
   outputDir: create.outputDir.describe("Folder of built files to serve, for static sites."),
   port: create.port.optional().describe("Port the app listens on."),
-  healthPath: create.healthPath.removeDefault().optional().describe("Path the uptime check requests."),
+  healthPath: create.healthPath.removeDefault().optional().describe("Path the uptime check requests. Set its timing with update_deployment_health_check."),
   autoDeploy: create.autoDeploy.removeDefault().optional().describe("Whether a push deploys."),
 };
 

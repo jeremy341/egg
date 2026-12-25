@@ -3,7 +3,7 @@ import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
-import { runMonitorPass } from "@/server/monitor";
+import { HEALTH_TICK_MS, runHealthPass, runMonitorPass } from "@/server/monitor";
 import { runStatusProbes } from "@/server/nest-status";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
 import {
@@ -324,6 +324,21 @@ export function startWorker(options: {
         }, monitorMs)
       : null;
 
+  // Projects with their own check interval. Off together with the monitor.
+  let checkingHealth = false;
+  const healthTimer =
+    monitorMs > 0
+      ? setInterval(() => {
+          if (checkingHealth || stopped) return;
+          checkingHealth = true;
+          void runHealthPass(options.onError)
+            .catch(options.onError)
+            .finally(() => {
+              checkingHealth = false;
+            });
+        }, HEALTH_TICK_MS)
+      : null;
+
   const statusMs = options.statusMs ?? envIntervalMs(process.env.STATUS_PROBE_INTERVAL_MS, 60_000);
   let probing = false;
   const statusTimer =
@@ -375,6 +390,7 @@ export function startWorker(options: {
       clearInterval(interval);
       clearInterval(staleTimer);
       if (monitorTimer) clearInterval(monitorTimer);
+      if (healthTimer) clearInterval(healthTimer);
       if (statusTimer) clearInterval(statusTimer);
       if (backupTimer) clearInterval(backupTimer);
       await activeTick;

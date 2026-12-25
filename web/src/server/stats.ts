@@ -323,7 +323,7 @@ export async function computeStats(now = new Date()): Promise<PublicStats> {
   const perMonitor = await db
     .select({ state: schema.projects.monitorState, n: count() })
     .from(schema.projects)
-    .where(inArray(schema.projects.monitorState, ["up", "down"]))
+    .where(and(inArray(schema.projects.monitorState, ["up", "down"]), isNull(schema.projects.stoppedAt)))
     .groupBy(schema.projects.monitorState);
 
   const daily = bucketDaily(perDay, now);

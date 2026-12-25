@@ -547,6 +547,13 @@
       "when": 1797000900000,
       "tag": "0085_session_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1797001000000,
+      "tag": "0086_health_checks_and_stop",
+      "breakpoints": true
     }
   ]
 }

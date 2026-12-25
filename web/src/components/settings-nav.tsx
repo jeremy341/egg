@@ -14,6 +14,7 @@ const SECTIONS = [
   { id: "alerts-heading", label: "Alerts" },
   { id: "status-page-heading", label: "Status Page" },
   { id: "homepage-feed-heading", label: "Egg Homepage" },
+  { id: "power-heading", label: "Stop or Start" },
   { id: "cleanup-project-heading", label: "Clean up project" },
   { id: "danger-heading", label: "Delete Project" },
 ] as const;

@@ -229,6 +229,26 @@ export const createProjectInput = projectInputShape.superRefine((input, ctx) => 
   }
 });
 
+const wholeSeconds = (what: string, min: number, max: number) => {
+  const message = `${what} must be a whole number of seconds from ${min} to ${max}.`;
+  return z.number({ error: message }).int(message).min(min, message).max(max, message);
+};
+
+/** Health check timing. New projects start with the column defaults. */
+export const healthCheckInput = {
+  healthTimeoutSeconds: wholeSeconds("The answer timeout", 1, 30),
+  /** Null follows the server's schedule. Under a minute would open an SSH session on the container almost constantly. */
+  healthIntervalSeconds: wholeSeconds("The check interval", 60, 900).nullable(),
+  healthDeployIntervalSeconds: wholeSeconds("The pause between deploy checks", 1, 30),
+  healthDeployWaitSeconds: wholeSeconds("The deploy wait", 10, 600),
+  /** Failed checks in a row before the running app counts as down. Also set with the alert settings. */
+  alertFailures: z
+    .number({ error: "Failed checks must be a whole number from 1 to 10." })
+    .int("Failed checks must be a whole number.")
+    .min(1, "Failed checks must be at least 1.")
+    .max(10, "Failed checks cannot be above 10."),
+};
+
 /** Remove create-schema defaults before partial updates; otherwise omitted fields would reset saved settings. */
 export const updateProjectInput = projectInputShape
   .omit({ serverId: true, slug: true, repoFullName: true, installationId: true, sourceProvider: true, providerConnectionId: true, adopted: true })
@@ -243,6 +263,7 @@ export const updateProjectInput = projectInputShape
     deployStrategy: createProjectInput.shape.deployStrategy.removeDefault(),
     /** Refuses deletion (and moving to the trash) while on. Set from the app's settings. */
     deletionProtected: z.boolean(),
+    ...healthCheckInput,
     prebuiltImage: dockerReference.nullable().optional(),
   })
   .partial()
@@ -597,6 +618,10 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
   if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage && !hasPrebuiltImage) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
   const refusal = strategyRefusal({ strategy: input.deployStrategy ?? project.deployStrategy, hasVolume: project.hasVolumes && selectedMode === "compose" });
   if (refusal) throw new HttpError(400, refusal, "validation");
+  const deployWait = input.healthDeployWaitSeconds ?? project.healthDeployWaitSeconds;
+  if ((input.healthDeployIntervalSeconds ?? project.healthDeployIntervalSeconds) >= deployWait) {
+    throw new HttpError(400, `The pause between deploy checks must be shorter than the deploy wait (${deployWait} seconds).`, "validation");
+  }
   const selectedBuildLocation = hasPrebuiltImage ? "container" : input.buildLocation ?? project.buildLocation;
   const supportsBuildCredentials =
     project.sourceProvider === "github" && selectedMode === "native" && selectedBuildLocation === "github";

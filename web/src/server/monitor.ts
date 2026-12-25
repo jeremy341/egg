@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { prunePageviews } from "@/server/analytics";
 import { getDb, schema } from "@/server/db";
@@ -35,6 +35,10 @@ import { durationText } from "@/lib/status";
  * says otherwise), and the recovery is announced once, so a webhook channel is
  * not spammed by one slow answer. Resource warnings fire once when a value
  * reaches its limit and once more when it drops back below.
+ *
+ * A project follows this pass unless it sets its own check interval; then the
+ * faster runHealthPass checks it instead, so no project is checked by both.
+ * An app that was stopped on purpose is not checked at all.
  */
 
 export const FAILURES_BEFORE_DOWN = 2;
@@ -398,21 +402,41 @@ function describe(s: ServiceStatus, slowMs: number | null = null, worker = false
 
 type ProjectRow = typeof schema.projects.$inferSelect;
 
-/** Projects with a live production release and nothing being deployed right now. */
-async function checkable(serverId: string): Promise<ProjectRow[]> {
+/** How often the worker looks for projects whose own check interval has passed. */
+export const HEALTH_TICK_MS = 30_000;
+
+/**
+ * Projects with a live production release that are meant to be running, with nothing being deployed right now.
+ * Without `due`, those on the server's schedule; with it, those whose own check interval has passed by then.
+ */
+async function checkable(serverId: string | null, due?: Date): Promise<ProjectRow[]> {
   const db = await getDb();
   const projects = await db
     .select()
     .from(schema.projects)
-    .where(and(eq(schema.projects.serverId, serverId),
+    .where(and(serverId === null ? undefined : eq(schema.projects.serverId, serverId),
+      isNull(schema.projects.stoppedAt),
+      due
+        ? and(isNotNull(schema.projects.healthIntervalSeconds), or(
+            isNull(schema.projects.healthCheckedAt),
+            // Half a tick of slack, so a timer that fires a moment early does not double the interval.
+            sql`${schema.projects.healthCheckedAt} + ${schema.projects.healthIntervalSeconds} * 1000 <= ${due.getTime() + HEALTH_TICK_MS / 2}`,
+          ))
+        : isNull(schema.projects.healthIntervalSeconds),
       sql`exists (select 1 from deployments d where d.project_id = ${schema.projects.id} and d.env = 'production' and d.is_current = 1)`,
       sql`not exists (select 1 from deployments d where d.project_id = ${schema.projects.id} and d.state in ('queued', 'building', 'deploying'))`));
   return projects;
 }
 
-async function checkServer(server: typeof schema.servers.$inferSelect, now: Date, onError?: (err: unknown) => void) {
+async function checkServer(
+  server: typeof schema.servers.$inferSelect,
+  now: Date,
+  onError?: (err: unknown) => void,
+  /** The projects of a health pass. Without it this is the regular pass, which also records the server's usage. */
+  due?: ProjectRow[]
+) {
   const db = await getDb();
-  const projects = await checkable(server.id);
+  const projects = due ?? await checkable(server.id);
 
   const { probe, results } = await withServerSession(server, async (s) => {
     const probe = await probeSession(s);
@@ -426,10 +450,12 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
           unit: unitName(p.slug, undefined, serverDiscriminator(server.id)),
           port: p.workloadKind === "worker" ? null : p.port,
           path: p.healthPath,
+          requestTimeoutSeconds: p.healthTimeoutSeconds,
           currentLink: currentLink(probe.home, p.slug),
           releaseRoot: `${projectDir(probe.home, p.slug)}/releases`,
         })).join("\n");
-      const r = await s.script(script, { timeoutMs: 20_000 * batch.length, maxOutputBytes: 64 * 1024 * batch.length });
+      const timeoutMs = batch.reduce((ms, p) => ms + (17 + p.healthTimeoutSeconds) * 1000, 0);
+      const r = await s.script(script, { timeoutMs, maxOutputBytes: 64 * 1024 * batch.length });
       if (r.code !== 0) return;
       const parts = r.stdout.split(/\nEGG_STATUS_(\d+)\n/);
       for (let i = 1; i < parts.length; i += 2) {
@@ -440,7 +466,7 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
     return { probe, results };
   });
 
-  await db.insert(schema.usageSamples).values({
+  if (!due) await db.insert(schema.usageSamples).values({
     serverId: server.id,
     at: now,
     cpuLoad: probe.load1,
@@ -461,6 +487,9 @@ async function checkServer(server: typeof schema.servers.$inferSelect, now: Date
   };
 
   for (const p of projects) {
+    // Stopped (or deleted) while this check was running: what it read is not an outage.
+    const live = await db.select({ stoppedAt: schema.projects.stoppedAt }).from(schema.projects).where(eq(schema.projects.id, p.id)).get();
+    if (!live || live.stoppedAt) continue;
     await checkResources(p, usage, now);
     const status = results.get(p.id);
     await checkProjectAlertRules(p, usage, status ?? null, now);
@@ -577,6 +606,28 @@ async function checkResources(p: ProjectRow, usage: ResourceUsage, now: Date) {
 /** Check every connected server once. A server that cannot be reached is skipped. */
 export async function runMonitorPass(onError?: (err: unknown) => void, now?: Date) {
   await withMaintenanceLease("monitor", () => runOwnedMonitorPass(onError, now));
+}
+
+/** Check the projects whose own interval has passed. Returns how many were due. */
+export async function runHealthPass(onError?: (err: unknown) => void, now = new Date()): Promise<number> {
+  return (await withMaintenanceLease("health-checks", () => runOwnedHealthPass(onError, now))) ?? 0;
+}
+
+async function runOwnedHealthPass(onError: ((err: unknown) => void) | undefined, now: Date): Promise<number> {
+  const due = await checkable(null, now);
+  if (due.length === 0) return 0;
+  const db = await getDb();
+  const servers = await db
+    .select()
+    .from(schema.servers)
+    .where(and(eq(schema.servers.status, "connected"), inArray(schema.servers.id, [...new Set(due.map((p) => p.serverId))])));
+  const reachable = new Set(servers.map((s) => s.id));
+  const checking = due.filter((p) => reachable.has(p.serverId));
+  if (checking.length === 0) return 0;
+  // Written before the checks, so a server that does not answer is also only asked once per interval.
+  await db.update(schema.projects).set({ healthCheckedAt: now }).where(inArray(schema.projects.id, checking.map((p) => p.id)));
+  await monitorServers(servers, (server) => checkServer(server, now, onError, checking.filter((p) => p.serverId === server.id)), onError);
+  return checking.length;
 }
 
 async function runOwnedMonitorPass(onError?: (err: unknown) => void, now?: Date) {

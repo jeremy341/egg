@@ -182,7 +182,7 @@
     "egg": "deploy health-check set",
     "endpoint": "update_deployment_health_check",
     "orchardTool": "update_deployment_health_check",
-    "reason": "Egg supports only the health path; the endpoint and CLI lack probe type, enablement, timing, and liveness, readiness, and startup controls.",
+    "reason": "Egg supports the health path, interval, timeout and retries, and its own deploy interval and wait; the endpoint and CLI lack probe type, enablement, and separate liveness, readiness, and startup controls.",
     "spec": {
       "summary": "Update selected health-probe settings while retaining every setting whose flag was omitted.",
       "args": [

@@ -17,6 +17,7 @@ import {
   createProject,
   createProjectInput,
   getProjectForUser,
+  healthCheckInput,
   redeploy,
   updateGithubRepositoryInput,
   updateProject,
@@ -55,6 +56,14 @@ const buildConfigBody = {
   buildLocation: create.buildLocation.optional(),
   buildCacheEnabled: create.buildCacheEnabled.optional(),
 };
+const healthCheckBody = {
+  healthPath: create.healthPath.removeDefault().optional().describe("Path the health check requests."),
+  healthTimeoutSeconds: healthCheckInput.healthTimeoutSeconds.optional().describe("Seconds one request may take before it counts as failed, 1 to 30. Used during a deploy and while the app runs."),
+  healthIntervalSeconds: healthCheckInput.healthIntervalSeconds.optional().describe("Seconds between checks of the running app, 60 to 900. Null follows the server's schedule, every 5 minutes by default."),
+  failuresBeforeDown: healthCheckInput.alertFailures.optional().describe("Failed checks in a row before the running app counts as down, 1 to 10."),
+  healthDeployIntervalSeconds: healthCheckInput.healthDeployIntervalSeconds.optional().describe("Seconds between tries while a new release starts, 1 to 30."),
+  healthDeployWaitSeconds: healthCheckInput.healthDeployWaitSeconds.optional().describe("Seconds a new release may take to answer before the deploy fails and the previous release is put back, 10 to 600."),
+};
 const projectResponse = z.object({ project: projectSchema });
 const deploymentResponse = z.object({ deployment: deploymentSchema });
 const scaleBody = {
@@ -79,6 +88,15 @@ export async function apiCreateDeployment(p: Principal, input: z.output<z.ZodObj
 
 export async function apiRenameDeployment(p: Principal, id: string, name: string) {
   return updateDeploymentProject(p, id, { name }, "project.update");
+}
+
+export async function apiUpdateDeploymentHealthCheck(
+  p: Principal,
+  id: string,
+  { failuresBeforeDown: alertFailures, ...input }: z.output<z.ZodObject<typeof healthCheckBody>>
+) {
+  const changes = Object.fromEntries(Object.entries({ ...input, alertFailures }).filter(([, value]) => value !== undefined));
+  return updateDeploymentProject(p, id, changes, "project.update");
 }
 
 export async function apiRetryDeploymentApply(p: Principal, id: string) {
@@ -216,12 +234,12 @@ export const DEPLOYMENT_CRUD_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Update the deployment health check",
-    description: `Set the path used by the project's health checks. The new path is checked by future monitoring runs. ${NOT_FOUND_NOTE}`,
+    description: `Change how the project's app is checked: the path, how long one request may take, how often the running app is checked, how many failed checks in a row count as down, and how a new release is checked during a deploy. Send at least one setting; the others keep their value. Monitoring uses the change from its next check, deploys from the next deploy. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId },
-    body: { healthPath: create.healthPath.removeDefault() },
+    body: healthCheckBody,
     response: projectResponse,
     errors: [400, 404],
-    run: (p, i) => updateDeploymentProject(p, i.deploymentId, { healthPath: i.healthPath }, "project.update"),
+    run: (p, { deploymentId: id, ...input }) => apiUpdateDeploymentHealthCheck(p, id, input),
   }),
   endpoint({
     id: "update_deployment_image",

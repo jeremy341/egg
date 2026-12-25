@@ -365,6 +365,18 @@ export const projects = sqliteTable(
     /** Optional private service name recorded by Egg; DNS is managed outside Egg. */
     internalDomain: text("internal_domain"),
     healthPath: text("health_path").notNull().default("/"),
+    /** How long one request to the health path may take, during a deploy and while the app runs. */
+    healthTimeoutSeconds: integer("health_timeout_seconds").notNull().default(3),
+    /** Seconds between checks of the running app. Null follows the server's own schedule (MONITOR_INTERVAL_MS). */
+    healthIntervalSeconds: integer("health_interval_seconds"),
+    /** Seconds between tries while a new release starts. */
+    healthDeployIntervalSeconds: integer("health_deploy_interval_seconds").notNull().default(1),
+    /** How long a new release may take to answer before the deploy fails and the old one is put back. */
+    healthDeployWaitSeconds: integer("health_deploy_wait_seconds").notNull().default(45),
+    /** When the last check on the project's own interval began. Unused without `healthIntervalSeconds`. */
+    healthCheckedAt: ts("health_checked_at"),
+    /** Set while someone has stopped the app on purpose. Monitoring leaves it alone and pushes do not deploy it. */
+    stoppedAt: ts("stopped_at"),
     autoDeploy: integer("auto_deploy", { mode: "boolean" })
       .notNull()
       .default(true),

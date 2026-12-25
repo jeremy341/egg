@@ -255,6 +255,53 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     expect(await answer(project.port)).toBe("v1:hello-secret-value");
   });
 
+  it("keeps a stopped app stopped when its deploy fails, and starts it when one succeeds", async () => {
+    await sh(`systemctl stop ${prodUnit()}`);
+    await ctx.db.update(schema.projects).set({ stoppedAt: new Date() }).where(eq(schema.projects.id, project.id));
+    const stoppedAt = async () => (await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get())?.stoppedAt;
+
+    files = brokenApp();
+    expect((await deploy()).state).toBe("error");
+    expect(await stoppedAt()).toBeInstanceOf(Date);
+    expect(await answer(project.port)).toBe("");
+
+    files = nodeApp("v1");
+    expect((await deploy()).state).toBe("ready");
+    expect(await stoppedAt()).toBeNull();
+    expect(await answer(project.port)).toBe("v1:hello-secret-value");
+  }, DEPLOY_LOOP_TIMEOUT);
+
+  it("checks a new release with the project's own wait, pause and answer timeout", async () => {
+    await ctx.db.update(schema.projects)
+      .set({ healthDeployWaitSeconds: 11, healthDeployIntervalSeconds: 2, healthTimeoutSeconds: 4 })
+      .where(eq(schema.projects.id, project.id));
+    const from = mock.commands.length;
+    const sent: string[] = [];
+    const dep = await deployBranch(userId, project.id, "main");
+    await runDeployJob(dep.id, {
+      ...deps,
+      healthTimeoutSeconds: undefined,
+      connect: async (srv) => {
+        const session = await deps.connect(srv);
+        return new Proxy(session, {
+          get(target, prop) {
+            const value = Reflect.get(target, prop, target);
+            if (prop === "script") return (...args: Parameters<NestSession["script"]>) => { sent.push(args[0]); return target.script(...args); };
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      },
+    });
+    expect(mock.commands.length).toBeGreaterThan(from);
+    const check = sent.find((s) => s.includes("Healthy: HTTP"));
+    expect(check).toContain("--max-time 4 ");
+    expect(check).toContain("sleep 2\n");
+    expect(check).toContain("after 11s");
+    await ctx.db.update(schema.projects)
+      .set({ healthDeployWaitSeconds: 45, healthDeployIntervalSeconds: 1, healthTimeoutSeconds: 3 })
+      .where(eq(schema.projects.id, project.id));
+  }, DEPLOY_LOOP_TIMEOUT);
+
   it("runs a preview on its own port and leaves production alone", async () => {
     files = nodeApp("preview");
     const pv = await deploy("feature/x");

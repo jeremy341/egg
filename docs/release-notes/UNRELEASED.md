@@ -20,12 +20,14 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 - **CLI commands for existing API features**: `egg projects import-score` (Score v1b1 to a project), `egg projects security [scan]` (configuration findings), `egg projects usage`, `egg projects recommendations` (advisory right-sizing; nothing is changed) and `egg usage` (account-wide; `--window 24h|7d|30d`). Import prints the Compose path to commit and variable names only, never values. The API behind these is not new in this range.
 - **Security review fixes**: one-time login links, email-code guessing limits, protection for unclaimed signups and the last admin, and webhook keys.
 - **Persisted rate limits** for security-sensitive actions, so a limit survives a restart.
+- **Configurable health checks.** Each project sets how long one request may take, how often the running app is checked (every 1 to 15 minutes, or the server's schedule), and how long and how often a new release is tried during a deploy. Set in the project's settings, with `egg deploy health-check set`, or through `PATCH /api/v1/deployments/{deploymentId}/health-check`. Existing projects keep today's behavior: a 3 second request, a 1 second pause and a 45 second deploy wait.
+- **Stop and start an app** from the project's settings, `egg ops stop` and `egg ops start`, or the lifecycle API. A stopped app keeps its release, settings, variables, domains and data, stays off when the container restarts, is not monitored and raises no alert, and is not deployed by a push. Deploying it yourself starts it again.
 
 ## Breaking changes
 
 None found in this range. Checked by:
 
-- Database migrations `0080` to `0085` only add tables and indexes (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`). No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
+- Database migrations `0080` to `0086` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null). No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
 - No `web/src/app/api/v1` endpoint or `web/src/server/api-v1.ts` entry is removed in this range.
 - The CLI still runs every existing command; the new commands are additions.
 - Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.

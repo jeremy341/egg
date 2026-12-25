@@ -34,6 +34,8 @@ export type ProblemInput = {
   productionLive: boolean;
   /** The most recent health check failed. Null when no check has been recorded. */
   lastCheckFailed: boolean | null;
+  /** The owner stopped the app, so not running is what they asked for. */
+  stopped?: boolean;
 };
 
 /**
@@ -42,6 +44,9 @@ export type ProblemInput = {
  */
 export function computeProblems(input: ProblemInput): Problem[] {
   const out: Problem[] = [];
+  if (input.stopped) {
+    input = { ...input, lastExitResult: null, recentRestarts: 0, openAlertTypes: input.openAlertTypes.filter((t) => t !== "down"), lastCheckFailed: null };
+  }
 
   if (input.lastExitResult === "oom-kill") {
     out.push({
@@ -148,6 +153,7 @@ export async function currentProblems(userId: string, projectId: string, now = n
     firingRules: firing.length,
     productionLive: await hasLiveProduction(projectId),
     lastCheckFailed: lastCheck ? lastCheck.healthOk === false : null,
+    stopped: project.stoppedAt !== null,
   });
 }
 

@@ -33,6 +33,8 @@ const WORKER_HEADLINE = {
   unknown: { text: "No data yet", detail: "Checks have not run for this worker yet.", glyph: "bg-[var(--ds-gray-600)]" },
 } as const;
 
+const STOPPED = { text: "Stopped", glyph: "bg-[var(--ds-gray-600)]" } as const;
+
 function lasted(i: Incident): string {
   if (!i.to) return "ongoing";
   const m = Math.max(1, Math.round((i.to.getTime() - i.from.getTime()) / 60_000));
@@ -52,7 +54,9 @@ async function Content({ params }: Props) {
   const status = VALID_KEY.test(key) ? await getCachedPublicStatus(key) : null;
   if (!status) notFound();
   const worker = status.workloadKind === "worker";
-  const head = (worker ? WORKER_HEADLINE : HEADLINE)[status.state];
+  const head = status.stopped
+    ? { ...STOPPED, detail: `${status.owner} has stopped this ${worker ? "worker" : "app"}.` }
+    : (worker ? WORKER_HEADLINE : HEADLINE)[status.state];
 
   return (
     <div className={cn(column, "motion-enter")}>
@@ -144,7 +148,7 @@ async function Content({ params }: Props) {
         </h2>
         {status.incidents.length === 0 ? (
           <p className="mt-3 text-muted-foreground">
-            {status.state === "unknown" ? "Nothing recorded yet." : `None in the last ${status.windowDays} days.`}
+            {status.uptime === null ? "Nothing recorded yet." : `None in the last ${status.windowDays} days.`}
           </p>
         ) : (
           <ul className="hairline-y mt-3 overflow-hidden rounded-lg bg-card shadow-border-small">

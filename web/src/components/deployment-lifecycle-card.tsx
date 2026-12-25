@@ -82,7 +82,7 @@ export function DeploymentLifecycleCard({ deploymentId }: { deploymentId: string
           <ConfirmDialog
             trigger={<Button variant="destructive" disabled={busy}>Stop</Button>}
             title="Stop this release?"
-            description="The app goes offline until you start it again. Its address will show an error."
+            description="The app goes offline until you start it again. Its settings and data are kept, and monitoring stops checking it."
             confirmLabel="Stop app"
             pendingLabel="Stopping…"
             tone="destructive"

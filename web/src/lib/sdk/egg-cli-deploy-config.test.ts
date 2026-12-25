@@ -203,10 +203,30 @@ describe("deploy-config CLI commands", () => {
     expect(pullPolicy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/pull-policy", body: { policy: "always" } }]);
 
     const health = await egg(["deploy", "health-check", "set", "dep_1", "--path", "/health"], {
-      "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { path: "/health" }),
+      "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { project: {} }),
     });
     expect(health.code).toBe(0);
-    expect(health.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/health-check", body: { path: "/health" } }]);
+    expect(health.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/health-check", body: { healthPath: "/health" } }]);
+
+    const timing = await egg([
+      "deploy", "health-check", "set", "dep_1",
+      "--answer-timeout", "5", "--interval", "120", "--retries", "3", "--deploy-interval", "2", "--deploy-wait", "90",
+    ], { "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { project: {} }) });
+    expect(timing.code).toBe(0);
+    expect(timing.calls[0]?.body).toEqual({
+      healthTimeoutSeconds: 5, healthIntervalSeconds: 120, failuresBeforeDown: 3, healthDeployIntervalSeconds: 2, healthDeployWaitSeconds: 90,
+    });
+
+    const schedule = await egg(["deploy", "health-check", "set", "dep_1", "--interval", "default"], {
+      "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { project: {} }),
+    });
+    expect(schedule.calls[0]?.body).toEqual({ healthIntervalSeconds: null });
+
+    for (const args of [[], ["--answer-timeout", "soon"]]) {
+      const refused = await egg(["deploy", "health-check", "set", "dep_1", ...args], {});
+      expect(refused.code).not.toBe(0);
+      expect(refused.calls).toEqual([]);
+    }
 
     const build = await egg([
       "deploy", "build-config", "set", "dep_1",

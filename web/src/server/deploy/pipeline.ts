@@ -11,6 +11,7 @@ import { resolveEnvReferences } from "@/server/env-refs";
 import { installationToken } from "@/server/github/app";
 import { scanProjectImage } from "@/server/image-scans";
 import { getDb, schema } from "@/server/db";
+import { markAppStarted, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
 import { defaultSourceBuilder, resolveInside, type Builder } from "@/server/deploy/build";
 import { BuildLockError } from "@/server/deploy/build-lock";
 import { reportCommitStatus } from "@/server/deploy/commit-status";
@@ -76,7 +77,8 @@ export type PipelineDeps = {
   /** Short-lived GitHub token for a private repo, if the App is set up. */
   installationToken?: (installationId: number) => Promise<string>;
   unitDir: string;
-  healthTimeoutSeconds: number;
+  /** Replaces the project's own wait for a new release to answer. For tests. */
+  healthTimeoutSeconds?: number;
 };
 
 export function defaultDeps(): PipelineDeps {
@@ -85,7 +87,6 @@ export function defaultDeps(): PipelineDeps {
     connect: (server) => connectToServer(server, { allowDuringCleanup: true }),
     installationToken: githubConfigured() ? (id) => installationToken(id) : undefined,
     unitDir: config().UNIT_DIR || DEFAULT_UNIT_DIR,
-    healthTimeoutSeconds: 45,
   };
 }
 
@@ -406,13 +407,18 @@ async function healthy(
   log: DeploymentLogger,
   unit: string,
   port: number | null,
-  path: string,
+  project: Project,
   timeoutSeconds: number
 ): Promise<boolean> {
+  const intervalSeconds = project.healthDeployIntervalSeconds;
+  const requestTimeoutSeconds = project.healthTimeoutSeconds;
   const res = await session.script(
-    port === null ? remote.workerHealthCheck(unit) : remote.healthCheck({ unit, port, path, timeoutSeconds }),
+    port === null
+      ? remote.workerHealthCheck(unit)
+      : remote.healthCheck({ unit, port, path: project.healthPath, timeoutSeconds, intervalSeconds, requestTimeoutSeconds }),
     {
-      timeoutMs: (timeoutSeconds + 15) * 1000,
+      // The last try may begin just before the wait ends.
+      timeoutMs: (timeoutSeconds + intervalSeconds + requestTimeoutSeconds + 15) * 1000,
       onLine: (l) => log.info(l),
     }
   );
@@ -454,6 +460,26 @@ async function markCurrent(projectId: string, deploymentId: string) {
     .update(schema.deployments)
     .set({ isCurrent: true })
     .where(eq(schema.deployments.id, deploymentId));
+  // Going live starts the app, so a deliberate stop ends here.
+  await markAppStarted(projectId);
+}
+
+/** A deploy that failed may have restarted an app its owner had stopped. Stop it again. */
+async function keepStopped(session: NestSession, log: DeploymentLogger, project: Project, unit: string, scope: string) {
+  const db = await getDb();
+  const now = await db
+    .select({ stoppedAt: schema.projects.stoppedAt })
+    .from(schema.projects)
+    .where(eq(schema.projects.id, project.id))
+    .get();
+  if (!now?.stoppedAt) return;
+  const container = project.deploymentMode === "native" ? undefined : remote.dockerContainerName(project.slug, undefined, scope);
+  const stopped = await session
+    .script(remote.stopUnit(unit, container), { timeoutMs: STOP_TIMEOUT_MS })
+    .then((r) => r.code === 0)
+    .catch(() => false);
+  if (stopped) log.info("The app was stopped before this deployment, so it is stopped again.");
+  else log.warn("The app was stopped before this deployment, but it could not be stopped again. Stop it from the project's settings.");
 }
 
 /** Remove old releases and previews, on the server and in the records. */
@@ -1063,14 +1089,15 @@ export async function runDeployJob(
     }
     }, recordStage);
 
+    const waitSeconds = deps.healthTimeoutSeconds ?? project.healthDeployWaitSeconds;
     log.info(project.workloadKind === "worker" ? "Checking that the worker stays active" : `Waiting for the app to answer on port ${dep.port}`);
     const ok = await measureStage("health", () => healthy(
       session!,
       log,
       unitInfo.unit,
       project.workloadKind === "worker" ? null : dep.port,
-      project.healthPath,
-      deps.healthTimeoutSeconds
+      project,
+      waitSeconds
     ), recordStage, null, Boolean).catch((err: unknown) => {
       // A dropped SSH link during the check is treated like an unhealthy app, so the revert below still runs.
       log.error(`The health check failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1103,7 +1130,7 @@ export async function runDeployJob(
                 restoreUnitFile: nextProductionUnitFile,
               })
         ).catch((e) => log.error(String(e.message ?? e)));
-        const back = await healthy(session, log, unitInfo.unit, project.workloadKind === "worker" ? null : previous.port, project.healthPath, 20);
+        const back = await healthy(session, log, unitInfo.unit, project.workloadKind === "worker" ? null : previous.port, project, Math.max(20, waitSeconds));
         log.info(
           back
             ? "The previous release is serving traffic again."
@@ -1185,6 +1212,9 @@ export async function runDeployJob(
         await session.script(remote.restoreUnit(deps.unitDir, productionUnitName, previousUnitFile), { timeoutMs: 30_000 }).catch(() => {});
       }
     }
+    if (dep.env === "production" && activationBegun && session) {
+      await keepStopped(session, log, project, unitName(project.slug, undefined, scope), scope);
+    }
     const failure = { error: log.mask(message).slice(0, 500), finishedAt: new Date() };
     if (canceled) {
       await setState(deploymentId, "canceled", failure);
@@ -1217,6 +1247,7 @@ export async function runRollbackJob(
   const composeProject = remote.dockerComposeProjectName(project.slug, scope);
   const log = new DeploymentLogger(deploymentId);
   let session: NestSession | null = null;
+  let activationBegun = false;
 
   try {
     if ((await stateOf(deploymentId)) !== "queued") return;
@@ -1257,6 +1288,9 @@ export async function runRollbackJob(
     const previousUnitFile = oldUnit.code === 0 ? oldUnit.stdout : null;
     throwIfCanceled(signal);
     if (!(await beginActivation(deploymentId))) throw new DeployError("The rollback was canceled before activation.");
+    activationBegun = true;
+    // A stopped app does not start at boot; a deploy registers its unit again, a rollback reuses the old one.
+    if (project.stoppedAt) await session.exec(`systemctl enable ${shellQuote(unit)}`);
     // Compose releases need their network and named volumes re-derived from the
     // stored resolved form instead of being assumed to be defaults. The same
     // helper is used for the rollback target and for the release restored when
@@ -1359,7 +1393,8 @@ export async function runRollbackJob(
         })
       );
     }
-    const ok = await healthy(session, log, unit, project.workloadKind === "worker" ? null : dep.port, project.healthPath, deps.healthTimeoutSeconds);
+    const waitSeconds = deps.healthTimeoutSeconds ?? project.healthDeployWaitSeconds;
+    const ok = await healthy(session, log, unit, project.workloadKind === "worker" ? null : dep.port, project, waitSeconds);
     if (!ok) {
       await logJournal(session, log, unit);
       if (previous) {
@@ -1413,6 +1448,9 @@ export async function runRollbackJob(
     const message = err instanceof Error ? err.message : String(err);
     log.error(message);
     await log.flush().catch(() => {});
+    if (activationBegun && session) {
+      await keepStopped(session, log, project, unitName(project.slug, undefined, scope), scope);
+    }
     const canceled = (await stateOf(deploymentId)) === "canceled";
     await setState(deploymentId, canceled ? "canceled" : "error", { error: log.mask(message).slice(0, 500), finishedAt: new Date() });
     // The raw error can carry sealed env values, so the log only sees the masked form; the

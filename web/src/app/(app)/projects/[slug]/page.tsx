@@ -124,18 +124,18 @@ async function ProjectContent({ params }: Props) {
             )}
             {/* The deployment can be Ready while the app itself is not answering, so the monitor is named here. */}
             <Link
-              href={`/projects/${slug}/settings#alerts-heading`}
+              href={`/projects/${slug}/settings#${project.stoppedAt ? "power-heading" : "alerts-heading"}`}
               className="touch-target -my-2 inline-flex min-h-10 items-center rounded-sm underline-offset-4 hover:underline sm:min-h-6"
             >
               <span className="sr-only">{worker ? "Process monitor: " : "Uptime monitor: "}</span>
               <StatusIndicator
                 tone={MONITOR_VIEW[project.monitor].tone}
-                label={`${worker ? ({ up: "Running", down: "Not running", unknown: "Not checked yet" }[project.monitor]) : MONITOR_VIEW[project.monitor].label}${
+                label={project.stoppedAt ? "Stopped" : `${worker ? ({ up: "Running", down: "Not running", unknown: "Not checked yet" }[project.monitor]) : MONITOR_VIEW[project.monitor].label}${
                   project.monitor === "down" && project.monitorSince ? ` since ${project.monitorSince}` : ""
                 }`}
                 className="text-label"
               />
-              <span className="sr-only">. See the alert history.</span>
+              <span className="sr-only">{project.stoppedAt ? ". Start it in the settings." : ". See the alert history."}</span>
             </Link>
           </span>
         }

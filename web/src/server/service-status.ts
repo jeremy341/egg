@@ -136,8 +136,8 @@ export async function fetchServiceStatus(userId: string, projectId: string): Pro
   try {
     probeResult = await withServerSession(server, (s) =>
       s.script(
-        serviceStatus({ unit: unitName(project.slug, undefined, serverDiscriminator(server.id)), port: project.workloadKind === "worker" ? null : project.port, path: project.healthPath }),
-        { timeoutMs: 20_000 }
+        serviceStatus({ unit: unitName(project.slug, undefined, serverDiscriminator(server.id)), port: project.workloadKind === "worker" ? null : project.port, path: project.healthPath, requestTimeoutSeconds: project.healthTimeoutSeconds }),
+        { timeoutMs: (17 + project.healthTimeoutSeconds) * 1000 }
       )
     );
   } catch (err) {
@@ -151,7 +151,9 @@ export async function fetchServiceStatus(userId: string, projectId: string): Pro
     throw new HttpError(502, "Could not read the service from your container.", "upstream");
   }
   const status = parseServiceStatus(probeResult.stdout);
-  await captureCrashFromStatus(project, status);
+  // The way a service ended when it was told to stop is not a crash.
+  if (project.stoppedAt && status.state === "failed") return { ...status, state: "stopped" };
+  if (!project.stoppedAt) await captureCrashFromStatus(project, status);
   return status;
 }
 

@@ -985,6 +985,9 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           ["Output directory", "Static sites only: the folder to serve.", "The root"],
           ["Port", "The port the app listens on. Unique on a server.", <C key="p">3000</C>],
           ["Health check path", "The path requested to decide the app is up. Starts with a slash. It is not on the New project form, so set it in Settings.", <C key="h">/</C>],
+          ["Answer timeout", "How long one request to the health check path may take, during a deploy and while the app runs. A slower answer counts as a failed check. 1 to 30 seconds.", "3 seconds"],
+          ["Check the running app", "How often Egg checks the running app: every 1, 2, 5, 10 or 15 minutes. The API takes any number of seconds from 60 to 900. How many failed checks in a row count as down is set under Alerts.", "On the server’s schedule, every 5 minutes"],
+          ["Deploy wait and pause between deploy checks", "How long a new release may take to answer before the deploy fails and the old release is put back (10 to 600 seconds), and how long to wait between tries while it starts (1 to 30 seconds, shorter than the wait). Both are under Build and run settings, then Health checks.", "45 seconds and 1 second"],
           ["Deploy automatically on push", "Build on every push to a branch of the repository.", "On"],
         ]}
       />
@@ -1196,6 +1199,29 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         label="Set production resource limits"
         code={'PUT /api/v1/projects/{projectId}/resource-limits\n{"cpuCores":1.5,"memoryLimitMb":1024}'}
       />
+      <H3 id="projects-stop" />
+      <P>
+        Stop an app to take it offline without deleting anything. Open the project’s Settings, go to Access and
+        reliability and press Stop app, or use <C>egg ops stop</C> or the <C>stop</C> lifecycle action on the
+        current production deployment. The service is stopped and set not to start when the container boots. The
+        release, its address, variables, domains, settings and data stay, and so do scheduled jobs, previews and
+        other Compose services.
+      </P>
+      <List>
+        <li>
+          A stopped app is not checked and sends no alerts. Its status shows Stopped, a public status page shows
+          that the owner stopped it, and an alert that was open when you stopped it is closed without a message.
+        </li>
+        <li>
+          A push to the production branch does not deploy a stopped app. Deploying it yourself, from the deploy hook,
+          by uploading an archive or with a rollback starts it again like any deploy, and a deploy that fails leaves it stopped.
+        </li>
+        <li>
+          Start app brings back the same release with the same settings. It works from the same Settings card,{" "}
+          <C>egg ops start</C> or the <C>start</C> lifecycle action. Stopping and starting are refused while a
+          production deployment is running.
+        </li>
+      </List>
       <H3 id="projects-docker" />
       <P>
         Native is the default, so your project deploys as a container only once your server passes the Docker

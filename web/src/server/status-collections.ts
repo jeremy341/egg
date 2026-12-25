@@ -3,6 +3,7 @@ import { z } from "zod";
 import { timeAgo } from "@/lib/status";
 import { config } from "@/server/config";
 import { newId, randomToken } from "@/server/crypto";
+import { shownMonitorState } from "@/server/deploy/app-state";
 import { getDb, schema, withLockRetry, type Db } from "@/server/db";
 import { notFound, zodToHttp } from "@/server/http";
 
@@ -261,6 +262,7 @@ export async function getPublicCollection(statusKey: string, now = new Date()): 
       name: schema.projects.name,
       monitorState: schema.projects.monitorState,
       monitorSince: schema.projects.monitorSince,
+      stoppedAt: schema.projects.stoppedAt,
     })
     .from(schema.statusPageCollectionMembers)
     .innerJoin(schema.projects, eq(schema.statusPageCollectionMembers.projectId, schema.projects.id))
@@ -287,7 +289,7 @@ export async function getPublicCollection(statusKey: string, now = new Date()): 
     members: members.map((member) => ({
       slug: member.slug,
       name: member.name,
-      monitorState: member.monitorState,
+      monitorState: shownMonitorState(member),
       monitorSince: member.monitorSince?.toISOString() ?? null,
       lastDeployAge: latestDeployByProject.has(member.id)
         ? timeAgo(latestDeployByProject.get(member.id)!, now.getTime())

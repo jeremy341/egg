@@ -15,8 +15,9 @@ function commitText(project: ProjectView) {
   );
 }
 
-/** The state mark, always with its word. A monitor that cannot reach the app wins. */
+/** The state mark, always with its word. A stopped app, then a monitor that cannot reach the app, wins. */
 function ProjectStatus({ project }: { project: ProjectView }) {
+  if (project.stoppedAt) return <StatusIndicator tone="neutral" label="Stopped" className="shrink-0" />;
   if (project.monitor === "down") {
     return <StatusIndicator tone="error" label={project.workloadKind === "worker" ? "Not running" : "Not answering"} className="shrink-0" />;
   }

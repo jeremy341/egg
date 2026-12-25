@@ -256,12 +256,38 @@ export function startUnit(unit: string) {
   return HEAD + `systemctl restart ${shellQuote(unit)}\necho "Started ${unit}"\n`;
 }
 
+/** Start a production service that may have been stopped on purpose, and let it start at boot again. */
+export function resumeUnit(unit: string) {
+  return `systemctl enable ${shellQuote(unit)} >/dev/null 2>&1 || true\n` + startUnit(unit);
+}
+
+/**
+ * Stop a production service and keep it stopped: disabling the unit stops a container reboot from starting it.
+ * The unit file, releases, variables and data stay. `container` is the app's own Docker container, which can
+ * outlive the `docker start -a` process systemd manages. reset-failed clears the exit status of the stop itself.
+ */
+export function stopUnit(unit: string, container?: string) {
+  return (
+    HEAD +
+    `systemctl stop ${shellQuote(unit)}\n` +
+    (container ? `docker stop ${shellQuote(container)} >/dev/null 2>&1 || true\n` : "") +
+    `systemctl disable ${shellQuote(unit)} >/dev/null 2>&1 || true\n` +
+    `systemctl reset-failed ${shellQuote(unit)} >/dev/null 2>&1 || true\n` +
+    `echo ${shellQuote(`Stopped ${unit}`)}\n`
+  );
+}
+
 /** Wait until the app answers on its port. Exit 0 healthy, 1 timed out, 2 crashed. */
 export function healthCheck(args: {
   unit: string;
   port: number;
   path: string;
+  /** How long to keep trying. */
   timeoutSeconds: number;
+  /** Pause between tries. */
+  intervalSeconds?: number;
+  /** How long one request may take. */
+  requestTimeoutSeconds?: number;
 }) {
   const path = args.path.startsWith("/") ? args.path : `/${args.path}`;
   return (
@@ -271,10 +297,10 @@ export function healthCheck(args: {
     `  state=$(systemctl is-active "$unit" 2>/dev/null || true)\n` +
     `  if [ "$state" = "failed" ]; then echo "Service crashed on start"; exit 2; fi\n` +
     `  if command -v curl >/dev/null 2>&1; then\n` +
-    `    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$port$path" || true)\n` +
+    `    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time ${Number(args.requestTimeoutSeconds ?? 3)} "http://127.0.0.1:$port$path" || true)\n` +
     `    case "$code" in [234]??) echo "Healthy: HTTP $code on port $port"; exit 0;; esac\n` +
     `  elif (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then echo "Healthy: port $port is accepting connections"; exit 0; fi\n` +
-    `  sleep 1\n` +
+    `  sleep ${Number(args.intervalSeconds ?? 1)}\n` +
     `done\n` +
     `echo "No healthy response on port $port after ${Number(args.timeoutSeconds)}s"; exit 1\n`
   );
@@ -494,6 +520,8 @@ export function serviceStatus(args: {
   unit: string;
   port: number | null;
   path: string;
+  /** How long the request to the health path may take. */
+  requestTimeoutSeconds?: number;
   /** Optional generated Egg `current` link and its exact releases directory. */
   currentLink?: string;
   releaseRoot?: string;
@@ -526,7 +554,7 @@ export function serviceStatus(args: {
     `echo "EGG_RESULT=$(systemctl show "$unit" -p Result --value 2>/dev/null || true)"\n` +
     `echo "EGG_UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || true)"\n` +
     (args.port === null ? "" : `if command -v curl >/dev/null 2>&1; then\n` +
-    `  echo "EGG_HTTP=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 3 "http://127.0.0.1:$port$path" || true)"\n` +
+    `  echo "EGG_HTTP=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time ${Number(args.requestTimeoutSeconds ?? 3)} "http://127.0.0.1:$port$path" || true)"\n` +
     `fi\n`) +
     releaseResult +
     // When the unit is failed, hand over a bounded final journal window so Egg

@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { and, asc, count, desc, eq, gte, inArray, lte, max, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
+import { shownMonitorState } from "@/server/deploy/app-state";
 import type { BuildLocation, DeployState } from "@/server/db/schema";
 import { isNestName, ownedParentOf } from "@/server/domain-policy";
 import { notFound } from "@/server/http";
@@ -55,6 +56,15 @@ export type ProjectView = {
   startCommand: string | null;
   port: number;
   healthPath: string;
+  healthTimeoutSeconds: number;
+  /** Null follows the server's own schedule. */
+  healthIntervalSeconds: number | null;
+  healthDeployIntervalSeconds: number;
+  healthDeployWaitSeconds: number;
+  /** Failed checks in a row before the app counts as down. Changed under Alerts. */
+  failuresBeforeDown: number;
+  /** When the app was stopped on purpose, or null while it is meant to run. */
+  stoppedAt: string | null;
   autoDeploy: boolean;
   /** Refuses deletion while on. Switched from the danger zone of the settings page. */
   deletionProtected: boolean;
@@ -212,6 +222,12 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       startCommand: p.startCommand,
       port: p.port,
       healthPath: p.healthPath,
+      healthTimeoutSeconds: p.healthTimeoutSeconds,
+      healthIntervalSeconds: p.healthIntervalSeconds,
+      healthDeployIntervalSeconds: p.healthDeployIntervalSeconds,
+      healthDeployWaitSeconds: p.healthDeployWaitSeconds,
+      failuresBeforeDown: p.alertFailures,
+      stoppedAt: p.stoppedAt ? p.stoppedAt.toISOString() : null,
       autoDeploy: p.autoDeploy,
       deletionProtected: p.deletionProtected,
       buildLocation: p.buildLocation,
@@ -228,7 +244,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       lastShaFull: d?.commitSha ?? null,
       lastAge: d ? timeAgo(d.createdAt) : null,
       latestDeploymentId: d?.id ?? null,
-      monitor: p.monitorState,
+      monitor: shownMonitorState(p),
       monitorSince: p.monitorSince ? timeAgo(p.monitorSince) : null,
       analyticsKey: p.analyticsKey,
       statusUrl: p.statusKey ? statusUrl(p.statusKey) : null,
@@ -487,7 +503,8 @@ export async function projectResources(
       serverId: schema.projects.serverId,
       slug: schema.projects.slug,
       name: schema.projects.name,
-      monitor: schema.projects.monitorState,
+      monitorState: schema.projects.monitorState,
+      stoppedAt: schema.projects.stoppedAt,
       monitorSince: schema.projects.monitorSince,
     })
     .from(schema.projects)
@@ -518,7 +535,7 @@ export async function projectResources(
   }
 
   const now = Date.now();
-  return projects.map((p) => {
+  return projects.map(({ monitorState, stoppedAt, ...p }) => {
     const rows = byProject.get(p.id) ?? [];
     const raw = rows.map((r) => ({ at: r.at.getTime(), memMb: r.memMb, cpuPercent: r.cpuPercent }));
     // With a range, the points are averaged into that range's buckets.
@@ -527,6 +544,7 @@ export async function projectResources(
     const cpu = rows.filter((r) => r.cpuPercent !== null);
     return {
       ...p,
+      monitor: shownMonitorState({ monitorState, stoppedAt }),
       monitorSince: p.monitorSince ? p.monitorSince.getTime() : null,
       memNow: rows.at(-1)?.memMb ?? null,
       memPeak: mem.length ? Math.max(...mem.map((r) => r.memMb as number)) : null,
