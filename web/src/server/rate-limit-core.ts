@@ -157,6 +157,8 @@ export const RATE_LIMITS = {
   buildEnv: { limit: 30, windowMs: 60 * 60_000, what: "build variable reads" },
   // "Test connection" in settings: it makes GitHub requests, so it is per signed-in user, per minute.
   githubCheck: { limit: 10, windowMs: 60_000, what: "GitHub connection tests" },
+  // Replacing a project's Git connection asks the provider about the repository first: per signed-in user, per minute.
+  connectionReplace: { limit: 10, windowMs: 60_000, what: "connection changes" },
   // Repository detection in the new-project flow is triggered on every keystroke and reads the tree and files of a
   // repo through the shared unauthenticated GitHub API (60 requests/hour/IP), so cap it tightly per signed-in user.
   repoDetect: { limit: 10, windowMs: 60_000, what: "repository detection requests" },

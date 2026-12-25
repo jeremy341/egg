@@ -17,6 +17,7 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 - **Personal data export** from the account page.
 - **Signed security event webhooks** for instance-level security notices.
 - **Per-server container contents dashboard**, showing what is running on each Nest container.
+- **Move a project** to another organization or back to personal, from project settings or the organization page. The review shows who gains and who loses access. The project owner can also **replace its Git connection**, such as one a former member left behind. Moving now takes the project's owner, or an owner or admin of its organization, and the owner must belong to the destination; a project admin role alone is no longer enough.
 - **CLI commands for existing API features**: `egg projects import-score` (Score v1b1 to a project), `egg projects security [scan]` (configuration findings), `egg projects usage`, `egg projects recommendations` (advisory right-sizing; nothing is changed) and `egg usage` (account-wide; `--window 24h|7d|30d`). Import prints the Compose path to commit and variable names only, never values. The API behind these is not new in this range.
 - **Security review fixes**: one-time login links, email-code guessing limits, protection for unclaimed signups and the last admin, and webhook keys.
 - **Persisted rate limits** for security-sensitive actions, so a limit survives a restart.

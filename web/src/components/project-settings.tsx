@@ -6,6 +6,7 @@ import Link from "next/link";
 import { CaretRightIcon, PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
 import { Swap } from "@/components/motion/swap";
+import { GitConnectionCard, hasGitConnection } from "@/components/git-connection-card";
 import { GithubBuildCard } from "@/components/github-build-card";
 import { HomepageFeedCard } from "@/components/homepage-feed-card";
 import { StatisticsCard } from "@/components/statistics-card";
@@ -33,6 +34,7 @@ import { DbBackupCard } from "@/components/db-backup-card";
 import { ScorePreviewCard } from "@/components/score-preview-card";
 import { SecurityChecksCard } from "@/components/security-checks-card";
 import { AlertRulesCard } from "@/components/alert-rules-card";
+import { MoveProjectCard } from "@/components/move-project";
 import { ProjectMembersCard } from "@/components/project-members-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
@@ -315,6 +317,9 @@ export function ProjectSettings({
     }, 180);
   }
 
+  /** Counts moves, so the member list reloads: a move can remove people's project roles. */
+  const [moves, setMoves] = useState(0);
+
   // ---- danger zone
   const [confirm, setConfirm] = useState("");
   const [removeRemote, setRemoteRemoval] = useState(true);
@@ -571,6 +576,7 @@ export function ProjectSettings({
           </Card>
 
           <GithubBuildCard project={project} />
+          {hasGitConnection(project) ? <GitConnectionCard project={project} /> : null}
           </Section>
 
           <Section id="section-env" title="Environment">
@@ -737,7 +743,20 @@ export function ProjectSettings({
           </Section>
 
           <Section id="members-heading" title="Members">
-            <ProjectMembersCard projectId={project.id} />
+            <ProjectMembersCard key={moves} projectId={project.id} />
+            <MoveProjectCard
+              projectId={project.id}
+              projectName={project.name}
+              onMoved={(access) => {
+                // Giving the project up to someone else's personal space leaves nothing here to open.
+                if (access === "none") {
+                  router.push("/projects");
+                  return;
+                }
+                setMoves((n) => n + 1);
+                router.refresh();
+              }}
+            />
           </Section>
 
           <Section id="section-danger" title="Danger zone" description="These remove things. Read what each one does before you confirm.">

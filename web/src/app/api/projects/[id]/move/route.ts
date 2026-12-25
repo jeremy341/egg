@@ -1,8 +1,15 @@
 import { z } from "zod";
 import { authed, handle, ok, readJson } from "@/server/http";
-import { confirmProjectMove } from "@/server/project-move";
+import { confirmProjectMove, listMoveDestinations } from "@/server/project-move";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+/** Where the project is now and where the signed-in person could move it. */
+export const GET = handle<Ctx>(async (_req, { params }) => {
+  const user = await authed();
+  const { id } = await params;
+  return ok(await listMoveDestinations(user.id, id));
+});
 
 /**
  * Step two: apply the move, but only with the digest from the preview. Any
