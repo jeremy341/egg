@@ -23,6 +23,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { domainServerId } from "@/lib/domain-server";
+import { serverAddress } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 type DomainRow = {
@@ -82,13 +84,14 @@ export function DomainsView({
   projects,
 }: {
   initial: DomainRow[];
-  servers: { id: string; nestUsername: string }[];
+  servers: { id: string; host: string; nestUsername: string }[];
   projects: { id: string; name: string; port: number; serverId: string }[];
 }) {
   const router = useRouter();
   const [domain, setDomain] = useState("");
   const [port, setPort] = useState("");
   const [projectId, setProjectId] = useState("");
+  const [chosenServer, setChosenServer] = useState("");
   const [error, setError] = useState<{ field: "domain" | "port"; text: string } | null>(null);
   const [adding, setAdding] = useState(false);
   const [instructions, setInstructions] = useState<{ domain: string; port: number; data: Instructions } | null>(null);
@@ -103,7 +106,7 @@ export function DomainsView({
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const server = servers[0];
+  const serverId = domainServerId(projects, projectId, chosenServer, servers);
   // The tour points at the first domain whose app has not answered a check yet, and at the first one shown as active.
   // A Nest name is saved as active at once, but only a check that gets an answer shows the address works.
   const answered = (id: string) => {
@@ -116,7 +119,16 @@ export function DomainsView({
   function pickProject(id: string) {
     setProjectId(id);
     const p = projects.find((x) => x.id === id);
-    if (p) setPort(String(p.port));
+    if (p) {
+      setPort(String(p.port));
+      setChosenServer(p.serverId);
+    }
+  }
+
+  function pickServer(id: string) {
+    setChosenServer(id);
+    const p = projects.find((x) => x.id === projectId);
+    if (p && p.serverId !== id) setProjectId("");
   }
 
   async function add(e: React.FormEvent) {
@@ -130,7 +142,7 @@ export function DomainsView({
     setAdding(true);
     try {
       const res = await api<{ instructions: Instructions }>("/api/domains", {
-        body: { serverId: server.id, domain, port: n, projectId: projectId || null },
+        body: { serverId, domain, port: n, projectId: projectId || null },
       });
       setInstructions({ domain: domain.trim().toLowerCase(), port: n, data: res.instructions });
       setDomain("");
@@ -216,7 +228,7 @@ export function DomainsView({
     router.refresh();
   }
 
-  if (!server) {
+  if (servers.length === 0) {
     return (
       <EmptyState
         icon={<HardDrivesIcon />}
@@ -239,7 +251,12 @@ export function DomainsView({
         data-tour="domain-form"
         className="rounded-lg bg-card shadow-border-small"
       >
-        <div className="grid gap-4 p-4 md:grid-cols-[1fr_1fr_130px]">
+        <div
+          className={cn(
+            "grid gap-4 p-4",
+            servers.length > 1 ? "md:grid-cols-2 xl:grid-cols-[1fr_1fr_1fr_130px]" : "md:grid-cols-[1fr_1fr_130px]"
+          )}
+        >
           <div>
             <label htmlFor="dom-name" className={FIELD_LABEL}>
               Domain
@@ -255,6 +272,20 @@ export function DomainsView({
               aria-describedby="dom-help"
             />
           </div>
+          {servers.length > 1 ? (
+            <div>
+              <label htmlFor="dom-server" className={FIELD_LABEL}>
+                Server
+              </label>
+              <NativeSelect id="dom-server" value={serverId} onChange={(e) => pickServer(e.target.value)}>
+                {servers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {serverAddress(s)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+          ) : null}
           <div>
             <label htmlFor="dom-project" className={FIELD_LABEL}>
               Project (optional)

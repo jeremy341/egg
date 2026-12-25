@@ -51,7 +51,7 @@ export default async function DomainsPage() {
       />
       <DomainsView
         initial={domains}
-        servers={servers.map((s) => ({ id: s.id, nestUsername: s.nestUsername }))}
+        servers={servers.map((s) => ({ id: s.id, host: s.host, nestUsername: s.nestUsername }))}
         projects={projects.filter((p) => p.workloadKind !== "worker" && p.listenPort !== null).map((p) => ({
           id: p.id,
           name: p.name,
