@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { sha256Hex } from "@/server/crypto";
 import { schema } from "@/server/db";
 import { upsertUser } from "@/server/auth/session";
@@ -12,6 +12,7 @@ import {
   TOKEN_TTL_MS,
   createGrant,
   exchangeCode,
+  exchangeRefreshToken,
   generateClientId,
   generateClientSecret,
   getClient,
@@ -307,5 +308,53 @@ describe("authorization codes and token exchange", () => {
     expect(await principalForOAuthToken(result.access_token)).toBeNull();
     expect(await revokeToken(result.access_token)).toBe(false);
     expect(await revokeToken("")).toBe(false);
+  });
+});
+
+describe("grants to another account's client", () => {
+  async function outsideGrant() {
+    const owner = await upsertUser({ id: "oauth-app-owner", name: "App owner", email: null, slackId: null });
+    const client = await makeClient({ userId: owner.id, name: "Their app" });
+    const grant = await createGrant({ clientId: client.clientId, userId: user.id, redirectUri: REDIRECT, scopes: ["mcp:read"], codeChallenge: CHALLENGE });
+    const tokens = await exchangeCode({ code: grant.code, clientId: client.clientId, redirectUri: REDIRECT, codeVerifier: VERIFIER });
+    return { owner, client, tokens };
+  }
+  beforeEach(async () => {
+    await ctx.db.delete(schema.oauthRefreshTokens);
+  });
+
+  it("lists it for the person who approved it, with what they granted", async () => {
+    const { client } = await outsideGrant();
+    expect(await listUserClients(user.id)).toMatchObject([{ id: client.id, name: "Their app", scopes: ["mcp:read"] }]);
+  });
+
+  it("lets them revoke their own grant without touching the client or other people's", async () => {
+    const { owner, client, tokens } = await outsideGrant();
+    const own = await createGrant({ clientId: client.clientId, userId: owner.id, redirectUri: REDIRECT, scopes: ["mcp:read"], codeChallenge: CHALLENGE });
+    const ownerTokens = await exchangeCode({ code: own.code, clientId: client.clientId, redirectUri: REDIRECT, codeVerifier: VERIFIER });
+
+    expect(await revokeClient(user.id, client.id)).toBe(true);
+
+    expect(await principalForOAuthToken(tokens.access_token)).toBeNull();
+    await expect(exchangeRefreshToken({ refreshToken: tokens.refresh_token, clientId: client.clientId })).rejects.toMatchObject({ code: "invalid_grant" });
+    expect(await principalForOAuthToken(ownerTokens.access_token)).toMatchObject({ userId: owner.id });
+    expect(await getClient(client.clientId)).toBeTruthy();
+    expect(await listUserClients(user.id)).toEqual([]);
+    expect(await revokeClient(user.id, client.id)).toBe(false);
+  });
+});
+
+describe("revoking a client", () => {
+  it("removes nothing when it cannot remove everything", async () => {
+    const { client, code } = await makeGrant();
+    const tokens = await exchangeCode({ code, clientId: client.clientId, redirectUri: REDIRECT, codeVerifier: VERIFIER });
+    await ctx.db.run(sql`CREATE TRIGGER block_refresh_delete BEFORE DELETE ON oauth_refresh_tokens BEGIN SELECT RAISE(ABORT, 'blocked'); END`);
+    try {
+      await expect(revokeClient(user.id, client.id)).rejects.toThrow();
+    } finally {
+      await ctx.db.run(sql`DROP TRIGGER block_refresh_delete`);
+    }
+    expect(await principalForOAuthToken(tokens.access_token)).toMatchObject({ userId: user.id });
+    expect(await getClient(client.clientId)).toBeTruthy();
   });
 });
