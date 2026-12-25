@@ -12,11 +12,14 @@ import { ActionDialog } from "@/components/file-manager-dialogs";
 import { FileApiError, fileGet, filePost, fileSaveText, fileUpload } from "@/components/file-manager-api";
 import {
   FM_GRID,
+  afterSave,
   breadcrumbs,
+  dialogRequest,
   fileHref,
   formatBytes,
   isFolderLike,
   pageHref,
+  type FileDialog,
 } from "@/components/file-manager-format";
 import { FilePreview, type EditState, type PreviewState } from "@/components/file-manager-preview";
 import { FileTable } from "@/components/file-manager-table";
@@ -53,7 +56,7 @@ type Props = {
 type ListResult = { key: string; path: string; data?: DirListing; error?: FileApiError };
 type PreviewResult = { key: string; state: PreviewState };
 
-type Dialog =
+type DialogChoice =
   | { kind: "mkdir" }
   | { kind: "rename"; entry: FileEntry }
   | { kind: "delete"; entry: FileEntry };
@@ -82,7 +85,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dialog, setDialog] = useState<FileDialog | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [discardAsk, setDiscardAsk] = useState<(() => void) | null>(null);
   const [replaceAsk, setReplaceAsk] = useState<{ entry: FileEntry; resolve: (replace: boolean) => void } | null>(null);
@@ -98,6 +101,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
   const uploadCanceled = useRef(false);
   const abortUpload = useRef<(() => void) | null>(null);
   const entriesRef = useRef<FileEntry[]>([]);
+  const editRef = useRef<EditState | null>(null);
 
   // ---- Folder listing ------------------------------------------------------
 
@@ -175,6 +179,10 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
   const dirty = edit !== null && edit.draft !== edit.original;
 
   useEffect(() => {
+    editRef.current = edit;
+  }, [edit]);
+
+  useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
@@ -199,6 +207,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
       setActiveName(null);
       setEdit(null);
       setSaveError(null);
+      setDialogOpen(false);
       if (push) window.history.pushState(null, "", pageHref(pageBase, next));
     },
     [pageBase]
@@ -263,15 +272,23 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
 
   async function save() {
     if (!edit || saving) return;
+    const { path: savedPath, draft } = edit;
     setSaving(true);
     setSaveError(null);
     try {
-      await fileSaveText(base, edit.path, edit.draft);
+      await fileSaveText(base, savedPath, draft);
       toast.success("Saved");
-      leaveEdit();
+      // Another file may be in the editor by now; its draft stays.
+      const now = editRef.current;
+      setEdit((cur) => afterSave(cur, savedPath, draft));
+      if (now && afterSave(now, savedPath, draft) === null) {
+        requestAnimationFrame(() => headingRef.current?.focus());
+      }
       setReloadKey((k) => k + 1);
     } catch (e) {
-      setSaveError(message(e, "Could not save the file."));
+      const text = message(e, "Could not save the file.");
+      if (editRef.current?.path === savedPath) setSaveError(text);
+      else toast.error(`Could not save ${savedPath}`, text);
     } finally {
       setSaving(false);
     }
@@ -279,9 +296,9 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
 
   // ---- Folder actions ------------------------------------------------------
 
-  function openDialog(next: Dialog, fromToolbar = false) {
+  function openDialog(next: DialogChoice, fromToolbar = false) {
     dialogFromToolbar.current = fromToolbar;
-    setDialog(next);
+    setDialog({ ...next, dir: path });
     setDialogOpen(true);
   }
 
@@ -319,30 +336,23 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
 
   async function confirmDialog(value: string) {
     if (!dialog) return;
+    const { action, body } = dialogRequest(dialog, value);
+    await filePost(base, action, body);
     if (dialog.kind === "mkdir") {
-      const name = value.trim();
-      await filePost(base, "mkdir", { path: joinPath(path, name) });
-      toast.success("Folder created", name);
-    } else if (dialog.kind === "rename") {
-      const name = value.trim();
-      await filePost(base, "rename", {
-        from: joinPath(path, dialog.entry.name),
-        to: joinPath(path, name),
-      });
-      const from = joinPath(path, dialog.entry.name);
-      if (selectedName === dialog.entry.name) setSelectedName(name);
-      // An open editor still holds the old path, and a Save would write there. Close it, as delete does.
-      setEdit((cur) => (cur?.path === from ? null : cur));
-      setActiveName(name);
-      toast.success("Renamed", name);
+      toast.success("Folder created", value.trim());
     } else {
-      const { entry } = dialog;
-      await filePost(base, "delete", { path: joinPath(path, entry.name), recursive: entry.type === "dir" });
-      if (selectedName === entry.name) {
-        setSelectedName(null);
-        setEdit(null);
+      const from = joinPath(dialog.dir, dialog.entry.name);
+      // An open editor still holds the old path, and a Save would write there. Close it.
+      setEdit((cur) => (cur?.path === from ? null : cur));
+      if (dialog.kind === "rename") {
+        const name = value.trim();
+        if (selectedName === dialog.entry.name) setSelectedName(name);
+        setActiveName(name);
+        toast.success("Renamed", name);
+      } else {
+        if (selectedName === dialog.entry.name) setSelectedName(null);
+        toast.success("Deleted", dialog.entry.name);
       }
-      toast.success("Deleted", entry.name);
     }
     setReloadKey((k) => k + 1);
   }
@@ -710,7 +720,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
               ? "This deletes the folder and everything inside it from your container. It cannot be undone."
               : "This deletes the file from your container. It cannot be undone."
             : dialog?.kind === "mkdir"
-              ? `Created inside ${here}.`
+              ? `Created inside ${dialog.dir === "" ? `${projectName} folder` : dialog.dir}.`
               : undefined
         }
         confirmLabel={dialog?.kind === "mkdir" ? "Create" : dialog?.kind === "rename" ? "Rename" : "Delete"}

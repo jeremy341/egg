@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, apiErrorCode } from "@/components/api";
+import { latestOnly } from "@/components/latest-only";
 import { PageHeader } from "@/components/page-header";
 import { Label } from "@/components/settings-ui";
 import { StatusIndicator } from "@/components/status-dot";
@@ -49,6 +50,8 @@ export function AdminUsers() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
+  const [loadLatest] = useState(latestOnly);
+  const selectedRef = useRef<string | null>(null);
 
   // Ignore results from earlier searches.
   useEffect(() => {
@@ -70,16 +73,15 @@ export function AdminUsers() {
   }, [query]);
 
   async function loadDetail(id: string) {
+    selectedRef.current = id;
     setSelected(id);
     setDetail(null);
     setReason("");
     setError(null);
     setNotice(null);
-    try {
-      setDetail(await api<Detail>(`/api/admin/users/${encodeURIComponent(id)}`));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open this account.");
-    }
+    await loadLatest(api<Detail>(`/api/admin/users/${encodeURIComponent(id)}`), setDetail, (err) =>
+      setError(err instanceof Error ? err.message : "Could not open this account.")
+    );
   }
 
   /** A ban, a lift or an administrator change needs a fresh Hack Club sign-in. Send the person there. */
@@ -92,17 +94,22 @@ export function AdminUsers() {
   }
 
   async function act(path: string, body: unknown, done: string) {
-    if (!selected) return;
+    // The account on screen is the one the buttons and dialogs name.
+    if (!detail) return;
+    const { id, name } = detail.user;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      await api(`/api/admin/users/${encodeURIComponent(selected)}${path}`, { method: path === "/administrator" ? "PUT" : "POST", body });
+      await api(`/api/admin/users/${encodeURIComponent(id)}${path}`, { method: path === "/administrator" ? "PUT" : "POST", body });
+      if (selectedRef.current !== id) return;
       setNotice(done);
       setReason("");
-      await loadDetail(selected);
+      await loadDetail(id);
     } catch (err) {
-      if (!needsSignIn(err)) setError(err instanceof Error ? err.message : "The change did not go through.");
+      if (needsSignIn(err)) return;
+      const text = err instanceof Error ? err.message : "The change did not go through.";
+      setError(selectedRef.current === id ? text : `${name}: ${text}`);
     } finally {
       setBusy(false);
     }
@@ -239,8 +246,8 @@ export function AdminUsers() {
                             </Button>
                           }
                           tone="destructive"
-                          title="Ban this account?"
-                          description="It keeps working for 15 days, with a banner showing the end date. After that, new projects, deployments, settings changes, security reports and API writes are blocked."
+                          title={`Ban ${detail.user.name}?`}
+                          description={`Account ${detail.user.hackClubId}. It keeps working for 15 days, with a banner showing the end date. After that, new projects, deployments, settings changes, security reports and API writes are blocked.`}
                           confirmLabel="Ban account"
                           pendingLabel="Banning…"
                           onConfirm={() => act("/ban", { reason }, "The account is banned. Its 15-day grace period has started.")}
