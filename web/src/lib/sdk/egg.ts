@@ -1699,7 +1699,7 @@ export class Egg {
     return this.request("GET", `/projects/${seg(projectId)}/notify`);
   }
 
-  /** Send a test message to the project's webhook. Needs `notifications:read`. */
+  /** Send a test message to the project's webhook. Needs `notifications:write`. */
   testNotification(projectId: string): Promise<{ sent: boolean }> {
     return this.request("POST", `/projects/${seg(projectId)}/notify/test`);
   }
@@ -1808,12 +1808,12 @@ export class Egg {
     return this.request("DELETE", `/notification-destinations/${seg(destinationId)}`);
   }
 
-  /** Send one test message. The returned delivery record says success or failed, with a short error code. Needs `notifications:read`. */
+  /** Send one test message. The returned delivery record says success or failed, with a short error code. Needs `notifications:write`. */
   testNotificationDestination(destinationId: string): Promise<{ delivery: NotificationDelivery }> {
     return this.request("POST", `/notification-destinations/${seg(destinationId)}/test`);
   }
 
-  /** Replay recent failed deliveries to a destination. `since` is an ISO date and time. Needs `notifications:read`. */
+  /** Replay recent failed deliveries to a destination. `since` is an ISO date and time. Needs `notifications:write`. */
   replayNotificationDestination(
     destinationId: string,
     options: { limit?: number; since?: string } = {}
