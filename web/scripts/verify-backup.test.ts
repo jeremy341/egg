@@ -147,6 +147,16 @@ describe("verify-backup", { timeout: 120_000 }, () => {
     expect(result.out).toContain("backup is newer than this code");
   });
 
+  it("fails a newer backup even when its migration row count matches this code", async () => {
+    const newer = await copyOf(
+      "newer-same-count.db",
+      "UPDATE __drizzle_migrations SET created_at = 99999999999999 WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations)",
+    );
+    const result = run([newer], { APP_SECRET: SECRET });
+    expect(result.status, result.out).toBe(1);
+    expect(result.out).toContain("backup is newer than this code");
+  });
+
   it("reports how many migrations the app will apply on start", async () => {
     const behind = await copyOf(
       "behind.db",

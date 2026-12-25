@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { MAX_LOG_LINE_CHARS, runBuildProcess } from "@/server/deploy/build";
+import { BuildError, MAX_LOG_LINE_CHARS, runBuildProcess } from "@/server/deploy/build";
 
 const dir = mkdtempSync(path.join(tmpdir(), "egg-build-proc-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -56,6 +56,24 @@ describe("runBuildProcess cancellation and timeouts", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("kills a running process when the deployment is canceled", async () => {
+    const controller = new AbortController();
+    let abortedAt: number | null = null;
+    const running = run("process.stdout.write('ready\\n'); setTimeout(() => {}, 1500)", {
+      signal: controller.signal,
+      onLine: (line) => {
+        if (line === "ready") {
+          abortedAt = Date.now();
+          controller.abort();
+        }
+      },
+    });
+
+    await expect(running).rejects.toBeInstanceOf(BuildError);
+    expect(abortedAt).not.toBeNull();
+    expect(Date.now() - (abortedAt ?? 0)).toBeLessThan(1000);
+  });
+
   it("removes the abort listener once the child closes", async () => {
     const controller = new AbortController();
     const add = vi.spyOn(controller.signal, "addEventListener");
@@ -75,6 +93,24 @@ describe("runBuildProcess cancellation and timeouts", () => {
 
   it("kills and rejects a process that exceeds its timeout", async () => {
     await expect(run("setInterval(() => {}, 1000)", { timeoutMs: 50 }))
-      .rejects.toThrow();
+      .rejects.toBeInstanceOf(BuildError);
   });
+
+  it("also stops a helper that still holds the output, as git-remote-http does", async () => {
+    // Windows ties an attached helper to its parent, so it is detached there; elsewhere it stays in the group.
+    const helper = `const h = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"],
+      { stdio: "inherit", detached: process.platform === "win32" });
+      console.log(h.pid); setInterval(() => {}, 1000);`;
+    const controller = new AbortController();
+    let pid = 0;
+    await expect(run(helper, {
+      signal: controller.signal,
+      onLine: (line) => {
+        pid = Number(line);
+        controller.abort();
+      },
+    })).rejects.toThrow("canceled");
+    expect(pid).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5000 });
+  }, 30_000);
 });

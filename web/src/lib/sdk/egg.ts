@@ -81,6 +81,18 @@ export type Project = {
   deploymentMode: "native" | "dockerfile" | "compose";
   startCommand: string | null;
   healthPath: string | null;
+  /** Seconds one health check request may take. */
+  healthTimeoutSeconds: number;
+  /** Seconds between checks of the running app, or null for the server's schedule. */
+  healthIntervalSeconds: number | null;
+  /** Seconds between tries while a new release starts. */
+  healthDeployIntervalSeconds: number;
+  /** Seconds a new release may take to answer before the deploy fails. */
+  healthDeployWaitSeconds: number;
+  /** Failed checks in a row before the app counts as down. */
+  failuresBeforeDown: number;
+  /** When the app was stopped on purpose, or null while it is meant to run. */
+  stoppedAt: string | null;
   autoDeploy: boolean;
   /** Where builds run: container (your Nest container, under a memory and CPU cap) or github (your GitHub Actions workflow). */
   buildLocation: BuildLocation;
@@ -88,6 +100,42 @@ export type Project = {
   monitor: "unknown" | "up" | "down";
   state: DeployState | null;
   latestDeployment: DeploymentSummary | null;
+};
+
+export type ProjectMoveDestination = { orgId: string | null; name: string };
+export type ProjectMoveAccessLevel = "admin" | "edit" | "view" | "none";
+export type ProjectMoveAccessChange = {
+  userId: string;
+  name: string;
+  before: ProjectMoveAccessLevel;
+  after: ProjectMoveAccessLevel;
+  via: "org" | "project";
+};
+export type ProjectMovePreview = {
+  projectId: string;
+  fromOrgId: string | null;
+  toOrgId: string | null;
+  digest: string;
+  losing: ProjectMoveAccessChange[];
+  gaining: ProjectMoveAccessChange[];
+  removedRoles: string[];
+  backups: { id: string; name: string }[];
+};
+export type ProjectMoveResult = {
+  fromOrgId: string | null;
+  toOrgId: string | null;
+  actorAccess: ProjectMoveAccessLevel;
+};
+export type AppImportPlan = {
+  id: string;
+  expiresAt: string;
+  unit: string;
+  workDir: string;
+  commit: string;
+  port: number;
+  candidateId: string;
+  originalServiceDisabledOnSuccess: boolean;
+  persistentData: string;
 };
 
 export type Deployment = DeploymentSummary & {
@@ -502,6 +550,60 @@ export type RegistryCredential = {
   updatedAt: string;
 };
 
+export type DatabaseEngine = "postgres" | "redis";
+
+/** A one-click database. Its password is never returned. */
+export type Database = {
+  id: string;
+  name: string;
+  engine: DatabaseEngine;
+  version: string;
+  image: string;
+  serverId: string;
+  serverAddress: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectSlug: string | null;
+  envName: string;
+  hostPort: number;
+  state: "creating" | "running" | "stopped" | "failed";
+  lastError: string | null;
+  stoppedAt: string | null;
+  backupHour: number | null;
+  backupKeep: number;
+  container: string;
+  volume: string;
+  folder: string;
+  shellCommand: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreateDatabaseInput = {
+  serverId: string;
+  engine: DatabaseEngine;
+  name?: string;
+  version?: string;
+  projectId?: string | null;
+  envName?: string;
+  hostPort?: number;
+  backupHour?: number | null;
+  backupKeep?: number;
+};
+
+export type UpdateDatabaseInput = {
+  projectId?: string | null;
+  envName?: string;
+  backupHour?: number | null;
+  backupKeep?: number;
+};
+
+export type DatabaseBackups = {
+  containerState: string;
+  last: { at: string; result: "ok" | "failed" | "skipped"; message: string } | null;
+  backups: { file: string; sizeBytes: number; createdAt: string }[];
+};
+
 export type SecurityFinding = {
   id: string;
   kind: "plaintext_secret" | "public_exposure" | "cache_privacy" | "mutable_image_tag";
@@ -528,11 +630,19 @@ export type ScoreProjectImportInput = {
 export type CreateProjectInput = {
   serverId: string;
   name: string;
+  /** Leave empty for an image app, which has no repository. */
   repoUrl: string;
-  runtime: Runtime;
+  /** Required for source projects; an image app may leave it out. */
+  runtime?: Runtime;
   port?: number;
   workloadKind?: "web" | "worker";
-  deploymentMode?: "native" | "dockerfile" | "compose";
+  deploymentMode?: "native" | "dockerfile" | "compose" | "image";
+  /** Image apps only: the image to run, such as nginx:1.27 or ghcr.io/owner/app:1.2.0. */
+  imageRef?: string;
+  /** Image apps only: when Docker pulls the image. */
+  pullPolicy?: "auto" | "always" | "cached";
+  /** Image apps only: your registry login for a private image. */
+  registryCredentialId?: string | null;
   dockerfilePath?: string | null;
   composeFilePath?: string | null;
   composeService?: string | null;
@@ -557,6 +667,17 @@ export type UpdateProjectInput = Partial<
   composeService?: string | null;
   containerPort?: number | null;
   buildLocation?: BuildLocation;
+};
+
+/** Settings left out keep their value. */
+export type HealthCheckInput = {
+  healthPath?: string;
+  healthTimeoutSeconds?: number;
+  /** Null follows the server's schedule. */
+  healthIntervalSeconds?: number | null;
+  failuresBeforeDown?: number;
+  healthDeployIntervalSeconds?: number;
+  healthDeployWaitSeconds?: number;
 };
 
 export type EnvTarget = "all" | "production" | "preview";
@@ -1117,12 +1238,37 @@ export class Egg {
     return this.request("PATCH", `/projects/${seg(projectId)}`, {}, changes);
   }
 
-  /** Delete a project. With `removeFromServer` also stop its service and delete its releases. Needs `projects:write`. */
+  listProjectMoveDestinations(projectId: string): Promise<{ current: ProjectMoveDestination; destinations: ProjectMoveDestination[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/move`);
+  }
+
+  previewProjectMove(projectId: string, toOrgId: string | null): Promise<{ preview: ProjectMovePreview }> {
+    return this.request("POST", `/projects/${seg(projectId)}/move/preview`, {}, { toOrgId });
+  }
+
+  moveProject(projectId: string, toOrgId: string | null, digest: string): Promise<{ move: ProjectMoveResult }> {
+    return this.request("POST", `/projects/${seg(projectId)}/move`, {}, { toOrgId, digest });
+  }
+
+  findRunningApp(projectId: string): Promise<{ app: { services: { unit: string; running: boolean; folder: string }[]; portInUse: boolean | null } }> {
+    return this.request("GET", `/projects/${seg(projectId)}/adoption`);
+  }
+
+  planAppImport(projectId: string, input: { unit: string; candidateId: string }): Promise<{ plan: AppImportPlan }> {
+    return this.request("POST", `/projects/${seg(projectId)}/adoption`, {}, input);
+  }
+
+  getAppImportStatus(projectId: string, planId: string): Promise<{ plan: { state: string; error: string | null; expiresAt: string } }> {
+    return this.request("GET", `/projects/${seg(projectId)}/adoption/${seg(planId)}`);
+  }
+
+  /** Delete a project. With `removeFromServer` also stop its service and delete its releases. `confirmName` must be the project name exactly. Needs `projects:write`. */
   deleteProject(
     projectId: string,
+    confirmName: string,
     options: { removeFromServer?: boolean } = {}
   ): Promise<{ deleted: boolean; projectId: string; removedFromServer: boolean }> {
-    return this.request("DELETE", `/projects/${seg(projectId)}`, { removeFromServer: options.removeFromServer ? true : undefined });
+    return this.request("DELETE", `/projects/${seg(projectId)}`, { removeFromServer: options.removeFromServer ? true : undefined }, { confirmName });
   }
 
   /** Whether the public status page is published, and its address. Needs `projects:read`. */
@@ -1459,14 +1605,63 @@ export class Egg {
     return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
   }
 
-  /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. Needs `deployments:write`. */
-  rotateDeployHook(projectId: string): Promise<{ hook: { url: string; createdAt: string } }> {
-    return this.request("POST", `/projects/${seg(projectId)}/hook/rotate`);
+  /** Your one-click databases, optionally only those linked to one app. Needs `projects:read`. */
+  listDatabases(query: { projectId?: string } = {}): Promise<{ databases: Database[] }> {
+    return this.request("GET", "/databases", query);
   }
 
-  /** Needs `deployments:write`. */
-  revokeDeployHook(projectId: string): Promise<{ revoked: boolean; projectId: string }> {
-    return this.request("DELETE", `/projects/${seg(projectId)}/hook`);
+  getDatabase(databaseId: string): Promise<{ database: Database }> {
+    return this.request("GET", `/databases/${seg(databaseId)}`);
+  }
+
+  /** Create and start a Postgres or Redis database on a server that can run Docker Compose. Needs `projects:write`. */
+  createDatabase(input: CreateDatabaseInput): Promise<{ database: Database }> {
+    return this.request("POST", "/databases", {}, input);
+  }
+
+  /** Link or unlink an app, rename its variable, or change the dump schedule. Applies at the app's next deploy. */
+  updateDatabase(databaseId: string, input: UpdateDatabaseInput): Promise<{ database: Database }> {
+    return this.request("PATCH", `/databases/${seg(databaseId)}`, {}, input);
+  }
+
+  startDatabase(databaseId: string): Promise<{ database: Database }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/start`);
+  }
+
+  stopDatabase(databaseId: string): Promise<{ database: Database }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/stop`);
+  }
+
+  listDatabaseBackups(databaseId: string): Promise<DatabaseBackups> {
+    return this.request("GET", `/databases/${seg(databaseId)}/backups`);
+  }
+
+  /** Dump the database now. Returns the new dump's file name. */
+  backupDatabase(databaseId: string): Promise<{ file: string }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/backups`);
+  }
+
+  /** Replace the data with a dump. The current data is dumped first. `confirmName` must match the database name. */
+  restoreDatabase(databaseId: string, input: { file: string; confirmName: string }): Promise<{ restored: string; safetyDump: string | null }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/restore`, {}, input);
+  }
+
+  /** Delete a database. The data volume and dumps are kept unless `deleteData` is true. */
+  deleteDatabase(
+    databaseId: string,
+    input: { confirmName: string; deleteData?: boolean }
+  ): Promise<{ deleted: boolean; dataDeleted: boolean; keptVolume: string | null; message: string }> {
+    return this.request("DELETE", `/databases/${seg(databaseId)}`, {}, input);
+  }
+
+  /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. `confirmName` must be the project name exactly. Needs `deployments:write`. */
+  rotateDeployHook(projectId: string, confirmName: string): Promise<{ hook: { url: string; createdAt: string } }> {
+    return this.request("POST", `/projects/${seg(projectId)}/hook/rotate`, {}, { confirmName });
+  }
+
+  /** `confirmName` must be the project name exactly. Needs `deployments:write`. */
+  revokeDeployHook(projectId: string, confirmName: string): Promise<{ revoked: boolean; projectId: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/hook`, {}, { confirmName });
   }
 
   // -------------------------------------------------------------------- github
@@ -1666,7 +1861,8 @@ export class Egg {
 
   /** Remove a variable, for one target or (default) all of them. Needs `env:write`. */
   deleteEnvVar(projectId: string, key: string, options: { target?: EnvTarget } = {}): Promise<{ deleted: EnvName[] }> {
-    return this.request("DELETE", `/projects/${seg(projectId)}/env/${seg(key)}`, { target: options.target });
+    // The API confirms by the variable's name, which the caller has already given.
+    return this.request("DELETE", `/projects/${seg(projectId)}/env/${seg(key)}`, { target: options.target }, { confirmName: key });
   }
 
   /**
@@ -1943,14 +2139,15 @@ export class Egg {
 
   // -------------------------------------------------------------- agent API
 
-  find(q: string): Promise<unknown> {
-    return this.request("GET", "/find", { q });
+  find(query: string): Promise<unknown> {
+    return this.request("GET", "/find", { query });
   }
   searchLogs(projectId: string, q: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/logs/search`, { q });
   }
-  getLogContext(projectId: string, line: number): Promise<unknown> {
-    return this.request("GET", `/projects/${seg(projectId)}/logs/context`, { line });
+  /** `at` is the moment to read around: Unix milliseconds or an ISO timestamp with a time zone. */
+  getLogContext(projectId: string, at: number | string): Promise<unknown> {
+    return this.request("GET", `/projects/${seg(projectId)}/logs/context`, { at });
   }
   listDeploymentErrors(projectId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/errors`);
@@ -2001,8 +2198,8 @@ export class Egg {
   getJob(projectId: string, jobId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`);
   }
-  runJob(projectId: string, jobId: string): Promise<unknown> {
-    return this.request("POST", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/run`, {}, {});
+  runJob(projectId: string, jobId: string, confirmName: string): Promise<unknown> {
+    return this.request("POST", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/run`, {}, { confirmName });
   }
   listJobRuns(projectId: string, jobId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs`);
@@ -2010,8 +2207,8 @@ export class Egg {
   getJobRunLogs(projectId: string, jobId: string, runId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs/${seg(runId)}/logs`);
   }
-  deleteJob(projectId: string, jobId: string): Promise<unknown> {
-    return this.request("DELETE", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`, {}, {});
+  deleteJob(projectId: string, jobId: string, confirmName: string): Promise<unknown> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`, {}, { confirmName });
   }
   listNotificationChannels(): Promise<unknown> {
     return this.request("GET", "/notification-channels");
@@ -2062,7 +2259,9 @@ export class Egg {
   getRepoDockerfiles(repo: string, options: { installation: number; ref?: string }): Promise<unknown> {
     return this.request("GET", "/github/dockerfiles", { installation: options.installation, repo, ref: options.ref });
   }
-  detectRepoConfig(): Promise<unknown> { return this.request("GET", "/github/config"); }
+  detectRepoConfig(repo: string, options: { installation: number; ref?: string }): Promise<unknown> {
+    return this.request("GET", "/github/config", { installation: options.installation, repo, ref: options.ref });
+  }
   listGithubDeployTargets(): Promise<unknown> { return this.request("GET", "/github/deploy-targets"); }
   getNotificationChannel(channelId: string): Promise<unknown> { return this.request("GET", `/notification-channels/${seg(channelId)}`); }
   updateNotificationChannel(channelId: string, input: unknown): Promise<unknown> {
@@ -2096,11 +2295,11 @@ export class Egg {
 
   // ------------------------------------------------- third parity pass
   createDeployment(input: unknown): Promise<unknown> { return this.request("POST", "/deployments", {}, input); }
-  deleteDeployment(deploymentId: string): Promise<unknown> { return this.request("DELETE", `/deployments/${seg(deploymentId)}`); }
+  deleteDeployment(deploymentId: string, confirmName: string): Promise<unknown> { return this.request("DELETE", `/deployments/${seg(deploymentId)}`, {}, { confirmName }); }
   renameDeployment(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/name`, {}, input); }
   retryDeploymentApply(deploymentId: string): Promise<unknown> { return this.request("POST", `/deployments/${seg(deploymentId)}/retry-apply`, {}, {}); }
   updateDeploymentBuildConfig(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/build-config`, {}, input); }
-  updateDeploymentHealthCheck(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/health-check`, {}, input); }
+  updateDeploymentHealthCheck(deploymentId: string, input: HealthCheckInput): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/health-check`, {}, input); }
   updateDeploymentImage(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/image`, {}, input); }
   updateDeploymentPullPolicy(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/pull-policy`, {}, input); }
   updateDeploymentResources(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/resources`, {}, input); }

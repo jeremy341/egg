@@ -173,7 +173,6 @@
   --dur-base: 200ms; /* toggles, caret rotation, docs marker, panel open */
   --dur-enter: 220ms; /* route content entrance */
   --dur-slow: 280ms; /* list stagger item, accordion height, toast enter */
-  --dur-reveal: 600ms; /* marketing scroll reveal only */
   --stagger-step: 35ms; /* capped at 8 steps = 280ms */
 
   /* Layers. Use these numbers; do not invent new z-index values. */
@@ -1692,9 +1691,6 @@
 :root[data-transparency="reduce"] .fn-pill {
   background: var(--eg-ink, #1f1f1f) !important;
 }
-:root[data-transparency="reduce"] .egg-home .eh-chip-in {
-  background: var(--eg-raised) !important;
-}
 :root[data-transparency="reduce"] .bg-black\/30 {
   background-color: rgb(0 0 0 / 0.75) !important;
 }
@@ -1707,9 +1703,6 @@
   }
   :root .fn-pill {
     background: var(--eg-ink, #1f1f1f) !important;
-  }
-  :root .egg-home .eh-chip-in {
-    background: var(--eg-raised) !important;
   }
   :root .bg-black\/30 {
     background-color: rgb(0 0 0 / 0.75) !important;
@@ -1957,28 +1950,6 @@
   transform-origin: bottom;
   animation: egg-grow-y 400ms var(--ease-snappy) backwards;
   animation-delay: var(--grow-delay, 0ms);
-}
-
-/* M4. Reveal on scroll. The default state is visible; <Reveal> sets
-   data-reveal="hidden" only for blocks that start below the fold. */
-@layer components {
-  [data-reveal] {
-    transition:
-      opacity var(--dur-reveal) var(--ease-snappy),
-      transform var(--dur-reveal) var(--ease-snappy);
-    transition-delay: var(--reveal-delay, 0ms);
-  }
-  [data-reveal="hidden"] {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  [data-reveal-variant="light"][data-reveal] {
-    transition-duration: 120ms;
-  }
-  [data-reveal-variant="light"][data-reveal="hidden"] {
-    opacity: 0.15;
-    transform: none;
-  }
 }
 
 /* M6. Press: scale in 100ms, back out in 150ms. Includes colour transitions,
@@ -2317,10 +2288,6 @@
   :root:not([data-motion="no-preference"]) .skeleton-sweep {
     background-image: none !important;
   }
-  :root:not([data-motion="no-preference"]) [data-reveal] {
-    opacity: 1 !important;
-    transform: none !important;
-  }
   /* Static pattern: top-left and bottom-right lit, the other two dim. */
   :root:not([data-motion="no-preference"]) .pixel-loader > * {
     animation: none !important;
@@ -2342,10 +2309,6 @@
 }
 :root[data-motion="reduce"] .skeleton-sweep {
   background-image: none !important;
-}
-:root[data-motion="reduce"] [data-reveal] {
-  opacity: 1 !important;
-  transform: none !important;
 }
 :root[data-motion="reduce"] .pixel-loader > * {
   animation: none !important;

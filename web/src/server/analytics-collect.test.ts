@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { LIVE_KEEP_MS, RETENTION_PERIOD_MS, campaignsSummary, enableAnalytics, prunePageviews, retentionCode } from "@/server/analytics";
 import { featuresForUser, getAnalyticsDefaults, updateFeatures } from "@/server/analytics-config";
 import { eventsSummary, recordHit } from "@/server/analytics-events";
@@ -400,7 +400,32 @@ describe("returning visitors", () => {
     expect(s.visitorsThisWeek).toBe(5);
     expect(s.week).toEqual({ cohort: 30, returned: 12, percent: 40, enough: true });
     expect(s.month.enough).toBe(false);
+    expect(s.daily).toEqual(expect.arrayContaining([
+      { day: "2026-10-25", newVisitors: 30, returning: 0 },
+      { day: "2026-10-27", newVisitors: 0, returning: 12 },
+      { day: "2026-11-02", newVisitors: 5, returning: 0 },
+      { day: "2026-11-04", newVisitors: 0, returning: 0 },
+    ]));
   });
+
+  it("counts a return after more than 200,000 page views in a cohort", async () => {
+    const p = await newProject();
+    const db = await getDb();
+    const first = t - 10 * DAY;
+    await db.run(sql`
+      with recursive hits(n) as (
+        values (1) union all select n + 1 from hits where n < 200000
+      )
+      insert into pageviews (project_id, at, path, visitor, vid)
+      select ${p.id}, ${first}, '/', 'daily', 'returner' from hits
+    `);
+    await db.insert(schema.pageviews).values({
+      projectId: p.id, at: new Date(first + DAY), path: "/", visitor: "daily", vid: "returner",
+    });
+
+    const summary = await retentionSummary(userId, p.id, now);
+    expect(summary.week).toEqual({ cohort: 1, returned: 1, percent: null, enough: false });
+  }, 60_000);
 
   it("belongs to the project's owner only", async () => {
     const p = await newProject();

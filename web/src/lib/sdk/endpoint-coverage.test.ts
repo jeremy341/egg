@@ -1,6 +1,7 @@
 ﻿import { describe, expect, it } from "vitest";
 import { ENDPOINTS } from "@/server/api-v1";
 import { Egg, type FetchInit, type FetchLike } from "./egg";
+import { refusal } from "@/server/test/v1-refusal";
 
 /**
  * The typed client must reach every endpoint of the public API. The server's own
@@ -13,6 +14,7 @@ type Call = { url: string; init: FetchInit };
 
 const PARAMS: Record<string, string> = {
   projectId: "P",
+  planId: "PLAN",
   deploymentId: "D",
   environmentId: "ENV",
   serverId: "S",
@@ -39,6 +41,7 @@ const PARAMS: Record<string, string> = {
   registry: "ghcr.io",
   groupId: "CE",
   destinationId: "DEST",
+  databaseId: "DB",
 };
 
 function recorder() {
@@ -67,7 +70,13 @@ const CLIENT_CALLS: Record<string, Call$> = {
     n.createProject({ serverId: "S", name: "App", repoUrl: "https://github.com/a/b.git", runtime: "node", port: 3000 }),
   create_project_from_template: (n) => n.createProjectFromTemplate({ template: "static-vite", serverId: "S" }),
   update_project: (n) => n.updateProject("P", { autoDeploy: false }),
-  delete_project: (n) => n.deleteProject("P"),
+  list_project_move_destinations: (n) => n.listProjectMoveDestinations("P"),
+  preview_project_move: (n) => n.previewProjectMove("P", null),
+  move_project: (n) => n.moveProject("P", null, "0".repeat(64)),
+  find_running_app: (n) => n.findRunningApp("P"),
+  plan_app_import: (n) => n.planAppImport("P", { unit: "demo.service", candidateId: "D" }),
+  get_app_import_status: (n) => n.getAppImportStatus("P", "PLAN"),
+  delete_project: (n) => n.deleteProject("P", "Name"),
   list_deployments: (n) => n.listDeployments("P"),
   get_project_usage: (n) => n.getProjectUsage("P", { window: "24h" }),
   get_usage: (n) => n.getUsage({ window: "30d" }),
@@ -108,8 +117,8 @@ const CLIENT_CALLS: Record<string, Call$> = {
   set_env_var: (n) => n.setEnvVar("P", "KEY", { value: "v" }),
   set_env_var_secret: (n) => n.setEnvVarSecret("P", "KEY", "production", { secret: false }),
   delete_env_var: (n) => n.deleteEnvVar("P", "KEY"),
-  rotate_deploy_hook: (n) => n.rotateDeployHook("P"),
-  revoke_deploy_hook: (n) => n.revokeDeployHook("P"),
+  rotate_deploy_hook: (n) => n.rotateDeployHook("P", "Name"),
+  revoke_deploy_hook: (n) => n.revokeDeployHook("P", "Name"),
   get_notifications: (n) => n.getNotifications("P"),
   get_instance_flags: (n) => n.getInstanceFlags(),
   get_instance_status: (n) => n.getInstanceStatus(),
@@ -169,7 +178,7 @@ const CLIENT_CALLS: Record<string, Call$> = {
   get_repo_branches: (n) => n.getRepoBranches("acme/site", { installation: 1701, limit: 10 }),
   get_repo_contents: (n) => n.getRepoContents(),
   get_repo_dockerfiles: (n) => n.getRepoDockerfiles("acme/site", { installation: 1701, ref: "main" }),
-  detect_repo_config: (n) => n.detectRepoConfig(),
+  detect_repo_config: (n) => n.detectRepoConfig("sam/app", { installation: 1 }),
   list_github_deploy_targets: (n) => n.listGithubDeployTargets(),
   get_notification_channel: (n) => n.getNotificationChannel("HOOK"),
   update_notification_channel: (n) => n.updateNotificationChannel("HOOK", {}),
@@ -202,17 +211,17 @@ const CLIENT_CALLS: Record<string, Call$> = {
   get_job: (n) => n.getJob("P", "JOB"),
   create_job: (n) => n.createJob("P", { name: "Cleanup", schedule: "0 * * * *", command: "true" }),
   update_job: (n) => n.updateJob("P", "JOB", {}),
-  run_job: (n) => n.runJob("P", "JOB"),
+  run_job: (n) => n.runJob("P", "JOB", "Name"),
   list_job_runs: (n) => n.listJobRuns("P", "JOB"),
   get_job_run_logs: (n) => n.getJobRunLogs("P", "JOB", "RUN"),
-  delete_job: (n) => n.deleteJob("P", "JOB"),
+  delete_job: (n) => n.deleteJob("P", "JOB", "Name"),
   list_notification_channels: (n) => n.listNotificationChannels(),
   create_notification_channel: (n) => n.createNotificationChannel({}),
   list_notification_rules: (n) => n.listNotificationRules(),
   create_notification_rule: (n) => n.createNotificationRule("HOOK", {}),
   test_notification_channel: (n) => n.testNotificationChannel("HOOK"),
   create_deployment: (n) => n.createDeployment({}),
-  delete_deployment: (n) => n.deleteDeployment("D"),
+  delete_deployment: (n) => n.deleteDeployment("D", "Name"),
   rename_deployment: (n) => n.renameDeployment("D", { name: "App" }),
   retry_deployment_apply: (n) => n.retryDeploymentApply("D"),
   update_deployment_build_config: (n) => n.updateDeploymentBuildConfig("D", {}),
@@ -289,6 +298,16 @@ const CLIENT_CALLS: Record<string, Call$> = {
   scan_security_findings: (n) => n.scanSecurityFindings("P"),
   scan_project_image: (n) => n.scanProjectImage("P", { imageRef: "alpine:3.20" }),
   list_project_image_scans: (n) => n.listProjectImageScans("P"),
+  list_databases: (n) => n.listDatabases(),
+  get_database: (n) => n.getDatabase("DB"),
+  create_database: (n) => n.createDatabase({ serverId: "S", engine: "postgres" }),
+  update_database: (n) => n.updateDatabase("DB", { projectId: null }),
+  start_database: (n) => n.startDatabase("DB"),
+  stop_database: (n) => n.stopDatabase("DB"),
+  list_database_backups: (n) => n.listDatabaseBackups("DB"),
+  backup_database: (n) => n.backupDatabase("DB"),
+  restore_database: (n) => n.restoreDatabase("DB", { file: "postgres-x.dump", confirmName: "db" }),
+  delete_database: (n) => n.deleteDatabase("DB", { confirmName: "db" }),
 };
 
 function expectedPath(template: string): string {
@@ -364,10 +383,20 @@ describe("request bodies and queries of the newer calls", () => {
     expect(JSON.parse(calls[5].init.body!)).toEqual({ limit: 5, since: "2026-11-05T12:00:00.000Z" });
   });
 
+  it("names search, log context and repository settings as the API reads them", async () => {
+    const { nest, calls } = recorder();
+    await nest.find("shop");
+    await nest.getLogContext("P", "2026-01-02T03:04:05Z");
+    await nest.detectRepoConfig("sam/app", { installation: 7 });
+    expect(
+      calls.map((call) => refusal({ method: call.init.method, path: new URL(call.url).pathname, search: new URL(call.url).search }))
+    ).toEqual([null, null, null]);
+  });
+
   it("sends flags and paths as query strings, and leaves out what was not given", async () => {
     const { nest, calls } = recorder();
-    await nest.deleteProject("P");
-    await nest.deleteProject("P", { removeFromServer: true });
+    await nest.deleteProject("P", "Name");
+    await nest.deleteProject("P", "Name", { removeFromServer: true });
     await nest.deleteEnvVar("P", "KEY", { target: "production" });
     await nest.deleteFile("P", "shared/dir", { recursive: true });
     await nest.listFiles("P", { path: "shared" });

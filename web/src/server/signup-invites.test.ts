@@ -4,6 +4,7 @@ import { resetConfigForTests } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
+import { SECURITY_EVENT_TYPES } from "@/server/security-events";
 import { useFreshDb } from "@/server/test/db";
 import {
   consumeSignupInvite,
@@ -38,10 +39,29 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   resetConfigForTests();
 });
 
 describe("signup invites", () => {
+  it("emits a listed event when an invite is created", async () => {
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createSignupInvite(adminId, { email: "new@example.com" });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(event).toMatchObject({ type: "signup_invite.created", userId: adminId });
+    expect(SECURITY_EVENT_TYPES).toContain(event.type);
+  });
+
   it("stores only a SHA-256 hash and returns the raw login URL once", async () => {
     const issued = await createSignupInvite(adminId, { email: "  New.Person@Example.com  " });
     const token = new URL(issued.url).searchParams.get("invite");

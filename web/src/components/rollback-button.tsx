@@ -19,9 +19,12 @@ import {
 export function RollbackButton({
   targetId,
   projectSlug,
+  disabledReason,
 }: {
   targetId: string | null;
   projectSlug: string;
+  /** Switches the button off and says why, for example that the app is stopped. */
+  disabledReason?: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -42,9 +45,9 @@ export function RollbackButton({
     }
   }
 
-  const hint = targetId
+  const hint = disabledReason ?? (targetId
     ? "Switches back to the previous release. Database changes are not reversed."
-    : "There is no earlier release on your server to switch back to.";
+    : "There is no earlier release on your server to switch back to.");
 
   return (
     <>
@@ -53,7 +56,7 @@ export function RollbackButton({
           render={
             <Button
               variant="outline"
-              disabled={!targetId}
+              disabled={!targetId || Boolean(disabledReason)}
               loading={busy}
               aria-describedby={hintId}
               onClick={() => void rollback()}

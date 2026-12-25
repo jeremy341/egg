@@ -1,4 +1,4 @@
-import { baseName, joinPath, parentPath } from "@/server/files-paths";
+import { joinPath, parentPath } from "@/server/files-paths";
 import type { FileEntry } from "@/server/files";
 
 /** Shared by the page and its loading skeleton, so the two cannot drift apart. */
@@ -85,9 +85,4 @@ export function pageHref(basePath: string, path: string): string {
 /** Where a name typed into Rename ends up: same folder, new last segment. */
 export function renamedPath(path: string, newName: string): string {
   return joinPath(parentPath(path), newName);
-}
-
-/** A short title for dialogs and messages. */
-export function displayName(path: string): string {
-  return baseName(path);
 }

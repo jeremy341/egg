@@ -3,6 +3,7 @@ import { requireScope, type Principal } from "@/server/api-tokens";
 import { endpoint, NOT_FOUND_NOTE, projectIdInput, type Endpoint } from "@/server/api-v1-kit";
 import { deploymentSummarySchema, toDeployment } from "@/server/api-v1-models";
 import { getReadableProject } from "@/server/projects";
+import { shownMonitorState } from "@/server/deploy/app-state";
 import { deploymentPage } from "@/server/queries";
 
 export async function apiGetImageHistory(p: Principal, projectId: string) {
@@ -31,7 +32,7 @@ export async function apiGetObservabilityLink(p: Principal, projectId: string) {
     projectId,
     projectUrl: `/projects/${slug}`,
     analyticsUrl: `/projects/${slug}/analytics`,
-    monitorState: project.monitorState,
+    monitorState: shownMonitorState(project),
   };
 }
 

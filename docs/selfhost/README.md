@@ -162,6 +162,7 @@ Egg has several ways to sign in. Which ones you see depends on the settings. To 
 | **Hack Club** | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`, both set | Anyone with a Hack Club account who can open your site. |
 | **Local password** (local mode) | `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` | One account, called "Owner". |
 | **Email and password** | The person turns it on in Account | Only an account that already has an email address. See "Adding a password to an existing account". |
+| **Passkey** | The person adds one in Account. Needs `APP_URL` on HTTPS with a domain name, or `localhost` | Only an account that already exists. See "Passkeys". |
 | **Development sign-in** | `DEV_LOGIN=1`, outside a production build | You, while developing Egg. |
 
 ### What the login page shows
@@ -177,6 +178,8 @@ The login page changes with the settings.
 
 Every version also has a **Sign in with a password** link. It opens an email and password form. In local mode no account can use that form, because the local owner has no email address (see below).
 
+Where passkeys can work (see "Passkeys"), it also shows **Sign in with a passkey**, except before the first local password is set.
+
 If no sign-in method is set up and someone opens `/api/auth/login`, Egg sends them back to the login page with the same message.
 
 ### Run without Hack Club
@@ -190,7 +193,7 @@ This is the whole recipe.
 5. You land on Projects as the owner. Egg stores only a salted scrypt hash of your password. It never stores the password.
 6. From then on the form asks for **Local password** and the button reads **Sign in on this computer**.
 
-To change the password, use the local password card on Account. To reset a forgotten one, open **Reset with the recovery key** on the login page. A reset signs out every other session.
+To change the password, use the local password card on Account. To reset a forgotten one, open **Reset with the recovery key** on the login page. A reset signs out every other session and removes the account's passkeys.
 
 A wrong key or password gives "The recovery key is incorrect. Check the private .env.local file." or "The local password is incorrect."
 
@@ -208,7 +211,7 @@ What local mode does and does not do:
 
 Some changes need a sign-in from the last 5 minutes: turning on **Terminal** or **File changes** for a server, and turning on email and password sign-in. Egg calls this a fresh sign-in. The number comes from `REAUTH_WINDOW_MS` in `web/src/server/auth/session.ts`. Turning a switch off never needs it.
 
-How Egg gets the fresh sign-in depends on the settings:
+An account with a passkey gets a confirmation page that offers the passkey, with a button for its usual method where that is a provider. A passkey sign-in also counts as fresh. Without a passkey, how Egg gets the fresh sign-in depends on the settings:
 
 | Settings | What happens when you turn on Terminal or File changes |
 | --- | --- |
@@ -231,6 +234,17 @@ The **Sign in with a password** card on Account (email and password) is a second
 - Without a fresh sign-in, Egg answers "Confirm your sign-in first. Turning on password sign-in needs a sign-in in the last 5 minutes."
 
 A password added this way keeps working if you later remove the provider the account came from. Egg refuses to turn a password off when it is the account's only way in: "This is the only way you can sign in, so it cannot be turned off."
+
+### Passkeys
+
+The **Passkeys** card on Account adds, names and removes passkeys (a fingerprint, face, device PIN or security key). A passkey is an extra way into an account that already exists. It never creates one, and the account's other sign-in methods keep working.
+
+- **Address.** A passkey is tied to the host name in `APP_URL`. Browsers allow passkeys only over HTTPS on a domain name, or at `localhost`. They do not work at an IP address such as `127.0.0.1`. If you change the host name, people have to add their passkeys again.
+- **Adding and removing** need a sign-in from the last 5 minutes. Renaming does not.
+- **Every use** asks the device for its PIN or biometric.
+- **The last passkey** cannot be removed while it is the account's only way in.
+- **A lost device.** Sign in another way and remove its passkey.
+- **Someone else had access.** Resetting the password (with the recovery key, or `set-password` on the host) removes every passkey. Changing it from Account, or signing out other browsers, does not.
 
 ### More than one person
 
@@ -382,7 +396,7 @@ You do not need the GitHub App to start. Without it you can:
 - Import a **public** repository by pasting its address (`https://github.com/owner/name`).
 - Deploy by pressing **Deploy**, with a deploy hook (`POST /api/hooks/deploy/<token>`), or from the command line (see "Other commands").
 
-The App handles private GitHub repositories, the repository picker, GitHub push deploys, and pull request previews. It only sees `github.com`. Egg can also use GitLab, Gitea, Forgejo, Codeberg, and public HTTPS Git sources through their provider or generic source settings. Configure push webhooks for those sources in the repository host, as described below.
+The App handles private GitHub repositories, the repository picker, GitHub push deploys, and pull request previews. It only sees `github.com`. Egg can also use GitLab, Bitbucket Cloud, Gitea, Forgejo, Codeberg, and public HTTPS Git sources through their provider or generic source settings. Configure push webhooks for those sources in the repository host, as described below.
 
 ### Create the App
 
@@ -427,11 +441,33 @@ GitHub does not resend a failed delivery by itself. After Egg is back, use the A
 
 ## Push deploys from other Git hosts
 
-In each repository host, add a push webhook pointed at `<APP_URL>/api/hooks/push/<token>`. Use the project's existing deploy-hook token (`ndh_...`); you do not need another credential. Set `<APP_URL>` to Egg's public HTTPS address so the host can reach it.
+This is for projects imported from GitLab, Forgejo (or Gitea) and Codeberg. In the project's **Settings**, find the **Push Webhook** card for the host and press **Set up push deploys**. It shows a URL, `<APP_URL>/api/hooks/<gitlab|forgejo|codeberg>/<project id>`, and a secret that is shown once. Add a push webhook with both in the repository host. GitLab takes the secret as its secret token. Forgejo and Codeberg sign each delivery with it; keep the content type as JSON. Set `<APP_URL>` to Egg's public HTTPS address so the host can reach it.
 
-GitLab sends `X-Gitlab-Event: Push Hook` (Egg also accepts `push`). Gitea and Codeberg send `X-Gitea-Event: push`. Forgejo sends `X-Forgejo-Event: push`. A GitLab body must include `object_kind: "push"`. For a generic host, omit those provider headers and send JSON with `ref` and `after`; `commits`, `head_commit`, `pusher`, and `deleted` are optional. A push-webhook deployment of a generic project pins the pushed commit, so the built source is exactly what the webhook reported.
+Setting it up turns auto-deploy on. A push to the production branch deploys production; another branch creates a preview. Include and exclude watch paths still apply. If the host lists no changed paths, or only some commits of a large push, Egg deploys anyway.
 
-Turn on auto-deploy in Egg. A push to the production branch deploys production; another branch creates a preview. Include and exclude watch paths still apply. If the host sends no changed-path list, Egg deploys anyway.
+A project added by a public Git address has no push deploys yet. Deploy it with the **Deploy** button, or call its deploy hook from your CI.
+
+## Bitbucket Cloud
+
+On **New project**, set **Code is on** to Bitbucket and add a connection with an API token or an access token.
+
+- **API token.** Give it the scopes `read:repository:bitbucket` and `read:workspace:bitbucket`. The second one is only for listing your repositories.
+- **Repository, project or workspace access token.** Give it repository read access. Such a token cannot list your workspaces, so also fill in **Workspace or repository** with the workspace ID, or `workspace/repository`.
+
+Egg reads the repository through `api.bitbucket.org` and fetches its source with Git over HTTPS from `bitbucket.org`, so the Egg machine needs Git 2.37 or newer. The repository list stops after 40 requests to Bitbucket, about 4,000 repositories; a repository that is missing can be imported by its URL.
+
+Push deploys have their own webhook, not the deploy-hook token. In the project's **Settings**, under **Bitbucket Push Webhook**, press **Set up push deploys**. In Bitbucket, open the repository settings, then **Webhooks**, add a webhook with the URL and secret the card shows, and keep the trigger on repository push. The URL is `<APP_URL>/api/hooks/bitbucket/<project id>`, and Egg refuses any delivery whose `X-Hub-Signature` does not match the secret. Bitbucket sends no list of changed files, so watch paths do not filter these pushes.
+
+## Private Git submodules
+
+A deploy fetches the repository's Git submodules, nested ones too, each at the commit the repository pins. Only submodules on the same host as the repository are fetched. Public ones are fetched without signing in. For private ones, turn on **Fetch private submodules** in the project's settings (off by default); the project's token is never sent to another host. Submodules that are not fetched are left empty, with a line in the build log.
+
+- The GitHub installation or Git connection must be able to read each submodule's repository. A GitLab token needs `read_repository`.
+- With private submodules on, a same-host submodule that cannot be read fails the deployment. With it off, it is skipped with a warning.
+- At most 50 submodules, nested 5 deep, and only those inside or around the project's root directory.
+- Fetching needs `git` on the Egg machine, 2.37 or newer for hosts other than `github.com`.
+- With private submodules on, anyone who can push to the repository can add a submodule that points at any repository on the same host that the credential can read. Give it only the access it needs.
+- A build on GitHub Actions uses the workflow's own checkout, which this does not change.
 
 ## Settings, one by one
 
@@ -518,7 +554,13 @@ const event = JSON.parse(rawBody);
 | `BACKUP_SCHEDULE_HOURS` | unset | Runs a consistent SQLite backup from the worker every 1 to 168 hours. Blank means off. The first due check runs when the worker starts. | You want backups without cron. |
 | `BACKUP_DIR` | A `backups/` folder beside the database file | Where compressed database copies are kept. | You want backups on another mounted path. |
 | `BACKUP_KEEP` | `14` | How many matching local backup files to keep. | You want a different retention count. |
-| `BACKUP_REMOTE_HOOK` | unset | An executable that receives the new backup file path as its only argument. Egg runs it directly with a five-minute timeout. A failure is recorded while the local copy stays in place. | You want the app worker to send backups off-server. |
+| `BACKUP_REMOTE_HOOK` | unset | An executable that receives the new backup file path as its only argument. Egg runs it directly with a five-minute timeout. A failure is recorded while the local copy stays in place. | You want the app worker to send backups off-server with your own script. |
+| `BACKUP_S3_ENDPOINT` | unset | The `https://` address of an S3-compatible store. Setting it, the bucket or a key turns S3 copies on. | You want copies in S3 storage. See [Copies in S3 storage](#copies-in-s3-storage). |
+| `BACKUP_S3_BUCKET` | unset | The bucket the copies go to. It must already exist. | With `BACKUP_S3_ENDPOINT`. |
+| `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | unset | The key that signs each request. Never printed, logged or saved in the database. | With `BACKUP_S3_ENDPOINT`. |
+| `BACKUP_S3_REGION` | `us-east-1` | The region in the signature. R2 uses `auto`. | Your store names a region. |
+| `BACKUP_S3_PREFIX` | none | A folder in the bucket. Give each Egg its own when several share a bucket. | Optional. |
+| `BACKUP_S3_ALLOW_HTTP` | `0` | `1` allows an `http://` endpoint on your own network. Loopback addresses need no setting. | Only for a store without TLS. |
 
 ### Read elsewhere in the code, not in `config.ts`
 
@@ -561,14 +603,48 @@ Everything Egg stores is in one SQLite file, by default **web/data/egg.db**. Tha
 
 Run **sh deploy/backup.sh** from the repository root while Egg is running. It asks SQLite for a consistent copy, compresses it into **backups/**, sets that folder to mode 700, and keeps the newest 14 local files. Change that count with **BACKUP_KEEP**. To back up without cron, set **BACKUP_SCHEDULE_HOURS=24** (or another whole number from 1 to 168); the running worker checks when it starts and then on that interval. The default **BACKUP_DIR** is beside the database file, so under Compose it is **/data/backups**. **BACKUP_SCHEDULE_HOURS** is unset by default, so no automatic backup runs until you turn it on.
 
-An instance administrator can inspect recent runs with **GET /api/admin/backups** or start one with **POST /api/admin/backups**. The API returns backup names and run status; files stay on disk and are not downloadable through Egg. The worker must be running for scheduled backups. With Compose, the worker service is already part of the stack; otherwise run **pnpm worker** from **web/** or set **RUN_WORKER=1**.
+An instance administrator can open **Administration**, then **Backups** to see recent backups, make one now, and check that one can be restored. The page uses **GET /api/admin/backups**, **POST /api/admin/backups** and **POST /api/admin/backups/<id>/check**. The check runs **web/scripts/verify-backup.mjs** on a temporary copy, so the server's temporary folder needs room for the uncompressed database. It never restores anything; a restore is still done on the server, as described below. The API returns backup names and run status; files stay on disk and are not downloadable through Egg. The worker must be running for scheduled backups. With Compose, the worker service is already part of the stack; otherwise run **pnpm worker** from **web/** or set **RUN_WORKER=1**.
 
-The local copy is on the same machine and disk. To send each new backup off-server, choose one of these:
+The local copy is on the same machine and disk. To send each new backup off-server, set up [copies in S3 storage](#copies-in-s3-storage), or choose one of these:
 
 - Set **BACKUP_RCLONE_REMOTE** to an rclone directory. For example, **BACKUP_RCLONE_REMOTE=encrypted:egg-backups sh deploy/backup.sh** runs **rclone copyto** with the backup file and its original name. If rclone is missing or the copy fails, the command exits non-zero and keeps the local file.
 - Set **BACKUP_REMOTE_HOOK** to an executable script. The script receives the new backup file path as its only argument ($1). For rclone, copy **deploy/backup-hooks/rclone.example** and set **BACKUP_HOOK_RCLONE_REMOTE**. For SCP, copy **deploy/backup-hooks/scp.example** and set **BACKUP_SCP_TARGET**; **BACKUP_SCP_IDENTITY_FILE** is optional. Make the copied script executable and keep its configuration in the environment used by the scheduler. A hook failure also exits non-zero while keeping the local file.
 
 Do not pass a shell command string: the hook is executed directly, without eval. The in-app worker supports **BACKUP_REMOTE_HOOK**. The shell script supports either **BACKUP_REMOTE_HOOK** or **BACKUP_RCLONE_REMOTE**, not both. **BACKUP_VERIFY=1** asks the script to run **web/scripts/verify-backup.mjs** on the new file when Node.js and **web/node_modules** are available. It prints a skip message if either is missing; a failed check exits non-zero but leaves the local copy in place.
+
+### Copies in S3 storage
+
+Egg can copy each new backup to AWS S3, Cloudflare R2, Backblaze B2, MinIO or any other S3-compatible store. It signs the requests itself, so there is nothing else to install and it works inside the Docker image.
+
+1. Make a private bucket, and a key that may write to it. A separate key that may also list and read is needed only to get a copy back.
+2. Add the settings to **.env** (Docker Compose) or **web/.env.local**, then restart Egg:
+
+       BACKUP_S3_ENDPOINT=https://s3.eu-central-1.amazonaws.com
+       BACKUP_S3_REGION=eu-central-1
+       BACKUP_S3_BUCKET=my-egg-backups
+       BACKUP_S3_ACCESS_KEY_ID=...
+       BACKUP_S3_SECRET_ACCESS_KEY=...
+       BACKUP_S3_PREFIX=egg
+       BACKUP_SCHEDULE_HOURS=24
+
+   For R2 the endpoint is `https://<account id>.r2.cloudflarestorage.com` and the region is `auto`.
+3. Open **Administration**, **Backups** and press **Back up now**. The page shows where copies go, when the last one got there, and why the newest one did not if it failed. `pnpm run doctor` names any setting that is missing.
+
+**deploy/backup.sh** copies to the same place: it reads **BACKUP_S3_*** from its own environment, then **.env**, then **web/.env.local**. A failed copy keeps the local file, skips pruning and exits non-zero, so **deploy/upgrade.sh** stops too.
+
+A copy is one upload of at most 5 GiB, named like the local file. Egg never deletes anything in the bucket, whatever **BACKUP_KEEP** says: set a lifecycle rule there to expire old copies, and turn on versioning or object lock if a stolen key must not be able to overwrite them.
+
+**Restore from S3.** Fetch the copy, then restore it like any other backup. From the repository root:
+
+    node web/scripts/backup-s3.mjs list
+    node web/scripts/backup-s3.mjs get egg-<time>.db.gz backups/egg-<time>.db.gz
+    sh deploy/restore.sh backups/egg-<time>.db.gz --dry-run
+
+`get` never overwrites a file. To use a different key for reading, set it for that command only, for example `BACKUP_S3_ACCESS_KEY_ID=... BACKUP_S3_SECRET_ACCESS_KEY=... node web/scripts/backup-s3.mjs list`. Without Node.js on the machine, use the app image; this downloads into your `EGG_DATA_DIR`:
+
+    docker compose run --rm --no-deps app node scripts/backup-s3.mjs get egg-<time>.db.gz /data/egg-<time>.db.gz
+
+On a new machine, put **.env** or **web/.env.local** with the same **APP_SECRET** in place first. Without it the restored database's sealed values cannot be opened.
 
 The backup contains sealed SSH keys and environment values. Protect the remote with encryption in transit and at rest (for rclone, use an encrypted remote or provider-side encryption). Keep **APP_SECRET** somewhere separate from the backup; without the matching secret, sealed values cannot be opened.
 
@@ -695,7 +771,7 @@ Nothing is built on this server. The `worker` service clones each repository, pa
 sh deploy/backup.sh
 ```
 
-`pnpm run backup` from `web/` does the same. It makes a consistent copy while Egg runs, gzips it into `backups/` and keeps the newest 14. Set `BACKUP_KEEP` to change the number. For a custom database path, set `EGG_DB` to the actual host file; non-file databases need their own backup process. The copy is useless without `APP_SECRET`, so store the two in different places.
+`pnpm run backup` from `web/` does the same. It makes a consistent copy while Egg runs, gzips it into `backups/` and keeps the newest 14. To keep a copy off the server too, set up [copies in S3 storage](#copies-in-s3-storage). Set `BACKUP_KEEP` to change the number. For a custom database path, set `EGG_DB` to the actual host file; non-file databases need their own backup process. The copy is useless without `APP_SECRET`, so store the two in different places.
 
 ### Upgrade
 
@@ -834,7 +910,7 @@ Caddy (`deploy/Caddyfile`) refuses an oversized body before the app sees it, and
 | `/api/webhooks/github` | 5 MiB |
 | `/api/security-reports` | 5 MiB |
 
-Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, and `/api/security-reports`.
+Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, `/api/hooks/<host>/<project id>`, and `/api/security-reports`.
 
 ### Variables and static sites: rotate old values
 
@@ -965,11 +1041,6 @@ The list of gaps, ranked, with the file and line for each, is in [docs/design/se
 
 ## Protecting deployed project addresses
 
-Project owners can configure access protection in the project's **Access protection** settings. The setting applies to requests for that project's valid custom domains:
+Egg cannot put a password or sign-in in front of an app: nothing of Egg's sits between a visitor and the site, so every deployed address is public. Protect it in your own reverse proxy (for example `basic_auth` in Caddy), or in the app itself.
 
-- **Off** allows requests without credentials.
-- **Shared password** accepts the password through `X-Egg-Access-Password` or a Bearer authorization value.
-- **Username and password** uses standard HTTP Basic authentication.
-- **Egg sign-in** accepts the project's signed `egg_access` session cookie.
-
-Excluded paths skip the credential check. An exact path such as `/health` matches only that path; a suffix such as `/api/public/**` matches that path and its descendants. The hostname must resolve to a valid custom domain assigned to a project. The owner-only `GET /api/projects/{id}/ingress-protection` endpoint reports `enabled` and `mode`; it never returns the password or its hash.
+Earlier versions offered an **Access protection** setting that was saved but never checked. A project that still has one shows a warning in its settings, where you can remove it.

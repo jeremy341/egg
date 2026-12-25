@@ -1,8 +1,9 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, max } from "drizzle-orm";
 import { z } from "zod";
 import { timeAgo } from "@/lib/status";
 import { config } from "@/server/config";
 import { newId, randomToken } from "@/server/crypto";
+import { shownMonitorState } from "@/server/deploy/app-state";
 import { getDb, schema, withLockRetry, type Db } from "@/server/db";
 import { notFound, zodToHttp } from "@/server/http";
 
@@ -39,9 +40,6 @@ export const updateStatusCollectionInput = z
   .refine((value) => value.name !== undefined || value.projectIds !== undefined || value.published !== undefined, {
     message: "Provide a name, projectIds, or published value to update.",
   });
-
-export type CreateStatusCollectionInput = z.infer<typeof createStatusCollectionInput>;
-export type UpdateStatusCollectionInput = z.infer<typeof updateStatusCollectionInput>;
 
 export type StatusCollectionView = {
   id: string;
@@ -261,6 +259,7 @@ export async function getPublicCollection(statusKey: string, now = new Date()): 
       name: schema.projects.name,
       monitorState: schema.projects.monitorState,
       monitorSince: schema.projects.monitorSince,
+      stoppedAt: schema.projects.stoppedAt,
     })
     .from(schema.statusPageCollectionMembers)
     .innerJoin(schema.projects, eq(schema.statusPageCollectionMembers.projectId, schema.projects.id))
@@ -269,17 +268,15 @@ export async function getPublicCollection(statusKey: string, now = new Date()): 
 
   // Use only successful production deploys; preview activity and failed builds
   // are not relevant to a public page's last live deployment age.
+  // One row per app: a public page must not read every release an app has ever had.
   const deploys = members.length === 0
     ? []
     : await db
-        .select({ projectId: schema.deployments.projectId, createdAt: schema.deployments.createdAt })
+        .select({ projectId: schema.deployments.projectId, createdAt: max(schema.deployments.createdAt) })
         .from(schema.deployments)
         .where(and(inArray(schema.deployments.projectId, members.map((member) => member.id)), eq(schema.deployments.env, "production"), eq(schema.deployments.state, "ready")))
-        .orderBy(desc(schema.deployments.createdAt), desc(schema.deployments.id));
-  const latestDeployByProject = new Map<string, Date>();
-  for (const deploy of deploys) {
-    if (!latestDeployByProject.has(deploy.projectId)) latestDeployByProject.set(deploy.projectId, deploy.createdAt);
-  }
+        .groupBy(schema.deployments.projectId);
+  const latestDeployByProject = new Map(deploys.map((deploy) => [deploy.projectId, deploy.createdAt!]));
 
   return {
     name: collection.name,
@@ -287,7 +284,7 @@ export async function getPublicCollection(statusKey: string, now = new Date()): 
     members: members.map((member) => ({
       slug: member.slug,
       name: member.name,
-      monitorState: member.monitorState,
+      monitorState: shownMonitorState(member),
       monitorSince: member.monitorSince?.toISOString() ?? null,
       lastDeployAge: latestDeployByProject.has(member.id)
         ? timeAgo(latestDeployByProject.get(member.id)!, now.getTime())

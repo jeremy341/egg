@@ -1015,7 +1015,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Appearance, Density", "Comfortable or Compact", "Comfortable"],
           [
             "Appearance, Reading and logs",
-            "Typeface (default, high legibility or dyslexia-friendly), text size (default, large or larger), contrast (device or more), transparency (device or reduce) and log timestamps (default, 24-hour, 12-hour or ISO UTC). Saved in this browser only.",
+            "Typeface (default, high legibility or dyslexia-friendly), text size (default, large or larger), contrast (device or more), transparency (device or reduce) and log timestamps (default, 24-hour, 12-hour, ISO UTC or relative). Saved in this browser only.",
             "Default or Device",
           ],
           [
@@ -1265,8 +1265,8 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
 
       <H2 id="container-page" />
       <P>
-        Container in the sidebar opens one SSH connection to your container and runs read-only commands, so it changes
-        nothing there. It shows what is running and what Egg left behind. Pick a server if you have more than one, and
+        Container in the sidebar opens one SSH connection to your container and runs read-only commands, so opening it
+        changes nothing there. It shows what is running and what Egg left behind. Pick a server if you have more than one, and
         press <B>Refresh</B> to read it again. A read that takes longer than 60 seconds fails.
       </P>
       <List>
@@ -1352,6 +1352,17 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         0.25-core steps.” The cap limits the build’s maximum CPU time; it does not reserve cores for a build.
       </P>
 
+      <H3 id="container-build-cache" title="Build cache" />
+      <P>
+        Docker keeps parts of earlier builds so the next one can skip work, and on a small disk they add up. The Build
+        cache card has a <B>Clear build cache</B> button. It asks you to confirm, runs{" "}
+        <C>docker builder prune --all --force</C> on that server and says how much space it freed. It removes unused
+        build cache only, for every app on the server, including apps Egg did not deploy. Images, containers and
+        volumes are not touched, and a running build keeps the cache it is using. The next build of each app takes
+        longer. Access tokens cannot do this. Each clear is recorded in Activity as “Cleared the Docker build cache
+        on”, and one that failed partway as “Tried to clear the Docker build cache on”.
+      </P>
+
       <H2 id="container-leftovers" />
       <P>
         A leftover is a service named <C>egg-&lt;project&gt;.service</C> or a preview unit that no project uses, or a
@@ -1416,7 +1427,21 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         repository on this container by hand. The project is created with automatic deploys off, so the first deploy
         is manual. Nothing turns them on afterwards: when the first deploy works, open Settings, Build and Run and
         tick <B>Deploy automatically on push</B>. This does not import, take over or stop the copy that is already
-        running, and Egg does not import a running service yet. If that copy holds the port, stop it yourself first.
+        running. If that copy holds the port, stop it yourself first, or import it.
+      </P>
+      <P>
+        <B>Import a running app</B> moves an app you already run into Egg. Open Container, then Container contents, and
+        press <B>Import a running app</B>. If the app has no Egg project yet, make one in New Project with the port the
+        app uses and press <B>Create and import the running app</B>; nothing is deployed. Egg then finds your
+        service, builds a test copy of the same version beside it, and checks both without changing anything. Only the
+        last step, <B>Switch to Egg</B>, stops your service. It needs a sign-in from the last 5 minutes, and if the Egg
+        copy does not answer, Egg starts your original service again. Your original folder is not deleted, and files
+        and databases in it are not moved.
+      </P>
+      <P>
+        The import supports a web app that runs as a systemd service from the top folder of a clean GitHub checkout in
+        your home folder. It refuses PM2, Docker, Compose, background workers, Python apps, services that load an
+        environment file, and projects that already have a production release.
       </P>
 
       <H2 id="container-terminal" />
@@ -1947,6 +1972,14 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         machine. Stop Egg before you copy the file, and copy any <C>-wal</C> or <C>-shm</C> files beside it. Foreign
         keys are on, so deleting a server record deletes its projects.
       </P>
+      <P>
+        With <C>BACKUP_SCHEDULE_HOURS</C> set, each scheduled backup also copies every app&apos;s own Postgres
+        database, found through its production <C>DATABASE_URL</C> or <C>POSTGRES_URL</C> variable, to the
+        S3-compatible storage in the <C>BACKUP_S3_*</C> settings. The <B>Database backups</B> card on a project
+        makes the same copy on demand. Egg runs <C>pg_dump</C> for these copies, so it must be installed where Egg runs. The Docker image
+        includes version 18, which can copy Postgres 18 and older; without it, install the client yourself. Databases made on the Databases
+        page are dumped on their own server instead.
+      </P>
 
       <H2 id="selfhost-apps" />
       <List>
@@ -2015,6 +2048,20 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         port yourself. <C>sh deploy/backup.sh</C> (or <C>pnpm run backup</C>) makes a consistent copy while Egg runs,
         gzips it into <C>backups/</C> and keeps the newest 14. <C>sh deploy/upgrade.sh</C> backs up first, pulls,
         rebuilds and restarts. Database changes apply when the app starts.
+      </P>
+      <P>
+        An instance administrator can also open Administration, then <B>Backups</B>. It lists recent backups, makes
+        one now, and runs the <B>restore check</B> on a backup: Egg opens a temporary copy and tests that the data is
+        whole, that this version of Egg can use it and that your <C>APP_SECRET</C> unlocks it. Nothing is restored or
+        changed. A restore is still done on the server with Egg stopped, using <C>sh deploy/restore.sh</C>.
+      </P>
+      <P>
+        A backup on the same disk does not survive that disk. Set <C>BACKUP_S3_ENDPOINT</C>,{" "}
+        <C>BACKUP_S3_BUCKET</C>, <C>BACKUP_S3_ACCESS_KEY_ID</C> and <C>BACKUP_S3_SECRET_ACCESS_KEY</C> (and{" "}
+        <C>BACKUP_S3_REGION</C> if your store names one) and every new backup is also copied to that S3-compatible
+        bucket. The Backups page shows when the last copy got there and why one failed. Egg never deletes copies in
+        the bucket, so set a lifecycle rule there. To restore, fetch a copy with{" "}
+        <C>node web/scripts/backup-s3.mjs get</C> (<C>list</C> shows the names), then use <C>sh deploy/restore.sh</C>.
       </P>
       <P>
         Security on a server: a signed-in JSON request is limited to 256 KB. One address may make 20 sign-in attempts a

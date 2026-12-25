@@ -71,7 +71,7 @@ const BASE_OPTION_TYPES = {
   dev: "flag",
 };
 
-const GLOBAL_OPTIONS = new Set(["json", "show-secrets", "help", "token", "url"]);
+export const GLOBAL_OPTIONS = new Set(["json", "show-secrets", "help", "token", "url"]);
 
 /** Canonical command table: parsing and help both derive their command surface from here. */
 const BASE_COMMANDS = [
@@ -228,7 +228,7 @@ const BASE_COMMANDS = [
     runner: "jobsDelete",
   },
   { name: "ops start", args: ["deployment-id"], description: "Start a stopped production service.", runner: "opsStart" },
-  { name: "ops stop", args: ["deployment-id"], description: "Stop a production service without deleting its data.", runner: "opsStop" },
+  { name: "ops stop", args: ["deployment-id"], description: "Stop a production service and keep it stopped, without deleting its settings or data.", runner: "opsStop" },
   { name: "ops restart", args: ["deployment-id"], description: "Restart a production service without rebuilding it.", runner: "opsRestart" },
   { name: "ops scale", args: ["deployment-id"], options: ["memory-mb", "cpu-percent"], description: "Change the current production service's CPU or memory limit.", runner: "opsScale" },
   { name: "ops volumes", args: ["deployment-id"], description: "List the Docker volumes owned by a Compose deployment.", runner: "opsVolumes" },
@@ -282,7 +282,7 @@ const LEGACY_ONLY_COMMANDS = [...LEGACY_ONLY_COMMAND_NAMES].map((name) => ({
   runner: "legacy",
 }));
 export const COMMANDS = [...PRIMARY_COMMANDS, ...LEGACY_ONLY_COMMANDS];
-const OPTION_TYPES = Object.assign({}, BASE_OPTION_TYPES, ...GROUPS.map((group) => group.optionTypes), LEGACY_OPTION_TYPES);
+export const OPTION_TYPES = Object.assign({}, BASE_OPTION_TYPES, ...GROUPS.map((group) => group.optionTypes), LEGACY_OPTION_TYPES);
 const LOCAL_COMMANDS = new Set(COMMANDS.filter((command) => command.local).map((command) => command.name));
 const optionKey = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 const fail = (message) => ({ ok: false, message });
@@ -843,6 +843,7 @@ const BASE_COMMAND_RUNNERS = {
         `Port      ${p.port}`,
         `Start     ${dash(p.startCommand)}`,
         `Health    ${p.healthPath}`,
+        ...(p.stoppedAt ? [`Stopped   since ${p.stoppedAt}`] : []),
         `Auto      ${p.autoDeploy ? "deploys on push" : "off"}`,
         `State     ${p.state ?? "never deployed"}`,
         `Monitor   ${p.monitor}`,

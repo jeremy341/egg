@@ -13,6 +13,7 @@ import { HttpError, handle } from "@/server/http";
 import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 import { readTextLimited } from "@/server/body-limit";
 import { matchesLocalSecret } from "@/server/auth/local-secret";
+import { removeAllPasskeys } from "@/server/auth/passkey";
 import { createLocalCredential, localCredential, replaceLocalCredential } from "@/server/auth/local-credential";
 import { hashLocalPassword, localPasswordProblem, verifyLocalPassword } from "@/server/auth/local-password";
 import { revokeOtherSessions } from "@/server/account";
@@ -83,6 +84,7 @@ export const POST = handle(async (req: NextRequest) => {
         { id: LOCAL_OWNER_ID, name: "Owner", email: null, slackId: null },
         req.cookies.get(SIGNUP_INVITE_COOKIE)?.value,
       );
+      await removeAllPasskeys(owner.id);
       await revokeOtherSessions(owner.id, undefined);
       verifiedHash = passwordHash;
     }

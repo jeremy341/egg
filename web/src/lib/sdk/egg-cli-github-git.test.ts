@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_githubgroupsecrettoken123";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -109,7 +110,7 @@ describe("github-git CLI group", () => {
   });
 
   it("passes repository selectors and redacts secret fields from contents", async () => {
-    const result = await egg(["github", "contents", "sam/app", "src", "--branch", "stable", "--json"], {
+    const result = await egg(["github", "contents", "sam/app", "src", "--installation", "7", "--branch", "stable", "--json"], {
       "GET /api/v1/github/contents": reply(200, {
         entries: [{ path: "src/server.ts", type: "file", token: "ghp_do_not_print_this" }],
       }),
@@ -117,14 +118,15 @@ describe("github-git CLI group", () => {
 
     expect(result.code).toBe(0);
     expect(result.calls).toMatchObject([
-      { method: "GET", path: "/api/v1/github/contents", search: "?repo=sam%2Fapp&path=src&branch=stable" },
+      { method: "GET", path: "/api/v1/github/contents", search: "?installation=7&repo=sam%2Fapp&path=src&ref=stable" },
     ]);
+    expect(refusal(result.calls[0])).toBeNull();
     expect(JSON.parse(result.out)).toEqual({ entries: [{ path: "src/server.ts", type: "file", token: "[redacted]" }] });
     expect(result.out).not.toContain("ghp_do_not_print_this");
   });
 
   it("extracts Dockerfile build metadata without printing raw argument values", async () => {
-    const result = await egg(["github", "dockerfile-info", "sam/app", "Dockerfile", "--branch", "stable"], {
+    const result = await egg(["github", "dockerfile-info", "sam/app", "Dockerfile", "--installation", "7", "--branch", "stable"], {
       "GET /api/v1/github/contents": reply(200, {
         content: [
           "FROM node:22-alpine",
@@ -140,7 +142,7 @@ describe("github-git CLI group", () => {
 
     expect(result.code).toBe(0);
     expect(result.calls).toMatchObject([
-      { method: "GET", path: "/api/v1/github/contents", search: "?repo=sam%2Fapp&path=Dockerfile&branch=stable" },
+      { method: "GET", path: "/api/v1/github/contents", search: "?installation=7&repo=sam%2Fapp&path=Dockerfile&ref=stable" },
     ]);
     expect(result.out).toContain("3000");
     expect(result.out).not.toContain("do-not-print-this");

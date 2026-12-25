@@ -105,8 +105,9 @@ function BreakableUrl({ url }: { url: string }) {
 /** One address: its name, the URL in full, and Copy. */
 function UrlRow({ name, url, label }: { name: string; url: string; label: string }) {
   return (
-    <li className="flex items-start gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1">
+    // The copy actions move under the address when a narrow phone leaves too little room beside them.
+    <li className="flex flex-wrap items-start gap-3 px-4 py-3">
+      <div className="min-w-0 grow basis-36">
         <p className="text-caption text-muted-foreground">{name}</p>
         <code className="mt-0.5 block font-mono text-[12.5px] leading-5 [overflow-wrap:anywhere]">
           <BreakableUrl url={url} />

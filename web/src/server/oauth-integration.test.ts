@@ -3,6 +3,8 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as authorizeGet, POST as authorizePost } from "@/app/api/oauth/authorize/route";
 import { POST as postRevoke } from "@/app/api/oauth/revoke/route";
+import { createApiToken, principalFor } from "@/server/api-tokens";
+import { registerClient as registerPublicClient } from "@/server/auth/oauth-server";
 import { POST as postToken } from "@/app/api/oauth/token/route";
 import { GET as serverMetadata } from "@/app/.well-known/oauth-authorization-server/route";
 import { GET as protectedResourceMetadataGet } from "@/app/.well-known/oauth-protected-resource/route";
@@ -459,6 +461,44 @@ describe("OAuth HTTP endpoints", () => {
       })
     );
     expect(again.status).toBe(200);
+  });
+});
+
+describe("revoking a public client's token", () => {
+  const revoke = (fields: Record<string, string>) =>
+    postRevoke(
+      new NextRequest(`${APP}/api/oauth/revoke`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(fields).toString(),
+      })
+    );
+
+  const issue = async (name: string) => {
+    const client = await registerPublicClient({ client_name: name, redirect_uris: [REDIRECT_URI] });
+    const { secret } = await createApiToken(user.id, { name: `OAuth: ${name}`, scopes: ["projects:read"], expiresInDays: 7 });
+    return { clientId: client.client_id, secret };
+  };
+
+  it("stops the token working, with or without a client id, and only for its own client", async () => {
+    const first = await issue("Public one");
+    const second = await issue("Public two");
+
+    expect((await revoke({ token: first.secret, client_id: second.clientId })).status).toBe(400);
+    expect(await principalFor(first.secret)).not.toBeNull();
+
+    expect((await revoke({ token: first.secret, client_id: first.clientId })).status).toBe(200);
+    expect(await principalFor(first.secret)).toBeNull();
+    expect((await revoke({ token: first.secret, client_id: first.clientId })).status).toBe(200);
+
+    expect((await revoke({ token: second.secret })).status).toBe(200);
+    expect(await principalFor(second.secret)).toBeNull();
+  });
+
+  it("leaves a token made by hand alone", async () => {
+    const { secret } = await createApiToken(user.id, { name: "by hand", scopes: ["projects:read"] });
+    expect((await revoke({ token: secret })).status).toBe(200);
+    expect(await principalFor(secret)).not.toBeNull();
   });
 });
 

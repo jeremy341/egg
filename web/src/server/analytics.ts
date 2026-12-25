@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { and, desc, eq, gte, isNull, lt, sql, type AnyColumn } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, lte, sql, type AnyColumn } from "drizzle-orm";
 import { z } from "zod";
 import { featuresForKey, getAnalyticsDefaults } from "@/server/analytics-config";
 import { cleanPath, cleanReferrer, allowlistedUtm } from "@/server/analytics-fields";
@@ -202,16 +202,22 @@ export async function prunePageviews(now = new Date()) {
   // Per-project retention overrides are read in the delete query; projects that
   // predate this setting keep the existing 90-day policy. Event days are coarse
   // UTC buckets, so event rows may stay up to one extra day at the boundary.
-  const retention = (projectId: AnyColumn) => sql`coalesce((select ${schema.analyticsSettings.retentionDays}
-    from ${schema.analyticsSettings} where ${schema.analyticsSettings.projectId} = ${projectId}), 90)`;
-  const pageviewCutoff = sql`${now.getTime()} - ${retention(schema.pageviews.projectId)} * 86400000`;
-  const eventCutoff = sql`date(${Math.floor(now.getTime() / 1000)}, 'unixepoch', '-' || ${retention(schema.analyticsEvents.projectId)} || ' days')`;
-  const vitalCutoff = sql`${now.getTime()} - ${retention(schema.analyticsVitals.projectId)} * 86400000`;
-  const errorCutoff = sql`${now.getTime()} - ${retention(schema.analyticsErrors.projectId)} * 86400000`;
-  await db.delete(schema.pageviews).where(sql`${schema.pageviews.at} < (${pageviewCutoff})`);
-  await db.delete(schema.analyticsEvents).where(sql`${schema.analyticsEvents.day} < (${eventCutoff})`);
-  await db.delete(schema.analyticsVitals).where(sql`${schema.analyticsVitals.at} < (${vitalCutoff})`);
-  await db.delete(schema.analyticsErrors).where(sql`${schema.analyticsErrors.at} < (${errorCutoff})`);
+  const retention = sql`coalesce((select ${schema.analyticsSettings.retentionDays}
+    from ${schema.analyticsSettings} where ${schema.analyticsSettings.projectId} = ${schema.projects.id}), 90)`;
+  const since = sql`${now.getTime()} - ${retention} * 86400000`;
+  const sinceDayText = sql`date(${Math.floor(now.getTime() / 1000)}, 'unixepoch', '-' || ${retention} || ' days')`;
+  // Driven from projects, so each one is a seek on the table's (project_id, time)
+  // index. Asking the table for `time < cutoff` reads every stored row instead,
+  // and this runs on every monitor pass while the event loop waits.
+  for (const [table, time, cutoff] of [
+    [schema.pageviews, schema.pageviews.at, since],
+    [schema.analyticsEvents, schema.analyticsEvents.day, sinceDayText],
+    [schema.analyticsVitals, schema.analyticsVitals.at, since],
+    [schema.analyticsErrors, schema.analyticsErrors.at, since],
+  ] as const) {
+    await db.delete(table).where(sql`${table.id} in (select ${table.id} from ${schema.projects}
+      cross join ${table} on ${table.projectId} = ${schema.projects.id} and ${time} < ${cutoff})`);
+  }
   // Heartbeats are only for the last few minutes, so they go after an hour.
   await db.delete(schema.analyticsLive).where(lt(schema.analyticsLive.at, new Date(now.getTime() - LIVE_KEEP_MS)));
 }
@@ -243,7 +249,7 @@ export async function analyticsSummary(
   const since = new Date(
     `${new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`
   );
-  const where = and(eq(schema.pageviews.projectId, project.id), gte(schema.pageviews.at, since));
+  const where = and(eq(schema.pageviews.projectId, project.id), gte(schema.pageviews.at, since), lte(schema.pageviews.at, now));
 
   const rows = await db
     .select({

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_orgs_test_token_123456";
 const URL_BASE = "https://egg.example.com";
@@ -49,8 +50,8 @@ const organization = { id: "org_1", slug: "acme", name: "Acme Org" };
 const orgRoute = { "GET /api/v1/organizations/acme": reply(200, { organization }) };
 const credentials = {
   credentials: [
-    { id: "cred_1", organizationId: "org_1", registry: "registry.example", username: "robot", password: "stored-secret" },
-    { id: "cred_2", organizationId: "org_2", registry: "elsewhere.example", username: "other", password: "other-secret" },
+    { id: "cred_1", host: "registry.example", username: "robot", password: "stored-secret" },
+    { id: "cred_2", host: "elsewhere.example", username: "other", password: "other-secret" },
   ],
 };
 
@@ -70,43 +71,39 @@ describe("org commands", () => {
   });
 });
 
-describe("organization registry commands", () => {
-  it("lists only the selected organization's registry credentials and redacts passwords", async () => {
-    const r = await egg(["orgs", "registry", "list", "--org", "acme", "--json", "--show-secrets"], {
-      ...orgRoute,
+describe("registry login commands", () => {
+  // Egg has no organization-wide logins: the API keeps every one on the token owner's account.
+  it("lists the account's registry logins and redacts passwords", async () => {
+    const r = await egg(["orgs", "registry", "list", "--json", "--show-secrets"], {
       "GET /api/v1/registry-credentials": reply(200, credentials),
     });
-    expect(r.code).toBe(0);
-    expect(r.calls.map(({ method, path }) => [method, path])).toEqual([
-      ["GET", "/api/v1/organizations/acme"],
-      ["GET", "/api/v1/registry-credentials"],
-    ]);
-    const printed = JSON.parse(r.out) as { id: string; registry: string; password: string }[];
-    expect(printed).toHaveLength(1);
-    expect(printed[0]).toMatchObject({ id: "cred_1", registry: "registry.example", password: "[redacted]" });
-    expect(r.out).not.toContain("elsewhere.example");
+    expect(r.code, r.err).toBe(0);
+    expect(r.calls.map(({ method, path }) => [method, path])).toEqual([["GET", "/api/v1/registry-credentials"]]);
+    const printed = JSON.parse(r.out) as { id: string; host: string; password: string }[];
+    expect(printed).toHaveLength(2);
+    expect(printed[0]).toMatchObject({ id: "cred_1", host: "registry.example", password: "[redacted]" });
     expect(r.out).not.toContain("stored-secret");
+    expect((await egg(["orgs", "registry", "list", "--org", "acme"])).code).toBe(2);
   });
 
   it("sets a registry credential with --password", async () => {
     const secret = "new-password-secret";
-    const r = await egg(["orgs", "registry", "set", "registry.example", "--org", "acme", "--username", "robot", "--password", secret, "--json"], {
-      ...orgRoute,
+    const r = await egg(["orgs", "registry", "set", "registry.example", "--username", "robot", "--password", secret, "--json"], {
       "PUT /api/v1/registry-credentials": reply(200, { credential: { registry: "registry.example", password: secret } }),
     });
     expect(r.code).toBe(0);
     expect(r.calls.at(-1)).toEqual({
       method: "PUT",
       path: "/api/v1/registry-credentials",
-      body: { organizationId: "org_1", registry: "registry.example", username: "robot", password: secret },
+      body: { host: "registry.example", username: "robot", password: secret },
     });
+    expect(refusal(r.calls.at(-1)!)).toBeNull();
     expect(r.out).not.toContain(secret);
   });
 
   it("reads the registry password from stdin and does not print it even when secrets are requested", async () => {
     const secret = "stdin-password-secret";
-    const r = await egg(["orgs", "registry", "set", "registry.example", "--org", "acme", "--username", "robot", "--password-stdin", "--show-secrets"], {
-      ...orgRoute,
+    const r = await egg(["orgs", "registry", "set", "registry.example", "--username", "robot", "--password-stdin", "--show-secrets"], {
       "PUT /api/v1/registry-credentials": reply(200, { credential: { registry: "registry.example", password: secret } }),
     }, `${secret}\n`);
     expect(r.code).toBe(0);
@@ -117,8 +114,7 @@ describe("organization registry commands", () => {
 
   it("redacts a password echoed in a registry API error", async () => {
     const secret = "rejected-password-secret";
-    const r = await egg(["orgs", "registry", "set", "registry.example", "--org", "acme", "--username", "robot", "--password", secret], {
-      ...orgRoute,
+    const r = await egg(["orgs", "registry", "set", "registry.example", "--username", "robot", "--password", secret], {
       "PUT /api/v1/registry-credentials": reply(400, { error: { code: "invalid_registry", message: `Rejected password ${secret}.` } }),
     });
     expect(r.code).toBe(1);
@@ -126,15 +122,13 @@ describe("organization registry commands", () => {
   });
 
   it("rejects a missing or incorrect registry host confirmation before deleting", async () => {
-    const missing = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme"], {
-      ...orgRoute,
+    const missing = await egg(["orgs", "registry", "remove", "cred_1"], {
       "GET /api/v1/registry-credentials": reply(200, credentials),
     });
     expect(missing.code).toBe(2);
     expect(missing.calls).toHaveLength(0);
 
-    const wrong = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme", "--confirm", "acme"], {
-      ...orgRoute,
+    const wrong = await egg(["orgs", "registry", "remove", "cred_1", "--confirm", "acme"], {
       "GET /api/v1/registry-credentials": reply(200, credentials),
     });
     expect(wrong.code).toBe(2);
@@ -142,8 +136,7 @@ describe("organization registry commands", () => {
   });
 
   it("deletes only after matching the registry host confirmation", async () => {
-    const r = await egg(["orgs", "registry", "remove", "cred_1", "--org", "acme", "--confirm", "registry.example", "--json"], {
-      ...orgRoute,
+    const r = await egg(["orgs", "registry", "remove", "cred_1", "--confirm", "registry.example", "--json"], {
       "GET /api/v1/registry-credentials": reply(200, credentials),
       "DELETE /api/v1/registry-credentials/cred_1": reply(200, { deleted: true }),
     });
@@ -151,7 +144,8 @@ describe("organization registry commands", () => {
     expect(r.calls.at(-1)).toEqual({
       method: "DELETE",
       path: "/api/v1/registry-credentials/cred_1",
-      body: { organizationId: "org_1", confirmName: "registry.example" },
+      body: { confirmName: "registry.example" },
     });
+    expect(refusal(r.calls.at(-1)!)).toBeNull();
   });
 });

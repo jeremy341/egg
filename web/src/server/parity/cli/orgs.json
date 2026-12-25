@@ -113,10 +113,11 @@
   {
     "orchard": "org registry list",
     "source": "org_registry.go",
-    "status": "present",
+    "status": "partial",
     "egg": "orgs registry list",
     "endpoint": "list_registry_credentials",
     "orchardTool": null,
+    "reason": "Egg has no organization-wide registry logins: this acts on your account's logins and does not take --org.",
     "spec": {
       "summary": "List the scoped organization's default private image registry logins without revealing their passwords.",
       "args": [],
@@ -132,7 +133,7 @@
     "egg": "orgs registry set",
     "endpoint": "set_registry_credential",
     "orchardTool": null,
-    "reason": "The Egg CLI parser rejects the spec's -u and -p short aliases; the --username, --password, and --password-stdin forms are supported.",
+    "reason": "Egg has no organization-wide registry logins: this acts on your account's logins and does not take --org. The CLI parser also rejects the spec's -u and -p short aliases.",
     "spec": {
       "summary": "Add or replace a scoped organization's default private image registry login after validating it with the registry.",
       "args": ["<registry>"],
@@ -144,10 +145,11 @@
   {
     "orchard": "org registry remove",
     "source": "org_registry.go",
-    "status": "present",
+    "status": "partial",
     "egg": "orgs registry remove",
     "endpoint": "delete_registry_credential",
     "orchardTool": null,
+    "reason": "Egg has no organization-wide registry logins: this acts on your account's logins and does not take --org.",
     "spec": {
       "summary": "Remove one default registry login from the scoped organization by credential id.",
       "args": ["<id>"],

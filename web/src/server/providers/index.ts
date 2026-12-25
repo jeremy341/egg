@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
-export type ProviderKind = "github" | "gitlab" | "forgejo" | "codeberg" | "git";
+export type ProviderKind = "github" | "gitlab" | "forgejo" | "codeberg" | "bitbucket" | "git";
 export type Headers = Readonly<Record<string, string | undefined>>;
 export type ProviderCapabilities = Readonly<{
   manualDeploy: boolean; deployHook: boolean; webhook: boolean;
@@ -17,9 +17,9 @@ const providers: Record<ProviderKind, Provider> = {
   gitlab: { kind: "gitlab", defaultHost: "gitlab.com", capabilities: hosted },
   forgejo: { kind: "forgejo", defaultHost: null, capabilities: hosted },
   codeberg: { kind: "codeberg", defaultHost: "codeberg.org", capabilities: hosted },
+  bitbucket: { kind: "bitbucket", defaultHost: "bitbucket.org", capabilities: hosted },
   git: { kind: "git", defaultHost: null, capabilities: basic },
 };
-export function getProvider(kind: ProviderKind): Provider { return providers[kind]; }
 
 /** Lexical validation only. At connection time the caller must resolve and reject private,
  * loopback, link-local and other non-public IP addresses, including on redirects, and pin
@@ -35,7 +35,7 @@ export function validateCloneUrl(kind: ProviderKind, input: string): string {
   if (!host || isIP(host.replace(/^\[|\]$/g, "")) || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || !host.includes(".")) throw new Error("Invalid clone host");
   if (url.protocol !== "https:" && url.protocol !== "ssh:") throw new Error("Unsupported clone protocol");
   if (url.password || (url.username && !(url.protocol === "ssh:" && url.username === "git")) || url.search || url.hash || url.pathname === "/") throw new Error("Invalid clone URL");
-  if ((kind === "github" || kind === "codeberg") && host !== providers[kind].defaultHost) throw new Error("Unexpected provider host");
+  if ((kind === "github" || kind === "codeberg" || kind === "bitbucket") && host !== providers[kind].defaultHost) throw new Error("Unexpected provider host");
   // GitLab and Forgejo may be self-hosted. The stored instance identity must be matched separately.
   return url.toString();
 }
@@ -63,6 +63,7 @@ export function verifyWebhook(kind: ProviderKind, body: string | Buffer, headers
   if (kind === "gitlab") return equal(header(headers, "x-gitlab-token") ?? "", secret);
   const digest = createHmac("sha256", secret).update(body).digest("hex");
   if (kind === "github") return equal(header(headers, "x-hub-signature-256") ?? "", `sha256=${digest}`);
+  if (kind === "bitbucket") return equal(header(headers, "x-hub-signature") ?? "", `sha256=${digest}`);
   const sig = header(headers, "x-forgejo-signature") ?? header(headers, "x-gitea-signature") ?? "";
   return equal(sig, digest);
 }
@@ -70,7 +71,8 @@ export function verifyWebhook(kind: ProviderKind, body: string | Buffer, headers
 export type PushEvent = { deliveryId: string; repository: string; branch: string; commit: string };
 /** Only call after signature verification; event delivery IDs must be deduplicated persistently. */
 export function normalizePush(kind: ProviderKind, headers: Headers, body: string | Buffer): PushEvent | null {
-  if (kind === "git") return null;
+  // One Bitbucket delivery can move several branches: see `project-webhook.ts`.
+  if (kind === "git" || kind === "bitbucket") return null;
   const github = kind === "github"; const gitlab = kind === "gitlab";
   const event = header(headers, github ? "x-github-event" : gitlab ? "x-gitlab-event" : "x-forgejo-event") ?? (!github && !gitlab ? header(headers, "x-gitea-event") : undefined);
   const deliveryId = header(headers, github ? "x-github-delivery" : gitlab ? "x-gitlab-event-uuid" : "x-forgejo-delivery") ?? (!github && !gitlab ? header(headers, "x-gitea-delivery") : undefined);
@@ -106,5 +108,3 @@ export function normalizePush(kind: ProviderKind, headers: Headers, body: string
 export function verifiedPush(kind: ProviderKind, headers: Headers, body: string | Buffer, secret: string): PushEvent | null {
   return verifyWebhook(kind, body, headers, secret) ? normalizePush(kind, headers, body) : null;
 }
-
-

@@ -108,6 +108,7 @@ export function accountExemptRequest(path: string, method: string): boolean {
     || (["PATCH", "DELETE"].includes(method) && /^\/api\/cleanup\/[^/]+$/.test(path))
     || (method === "DELETE" && (
       /^\/api\/account\/sessions(?:\/|$)/.test(path)
+      || /^\/api\/account\/passkeys\/[^/]+$/.test(path)
       || /^\/api\/tokens\/[^/]+$/.test(path)
       || /^\/api\/(?:v1\/)?projects\/[^/]+\/terminal\/[^/]+$/.test(path)
     ));

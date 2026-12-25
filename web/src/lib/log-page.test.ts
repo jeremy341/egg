@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  LOG_REFRESH_MS,
   decodeLogCursor,
   encodeLogCursor,
   lineSeconds,
   newerLines,
   pageLogLines,
 } from "./log-page";
+import { RATE_LIMITS } from "@/server/rate-limit-core";
 
 /** A journal line, `sec` seconds after 10:00:00 UTC. */
 const line = (sec: number, msg: string) => {
@@ -180,5 +182,15 @@ describe("newerLines", () => {
 
   it("uses the longest overlap", () => {
     expect(newerLines(["x", "a", "x", "a"], ["x", "a", "b"])).toEqual(["b"]);
+  });
+});
+
+describe("automatic refresh", () => {
+  it("leaves room in the per-minute SSH allowances for everything else", () => {
+    // Every read opens an SSH session and is charged to both buckets.
+    for (const bucket of ["sshSession", "sshCall"] as const) {
+      const { limit, windowMs } = RATE_LIMITS[bucket];
+      expect(windowMs / LOG_REFRESH_MS).toBeLessThanOrEqual(limit * 0.6);
+    }
   });
 });

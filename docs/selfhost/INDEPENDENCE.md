@@ -198,6 +198,8 @@ How each account confirms:
 
 If an account's own method is not set up on the instance, Egg uses the account's password if it has one. Otherwise Egg returns to Account and does not turn the change on.
 
+An account that has added a passkey can confirm with it instead, on the same confirmation page. See [Passkeys](README.md#passkeys).
+
 ## What Egg still assumes
 
 - **The deploy target.** The SSH host for a new server defaults to `hackclub.app`, the Nest bastion. This is set by `NEST_HOST` and `NEST_PORT` in `web/src/server/config.ts` (defaults `hackclub.app` and `22`). Set them before you add a server. Each server keeps the host and port it had when you added it.

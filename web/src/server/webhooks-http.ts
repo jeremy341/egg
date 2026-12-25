@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { requireScope, type Principal, type Scope } from "@/server/api-tokens";
+import { assertAccountWideToken, requireScope, type Principal, type Scope } from "@/server/api-tokens";
 import { withIdempotency, fingerprintOf, idempotencyKeyFrom } from "@/server/api-idempotency";
 import { authenticate, httpErrorResponse, jsonResponse, readCappedText } from "@/server/api-v1-http";
 import { API_LIMITS, enforceApiRate, type Bucket } from "@/server/api-v1-kit";
@@ -43,6 +43,8 @@ export function webhookRoute(
     async (req, ctx) => {
       const principal = await authenticate(req);
       requireScope(principal, scope);
+      // A webhook hears about every project of the account.
+      if (req.method !== "GET") assertAccountWideToken(principal);
       enforceApiRate(principal, bucket);
       // Checked before any work, so a malformed key is a 400 and never runs the write.
       const idemKey = req.method === "GET" ? null : idempotencyKeyFrom(req);

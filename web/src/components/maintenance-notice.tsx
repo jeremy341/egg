@@ -34,8 +34,9 @@ export function MaintenanceNotice() {
         // Keep the last known state when this background refresh fails.
       }
     };
+    // A hidden tab does not poll; coming back to it refreshes through the focus listener.
     const timer = setInterval(() => {
-      void refresh();
+      if (!document.hidden) void refresh();
     }, 30_000);
     const onFocus = () => {
       void refresh();

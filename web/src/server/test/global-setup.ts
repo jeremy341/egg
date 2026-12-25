@@ -1,4 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { sweepOrphanedMocks } from "./orphans";
 
 /**
  * The mock Nest runs its commands in a WSL distro on Windows. WSL stops an idle
@@ -29,6 +30,8 @@ export default function setup() {
   holder = spawn("wsl.exe", ["-d", DISTRO, "-e", "sleep", "7200"], { stdio: "ignore" });
   holder.on("error", () => {});
   holder.unref();
+  const cleared = sweepOrphanedMocks(DISTRO);
+  if (cleared.length > 0) console.warn(`Cleared ${cleared.length} mock container(s) left by a test run that was killed.`);
   return () => {
     holder?.kill();
     holder = undefined;

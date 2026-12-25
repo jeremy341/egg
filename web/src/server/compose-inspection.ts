@@ -367,10 +367,6 @@ function sanitizeLogLines(text: string, maxLines: number): { lines: string[]; tr
   return { lines, truncated: byteTruncated || lineTruncated };
 }
 
-export function isComposeServiceName(value: string): boolean {
-  return COMPOSE_SERVICE_NAME.test(value);
-}
-
 /** Read one Egg-managed Compose project's active service and container listing. */
 export async function inspectComposeProject(
   server: Server,

@@ -330,6 +330,18 @@ export async function principalFor(secret: string | null, now = new Date()): Pro
   };
 }
 
+/** Whether the token may see this project. A token with no selection may see all of its owner's. */
+export function tokenAllowsProject(p: Principal, projectId: string): boolean {
+  return !p.projectIds?.length || p.projectIds.includes(projectId);
+}
+
+/** Throw 403 for a token limited to selected projects, on work that is not inside one of them. */
+export function assertAccountWideToken(p: Principal): void {
+  if (p.projectIds?.length) {
+    throw new HttpError(403, "This token is limited to selected projects, so it cannot make account-wide changes.", "forbidden");
+  }
+}
+
 /** Throw 403 unless the principal holds the scope. */
 export function requireScope(p: Principal, scope: Scope): void {
   if (!p.scopes.includes(scope)) {

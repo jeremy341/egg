@@ -4,6 +4,7 @@ import { audit } from "@/server/audit";
 import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { newId } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
+import { isLockError } from "@/server/db/errors";
 import { HttpError } from "@/server/http";
 import { assertDeletable, assertProjectIdle, getProjectAtLevel, type ProjectRow } from "@/server/projects";
 import { moveProjectToTrash, trashProject } from "@/server/project-trash";
@@ -120,7 +121,7 @@ async function reserveProject(userId: string, project: ProjectRow): Promise<Rese
       if (err instanceof HttpError) throw err;
       if (isUnique(err)) throw new HttpError(409, "Cleanup is already in progress for this project.", "cleanup_in_progress");
       // SQLite can refuse competing write transactions at once. Retry only lock contention.
-      if (attempt >= 49 || !(err instanceof Error) || !/SQLITE_BUSY|SQLITE_LOCKED/.test(err.message)) throw err;
+      if (attempt >= 49 || !isLockError(err)) throw err;
       await new Promise((resolve) => setTimeout(resolve, 20 + attempt * 5));
     }
   }

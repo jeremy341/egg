@@ -15,8 +15,9 @@ function commitText(project: ProjectView) {
   );
 }
 
-/** The state mark, always with its word. A monitor that cannot reach the app wins. */
+/** The state mark, always with its word. A stopped app, then a monitor that cannot reach the app, wins. */
 function ProjectStatus({ project }: { project: ProjectView }) {
+  if (project.stoppedAt) return <StatusIndicator tone="neutral" label="Stopped" className="shrink-0" />;
   if (project.monitor === "down") {
     return <StatusIndicator tone="error" label={project.workloadKind === "worker" ? "Not running" : "Not answering"} className="shrink-0" />;
   }
@@ -44,10 +45,10 @@ export function ProjectCard({
     return (
       <Link
         href={href}
-        className="density-row flex min-h-12 items-center gap-3 px-4 py-3 transition-colors duration-(--dur-fast) hover:bg-[var(--ds-gray-alpha-100)]"
+        className="density-row flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 transition-colors duration-(--dur-fast) hover:bg-[var(--ds-gray-alpha-100)]"
       >
         <PixelAvatar seed={project.slug} size={20} />
-        <span className="min-w-0 flex-1 truncate font-medium tracking-[-0.02em]">
+        <span className="min-w-0 grow basis-20 truncate font-medium tracking-[-0.02em]">
           {project.name}
         </span>
         <span className="hidden w-[24%] truncate text-label text-muted-foreground @xl:block">
@@ -70,9 +71,10 @@ export function ProjectCard({
   // commit link can sit above it without being nested inside another anchor.
   return (
     <div className="card-interactive density-card row-focus relative flex h-full flex-col gap-4 rounded-lg bg-card p-4 shadow-border-small">
-      <div className="flex items-center gap-3">
+      {/* The state moves under the name when a narrow card or larger text would squeeze the name away. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <PixelAvatar seed={project.slug} size={32} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-20">
           <p className="truncate font-medium tracking-[-0.02em]">
             <Link href={href} className="after:absolute after:inset-0 after:content-['']">
               {project.name}

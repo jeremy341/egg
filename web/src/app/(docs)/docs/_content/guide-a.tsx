@@ -985,6 +985,9 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           ["Output directory", "Static sites only: the folder to serve.", "The root"],
           ["Port", "The port the app listens on. Unique on a server.", <C key="p">3000</C>],
           ["Health check path", "The path requested to decide the app is up. Starts with a slash. It is not on the New project form, so set it in Settings.", <C key="h">/</C>],
+          ["Answer timeout", "How long one request to the health check path may take, during a deploy and while the app runs. A slower answer counts as a failed check. 1 to 30 seconds.", "3 seconds"],
+          ["Check the running app", "How often Egg checks the running app: every 1, 2, 5, 10 or 15 minutes. The API takes any number of seconds from 60 to 900. How many failed checks in a row count as down is set under Alerts.", "On the server’s schedule, every 5 minutes"],
+          ["Deploy wait and pause between deploy checks", "How long a new release may take to answer before the deploy fails and the old release is put back (10 to 600 seconds), and how long to wait between tries while it starts (1 to 30 seconds, shorter than the wait). Both are under Build and run settings, then Health checks.", "45 seconds and 1 second"],
           ["Deploy automatically on push", "Build on every push to a branch of the repository.", "On"],
         ]}
       />
@@ -1042,8 +1045,9 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           The project is created with automatic deploys off, and the form says “The first deploy is manual, and
           automatic deploys start only after you confirm that first deploy works.” Nothing turns them on for you:
           tick <B>Deploy automatically on push</B> in Settings when the first manual deploy works. This option does
-          not import, take over or stop the copy that is already running, and Egg does not import a running service
-          yet. The container check still runs, and if your old process holds the port you stop it yourself first.
+          not import, take over or stop the copy that is already running. The container check still runs, and if your
+          old process holds the port you stop it yourself first. To move that copy into Egg instead, press{" "}
+          <B>Create and import the running app</B>, which appears when the running app is the only thing in the way.
         </li>
         <li>
           <B>The container check.</B> Once the name, server and port are valid, the form waits 600 milliseconds and
@@ -1115,6 +1119,39 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           ],
         ]}
       />
+      <H3 id="projects-submodules" />
+      <P>
+        When a repository has Git submodules, Egg fetches them before it builds, each at the commit the repository
+        pins, including submodules inside submodules. It fetches a submodule only from the same host as the
+        repository. Public submodules are fetched without signing in. For private ones, turn on{" "}
+        <strong>Fetch private submodules</strong> in the project’s settings: Egg then signs in to that host with the
+        project’s GitHub installation or Git connection, and never sends that token to another host. It is off by
+        default.
+      </P>
+      <List>
+        <li>
+          The address in <C>.gitmodules</C> may be relative (<C>../library.git</C>), <C>https</C>,{" "}
+          <C>git@host:owner/name.git</C> or <C>ssh://</C>. The SSH forms are fetched over HTTPS from the same host.
+        </li>
+        <li>A submodule on another host is not fetched. The build log says so, and its folder stays empty.</li>
+        <li>
+          With private submodules on, a same-host submodule that cannot be read fails the deployment. With it off,
+          the submodule is skipped with a warning and its folder stays empty.
+        </li>
+        <li>
+          The connection must be able to read each submodule’s repository: share it with the GitHub App, or give the
+          token access to it. A GitLab token needs <C>read_repository</C>.
+        </li>
+        <li>
+          At most 50 submodules, nested 5 deep. Only those inside or around the project’s root directory are
+          fetched, and <C>update = none</C> is skipped.
+        </li>
+        <li>
+          With private submodules on, anyone who can push to the repository can add a submodule that points at any
+          repository on the same host that the connection can read. Give the connection only the access it needs.
+        </li>
+        <li>A build on GitHub Actions uses the workflow’s own checkout, which this does not change.</li>
+      </List>
       <H3 id="projects-runtimes" />
       <Table
         caption="Runtimes"
@@ -1196,6 +1233,32 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         label="Set production resource limits"
         code={'PUT /api/v1/projects/{projectId}/resource-limits\n{"cpuCores":1.5,"memoryLimitMb":1024}'}
       />
+      <H3 id="projects-stop" />
+      <P>
+        Stop an app to take it offline without deleting anything. Open the project’s Settings, go to Access and
+        reliability and press Stop app, or use <C>egg ops stop</C> or the <C>stop</C> lifecycle action on the
+        current production deployment. The service is stopped and set not to start when the container boots. The
+        release, its address, variables, domains, settings and data stay, and so do scheduled jobs, previews and
+        other Compose services.
+      </P>
+      <List>
+        <li>
+          A stopped app is not checked and sends no alerts. Its status shows Stopped, a public status page shows
+          that the owner stopped it, and an alert that was open when you stopped it is closed without a message.
+        </li>
+        <li>
+          Only Start runs a stopped app again. A push to the production branch is skipped and the webhook answer says
+          so. A deploy hook call, an archive upload, Deploy, Redeploy, Instant rollback, Restart and the missed-push
+          deploy are refused with “This app is stopped. Press Start in its settings”, and their buttons are switched off
+          with that reason. A deploy that was already queued when the app was stopped fails with the same message
+          without touching the service. Previews of other branches still build, because they run as their own service.
+        </li>
+        <li>
+          Start app brings back the same release with the same settings. It works from the same Settings card,{" "}
+          <C>egg ops start</C> or the <C>start</C> lifecycle action. Stopping and starting are refused while a
+          production deployment is running.
+        </li>
+      </List>
       <H3 id="projects-docker" />
       <P>
         Native is the default, so your project deploys as a container only once your server passes the Docker
@@ -2075,7 +2138,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           title: "Follow it live",
           body: (
             <>
-              Tick <B>Refresh every 5s</B> to follow the log, so a “Live” marker appears and the page reads quietly
+              Tick <B>Refresh every 10s</B> to follow the log, so a “Live” marker appears and the page reads quietly
               in the background and adds only new lines at the bottom when older lines are on screen. Each refresh
               reads your container over SSH, so untick it when you stop watching, or press <B>Refresh</B> when you
               want to.
@@ -2133,7 +2196,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         ["Lines the API can be asked for", "1 to 1000", "Other numbers are clamped.", "app/api/projects/[id]/runtime-logs/route.ts"],
         ["Search text", "200 characters", "The rest is cut off.", "server/runtime-info.ts"],
         ["Reading the journal", "30 seconds", "“Could not read the logs from your container.” or a timeout message.", "server/runtime-info.ts"],
-        ["Automatic refresh", "Every 5 seconds", "Untick the box to stop.", "components/logs-view.tsx"],
+        ["Automatic refresh", "Every 10 seconds", "Untick the box to stop.", "components/logs-view.tsx"],
         ["Build log lines per deployment", "20,000", "“Further log output was dropped: this deployment reached its log limit.”", "server/deploy/logger.ts"],
         ["Length of one build log line", "4000 characters", "The rest of the line is cut off.", "server/deploy/logger.ts"],
         ["Build log lines loaded on a page", "1000", "A finished log shows its first 1000 lines.", "server/projects.ts"],
@@ -2820,9 +2883,11 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       <P>
         The payload needs a branch <C>ref</C> and a valid commit in <C>after</C>. <C>commits</C>,{" "}
         <C>head_commit</C> and <C>pusher</C> are optional. Tags and deleted branches are ignored. Automatic
-        deployments must already be enabled. The current Settings switch enables them only for GitHub-connected
-        projects. If <C>autoDeploy</C> is off, the route still returns <C>202</C> but queues no deployment. When
-        enabled, the production branch creates a production deployment, and other branches create previews.
+        deployments must already be on. A GitLab, Forgejo or Codeberg project turns them on by setting up its own
+        webhook, described below. A project added by a public Git address cannot turn them on yet, so this route
+        accepts its deliveries and queues nothing. If <C>autoDeploy</C> is off, the route still returns <C>202</C>{" "}
+        but queues no deployment. When enabled, the production branch creates a production deployment, and other
+        branches create previews.
       </P>
       <P>
         If the project has watch paths, Egg filters a push when the reported changed paths do not match. If the
@@ -2838,6 +2903,35 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         For a generic Git project, the worker clones anonymously but pins the build to the reported commit named by{" "}
         <C>after</C>. The branch can move before the worker starts and the deployment still uses that
         commit. The ordinary <C>/api/hooks/deploy/</C> URL cannot name a commit and builds the branch tip.
+      </P>
+      <H3 id="hooks-signed" />
+      <P>
+        A project imported from GitLab, Forgejo or Codeberg has its own webhook and does not need the <C>ndh_</C>{" "}
+        token. Open the project’s Settings, find the <B>Push Webhook</B> card for that host, and press{" "}
+        <B>Set up push deploys</B>. The card shows a URL and a secret, and the secret is shown once. Add a webhook in
+        the repository settings with both. GitLab sends the secret back in <C>X-Gitlab-Token</C>. Forgejo and
+        Codeberg sign the body with it, so keep the content type as JSON.
+      </P>
+      <P>
+        Setting it up turns <B>Deploy automatically on push</B> on. A delivery with a missing or wrong secret answers
+        401, and one for another repository queues nothing. Watch paths apply, except when the host lists only some
+        of the commits of a large push: Egg then deploys without filtering.
+      </P>
+      <H3 id="hooks-bitbucket" />
+      <P>
+        A project imported from Bitbucket Cloud has its own webhook and does not use the <C>ndh_</C> token. Open the
+        project’s Settings, <B>Bitbucket Push Webhook</B>, and press <B>Set up push deploys</B>. The card shows a URL
+        and a secret, and the secret is shown once. In Bitbucket, open the repository settings, then Webhooks, add a
+        webhook with that URL and secret, and keep the trigger on repository push.
+      </P>
+      <P>
+        Setting it up turns <B>Deploy automatically on push</B> on. Egg checks the <C>X-Hub-Signature</C> header
+        against the secret before it reads the body, and builds the commit each branch update names. Tags and deleted
+        branches are ignored. Bitbucket sends no list of changed files, so watch paths do not filter these pushes.
+      </P>
+      <P>
+        A processed request answers <C>202</C>. A missing or wrong signature answers 401, and a project with no
+        webhook set up answers 404.
       </P>
       <H3 id="hooks-reference" />
       <Callout tone="warning" title="Treat it like a password">
@@ -2856,6 +2950,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         ["Ordinary deploy-hook call during a deployment", "One per project at a time", "409 “A deployment is already running for this project.”", "server/hooks.ts"],
         ["Deploy-hook request body", "4 KB", "413 “That request is too large.”", "app/api/hooks/deploy/[token]/route.ts"],
         ["Push webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/push/[token]/route.ts"],
+        ["Project webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/[provider]/[projectId]/route.ts"],
+        ["Branches deployed by one Bitbucket push", "20", "The production branch is kept first; the rest are skipped.", "server/providers/project-webhook.ts"],
         ["Branch name", "Same rules as a project branch", "400 with the reason.", "server/hooks.ts"],
       ])}
       {wrong("hooks", [

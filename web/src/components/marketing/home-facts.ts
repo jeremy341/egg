@@ -75,11 +75,6 @@ export const DEPLOY_BOT_SCOPES: readonly string[] = [
 /** MCP tools named on the homepage. Each is a real tool on /api/mcp. */
 export const MCP_TOOLS_SHOWN = ["list_projects", "deploy_branch", "get_logs", "get_server_usage"] as const;
 
-/** The page view script tag, as the Analytics settings give it, for a placeholder origin and key. */
-export function analyticsSnippet(origin: string, key: string): string {
-  return `<script defer data-key="${key}" src="${origin}/api/analytics/script?key=${key}"></script>`;
-}
-
 /** A small count as a word, for running text ("the last five releases"). */
 export function numberWord(n: number): string {
   return ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"][n] ?? String(n);

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { count, eq } from "drizzle-orm";
 import { type LogLevel, type LogRange } from "@/lib/log-filter";
 import { audit } from "@/server/audit";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import {
   API_LIMITS,
   capLogResponse,
@@ -35,6 +35,8 @@ import { AUDIT_ENDPOINTS } from "@/server/api-v1-audit";
 import { CHANGES_FEED_ENDPOINTS } from "@/server/api-v1-changes-feed";
 import { REGISTRY_ENDPOINTS } from "@/server/api-v1-registry";
 import { LIFECYCLE_ENDPOINTS } from "@/server/api-v1-lifecycle";
+import { PROJECT_MOVE_ENDPOINTS } from "@/server/api-v1-project-move";
+import { PROJECT_IMPORT_ENDPOINTS } from "@/server/api-v1-project-import";
 import { JOBS_ENDPOINTS } from "@/server/api-v1-jobs";
 import { LOG_ENDPOINTS } from "@/server/api-v1-logs";
 import { GITHUB_ENDPOINTS } from "@/server/api-v1-github";
@@ -68,6 +70,7 @@ import { INSTANCE_FLAG_ENDPOINTS } from "@/server/api-v1-instance-flags";
 import { CRASH_EVENT_ENDPOINTS } from "@/server/api-v1-crash-events";
 import { INSTANCE_STATUS_ENDPOINTS } from "@/server/api-v1-instance-status";
 import { REGISTRY_CREDENTIAL_ENDPOINTS } from "@/server/api-v1-registry-credentials";
+import { DATABASE_ENDPOINTS } from "@/server/api-v1-databases";
 import { CONFIG_SECURITY_ENDPOINTS } from "@/server/api-v1-config-security";
 import { ALERT_RULE_ENDPOINTS } from "@/server/api-v1-alert-rules";
 import { NOTIFICATION_DESTINATION_ENDPOINTS } from "@/server/api-v1-notification-destinations";
@@ -100,7 +103,8 @@ export type { PublicDeployment, PublicProject } from "@/server/api-v1-models";
 
 export async function apiListProjects(p: Principal, limit = 100, cursor?: string) {
   requireScope(p, "projects:read");
-  const views = await projectViews(p.userId);
+  // Filtered before paging, so `items`, `total` and the cursor cannot describe other projects.
+  const views = (await projectViews(p.userId)).filter((v) => tokenAllowsProject(p, v.id));
   const latest = await Promise.all(views.map((v) => latestFor(p.userId, v)));
   // `projects` stays the whole list for callers written before pagination;
   // `items` is the page an MCP client asks for with limit + cursor.
@@ -224,7 +228,7 @@ export async function apiGetLogContext(
 
 export async function apiListDomains(p: Principal, limit = 100, cursor?: string) {
   requireScope(p, "domains:read");
-  const rows = await domainViews(p.userId);
+  const rows = (await domainViews(p.userId)).filter((d) => !d.projectId || tokenAllowsProject(p, d.projectId));
   // Same additive shape as the other lists: `domains` is unchanged, the page
   // lives in `items` alongside `total` and `nextCursor`.
   const domains = rows.map((d) => ({
@@ -483,6 +487,8 @@ export const ENDPOINTS: Endpoint[] = [
   ...CHANGES_FEED_ENDPOINTS,
   ...REGISTRY_ENDPOINTS,
   ...LIFECYCLE_ENDPOINTS,
+  ...PROJECT_MOVE_ENDPOINTS,
+  ...PROJECT_IMPORT_ENDPOINTS,
   ...JOBS_ENDPOINTS,
   ...LOG_ENDPOINTS,
   ...CRASH_REPORT_ENDPOINTS,
@@ -524,6 +530,7 @@ export const ENDPOINTS: Endpoint[] = [
   ...DEPLOY_ARCHIVE_ENDPOINTS,
   ...CRASH_EVENT_ENDPOINTS,
   ...INSTANCE_STATUS_ENDPOINTS,
+  ...DATABASE_ENDPOINTS,
 ];
 
 export function endpointById(id: string): Endpoint | undefined {

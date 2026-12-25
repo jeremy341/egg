@@ -6,19 +6,11 @@ import { isSafeBranch, isSafeSha, claimDelivery, releaseDelivery } from "@/serve
 import { changedPathsFromPush, anyPathWatched, watchPathsOf } from "@/server/github/watch-paths";
 import { HttpError, notFound } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
+import { APP_STOPPED_CODE, STOPPED_PUSH_NOTE } from "@/server/deploy/app-state";
 import { enqueueDeployment } from "@/server/projects";
 
 type Provider = "gitlab" | "gitea" | "forgejo" | "generic";
 type PathCommit = { added: string[]; removed: string[]; modified: string[] };
-
-export type GenericPushWebhookPayload = {
-  ref: string;
-  after: string;
-  deleted?: boolean;
-  commits?: Array<{ added?: string[]; removed?: string[]; modified?: string[] }>;
-  head_commit?: { message?: string; author?: { name?: string; username?: string } };
-  pusher?: string | { name?: string; username?: string; login?: string };
-};
 
 export type NormalizedPush = {
   provider: Provider;
@@ -141,6 +133,8 @@ export function normalizePushPayload(headers: Headers, rawPayload: unknown): Pus
   const commitResult = normalizeCommits(payload.commits);
   if (!commitResult.valid) return { handled: false, note: "invalid push payload" };
   const rawCommits = Array.isArray(payload.commits) ? payload.commits : [];
+  // GitLab, Gitea and Forgejo list only some commits of a large push, so its changed paths are unknown.
+  const cutShort = Number(payload.total_commits_count ?? payload.total_commits) > rawCommits.length;
   const headCommit = recordOf(payload.head_commit) ?? recordOf(rawCommits[rawCommits.length - 1]);
   const message = boundedString(headCommit?.message, MAX_MESSAGE_CHARS);
   const author = authorFrom(payload, headCommit);
@@ -155,7 +149,7 @@ export function normalizePushPayload(headers: Headers, rawPayload: unknown): Pus
       deleted: payload.deleted === true,
       commitMessage: message.value?.split(/\r?\n/, 1)[0]?.slice(0, 300) ?? null,
       author: author.author,
-      commits: commitResult.commits,
+      commits: cutShort ? undefined : commitResult.commits,
     },
   };
 }
@@ -181,27 +175,44 @@ export async function handlePushWebhook(
   if (!(await claimDelivery(eventHash))) return { handled: false, deployments: [], note: "duplicate delivery" };
 
   try {
-    if (!project.autoDeploy) return { handled: true, deployments: [] };
+    const { deployment, note } = await queuePush(project, push);
+    return { handled: true, deployments: deployment ? [deployment] : [], ...(note ? { note } : {}) };
+  } catch (error) {
+    try {
+      await releaseDelivery(eventHash);
+    } catch {}
+    throw error;
+  }
+}
 
-    const changed = changedPathsFromPush(push.commits);
-    const rules = watchPathsOf(project);
-    // Unknown change lists pass so a provider's truncated payload cannot suppress a required deployment.
-    if (rules && changed && !anyPathWatched(rules, changed)) {
-      return { handled: true, deployments: [], note: "skipped project with no watched path changes" };
-    }
+/** Queue the deployment one verified branch push asks for, or say why there is none. */
+export async function queuePush(
+  project: typeof schema.projects.$inferSelect,
+  push: Pick<NormalizedPush, "branch" | "sha" | "commitMessage" | "author" | "commits">
+): Promise<{ deployment?: string; note?: string }> {
+  if (!project.autoDeploy) return {};
+  // A production deploy would start an app its owner stopped, so a push does not.
+  if (project.stoppedAt && push.branch === project.productionBranch) return { note: STOPPED_PUSH_NOTE };
 
-    const duplicate = await db
-      .select({ id: schema.deployments.id })
-      .from(schema.deployments)
-      .where(and(
-        eq(schema.deployments.projectId, project.id),
-        eq(schema.deployments.branch, push.branch),
-        eq(schema.deployments.commitSha, push.sha),
-        inArray(schema.deployments.state, ["queued", "building", "deploying"])
-      ))
-      .get();
-    if (duplicate) return { handled: true, deployments: [] };
+  const changed = changedPathsFromPush(push.commits);
+  const rules = watchPathsOf(project);
+  // Unknown change lists pass so a provider's truncated payload cannot suppress a required deployment.
+  if (rules && changed && !anyPathWatched(rules, changed)) return { note: "skipped project with no watched path changes" };
 
+  const db = await getDb();
+  const duplicate = await db
+    .select({ id: schema.deployments.id })
+    .from(schema.deployments)
+    .where(and(
+      eq(schema.deployments.projectId, project.id),
+      eq(schema.deployments.branch, push.branch),
+      eq(schema.deployments.commitSha, push.sha),
+      inArray(schema.deployments.state, ["queued", "building", "deploying"])
+    ))
+    .get();
+  if (duplicate) return {};
+
+  try {
     const deployment = await enqueueDeployment(project, {
       env: push.branch === project.productionBranch ? "production" : "preview",
       source: "webhook",
@@ -210,13 +221,11 @@ export async function handlePushWebhook(
       commitMessage: push.commitMessage,
       author: push.author,
     });
-    return { handled: true, deployments: [deployment.id] };
+    return { deployment: deployment.id };
   } catch (error) {
-    if (isUniqueViolation(error)) return { handled: true, deployments: [] };
-    try {
-      await releaseDelivery(eventHash);
-    } catch {}
-    if (error instanceof HttpError && error.code === "maintenance") throw error;
+    if (isUniqueViolation(error)) return {};
+    // Stopped after the project was read: the same answer as above.
+    if (error instanceof HttpError && error.code === APP_STOPPED_CODE) return { note: STOPPED_PUSH_NOTE };
     throw error;
   }
 }

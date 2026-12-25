@@ -14,6 +14,7 @@ import {
 } from "@/server/builds/uploads";
 import { getDb, schema } from "@/server/db";
 import type { BuildResult } from "@/server/deploy/build";
+import { assertAppNotStopped } from "@/server/deploy/app-state";
 import { enqueueDeployment, getProjectForUser } from "@/server/projects";
 import { resolveRuntime, type RuntimeInput } from "@/server/deploy/runtime";
 import { HttpError } from "@/server/http";
@@ -82,6 +83,8 @@ export async function acceptArchiveUpload(a: {
   if (a.contentLength !== null && a.contentLength > maxBytes) {
     throw new HttpError(413, "That archive is too large.", "too_large");
   }
+  // Refused before the upload is read: an archive deploys to production, which would start an app its owner stopped.
+  await assertAppNotStopped(project.id);
 
   sweepUploads();
   const releaseSlot = reserveUploadSlot(project.id);

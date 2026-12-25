@@ -180,6 +180,25 @@ describe("list_env_vars", () => {
     expect(second).toMatchObject({ items: [{ key: "ZED", target: "production" }], total: 2, nextCursor: null });
     expect(second.env).toHaveLength(2);
   });
+
+  it("keeps its place when the last entry shown is deleted", async () => {
+    type Page = { items: { key: string }[]; nextCursor: string | null };
+    const first = (await call(owner.id, ["env:read"], "list_env_vars", { limit: 1 })) as Page;
+    await ctx.db.delete(schema.envVars).where(eq(schema.envVars.key, "ALPHA"));
+    const second = (await call(owner.id, ["env:read"], "list_env_vars", { limit: 1, cursor: first.nextCursor })) as Page;
+    expect(second.items).toMatchObject([{ key: "ZED" }]);
+  });
+
+  it("takes back its own cursor for the longest names", async () => {
+    type Page = { items: { key: string }[]; nextCursor: string | null };
+    for (const letter of ["B", "C"]) {
+      await setEnvVar(owner.id, projectId, { key: letter.repeat(100), value: SECRET_NEW, target: "preview" });
+    }
+    const list = (cursor?: string | null) =>
+      call(owner.id, ["env:read"], "list_env_vars", { limit: 1, ...(cursor ? { cursor } : {}) }) as Promise<Page>;
+    const second = await list((await list()).nextCursor);
+    expect((await list(second.nextCursor)).items).toMatchObject([{ key: "C".repeat(100) }]);
+  });
 });
 
 describe("add_env_vars", () => {

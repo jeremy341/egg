@@ -4,17 +4,19 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { access, chmod, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { createGzip } from "node:zlib";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { getDb, schema, withLockRetry, type Db } from "@/server/db";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
+import { S3Error, describeTarget, readS3Config, uploadFile, type S3Config } from "../../scripts/s3-lib.mjs";
 
 const HOUR_MS = 60 * 60 * 1000;
 const RUN_LOCK = "database-backup-run";
 const HISTORY_LIMIT = 100;
-const BACKUP_NAME = /^egg-\d{8}-\d{6}\.db\.gz$/;
+/** The only file names Egg writes and prunes; anything else in the folder is not ours. */
+export const BACKUP_NAME = /^egg-\d{8}-\d{6}\.db\.gz$/;
 const QUOTATION_MARKS = /[\p{Quotation_Mark}`]/u;
 const UNSUPPORTED_CHMOD_CODES = new Set(["ENOSYS", "ENOTSUP", "EOPNOTSUPP"]);
 
@@ -27,7 +29,54 @@ export type BackupStatus = {
   lastFailureAt: Date | null;
   ageHours: number | null;
   overdue: boolean;
+  /** The newest finished backup was saved here but did not get off this server. */
+  remoteFailed: boolean;
 };
+
+/** Where copies in S3-compatible storage stand. Holds no keys. */
+export type OffsiteStatus = {
+  /** BACKUP_S3_* settings are present, whether or not they are complete. */
+  configured: boolean;
+  /** What is wrong with the settings, naming the settings only. */
+  problem: string | null;
+  /** Host, bucket and folder. */
+  target: string | null;
+  lastUploadAt: Date | null;
+  lastUploadFile: string | null;
+};
+
+export function offsiteSettings() {
+  return readS3Config(process.env);
+}
+
+export async function offsiteStatus(): Promise<OffsiteStatus> {
+  const settings = offsiteSettings();
+  const db = await getDb();
+  const last = await db
+    .select({ at: schema.auditLog.at, file: schema.auditLog.target })
+    .from(schema.auditLog)
+    .where(and(eq(schema.auditLog.action, "backup.upload"), eq(schema.auditLog.level, "instance")))
+    .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
+    .limit(1)
+    .get();
+  return {
+    configured: settings !== null,
+    problem: settings && !settings.ok ? settings.problem : null,
+    target: settings?.ok ? describeTarget(settings.config) : null,
+    lastUploadAt: last?.at ?? null,
+    lastUploadFile: last?.file ?? null,
+  };
+}
+
+/** Copy one finished backup to S3. Null on success, otherwise a reason that is safe to store and show. */
+async function copyToS3(target: S3Config, name: string, filePath: string): Promise<string | null> {
+  try {
+    await uploadFile(target, name, filePath);
+    return null;
+  } catch (error) {
+    return error instanceof S3Error ? error.message : "The backup file could not be sent";
+  }
+}
 
 export function backupScheduleIntervalMs(): number {
   const hours = config().BACKUP_SCHEDULE_HOURS;
@@ -57,7 +106,8 @@ export async function backupStatus(now = new Date()): Promise<BackupStatus> {
   const ageHours = lastOkAt ? Math.max(0, (now.getTime() - lastOkAt.getTime()) / HOUR_MS) : null;
   const enabled = hours !== null;
   const overdue = enabled && (lastOkAt === null || now.getTime() - lastOkAt.getTime() > hours * HOUR_MS);
-  return { enabled, intervalHours: hours, lastOkAt, lastFailureAt, ageHours, overdue };
+  const remoteFailed = completed.find((run) => run.ok)?.remoteOk === false;
+  return { enabled, intervalHours: hours, lastOkAt, lastFailureAt, ageHours, overdue, remoteFailed };
 }
 
 /** Run a manual backup. A null result means another process already holds the run lease. */
@@ -103,6 +153,7 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
   let bytes = 0;
   let ok = false;
   let remoteOk = true;
+  let uploaded = false;
   let error: string | null = null;
   let rawPath: string | null = null;
   let gzipTempPath: string | null = null;
@@ -123,8 +174,7 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
 
   try {
     const settings = config();
-    const databasePath = localDatabasePath(settings.DATABASE_URL);
-    const backupDir = path.resolve(settings.BACKUP_DIR ?? path.join(path.dirname(databasePath), "backups"));
+    const backupDir = backupDirectory();
     assertSqlitePath(backupDir);
     await withLockRetry(() => db.update(schema.backupRuns).set({ file }).where(eq(schema.backupRuns.id, id)));
     await mkdir(backupDir, { recursive: true, mode: 0o700 });
@@ -151,13 +201,27 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
     await chmodIfSupported(backupPath, 0o600);
     ok = true;
 
+    const offServer: string[] = [];
     if (settings.BACKUP_REMOTE_HOOK) {
       try {
         await runRemoteHook(settings.BACKUP_REMOTE_HOOK, backupPath);
       } catch {
-        remoteOk = false;
-        error = "Remote backup hook failed";
+        offServer.push("Remote backup hook failed");
       }
+    }
+    // The hook and S3 are independent: one failing does not stop the other.
+    const s3 = offsiteSettings();
+    if (s3) {
+      const failure = s3.ok ? await copyToS3(s3.config, file, backupPath) : s3.problem;
+      if (failure === null) uploaded = true;
+      else {
+        offServer.push(`S3 upload failed: ${failure}`);
+        console.warn("Database backup S3 upload failed:", failure);
+      }
+    }
+    if (offServer.length > 0) {
+      remoteOk = false;
+      error = offServer.join("; ");
     }
 
     try {
@@ -181,6 +245,9 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
   if (ok) {
     await audit(actorId, "backup.run", file, { bytes, remoteOk }, { level: "instance" });
   }
+  if (uploaded) {
+    await audit(actorId, "backup.upload", file, { bytes }, { level: "instance" });
+  }
   if (!ok || !remoteOk || error === "Backup retention cleanup failed") {
     await audit(actorId, "backup.failed", file, { localOk: ok, remoteOk, error }, { level: "instance" });
   }
@@ -190,6 +257,13 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
 
 function failedResult(id: string, startedAt: Date, message: string): BackupRun {
   return { id, startedAt, finishedAt: new Date(), ok: false, remoteOk: false, file: null, bytes: 0, error: message };
+}
+
+/** Where backups are written: BACKUP_DIR, or a `backups` folder beside a local SQLite database. */
+export function backupDirectory(): string {
+  const settings = config();
+  const databasePath = localDatabasePath(settings.DATABASE_URL);
+  return path.resolve(settings.BACKUP_DIR ?? path.join(path.dirname(databasePath), "backups"));
 }
 
 function localDatabasePath(url: string): string {

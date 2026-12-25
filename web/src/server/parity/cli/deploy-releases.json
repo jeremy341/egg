@@ -23,10 +23,11 @@
   {
     "orchard": "deploy image set",
     "source": "deploy_release.go",
-    "status": "present",
+    "status": "partial",
     "egg": "deploy image set",
     "endpoint": "update_deployment_image",
     "orchardTool": "update_deployment_image",
+    "reason": "Egg saves the image reference but cannot deploy a prebuilt image yet, so there is no rollout to wait for.",
     "spec": {
       "summary": "Set the image reference used by an image-based deployment.",
       "args": ["id", "image"],

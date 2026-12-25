@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
-import { runMonitorPass } from "@/server/monitor";
+import { runScheduledDatabaseBackups } from "@/server/db-backup";
+import { HEALTH_TICK_MS, runHealthPass, runMonitorPass } from "@/server/monitor";
 import { runStatusProbes } from "@/server/nest-status";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
 import {
@@ -23,6 +24,9 @@ const STALE_AFTER_MS = 60_000;
  * workers claiming different jobs for the same project. */
 export async function claimNextJob(workerId: string): Promise<Job | null> {
   const db = await getDb();
+  // Polled every second. An UPDATE takes SQLite's write lock even when it matches nothing, so look first.
+  const queued = await db.select({ id: schema.jobs.id }).from(schema.jobs).where(eq(schema.jobs.state, "queued")).limit(1).get();
+  if (!queued) return null;
   const now = new Date();
   const claimed = await db
     .update(schema.jobs)
@@ -179,10 +183,19 @@ export async function runClaimedJob(job: Job, deps: PipelineDeps = defaultDeps()
     await db.update(schema.jobs).set({ state: "done" }).where(and(eq(schema.jobs.id, job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, lockOwner)));
   } catch (err) {
     try {
-      await db
+      const failed = await db
         .update(schema.jobs)
         .set({ state: "failed", error: String((err as Error)?.message ?? err).slice(0, 500) })
-        .where(and(eq(schema.jobs.id, job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, lockOwner)));
+        .where(and(eq(schema.jobs.id, job.id), eq(schema.jobs.state, "running"), eq(schema.jobs.lockedBy, lockOwner)))
+        .returning({ id: schema.jobs.id });
+      // The pipeline records its own failures. One that escapes it would otherwise leave the
+      // deployment unfinished for ever, with monitoring and deploy hooks waiting on it.
+      if (failed.length > 0) {
+        await db
+          .update(schema.deployments)
+          .set({ state: "error", error: "Egg hit an internal error while running this deployment. Deploy again.", finishedAt: new Date() })
+          .where(and(eq(schema.deployments.id, job.deploymentId), inArray(schema.deployments.state, ["queued", "building", "deploying"])));
+      }
     } catch (dbErr) {
       // The failure could not be recorded. Rethrow so the worker logs it and
       // the stale-lease flow takes over, instead of losing the job silently.
@@ -324,6 +337,21 @@ export function startWorker(options: {
         }, monitorMs)
       : null;
 
+  // Projects with their own check interval. Off together with the monitor.
+  let checkingHealth = false;
+  const healthTimer =
+    monitorMs > 0
+      ? setInterval(() => {
+          if (checkingHealth || stopped) return;
+          checkingHealth = true;
+          void runHealthPass(options.onError)
+            .catch(options.onError)
+            .finally(() => {
+              checkingHealth = false;
+            });
+        }, HEALTH_TICK_MS)
+      : null;
+
   const statusMs = options.statusMs ?? envIntervalMs(process.env.STATUS_PROBE_INTERVAL_MS, 60_000);
   let probing = false;
   const statusTimer =
@@ -345,7 +373,11 @@ export function startWorker(options: {
   const scheduleBackup = () => {
     if (backingUp || stopped) return;
     backingUp = true;
-    activeBackup = withMaintenanceLease("backup-schedule", () => runScheduledBackupIfDue(), 60_000, backupMs)
+    activeBackup = withMaintenanceLease("backup-schedule", async () => {
+      const run = await runScheduledBackupIfDue();
+      // Apps' own Postgres databases are copied on the same schedule, to the same storage.
+      if (run) await runScheduledDatabaseBackups();
+    }, 60_000, backupMs)
       .then(() => {})
       .catch((err) => {
         if (options.onError) {
@@ -375,6 +407,7 @@ export function startWorker(options: {
       clearInterval(interval);
       clearInterval(staleTimer);
       if (monitorTimer) clearInterval(monitorTimer);
+      if (healthTimer) clearInterval(healthTimer);
       if (statusTimer) clearInterval(statusTimer);
       if (backupTimer) clearInterval(backupTimer);
       await activeTick;

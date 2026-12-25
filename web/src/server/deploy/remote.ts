@@ -197,6 +197,8 @@ export function activateProduction(args: {
   unitFile?: string | null;
   /** Unit content to restore if changing to this release cannot restart. */
   restoreUnitFile?: string | null;
+  /** The container the live service runs, when switching away from a container. */
+  stopContainer?: string;
 }) {
   const link = currentLink(args.home, args.slug);
   const target = releaseDir(args.home, args.slug, args.releaseId);
@@ -240,6 +242,11 @@ export function activateProduction(args: {
     prepareEnv +
     `ln -sfn ${shellQuote(target)} ${shellQuote(link + ".new")}\n` +
     `mv -Tf ${shellQuote(link + ".new")} ${shellQuote(link)}\n` +
+    // A container can outlive the service that ran it and keep answering on the port. Stopped, not
+    // removed: the service restored after a failed restart starts it again.
+    (args.stopContainer
+      ? `systemctl stop ${shellQuote(args.unit)} >/dev/null 2>&1 || true\ndocker stop -- ${shellQuote(args.stopContainer)} >/dev/null 2>&1 || true\n`
+      : "") +
     `if ! systemctl restart ${shellQuote(args.unit)}; then\n` +
     `  if [ -n "$old_link" ]; then ln -sfn "$old_link" ${shellQuote(link + ".new")} && mv -Tf ${shellQuote(link + ".new")} ${shellQuote(link)}; else rm -f ${shellQuote(link)}; fi\n` +
     restoreEnvLink +
@@ -256,12 +263,38 @@ export function startUnit(unit: string) {
   return HEAD + `systemctl restart ${shellQuote(unit)}\necho "Started ${unit}"\n`;
 }
 
+/** Start a production service that may have been stopped on purpose, and let it start at boot again. */
+export function resumeUnit(unit: string) {
+  return `systemctl enable ${shellQuote(unit)} >/dev/null 2>&1 || true\n` + startUnit(unit);
+}
+
+/**
+ * Stop a production service and keep it stopped: disabling the unit stops a container reboot from starting it.
+ * The unit file, releases, variables and data stay. `container` is the app's own Docker container, which can
+ * outlive the `docker start -a` process systemd manages. reset-failed clears the exit status of the stop itself.
+ */
+export function stopUnit(unit: string, container?: string) {
+  return (
+    HEAD +
+    `systemctl stop ${shellQuote(unit)}\n` +
+    (container ? `docker stop ${shellQuote(container)} >/dev/null 2>&1 || true\n` : "") +
+    `systemctl disable ${shellQuote(unit)} >/dev/null 2>&1 || true\n` +
+    `systemctl reset-failed ${shellQuote(unit)} >/dev/null 2>&1 || true\n` +
+    `echo ${shellQuote(`Stopped ${unit}`)}\n`
+  );
+}
+
 /** Wait until the app answers on its port. Exit 0 healthy, 1 timed out, 2 crashed. */
 export function healthCheck(args: {
   unit: string;
   port: number;
   path: string;
+  /** How long to keep trying. */
   timeoutSeconds: number;
+  /** Pause between tries. */
+  intervalSeconds?: number;
+  /** How long one request may take. */
+  requestTimeoutSeconds?: number;
 }) {
   const path = args.path.startsWith("/") ? args.path : `/${args.path}`;
   return (
@@ -271,10 +304,10 @@ export function healthCheck(args: {
     `  state=$(systemctl is-active "$unit" 2>/dev/null || true)\n` +
     `  if [ "$state" = "failed" ]; then echo "Service crashed on start"; exit 2; fi\n` +
     `  if command -v curl >/dev/null 2>&1; then\n` +
-    `    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$port$path" || true)\n` +
+    `    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time ${Number(args.requestTimeoutSeconds ?? 3)} "http://127.0.0.1:$port$path" || true)\n` +
     `    case "$code" in [234]??) echo "Healthy: HTTP $code on port $port"; exit 0;; esac\n` +
     `  elif (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; then echo "Healthy: port $port is accepting connections"; exit 0; fi\n` +
-    `  sleep 1\n` +
+    `  sleep ${Number(args.intervalSeconds ?? 1)}\n` +
     `done\n` +
     `echo "No healthy response on port $port after ${Number(args.timeoutSeconds)}s"; exit 1\n`
   );
@@ -345,11 +378,14 @@ export function pruneReleases(
     `  n=\${f##*/}; id=\${n%.buildenv}\n` +
     `  if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && [[ "$building" != *" $id "* ]]; then rm -f -- "$f"; echo "Removed a leftover build variables file"; fi\n` +
     `done\n` +
-    // The resolved Compose forms of a pruned release go with it.
+    // The resolved Compose forms of a pruned release go with it. A kept or live release
+    // keeps its own: rolling back to it reads them.
+    `composekeep=" ${safeKeep.join(" ")} ${safeBuilding.join(" ")} "\n` +
+    `composelive=$(readlink -- ${shellQuote(currentLink(home, slug))} 2>/dev/null || true)\n` +
     `for f in ${shellQuote(`${projectDir(home, slug)}/incoming`)}/*.compose.yaml ${shellQuote(`${projectDir(home, slug)}/incoming`)}/*.compose.json; do\n` +
     `  [ -e "$f" ] || [ -L "$f" ] || continue\n` +
     `  n=\${f##*/}; id=\${n%.compose.*}\n` +
-    `  if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && [[ "$building" != *" $id "* ]]; then rm -f -- "$f"; fi\n` +
+    `  if [[ "$id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && [[ "$composekeep" != *" $id "* ]] && [[ "\${composelive##*/}" != "$id" ]]; then rm -f -- "$f"; fi\n` +
     `done\n` +
     (unitDir ? migrateEnvCall(home, slug, unitDir) : "") +
     pruneEnvFiles +
@@ -480,7 +516,7 @@ export function cleanupOwnedProject(args: { home: string; slug: string; units: s
     }).join("") +
     `systemctl daemon-reload || exit 45\n` +
     // Containers, images and networks this project's names own. Volumes stay, with the warning below.
-    (args.docker ? dockerTeardownLines(args.slug) : ``) +
+    (args.docker ? dockerTeardownLines(args.slug, args.scope) : ``) +
     `if [ -d "$d" ]; then rm -rf -- "$d/releases" "$d/incoming" "$d/env"; rm -f -- "$d/current" "$d/current.new" "$d/current.env" "$d/current.env.new";\n${removeManagedDownloadCache(folder)}fi\n` +
     `echo 'EGG_CLEANUP_WARNING: Shared application data was preserved. Remove it manually only after making a backup.'\n`;
 }
@@ -494,6 +530,8 @@ export function serviceStatus(args: {
   unit: string;
   port: number | null;
   path: string;
+  /** How long the request to the health path may take. */
+  requestTimeoutSeconds?: number;
   /** Optional generated Egg `current` link and its exact releases directory. */
   currentLink?: string;
   releaseRoot?: string;
@@ -526,7 +564,7 @@ export function serviceStatus(args: {
     `echo "EGG_RESULT=$(systemctl show "$unit" -p Result --value 2>/dev/null || true)"\n` +
     `echo "EGG_UPTIME=$(cut -d' ' -f1 /proc/uptime 2>/dev/null || true)"\n` +
     (args.port === null ? "" : `if command -v curl >/dev/null 2>&1; then\n` +
-    `  echo "EGG_HTTP=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time 3 "http://127.0.0.1:$port$path" || true)"\n` +
+    `  echo "EGG_HTTP=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' --max-time ${Number(args.requestTimeoutSeconds ?? 3)} "http://127.0.0.1:$port$path" || true)"\n` +
     `fi\n`) +
     releaseResult +
     // When the unit is failed, hand over a bounded final journal window so Egg
@@ -663,8 +701,18 @@ export function dockerUpdateLimitsCommand(a: {
 }
 
 /** Create the replacement container before removing the old one, so failed activation preserves the live app. */
-export function dockerActivationScript(a: { unit: string; container: string; candidate: string; create: string }) {
+export function dockerActivationScript(a: {
+  unit: string;
+  container: string;
+  candidate: string;
+  create: string;
+  /** Marked current as a native switch does (not for previews): scheduled jobs and status checks read the links. */
+  release?: { home: string; slug: string; releaseId: string };
+  /** Extra networks the new container joins before it starts, such as a linked database's. */
+  networks?: string[];
+}) {
   if (!DOCKER_NAME.test(a.container) || !DOCKER_NAME.test(a.candidate)) throw new Error("The container name is not valid.");
+  if ((a.networks ?? []).some((n) => !DOCKER_NAME.test(n))) throw new Error("A network name is not valid.");
   // dockerCreateCommand() shell-quotes every argument, so the flag is emitted as '--name', not --name.
   // Matching the unquoted form silently no-ops and stages the live container's name instead of the
   // candidate, which makes every activation fail. Match the quoted pair and fail closed if absent.
@@ -672,17 +720,32 @@ export function dockerActivationScript(a: { unit: string; container: string; can
   const candidateArg = `${shellQuote("--name")} ${shellQuote(a.candidate)}`;
   if (!a.create.includes(nameArg)) throw new Error("The create command does not stage a container name.");
   const createCandidate = a.create.replace(nameArg, candidateArg);
+  const point = (link: string, target: string) =>
+    `ln -sfn ${shellQuote(target)} ${shellQuote(`${link}.new`)}\nmv -Tf ${shellQuote(`${link}.new`)} ${shellQuote(link)}\n`;
+  const r = a.release;
+  const markCurrent = r
+    ? point(currentLink(r.home, r.slug), releaseDir(r.home, r.slug, r.releaseId)) +
+      point(currentEnvLink(r.home, r.slug), envFileOf(r.home, r.slug, r.releaseId))
+    : "";
   return (
     HEAD +
     `command -v docker >/dev/null 2>&1 || { echo "Docker is not available on this container." >&2; exit 1; }\n` +
+    // A switch that was interrupted can leave the candidate behind, and its name would block every later one.
+    `docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
     `if ! ${createCandidate} >/dev/null 2>&1; then\n` +
     `  echo "The image of this release could not create its container." >&2; exit 1;\n` +
     `fi\n` +
+    (a.networks ?? []).map((n) =>
+      `if ! docker network connect ${shellQuote(n)} ${shellQuote(a.candidate)} >/dev/null 2>&1; then\n` +
+      `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
+      `  echo ${shellQuote(`The app could not join the database network ${n}, so the old container was kept. Start the database, or unlink it, and deploy again.`)} >&2; exit 1;\n` +
+      `fi\n`).join("") +
     `docker rm -f -- ${shellQuote(a.container)} >/dev/null 2>&1 || true\n` +
     `if ! docker rename ${shellQuote(a.candidate)} ${shellQuote(a.container)} >/dev/null 2>&1; then\n` +
     `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
     `  echo "The new container could not be swapped in, so the old one was kept." >&2; exit 1;\n` +
     `fi\n` +
+    markCurrent +
     `systemctl restart ${shellQuote(a.unit)} || { echo "The service did not restart." >&2; exit 1; }\n` +
     `echo "Switched to the new container and restarted"\n`
   );

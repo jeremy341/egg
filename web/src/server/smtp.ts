@@ -20,8 +20,6 @@ export const smtpSettingsInput = z.object({
   secure: z.boolean(),
 }).strict();
 
-export type SmtpSettingsInput = z.output<typeof smtpSettingsInput>;
-
 /** Safe instance SMTP settings. The password itself is never part of this type. */
 export type SmtpSettings = {
   host: string;

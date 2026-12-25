@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { Server, utils, type Connection } from "ssh2";
 import { fingerprintOfPublicKey, generateEd25519Pair } from "@/server/ssh/keys";
+import { OWNER_FILE } from "@/server/test/orphans";
 
 /**
  * A tiny in-process SSH server that behaves like a Nest container: public key
@@ -112,7 +113,9 @@ export async function startMockSsh(opts: MockSshOptions): Promise<MockSsh> {
   } else {
     home = mkdtempSync(path.join(tmpdir(), "egg-home-")).replace(/\\/g, "/");
   }
-  runSync(home, "mkdir -p \"$HOME/.shims\"");
+  // Recorded so a later run can clear this home if this process dies before stop().
+  const owner = !opts.home && wslEnabled() ? ` && echo ${process.pid} > "$HOME/${OWNER_FILE}"` : "";
+  runSync(home, `mkdir -p "$HOME/.shims"${owner}`);
 
   const loadAllowed = async () => {
     const lines =

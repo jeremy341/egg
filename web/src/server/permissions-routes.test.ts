@@ -32,7 +32,7 @@ import { getCurrentUser } from "@/server/auth/current";
 import { createServer, withServerSession } from "@/server/servers";
 import { GET as getPermissionsRoute, PUT as putPermissionsRoute } from "@/app/api/servers/[id]/permissions/route";
 import { POST as removeOrphansRoute } from "@/app/api/servers/[id]/orphans/route";
-import { POST as openTerminal } from "@/app/api/projects/[id]/terminal/route";
+import { GET as activeTerminal, POST as openTerminal } from "@/app/api/projects/[id]/terminal/route";
 import { POST as sendInput } from "@/app/api/projects/[id]/terminal/[sessionId]/input/route";
 import { GET as list } from "@/app/api/projects/[id]/files/list/route";
 import { GET as read } from "@/app/api/projects/[id]/files/read/route";
@@ -406,6 +406,7 @@ describe("enforcement", () => {
 
   it("answers 404, not 403, for someone else's project, and the switch is per server", async () => {
     expect((await openTerminal(json("/x", "POST", {}), termCtx(kimProject))).status).toBe(404);
+    expect((await activeTerminal(json("/x", "GET"), termCtx(kimProject))).status).toBe(404);
     await setPermissions(sam.id, samOtherServer, { terminal: true });
     expect((await openTerminal(json("/x", "POST", {}), termCtx(samProject))).status).toBe(403);
     expect((await openTerminal(json("/x", "POST", {}), termCtx(samOtherProject))).status).toBe(201);

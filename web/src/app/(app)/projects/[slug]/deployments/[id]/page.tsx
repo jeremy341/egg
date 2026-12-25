@@ -224,7 +224,7 @@ async function Content({ params }: Props) {
       </section>
 
       {d.env === "production" && d.isCurrent && d.rawState === "ready" ? (
-        <DeploymentLifecycleCard deploymentId={d.id} />
+        <DeploymentLifecycleCard deploymentId={d.id} appStopped={Boolean(d.appStopped)} />
       ) : null}
 
       <BuildLogs

@@ -7,7 +7,7 @@ import { runDeployJob, type PipelineDeps } from "@/server/deploy/pipeline";
 import { createProject, deployBranch, type ProjectRow } from "@/server/projects";
 import { connectToServer, createServer, getServerForUser, type ServerRow } from "@/server/servers";
 import { NestSession } from "@/server/ssh/connection";
-import { brokenApp, fakeBuilder, freePort, containerReadyFacts, installFakeContainerBuild, installFakeSystemd, nodeApp, type FixtureFiles } from "@/server/test/fake-nest";
+import { brokenApp, fakeBuilder, freePort, containerReadyFacts, installFakeContainerBuild, installFakeSystemd, movePreviewPort, nodeApp, type FixtureFiles } from "@/server/test/fake-nest";
 import { useFreshDb } from "@/server/test/db";
 import { startMockSsh, type MockSsh } from "@/server/test/mock-ssh";
 
@@ -113,6 +113,7 @@ describe("a preview that fails its health check", () => {
   it("is stopped and its service file removed, not left restarting forever", async () => {
     files = brokenApp();
     const dep = await deployBranch(userId, project.id, "feature/broken");
+    await movePreviewPort(ctx.db, dep.id);
     await runDeployJob(dep.id, deps);
 
     const after = await row(dep.id);

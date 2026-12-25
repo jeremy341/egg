@@ -20,13 +20,13 @@ export const metadata = {
 const MEMBER_HEADLINE = {
   up: { text: "Answering", glyph: "bg-ready" },
   down: { text: "Not responding", glyph: "bg-[var(--status-error)]" },
-  unknown: { text: "No data yet", glyph: "bg-[var(--ds-gray-600)]" },
+  unknown: { text: "No data", glyph: "bg-[var(--ds-gray-600)]" },
 } as const;
 
 const MEMBER_DETAIL = {
   up: "The app is answering.",
   down: "The app has stopped answering.",
-  unknown: "Checks have not run for this app yet.",
+  unknown: "This app is not being checked right now.",
 } as const;
 
 const VALID_KEY = /^[A-Za-z0-9_-]{8,40}$/;

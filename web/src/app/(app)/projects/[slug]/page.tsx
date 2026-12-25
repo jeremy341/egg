@@ -10,6 +10,7 @@ import {
 } from "@phosphor-icons/react/dist/ssr";
 import { CommitLink } from "@/components/commit-link";
 import { DeployButton } from "@/components/deploy-button";
+import { APP_STOPPED_HINT } from "@/lib/app-stopped";
 import { RollbackButton } from "@/components/rollback-button";
 import { ProjectResources } from "@/components/project-resources";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
@@ -124,18 +125,18 @@ async function ProjectContent({ params }: Props) {
             )}
             {/* The deployment can be Ready while the app itself is not answering, so the monitor is named here. */}
             <Link
-              href={`/projects/${slug}/settings#alerts-heading`}
+              href={`/projects/${slug}/settings#${project.stoppedAt ? "power-heading" : "alerts-heading"}`}
               className="touch-target -my-2 inline-flex min-h-10 items-center rounded-sm underline-offset-4 hover:underline sm:min-h-6"
             >
               <span className="sr-only">{worker ? "Process monitor: " : "Uptime monitor: "}</span>
               <StatusIndicator
                 tone={MONITOR_VIEW[project.monitor].tone}
-                label={`${worker ? ({ up: "Running", down: "Not running", unknown: "Not checked yet" }[project.monitor]) : MONITOR_VIEW[project.monitor].label}${
+                label={project.stoppedAt ? "Stopped" : `${worker ? ({ up: "Running", down: "Not running", unknown: "Not checked yet" }[project.monitor]) : MONITOR_VIEW[project.monitor].label}${
                   project.monitor === "down" && project.monitorSince ? ` since ${project.monitorSince}` : ""
                 }`}
                 className="text-label"
               />
-              <span className="sr-only">. See the alert history.</span>
+              <span className="sr-only">{project.stoppedAt ? ". Start it in the settings." : ". See the alert history."}</span>
             </Link>
           </span>
         }
@@ -149,12 +150,13 @@ async function ProjectContent({ params }: Props) {
             >
               {project.repoUrl.startsWith("https://github.com/") ? <GithubLogoIcon aria-hidden="true" /> : <GitBranchIcon aria-hidden="true" />}
             </Button>
-            <RollbackButton targetId={rollbackTarget?.id ?? null} projectSlug={slug} />
+            <RollbackButton targetId={rollbackTarget?.id ?? null} projectSlug={slug} disabledReason={project.stoppedAt ? APP_STOPPED_HINT : undefined} />
             <DeployButton
               projectId={project.id}
               projectSlug={slug}
               label={live ? "Redeploy" : "Deploy"}
               variant={address ? "outline" : "default"}
+              disabledReason={project.stoppedAt ? APP_STOPPED_HINT : undefined}
             />
             {!worker && address ? (
               <Button
@@ -321,9 +323,8 @@ async function ProjectContent({ params }: Props) {
         </div>
       </section>
 
-      {live ? <ServiceCard projectId={project.id} workloadKind={project.workloadKind} /> : null}
+      {live ? <ServiceCard projectId={project.id} workloadKind={project.workloadKind} stopped={Boolean(project.stoppedAt)} /> : null}
       {live ? <ProjectResources points={metrics} /> : null}
-      {live ? <RightSizeCard suggestion={rightSize} /> : null}
       {live ? <RightSizeCard suggestion={rightSize} /> : null}
 
       <div className="grid gap-4 md:grid-cols-2">

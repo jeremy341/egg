@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { lstat, readdir, statfs } from "node:fs/promises";
-import { devNull } from "node:os";
 import { Readable, Transform } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { pipeline as pipelineStream } from "node:stream/promises";
@@ -18,7 +17,7 @@ import {
   type RuntimeSpec,
 } from "@/server/deploy/runtime";
 import { maskSecrets, secretNeedles } from "@/server/deploy/redact";
-import { genericGitEnvironment, validateGitVersion } from "@/server/providers/generic";
+import { genericGitEnvironment, GIT_NO_CONFIG, validateGitVersion } from "@/server/providers/generic";
 
 export type LogFn = (level: "info" | "warn" | "error", message: string) => void;
 
@@ -31,6 +30,8 @@ export type BuildRequest = {
     /** GitHub installation token for private repos. */
     token?: string | null;
     provider?: "github" | "generic";
+    /** The project allows signing in to fetch submodules. */
+    privateSubmodules?: boolean;
     branch: string;
     sha?: string | null;
   };
@@ -158,7 +159,7 @@ export function gitEnvironment(token?: string | null): NodeJS.ProcessEnv {
     if (!GIT_ENV_KEEP.test(key) || GIT_ENV_DROP.test(key)) delete env[key];
   }
   env.GIT_CONFIG_NOSYSTEM = "1";
-  env.GIT_CONFIG_GLOBAL = devNull;
+  env.GIT_CONFIG_GLOBAL = GIT_NO_CONFIG;
   env.GIT_TERMINAL_PROMPT = "0";
   env.GIT_ASKPASS = "echo";
   if (token) {
@@ -177,6 +178,24 @@ type RunOptions = {
   timeoutMs?: number;
   signal?: AbortSignal;
 };
+
+/**
+ * Kill a child and whatever it started. Git transfers over HTTP in a helper process that keeps the
+ * output pipes open, so killing only git would leave the run waiting until the server hangs up.
+ */
+function killProcessTree(child: ChildProcess) {
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    const killed = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 });
+    if (killed.status !== 0) child.kill("SIGKILL");
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    child.kill("SIGKILL");
+  }
+}
 
 /** Spawn a process, stream its output by line, and resolve with the exit code. */
 export function runBuildProcess(
@@ -197,17 +216,17 @@ export function runBuildProcess(
       env: opts.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      // Its own process group, so that killProcessTree can reach the helpers too.
+      detached: process.platform !== "win32",
     });
     let timedOut = false;
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           timedOut = true;
-          child.kill("SIGKILL");
+          killProcessTree(child);
         }, opts.timeoutMs)
       : undefined;
-    const abort = () => {
-      child.kill("SIGKILL");
-    };
+    const abort = () => killProcessTree(child);
     opts.signal?.addEventListener("abort", abort, { once: true });
     const removeAbort = () => opts.signal?.removeEventListener("abort", abort);
 
@@ -690,6 +709,11 @@ export const defaultSourceBuilder: Builder = async (req) => {
 
   try {
     const commit = await cloneSource(req, srcDir, log, line);
+    if (existsSync(path.join(srcDir, ".gitmodules"))) {
+      // Loaded here because that module builds on this one.
+      const { fetchCloneSubmodules } = await import("@/server/providers/submodules");
+      await fetchCloneSubmodules(req, srcDir, log);
+    }
 
     const appDir = resolveInside(srcDir, req.rootDir);
     if (!existsSync(appDir)) {

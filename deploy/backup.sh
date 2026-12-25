@@ -13,6 +13,8 @@
 #   BACKUP_KEEP  how many copies to keep      (default: 14)
 #   BACKUP_REMOTE_HOOK executable script to copy the new file off-server; called with its path as $1
 #   BACKUP_RCLONE_REMOTE rclone destination directory, used with rclone copyto when set
+#   BACKUP_S3_*  copy the new file to S3-compatible storage as well. These are also read from .env
+#                and web/.env.local; see docs/selfhost/README.md for the list.
 #   BACKUP_VERIFY=1  verify the new copy when node and web/node_modules are available
 #   EGG_SKIP_IF_MISSING=1  exit 0 instead of failing when there is no database yet
 #
@@ -209,6 +211,31 @@ if [ -n "${BACKUP_REMOTE_HOOK:-}" ] && [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
   exit 2
 fi
 
+# S3 copies run beside the hook or rclone, so one failing does not stop the other. The keys are read by
+# the upload script itself and are never put on a command line.
+s3_status=0
+s3_setting() {
+  eval "_s3=\${$1:-}"
+  [ -n "$_s3" ] || _s3=$(env_value "$1")
+  [ -n "$_s3" ] || _s3=$(local_env_value "$1")
+  [ -n "$_s3" ]
+}
+if s3_setting BACKUP_S3_ENDPOINT || s3_setting BACKUP_S3_BUCKET || s3_setting BACKUP_S3_ACCESS_KEY_ID || s3_setting BACKUP_S3_SECRET_ACCESS_KEY; then
+  if command -v node >/dev/null 2>&1 && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 18 ? 0 : 1)' 2>/dev/null; then
+    node "$ROOT/web/scripts/backup-s3.mjs" put "$backup_file" || s3_status=$?
+  elif command -v docker >/dev/null 2>&1 && [ -f "$ROOT/compose.yaml" ] \
+    && [ -n "$(cd "$ROOT" && docker compose ps -q app 2>/dev/null)" ]; then
+    # No Node here: the app container has it, and has the settings from .env.
+    (cd "$ROOT" && docker compose exec -T app node scripts/backup-s3.mjs put --stdin "$(basename "$backup_file")") < "$backup_file" || s3_status=$?
+  else
+    echo "BACKUP_S3_ settings are present, but neither Node.js 18 or newer nor a running app container is available." >&2
+    s3_status=127
+  fi
+  if [ "$s3_status" != 0 ]; then
+    echo "S3 copy failed (exit $s3_status); local backup kept at $final." >&2
+  fi
+fi
+
 if [ -n "${BACKUP_REMOTE_HOOK:-}" ]; then
   remote_hook=$BACKUP_REMOTE_HOOK
   case "$remote_hook" in
@@ -240,6 +267,9 @@ elif [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
     exit "$remote_status"
   fi
 fi
+
+# As with the hook and rclone, a failed copy stops here: nothing local is pruned.
+[ "$s3_status" = 0 ] || exit "$s3_status"
 
 # Keep the newest $KEEP copies. The timestamp (then pid/nanoseconds) in the name
 # sorts oldest to newest. Names are egg-<UTCstamp>-<pid>-<nanos>.db.gz; the

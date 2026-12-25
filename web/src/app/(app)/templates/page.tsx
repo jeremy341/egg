@@ -1,5 +1,4 @@
 import { PageHeader } from "@/components/page-header";
-import { runtimeLabel } from "@/components/hosting-options";
 import { TemplatesView } from "@/components/templates-view";
 import { buildTemplateProjectInput } from "@/server/api-v1-templates";
 import { requireUser } from "@/server/auth/current";
@@ -28,7 +27,7 @@ export default async function TemplatesPage() {
     slug: template.slug,
     name: template.name,
     description: template.description,
-    runtimeName: runtimeLabel(template.runtime),
+    runtime: template.runtime,
     ...sourceOf(template),
     // The same mapping the API uses; createProject validates it again when it is sent.
     project: buildTemplateProjectInput({ template: template.slug, serverId: "" }),

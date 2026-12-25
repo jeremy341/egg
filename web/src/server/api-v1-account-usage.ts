@@ -1,4 +1,4 @@
-import { and, asc, avg, count, eq, gte, lte, max } from "drizzle-orm";
+import { and, asc, avg, count, eq, gte, inArray, lte, max } from "drizzle-orm";
 import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { endpoint, type Endpoint } from "@/server/api-v1-kit";
@@ -58,11 +58,13 @@ export async function apiGetAccountUsage(p: Principal, window: UsageWindow) {
   const requestedSince = new Date(now.getTime() - requestedWindowHours * 3_600_000);
   const sampleSince = new Date(now.getTime() - sampleCoverageHours * 3_600_000);
   const db = await getDb();
+  // A token limited to selected projects counts only those. Server peaks are whole-container figures.
+  const selected = p.projectIds?.length ? inArray(schema.projects.id, p.projectIds) : undefined;
 
   const projects = await db
     .select({ projectId: schema.projects.id, slug: schema.projects.slug })
     .from(schema.projects)
-    .where(eq(schema.projects.userId, p.userId))
+    .where(and(eq(schema.projects.userId, p.userId), selected))
     .orderBy(asc(schema.projects.slug))
     .all();
 
@@ -79,6 +81,7 @@ export async function apiGetAccountUsage(p: Principal, window: UsageWindow) {
     .innerJoin(schema.projects, eq(schema.projects.id, schema.projectSamples.projectId))
     .where(and(
       eq(schema.projects.userId, p.userId),
+      selected,
       gte(schema.projectSamples.at, sampleSince),
       lte(schema.projectSamples.at, now),
     ))
@@ -92,6 +95,7 @@ export async function apiGetAccountUsage(p: Principal, window: UsageWindow) {
     .innerJoin(schema.projects, eq(schema.projects.id, schema.deployments.projectId))
     .where(and(
       eq(schema.projects.userId, p.userId),
+      selected,
       gte(schema.deployments.createdAt, requestedSince),
       lte(schema.deployments.createdAt, now),
     ))

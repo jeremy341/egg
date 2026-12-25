@@ -1,12 +1,11 @@
 /**
  * The memory limit of a build, per server. Builds run on the Nest container, never on
- * Egg's machine, and a standard Nest container is happy with 2 GB. Some Nest servers
- * can request more, so the owner can change it on the Container page. This file has no server code, so the page can use it too.
+ * Egg's machine. Some Nest servers can request more, so the owner can change it on the
+ * Container page. This file has no server code, so the page can use it too.
  */
-export const DEFAULT_BUILD_MEMORY_MB = 2048;
 /**
  * The build memory a new server starts with. Builds on the Nest container run beside the
- * running app, so they start smaller than the general default above.
+ * running app, so they start small.
  */
 export const DEFAULT_CONTAINER_BUILD_MEMORY_MB = 512;
 /** Memory a container keeps for the running app and the system: a build cap never reaches into it. */

@@ -119,6 +119,12 @@ export function TopBar() {
               <DropdownMenuItem render={<Link href="/new" />}>
                 Project
               </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href="/new?from=image" />}>
+                Container image
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href="/databases" />}>
+                Database
+              </DropdownMenuItem>
               <DropdownMenuItem render={<Link href="/domains" />}>
                 Domain
               </DropdownMenuItem>

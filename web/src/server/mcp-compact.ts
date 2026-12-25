@@ -25,6 +25,18 @@ export function capOutput(untrusted: boolean, payload: string, limit = COMPACT_O
   return framed + TRUNCATED_NOTE;
 }
 
+/**
+ * A list answer also carries the whole list under its older name. When that would push the answer
+ * past the cap, send the page alone, so the cut cannot take `nextCursor` with it.
+ */
+function pageAlone(untrusted: boolean, payload: string): string {
+  if (frameOutput(untrusted, payload).length <= COMPACT_OUTPUT_LIMIT) return payload;
+  const data = JSON.parse(payload) as Record<string, unknown> | null;
+  if (!Array.isArray(data?.items) || !("nextCursor" in data)) return payload;
+  const page = Object.entries(data).filter(([key, value]) => key === "items" || !Array.isArray(value));
+  return JSON.stringify(Object.fromEntries(page), null, 2);
+}
+
 // ------------------------------------------------------------ the three tools
 
 const searchArgs = z
@@ -174,7 +186,8 @@ async function callCompactTool(p: Principal, name: string, args: unknown, view: 
       };
     }
     const outcome = await runEndpoint(p, ep, parsed.data.arguments ?? {});
-    return { result: text(outcome.payload, outcome.isError, ep.untrusted) };
+    const payload = outcome.isError ? outcome.payload : pageAlone(ep.untrusted, outcome.payload);
+    return { result: text(payload, outcome.isError, ep.untrusted) };
   }
 
   return { result: null };

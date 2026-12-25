@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_projects_test_token_123456";
 const URL_BASE = "https://egg.example.com";
@@ -75,8 +76,9 @@ describe("projects purge", () => {
     expect(result.err).toBe("");
     expect(result.calls).toEqual([
       { method: "GET", path: "/api/v1/projects", search: "", body: undefined },
-      { method: "DELETE", path: "/api/v1/projects/p_1", search: "?removeFromServer=true", body: undefined },
+      { method: "DELETE", path: "/api/v1/projects/p_1", search: "?removeFromServer=true", body: { confirmName: "My app" } },
     ]);
+    expect(refusal(result.calls[1])).toBeNull();
   });
 
   it("rejects missing or incorrect confirmation before deleting", async () => {

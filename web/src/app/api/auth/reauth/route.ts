@@ -1,13 +1,14 @@
 import { connection, NextResponse, type NextRequest } from "next/server";
 import { createAuthRequest } from "@/server/auth/hackclub";
 import { createOidcAuthRequest } from "@/server/auth/oidc";
-import { passwordCredential } from "@/server/auth/password-signin";
+import { hasPasskey, passkeysAvailable } from "@/server/auth/passkey";
+import { reauthMethod } from "@/server/auth/reauth";
 import { SESSION_COOKIE, markFreshAuth, userForSessionToken } from "@/server/auth/session";
 import { oauthCookieOptions, oauthStateCookieName } from "@/server/auth/oauth-cookie";
 import { safeNextPath } from "@/server/auth/redirect";
 import { sha256Hex } from "@/server/crypto";
 import { throttleSignIn } from "@/server/auth/throttle";
-import { config, emailCodeSigninEnabled, hackClubConfigured, oidcConfigured } from "@/server/config";
+import { config } from "@/server/config";
 
 /** Reauthentication callbacks must confirm the same account before refreshing the session. */
 export async function GET(req: NextRequest) {
@@ -21,27 +22,29 @@ export async function GET(req: NextRequest) {
   // Only same-site relative paths, so this cannot send people elsewhere.
   const next = safeNextPath(req.nextUrl.searchParams.get("next"));
 
-  const toPassword = () => {
+  const toPage = () => {
     const url = new URL("/account/confirm", home);
     url.searchParams.set("next", next);
     return NextResponse.redirect(url, 303);
   };
-  const notConfigured = () => NextResponse.redirect(new URL("/account?reauth=not_configured", home), 303);
   const state = (s: string, v: string, extra: Record<string, string> = {}) =>
     JSON.stringify({ s, v, p: "reauth", n: next, r: sha256Hex(token), ...extra });
 
-  const id = user.hackClubId;
-  if (id.startsWith("pw:")) return toPassword();
-  if (id.startsWith("local:")) return toPassword();
-
-  if (id.startsWith("em:")) {
-    // The confirmation page offers the code (when email sign-in is set up here) and the password (when one is on).
-    if (emailCodeSigninEnabled() || (await passwordCredential(user.id))) return toPassword();
-    return notConfigured();
+  // Someone with a passkey chooses on the confirmation page; `method=account` goes straight to their usual sign-in.
+  if (req.nextUrl.searchParams.get("method") !== "account" && passkeysAvailable() && (await hasPasskey(user.id))) {
+    return toPage();
   }
 
-  if (id.startsWith("oidc:")) {
-    if (!oidcConfigured()) return (await passwordCredential(user.id)) ? toPassword() : notConfigured();
+  const method = await reauthMethod(user);
+  if (method === "page") return toPage();
+  if (method === "none") return NextResponse.redirect(new URL("/account?reauth=not_configured", home), 303);
+
+  if (method === "dev") {
+    await markFreshAuth(token);
+    return NextResponse.redirect(new URL(next, home), 303);
+  }
+
+  if (method === "oidc") {
     try {
       const auth = await createOidcAuthRequest({ confirm: true });
       const res = NextResponse.redirect(auth.url, 303);
@@ -51,15 +54,6 @@ export async function GET(req: NextRequest) {
       console.error("OpenID Connect confirmation could not start", err);
       return NextResponse.redirect(new URL("/account?reauth=provider_unreachable", home), 303);
     }
-  }
-
-  if (!hackClubConfigured()) {
-    // Development sign-in has no outside provider to confirm, so it remains skipped outside production.
-    if (config().DEV_LOGIN && process.env.NODE_ENV !== "production") {
-      await markFreshAuth(token);
-      return NextResponse.redirect(new URL(next, home), 303);
-    }
-    return (await passwordCredential(user.id)) ? toPassword() : notConfigured();
   }
 
   const auth = createAuthRequest();

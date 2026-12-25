@@ -68,6 +68,12 @@ export function Alert({
   className?: string
 }) {
   const { frame, icon, Icon } = TONES[tone]
+  const body = (
+    <>
+      {title ? <div className="font-medium">{title}</div> : null}
+      {children ? <div className={cn(title ? "mt-0.5" : undefined)}>{children}</div> : null}
+    </>
+  )
   return (
     <div
       data-slot="alert"
@@ -76,11 +82,15 @@ export function Alert({
       className={cn("flex gap-3 rounded-lg p-4 text-foreground", frame, className)}
     >
       <Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", icon)} />
-      <div className="min-w-0 flex-1">
-        {title ? <div className="font-medium">{title}</div> : null}
-        {children ? <div className={cn(title ? "mt-0.5" : undefined)}>{children}</div> : null}
-      </div>
-      {action ? <div className="shrink-0">{action}</div> : null}
+      {action ? (
+        // The action moves under the message when both do not fit, instead of squeezing the words away.
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-3">
+          <div className="min-w-0 grow basis-40">{body}</div>
+          <div className="max-w-full shrink-0">{action}</div>
+        </div>
+      ) : (
+        <div className="min-w-0 flex-1">{body}</div>
+      )}
     </div>
   )
 }

@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { LocalDateTime } from "@/components/local-time";
 import { PageHeader } from "@/components/page-header";
 import { Label } from "@/components/settings-ui";
 import { StatusIndicator } from "@/components/status-dot";
@@ -25,6 +26,8 @@ function localDate(value: string | null): string {
   const d = new Date(value);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
+
+const subscribeNone = () => () => {};
 
 const CARD = "overflow-hidden rounded-lg bg-card shadow-border-small";
 
@@ -75,13 +78,27 @@ function QueueCard({
   );
 }
 
-export function AdminDashboard({ initial, checklist }: { initial: Overview; checklist?: React.ReactNode }) {
+export function AdminDashboard({
+  initial,
+  checklist,
+  status,
+}: {
+  initial: Overview;
+  checklist?: React.ReactNode;
+  /** Server-rendered health and recovery cards, shown under the title and the checklist. */
+  status?: React.ReactNode;
+}) {
   const router = useRouter();
   const [overview, setOverview] = useState(initial);
   const [enabled, setEnabled] = useState(initial.maintenance.enabled);
   const [message, setMessage] = useState(initial.maintenance.message);
-  const [startsAt, setStartsAt] = useState(localDate(initial.maintenance.startsAt));
-  const [endsAt, setEndsAt] = useState(localDate(initial.maintenance.endsAt));
+  // The fields hold times in the browser's zone, which the server does not know: they are filled once
+  // the page is in the browser. Null means the field still shows the saved time.
+  const inBrowser = useSyncExternalStore(subscribeNone, () => true, () => false);
+  const [startsEdit, setStartsAt] = useState<string | null>(null);
+  const [endsEdit, setEndsAt] = useState<string | null>(null);
+  const startsAt = startsEdit ?? (inBrowser ? localDate(initial.maintenance.startsAt) : "");
+  const endsAt = endsEdit ?? (inBrowser ? localDate(initial.maintenance.endsAt) : "");
   /** Which request is running, so only the button that started it shows the loader. */
   const [pending, setPending] = useState<"refresh" | "save" | null>(null);
   const busy = pending !== null;
@@ -149,6 +166,8 @@ export function AdminDashboard({ initial, checklist }: { initial: Overview; chec
       />
 
       {checklist}
+
+      {status}
 
       <dl className="grid grid-cols-3 gap-4">
         {totals.map(([label, value]) => (
@@ -311,9 +330,7 @@ export function AdminDashboard({ initial, checklist }: { initial: Overview; chec
             {overview.events.map((event) => (
               <li key={event.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5">
                 <span>{event.label}</span>
-                <time dateTime={event.at} className="tabular font-mono text-caption font-normal text-muted-foreground">
-                  {new Date(event.at).toLocaleString()}
-                </time>
+                <LocalDateTime iso={event.at} className="tabular font-mono text-caption font-normal text-muted-foreground" />
               </li>
             ))}
           </ul>

@@ -292,6 +292,13 @@ describe("storage", () => {
     expect(Object.keys(s).sort()).toEqual(["checkedFrom", "intervalSeconds", "lastCheckAt", "official", "overall", "targets", "windowDays"]);
   });
 
+  it("reads each target's checks by their time, not by the order they were stored in", async () => {
+    const t = (min: number) => new Date(now.getTime() - min * MIN);
+    await ctx.db.insert(schema.statusProbes).values([row("nest-app", t(1), true, 250), row("nest-app", t(3), false, null), row("nest-app", t(2), false, null)]);
+    const s = await buildNestStatus(now, { official: async () => ({ available: false, readAt: now.toISOString() }) });
+    expect(s.targets[1]).toMatchObject({ state: "up", latencyMs: 250, checkedAt: t(1).toISOString() });
+  });
+
   it("calls a target unknown when its newest check is stale", async () => {
     await ctx.db.insert(schema.statusProbes).values(row("nest-site", new Date(now.getTime() - 30 * MIN)));
     const s = await buildNestStatus(now, { official: async () => ({ available: false, readAt: now.toISOString() }) });

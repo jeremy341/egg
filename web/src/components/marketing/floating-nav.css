@@ -215,8 +215,8 @@ body:has(.egg-sec) {
   transition: none;
 }
 
-/* On the homepage the bar scrolls away, so it keeps the hero's colour and one hairline at every moment it is seen. */
-body:has(.egg-home) header[class],
+/* On the security page the bar scrolls away too, so it keeps the page colour and one hairline at every moment it is
+   seen. (On the homepage it is clear over the hero's field: see home.css.) */
 body:has(.egg-sec) header[class] {
   background-color: var(--eg-surface);
   box-shadow: 0 1px 0 var(--eg-rule);

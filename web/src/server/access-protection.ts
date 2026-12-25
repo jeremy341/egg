@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { config } from "@/server/config";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/server/db";
 import { getProjectForUser } from "@/server/projects";
 import { HttpError } from "@/server/http";
@@ -28,6 +28,12 @@ export const accessSettingsInput = z.object({
 }).strict();
 export type AccessSettingsView = { mode: "open" | "password" | "sign_in" | "basic-auth"; excludedPaths: string[]; passwordSet: boolean };
 
+/** The first row of a raw query, or undefined. Drizzle's db.get() throws on an empty result. */
+export async function firstRow<T>(db: Awaited<ReturnType<typeof getDb>>, query: SQL): Promise<T | undefined> {
+  const rows = await db.all<T>(query);
+  return rows[0];
+}
+
 export async function ensureAccessProtectionTable() {
   const db = await getDb();
   await db.run(sql`CREATE TABLE IF NOT EXISTS project_access_protection (
@@ -53,7 +59,7 @@ export function parseStoredAccessProtection(configJson: string): AccessProtectio
 /** Publicly safe mode lookup used only by the Egg sign-in callback. */
 export async function getProjectAccessMode(projectId: string): Promise<AccessSettingsView["mode"]> {
   const db = await ensureAccessProtectionTable();
-  const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${projectId}`);
+  const row = await firstRow<{ config_json: string }>(db, sql`SELECT config_json FROM project_access_protection WHERE project_id = ${projectId}`);
   if (!row) return "open";
   const stored = parseStoredAccessProtection(row.config_json);
   return stored.mode === "off" ? "open" : stored.mode === "egg" ? "sign_in" : stored.mode;
@@ -63,7 +69,7 @@ export async function getProjectAccessMode(projectId: string): Promise<AccessSet
 export async function getAccessSettings(userId: string, projectId: string): Promise<AccessSettingsView> {
   const project = await getProjectForUser(userId, projectId);
   const db = await ensureAccessProtectionTable();
-  const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${project.id}`);
+  const row = await firstRow<{ config_json: string }>(db, sql`SELECT config_json FROM project_access_protection WHERE project_id = ${project.id}`);
   if (!row) return { mode: "open", excludedPaths: [], passwordSet: false };
   const settings = parseStoredAccessProtection(row.config_json);
   return {
@@ -73,31 +79,20 @@ export async function getAccessSettings(userId: string, projectId: string): Prom
   };
 }
 
-/** Validate and persist project access settings, hashing new passwords before storage. */
+/**
+ * Save the access setting. Nothing checks a visitor before a request reaches an
+ * app, so only "open" may be saved: accepting a password would promise privacy
+ * the site does not have.
+ */
 export async function saveAccessSettings(userId: string, projectId: string, raw: unknown): Promise<AccessSettingsView> {
   const input = accessSettingsInput.safeParse(raw);
   if (!input.success) throw new HttpError(400, input.error.issues[0]?.message ?? "Invalid access settings", "validation");
   const project = await getProjectForUser(userId, projectId);
+  if (input.data.mode !== "open") {
+    throw new HttpError(400, "Egg cannot protect apps yet: nothing checks visitors, so the site would stay public.", "validation");
+  }
   const db = await ensureAccessProtectionTable();
-  const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${project.id}`);
-  const previous = row ? parseStoredAccessProtection(row.config_json) : null;
-  let passwordHash: string | undefined;
-  if (input.data.mode === "password") {
-    if (input.data.password) passwordHash = await hashAccessPassword(input.data.password);
-    else if (previous && "passwordHash" in previous) passwordHash = previous.passwordHash;
-  }
-  let next: AccessProtectionConfig;
-  if (input.data.mode === "open") next = { mode: "off", excludedPaths: input.data.excludedPaths };
-  else if (input.data.mode === "sign_in") next = { mode: "egg", excludedPaths: input.data.excludedPaths };
-  else if (input.data.mode === "password") {
-    if (!passwordHash) throw new HttpError(400, "Set a password for shared-password mode.", "validation");
-    next = { mode: "password", passwordHash, excludedPaths: input.data.excludedPaths };
-  }
-  else {
-    if (!previous || previous.mode !== "basic-auth") throw new HttpError(400, "Basic authentication requires server-side username credentials.", "validation");
-    next = { ...previous, excludedPaths: input.data.excludedPaths };
-  }
-  const serialized = JSON.stringify(next);
+  const serialized = JSON.stringify({ mode: "off", excludedPaths: input.data.excludedPaths } satisfies AccessProtectionConfig);
   await db.run(sql`INSERT INTO project_access_protection(project_id, config_json, updated_at)
     VALUES (${project.id}, ${serialized}, ${new Date().toISOString()})
     ON CONFLICT(project_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at`);

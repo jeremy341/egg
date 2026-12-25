@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRightIcon, HardDrivesIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
+import { runtimeLabel } from "@/components/hosting-options";
 import { filterTemplates } from "@/components/template-choices";
 import {
   TemplateDeployForm,
@@ -23,7 +24,8 @@ export function TemplatesView({
   servers,
   projects,
 }: {
-  templates: TemplateCard[];
+  /** Raw runtime ids: the labels come from client code, so the server page cannot make them. */
+  templates: (Omit<TemplateCard, "runtimeName"> & { runtime: string })[];
   servers: TemplateServer[];
   projects: ExistingProject[];
 }) {
@@ -33,7 +35,8 @@ export function TemplatesView({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const shown = filterTemplates(templates, query);
+  const cards: TemplateCard[] = templates.map((t) => ({ ...t, runtimeName: runtimeLabel(t.runtime) }));
+  const shown = filterTemplates(cards, query);
 
   return (
     <>

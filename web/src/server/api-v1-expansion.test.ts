@@ -483,6 +483,7 @@ const SSH_IDS = [
   "create_job",
   "delete_job",
   "diagnose_deployment",
+  "find_running_app",
   "get_container_inventory",
   "get_deployment_logs",
   "get_deployment_volumes",
@@ -505,6 +506,7 @@ const SSH_IDS = [
   "list_containers",
   "list_job_runs",
   "list_project_containers",
+  "plan_app_import",
   "replace_job_steps",
   "replay_notification_channel",
   "run_job",
@@ -513,6 +515,14 @@ const SSH_IDS = [
   "test_notification_channel",
   "update_deployment_resources",
   "update_job",
+  "backup_database",
+  "create_database",
+  "delete_database",
+  "list_database_backups",
+  "restore_database",
+  "start_database",
+  "stop_database",
+  "update_database",
 ];
 
 describe("the endpoint list", () => {

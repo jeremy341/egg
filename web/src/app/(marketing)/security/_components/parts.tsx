@@ -73,11 +73,6 @@ export function Section({ id, title, children }: { id: string; title: string; ch
   );
 }
 
-/** A smaller heading inside a section. */
-export function Sub({ children }: { children: ReactNode }) {
-  return <h3 className="mt-4 font-pixel text-[1.25rem] leading-[1.875rem] font-medium text-foreground">{children}</h3>;
-}
-
 /** Inline code: a file name, a path, a service name. It may break anywhere so it never pushes the page wide. */
 export function Code({ children }: { children: ReactNode }) {
   return (
@@ -90,11 +85,6 @@ export function Code({ children }: { children: ReactNode }) {
 /** A plain bulleted list. */
 export function Points({ children }: { children: ReactNode }) {
   return <ul className="m-0 flex list-[square] flex-col gap-2.5 pl-5 marker:text-subtle-foreground">{children}</ul>;
-}
-
-/** A numbered list, for steps that happen in order. */
-export function Steps({ children }: { children: ReactNode }) {
-  return <ol className="m-0 flex list-decimal flex-col gap-2.5 pl-5 marker:font-medium marker:text-foreground">{children}</ol>;
 }
 
 /** A list of named things, set apart from the paragraphs around it by one rule above and one below. */
@@ -139,57 +129,3 @@ export function JumpLink({ href, children }: { href: string; children: ReactNode
 }
 
 export type Brief = { text: ReactNode; href: string; section: string };
-
-/**
- * The page in a few sentences, as the first block of the sheet. Each sentence
- * repeats one stated further down, in the same words, and links to the section
- * that explains it. It is a plain list: no frames and no icons.
- */
-export function InShort({ id, title, items }: { id: string; title: string; items: readonly Brief[] }) {
-  return (
-    <section id={id} aria-labelledby={`${id}-title`} className={`scroll-mt-20 ${BLOCK}`}>
-      <h2 id={`${id}-title`} className="font-pixel text-[1.625rem] leading-8 font-medium text-foreground sm:text-docs-h2">
-        {title}
-      </h2>
-      <ul className="m-0 mt-6 grid list-none gap-x-[60px] gap-y-6 p-0 md:grid-cols-2">
-        {items.map((item) => (
-          <li key={item.href + item.section} className="flex max-w-[52ch] flex-col items-start gap-1">
-            <p className="m-0 text-[1.0625rem] leading-[1.875rem] text-foreground">{item.text}</p>
-            <JumpLink href={item.href}>{item.section}</JumpLink>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** A small two-column table: what is limited, and the limit. Scrolls sideways inside its frame, never the page. */
-export function LimitTable({ caption, head, rows }: { caption: string; head: [string, string]; rows: [ReactNode, ReactNode][] }) {
-  return (
-    <div className="overflow-x-auto border">
-      <table className="w-full border-collapse text-left text-[0.9375rem] leading-6">
-        <caption className="sr-only">{caption}</caption>
-        <thead>
-          <tr className="border-b bg-background-subtle">
-            <th scope="col" className="px-4 py-2.5 font-medium text-foreground">
-              {head[0]}
-            </th>
-            <th scope="col" className="px-4 py-2.5 font-medium text-foreground">
-              {head[1]}
-            </th>
-          </tr>
-        </thead>
-        <tbody className="tabular">
-          {rows.map(([what, limit], i) => (
-            <tr key={i} className="align-top">
-              <th scope="row" className="px-4 py-2 font-normal text-reading">
-                {what}
-              </th>
-              <td className="px-4 py-2 font-medium whitespace-nowrap text-foreground max-sm:whitespace-normal">{limit}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}

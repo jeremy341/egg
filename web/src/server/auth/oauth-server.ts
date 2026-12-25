@@ -5,10 +5,11 @@ import { audit } from "@/server/audit";
 import {
   SCOPES,
   createApiToken,
+  revokeApiToken,
   type Scope,
 } from "@/server/api-tokens";
 import { config, isLoopbackHost } from "@/server/config";
-import { newId, randomToken, safeEqual } from "@/server/crypto";
+import { newId, randomToken, safeEqual, sha256Hex } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { OAUTH_SCOPES } from "@/server/oauth";
@@ -408,7 +409,7 @@ export async function exchangeCode(form: URLSearchParams, now = new Date()): Pro
   const scopes = parseScopes(row.scopes);
   const { secret, token } = await createApiToken(
     row.userId,
-    { name: `OAuth: ${client.name}`.slice(0, 60), scopes, expiresInDays: ACCESS_TOKEN_DAYS },
+    { name: tokenName(client.name), scopes, expiresInDays: ACCESS_TOKEN_DAYS },
     now
   );
   return {
@@ -417,6 +418,26 @@ export async function exchangeCode(form: URLSearchParams, now = new Date()): Pro
     expiresIn: Math.max(1, Math.round((new Date(token.expiresAt).getTime() - now.getTime()) / 1000)),
     scope: scopes.join(" "),
   };
+}
+
+const tokenName = (clientName: string) => `OAuth: ${clientName}`.slice(0, 60);
+
+/**
+ * Revoke an access token issued to a public client. It is an ordinary API token named for the client,
+ * so it is found by hash. Tokens made by hand, unknown ones and already revoked ones are left alone.
+ * With a client id, a token of another client is refused.
+ */
+export async function revokePublicToken(secret: string, clientId?: string): Promise<void> {
+  const db = await getDb();
+  const row = await db.select().from(schema.apiTokens).where(eq(schema.apiTokens.hash, sha256Hex(secret))).get();
+  if (!row || row.revokedAt || !row.name.startsWith("OAuth: ")) return;
+  if (clientId) {
+    const client = await db.select().from(schema.publicOAuthClients).where(eq(schema.publicOAuthClients.id, clientId)).get();
+    if (!client || tokenName(client.name) !== row.name) {
+      throw new OAuthTokenError("invalid_client", "That token was issued to another client.");
+    }
+  }
+  await revokeApiToken(row.userId, row.id);
 }
 
 // -------------------------------------------------------------------- metadata

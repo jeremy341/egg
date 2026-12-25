@@ -88,6 +88,18 @@ export async function createInvitation(
   const token = newToken();
   const id = randomUUID();
   const expiresAt = new Date(now.getTime() + INVITATION_DAYS * DAY_MS);
+  // Inviting the same address again replaces the earlier invitation, so cancelling the one listed leaves no other link working.
+  await db
+    .update(schema.invitations)
+    .set({ cancelledAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(schema.invitations.orgId, orgId),
+        eq(schema.invitations.email, email),
+        isNull(schema.invitations.acceptedAt),
+        isNull(schema.invitations.cancelledAt)
+      )
+    );
   await db.insert(schema.invitations).values({
     id,
     orgId,
@@ -196,6 +208,7 @@ export async function acceptInvitation(userId: string, token: string, now = new 
       .where(
         and(
           eq(schema.invitations.id, row.id),
+          eq(schema.invitations.tokenHash, row.tokenHash),
           isNull(schema.invitations.acceptedAt),
           isNull(schema.invitations.cancelledAt),
           sql`${schema.invitations.expiresAt} > ${now.getTime()}`
@@ -207,7 +220,7 @@ export async function acceptInvitation(userId: string, token: string, now = new 
     // An existing member keeps their current role. Accepting never demotes anyone.
     await tx.insert(schema.orgMembers).values({ orgId: row.orgId, userId, role: row.role, createdAt: now }).onConflictDoNothing();
   });
-  if (!won) throw new HttpError(410, "This invitation was already used.", "gone");
+  if (!won) throw new HttpError(410, "This invitation link is no longer available.", "gone");
 
   const role = (await orgRoleOf(userId, row.orgId)) ?? row.role;
   await audit(userId, "org.join", row.orgId, { role: row.role }, { level: "organization", orgId: row.orgId });

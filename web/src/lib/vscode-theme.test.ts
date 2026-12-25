@@ -10,7 +10,6 @@ import {
   importVsCodeTheme,
   parseJsonWithComments,
   tokensFromVsCodeColors,
-  vscodeDefault,
   type VsImportResult,
 } from "@/lib/vscode-theme";
 import { isHexColor } from "@/lib/theme-color";

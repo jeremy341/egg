@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { ZodError } from "zod";
+import { resetConfigForTests } from "@/server/config";
 import { deleteAccount, listSessions, revokeOtherSessions, revokeSession } from "@/server/account";
 import {
   analyticsSummary,
@@ -17,6 +18,7 @@ import { cpuPercentBetween } from "@/server/monitor";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { incidentsFrom, publicStatus, uptimePercent, enableStatusPage } from "@/server/status-page";
+import { SECURITY_EVENT_TYPES } from "@/server/security-events";
 import { useFreshDb } from "@/server/test/db";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
@@ -42,6 +44,11 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await ctx.cleanup();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  resetConfigForTests();
 });
 
 describe("analytics input cleaning", () => {
@@ -119,7 +126,7 @@ describe("status page", () => {
     expect(status?.state).toBe("unknown");
     expect(status?.uptime).toBeNull();
     expect(Object.keys(status ?? {}).sort()).toEqual(
-      ["days", "incidents", "name", "owner", "since", "state", "uptime", "windowDays", "workloadKind"].sort()
+      ["days", "incidents", "name", "owner", "since", "state", "stopped", "uptime", "windowDays", "workloadKind"].sort()
     );
     // Each day in the strip is only a date, a state and a count of minutes.
     expect(status?.days.length).toBe(30);
@@ -233,7 +240,19 @@ describe("account", () => {
     await revokeSession(otherId, other.handle, a.token);
     expect(await listSessions(otherId, a.token)).toHaveLength(2);
 
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
     expect(await revokeOtherSessions(otherId, a.token)).toBe(1);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(event).toMatchObject({ type: "sessions.revoked_all", userId: otherId });
+    expect(SECURITY_EVENT_TYPES).toContain(event.type);
     const left = await listSessions(otherId, a.token);
     expect(left).toHaveLength(1);
     expect(left[0].current).toBe(true);

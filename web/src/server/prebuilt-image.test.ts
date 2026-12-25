@@ -6,7 +6,7 @@ import { createProject, createProjectInput, enqueueDeployment, updateProject } f
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 import { composeMainImage, validateResolvedCompose } from "@/server/deploy/docker-target";
-import { generatePrebuiltCompose } from "@/server/deploy/prebuilt-compose";
+import { generatePrebuiltCompose, registryImageOf } from "@/server/deploy/prebuilt-compose";
 import { DeployError, runDeployJob } from "@/server/deploy/pipeline";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
@@ -166,6 +166,17 @@ describe("prebuilt image projects", () => {
     expect(file).toContain("restart: unless-stopped");
     expect(file).toContain("pull_policy: missing");
     expect(file).toContain('expose:\n      - "8080"');
+    // An image app's own pull policy, in Compose's words.
+    expect(generatePrebuiltCompose("nginx:1.27", 80, "app", "always")).toContain("pull_policy: always");
+    expect(generatePrebuiltCompose("nginx:1.27", 80, "app", "cached")).toContain("pull_policy: never");
+  });
+
+  it("runs an image app's image and a Compose project's prebuilt image, and builds everything else", () => {
+    const row = { imageRef: "nginx:1.27", prebuiltImage: "ghcr.io/acme/api:v1" };
+    expect(registryImageOf({ ...row, deploymentMode: "image" })).toBe("nginx:1.27");
+    expect(registryImageOf({ ...row, deploymentMode: "compose" })).toBe("ghcr.io/acme/api:v1");
+    expect(registryImageOf({ ...row, deploymentMode: "dockerfile" })).toBeNull();
+    expect(registryImageOf({ ...row, deploymentMode: "native" })).toBeNull();
   });
 
   it("leaves repository Compose input and image selection unchanged", () => {

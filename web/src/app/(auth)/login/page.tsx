@@ -12,6 +12,8 @@ import { LOGIN_ERRORS, loginErrorMessage } from "@/lib/login-errors";
 import { config, hackClubConfigured, localModeEnabled, oidcConfigured, passwordAccountsEnabled } from "@/server/config";
 import { localPasswordConfigured } from "@/server/auth/local-credential";
 import { emailCodeAvailable } from "@/server/auth/email-code";
+import { passkeysAvailable } from "@/server/auth/passkey";
+import { PasskeyButton } from "@/components/passkey-button";
 import { cn } from "@/lib/utils";
 import { PasswordResetForm } from "@/components/password-reset-form";
 import { EmailCodeForm } from "@/components/email-code-form";
@@ -89,6 +91,8 @@ async function LoginContent({
   const local = localModeEnabled();
   const localHasPassword = local ? await localPasswordConfigured() : false;
   const localReset = local && localHasPassword && localFlow === "reset";
+  // A passkey belongs to an existing account, so the first local setup has nothing to offer it for.
+  const passkey = passkeysAvailable() && !(local && !localHasPassword);
   const dev = config().DEV_LOGIN && process.env.NODE_ENV !== "production";
   // When sign-in is not set up, the note below already says so.
   const showError = error && !(error === "not_configured" && !hackClub && !oidc && !passwordAccounts && !local && !emailCode);
@@ -232,9 +236,17 @@ async function LoginContent({
               Email me a sign-in code
             </Link>
           ) : null}
+          {passkey && !localReset ? (
+            <PasskeyButton
+              variant={hackClub || oidc || emailCode || local ? "outline" : "default"}
+              className={hackClub || oidc || emailCode || local ? "mt-3" : undefined}
+            >
+              Sign in with a passkey
+            </PasskeyButton>
+          ) : null}
           {!hackClub && !oidc && !local && !passwordAccounts && !emailCode ? (
             <>
-              <Button size="lg" className="w-full" disabled aria-describedby="login-unavailable">
+              <Button size="lg" className={cn("w-full", passkey && "mt-3")} disabled aria-describedby="login-unavailable">
                 Sign in
               </Button>
               <Notice tone="note" className="mt-4">

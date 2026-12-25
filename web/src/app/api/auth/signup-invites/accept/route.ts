@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { LOGIN_ERRORS } from "@/lib/login-errors";
 import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { handle } from "@/server/http";

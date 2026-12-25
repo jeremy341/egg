@@ -11,6 +11,8 @@ export const SUMMARIES: Record<string, string> = {
   servers: "Connect your Nest account with its own SSH key, test the link, replace the key or disconnect.",
   keys: "The three kinds of SSH key on the Keys page: a read-only GitHub deploy key, a git key for your own host and a personal key, with the one-time private key, replacing and revoking.",
   projects: "Link a repository, choose a runtime or Docker mode, configure build arguments, target stages and private image pulls, set production resource limits and review mutable image tag findings.",
+  "image-apps": "Run an image from a container registry as an app without a Git repository, with private registry logins, pull settings, rollbacks and Stop and Start.",
+  databases: "Add a Postgres or Redis database on your own server, connect it to an app without copying the password, and use daily dumps and restore, with what it does not do.",
   "build-github-actions": "Build on GitHub and send the finished release to Egg: the setup steps, the four secrets, the pull request, safety, limits and what each failing check means.",
   "build-on-nest": "Build on your own container under a memory and CPU cap, and when to choose it over GitHub Actions.",
   deployments: "What each deployment state means, how to redeploy, roll back, cancel or restart, how many releases are kept and how branch previews work.",

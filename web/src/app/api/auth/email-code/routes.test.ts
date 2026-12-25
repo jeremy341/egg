@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { config, resetConfigForTests } from "@/server/config";
+import { SECURITY_EVENT_TYPES } from "@/server/security-events";
 import { isFreshAuth, SESSION_COOKIE, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { setMailSenderForTests, type MailMessage } from "@/server/mail";
 import { rateLimiter } from "@/server/rate-limit";
@@ -129,11 +130,15 @@ describe("requesting a code", () => {
 });
 
 describe("verifying a code", () => {
-  it("emits a successful sign-in event after consuming a valid code", async () => {
+  it("emits listed registration and sign-in events after consuming a valid code", async () => {
     await requestFor("events@example.com");
     vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
     resetConfigForTests();
-    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     const res = await verifyFor("events@example.com", codeFromMail());
@@ -142,6 +147,7 @@ describe("verifying a code", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const payloads = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
     expect(payloads.map((payload) => payload.type)).toEqual(["account.registered", "signin.succeeded"]);
+    for (const payload of payloads) expect(SECURITY_EVENT_TYPES).toContain(payload.type);
     expect(payloads[0].userId).toBeTruthy();
     expect(payloads[1].userId).toBe(payloads[0].userId);
   }, 60_000);
@@ -150,7 +156,11 @@ describe("verifying a code", () => {
     await requestFor("events@example.com");
     vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
     resetConfigForTests();
-    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     await verifyFor("events@example.com", wrongCode(codeFromMail()));
@@ -158,6 +168,7 @@ describe("verifying a code", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     const payload = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(payload.type).toBe("signin.failed");
+    expect(SECURITY_EVENT_TYPES).toContain(payload.type);
     expect(payload).not.toHaveProperty("userId");
     expect(JSON.stringify(payload)).not.toContain("events@example.com");
   }, 60_000);

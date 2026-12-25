@@ -4,7 +4,7 @@ import { audit } from "@/server/audit";
 import { newId, open, seal } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
-import { checkImageRef } from "@/server/projects";
+import { checkImageRef, imageLoginFor } from "@/server/projects";
 import { parseImageRef, registryHostError } from "@/server/deploy/image-ref";
 import { HttpError, notFound } from "@/server/http";
 
@@ -182,15 +182,7 @@ export async function updateImageSource(userId: string, projectId: string, raw: 
   const imageRef = checkImageRef(input.imageRef);
   const parsed = parseImageRef(imageRef);
   if (!parsed.ok) throw new HttpError(400, parsed.reason, "validation");
-
-  let credentialId: string | null = null;
-  if (input.registryCredentialId) {
-    const login = await ownedCredential(userId, input.registryCredentialId);
-    if (login.host !== parsed.ref.host) {
-      throw new HttpError(400, `That login is for ${login.host}, but the image is on ${parsed.ref.host}.`, "validation");
-    }
-    credentialId = login.id;
-  }
+  const credentialId = input.registryCredentialId ? await imageLoginFor(userId, input.registryCredentialId, imageRef) : null;
 
   await db
     .update(schema.projects)

@@ -2,17 +2,41 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config } from "@/server/config";
 import { packArchiveWithHash, type BuildResult, type LogFn } from "@/server/deploy/build";
+import type { PullPolicy, projects } from "@/server/db/schema";
+
+type ProjectRow = typeof projects.$inferSelect;
 
 export const PREBUILT_COMPOSE_FILE_PATH = "compose.yaml";
 export const PREBUILT_COMPOSE_SERVICE = "app";
 
 const COMPOSE_SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
+/** Compose's own name for each pull policy. "cached" never pulls, so a missing image fails the deploy. */
+const COMPOSE_PULL_POLICY: Record<PullPolicy, string> = { auto: "missing", always: "always", cached: "never" };
+
+type ImageProject = Pick<ProjectRow, "deploymentMode" | "prebuiltImage" | "imageRef">;
+
+/**
+ * The registry image a project runs as-is, or null when it builds from source. An image app
+ * ("Run a container image") and a Compose project with a prebuilt image both deploy through the
+ * same generated one-service Compose file, so they share the Compose release path.
+ */
+export function registryImageOf(project: ImageProject): string | null {
+  if (project.deploymentMode === "image") return project.imageRef;
+  return project.deploymentMode === "compose" ? project.prebuiltImage : null;
+}
+
+/** Whether a deploy uses the Compose release path: a Compose project, or an image app. */
+export function deploysThroughCompose(project: Pick<ProjectRow, "deploymentMode">): boolean {
+  return project.deploymentMode === "compose" || project.deploymentMode === "image";
+}
+
 /** Render the one-service Compose input used to deploy a registry image. */
 export function generatePrebuiltCompose(
   image: string,
   containerPort: number | null,
-  service = PREBUILT_COMPOSE_SERVICE
+  service = PREBUILT_COMPOSE_SERVICE,
+  pullPolicy: PullPolicy = "auto"
 ): string {
   if (!COMPOSE_SERVICE_NAME.test(service)) throw new Error("The prebuilt Compose service name is invalid.");
   const lines = [
@@ -20,7 +44,7 @@ export function generatePrebuiltCompose(
     `  ${JSON.stringify(service)}:`,
     `    image: ${JSON.stringify(image)}`,
     "    restart: unless-stopped",
-    "    pull_policy: missing",
+    `    pull_policy: ${COMPOSE_PULL_POLICY[pullPolicy]}`,
   ];
   if (containerPort !== null) {
     // Egg publishes the project's host port itself. `expose` preserves the image's
@@ -37,6 +61,7 @@ export async function buildPrebuiltComposeArtifact(input: {
   composeFilePath: string;
   composeService: string;
   containerPort: number | null;
+  pullPolicy?: PullPolicy;
   log: LogFn;
 }): Promise<BuildResult> {
   const workDir = path.resolve(config().DEPLOY_WORK_DIR, input.deploymentId);
@@ -57,7 +82,7 @@ export async function buildPrebuiltComposeArtifact(input: {
   if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
     throw new Error("The prebuilt Compose file path must stay inside its generated source folder.");
   }
-  const compose = generatePrebuiltCompose(input.image, input.containerPort, input.composeService);
+  const compose = generatePrebuiltCompose(input.image, input.containerPort, input.composeService, input.pullPolicy);
 
   rmSync(workDir, { recursive: true, force: true });
   try {

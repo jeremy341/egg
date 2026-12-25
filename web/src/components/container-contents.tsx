@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
@@ -13,34 +13,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { groupContainerContents } from "@/lib/container-contents-view";
 import type { Inventory, OrphanEntry, ProjectEntry } from "@/server/inventory";
 import type { UnitState } from "@/server/ssh/inventory-probe";
-
-export type ContainerImportCandidate = {
-  candidateId: string;
-  projectId: string;
-  projectName: string;
-  branch: string;
-  sha: string;
-  port: number;
-};
-
-type ImportPlan = {
-  id: string;
-  expiresAt: string;
-  unit: string;
-  workDir: string;
-  commit: string;
-  port: number;
-  candidateId: string;
-  originalServiceDisabledOnSuccess: boolean;
-  persistentData: string;
-};
-
-type PlannedImport = ImportPlan & {
-  projectId: string;
-  projectName: string;
-  branch: string;
-  candidatePort: number;
-};
 
 type RepositoryDrift = {
   projectId: string;
@@ -88,23 +60,8 @@ function errorMessage(error: unknown) {
   return error instanceof Error && error.message ? error.message : "The request could not be completed.";
 }
 
-function errorCode(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error
-    ? (error as { code?: unknown }).code
-    : undefined;
-}
-
 function formatUtc(value: string) {
   return `${new Date(value).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-}
-
-function ReauthLink({ href, message }: { href: string; message: string }) {
-  return (
-    <Alert tone="warning" role="alert" className="mt-3">
-      <span>{message} </span>
-      <a className="link underline" href={href}>Confirm your sign-in</a>
-    </Alert>
-  );
 }
 
 function Section({
@@ -194,10 +151,10 @@ function ProjectRow({
   );
 }
 
-function OrphanRow({ item, children }: { item: OrphanEntry; children?: ReactNode }) {
+function OrphanRow({ item }: { item: OrphanEntry }) {
   const kind = item.kind === "folder" ? "Folder" : item.kind === "preview" ? "Preview service" : "Service";
   return (
-    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+    <li className="px-4 py-3">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
           <span className="break-all font-mono font-medium">{item.id}</span>
@@ -217,135 +174,7 @@ function OrphanRow({ item, children }: { item: OrphanEntry; children?: ReactNode
           </details>
         ) : null}
       </div>
-      {children ? <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">{children}</div> : null}
     </li>
-  );
-}
-
-function AdoptionImportForm({
-  serverId,
-  unit,
-  candidates,
-  candidateError,
-}: {
-  serverId: string;
-  unit: string;
-  candidates: ContainerImportCandidate[];
-  candidateError?: string | null;
-}) {
-  const router = useRouter();
-  const id = useId();
-  const [candidateId, setCandidateId] = useState("");
-  const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [plan, setPlan] = useState<PlannedImport | null>(null);
-  const [freshAuth, setFreshAuth] = useState<{ href: string; message: string } | null>(null);
-  const [success, setSuccess] = useState(false);
-
-  if (candidates.length === 0) {
-    return <p className="text-label text-muted-foreground">{candidateError ?? "No eligible Egg preview is available for import."}</p>;
-  }
-
-  async function prepare(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const candidate = candidates.find((item) => item.candidateId === candidateId);
-    if (!candidate) return;
-    setPreparing(true);
-    setError(null);
-    setFreshAuth(null);
-    setSuccess(false);
-    setPlan(null);
-    try {
-      const result = await api<{ plan: ImportPlan }>(`/api/projects/${candidate.projectId}/adoption`, {
-        body: { unit, candidateId: candidate.candidateId },
-      });
-      setPlan({
-        ...result.plan,
-        projectId: candidate.projectId,
-        projectName: candidate.projectName,
-        branch: candidate.branch,
-        candidatePort: candidate.port,
-      });
-    } catch (requestError) {
-      setError(errorMessage(requestError));
-    } finally {
-      setPreparing(false);
-    }
-  }
-
-  async function confirmImport() {
-    if (!plan) return;
-    try {
-      await api(`/api/projects/${plan.projectId}/adoption/${plan.id}/confirm`, { body: { confirm: true } });
-      setPlan(null);
-      setSuccess(true);
-      router.refresh();
-    } catch (requestError) {
-      if (errorCode(requestError) === "reauth_required") {
-        setFreshAuth({
-          href: `/api/auth/reauth?next=${encodeURIComponent(`/container/${serverId}`)}`,
-          message: errorMessage(requestError),
-        });
-      }
-      throw requestError;
-    }
-  }
-
-  return (
-    <div className="min-w-0 space-y-2">
-      <form className="flex w-full flex-col gap-2 sm:w-72" onSubmit={prepare}>
-        <label className="text-label font-medium" htmlFor={`${id}-candidate`}>Egg project and ready preview</label>
-        <select
-          id={`${id}-candidate`}
-          className="h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          value={candidateId}
-          onChange={(event) => setCandidateId(event.target.value)}
-          required
-        >
-          <option value="" disabled>Choose a preview</option>
-          {candidates.map((candidate) => (
-            <option key={candidate.candidateId} value={candidate.candidateId}>
-              {candidate.projectName} · {candidate.branch} · {candidate.sha.slice(0, 7)} · port {candidate.port}
-            </option>
-          ))}
-        </select>
-        <Button type="submit" variant="outline" disabled={!candidateId} loading={preparing}>
-          {preparing ? "Checking service…" : "Prepare import"}
-        </Button>
-      </form>
-      {error ? <Alert tone="error" role="alert">{error}</Alert> : null}
-      {freshAuth ? <ReauthLink {...freshAuth} /> : null}
-      {success ? <Alert tone="success" role="status">The service import completed.</Alert> : null}
-      {plan ? (
-        <ConfirmDialog
-          trigger={<Button type="button" variant="destructive">Review import of {unit}</Button>}
-          title={`Import ${unit} into ${plan.projectName}?`}
-          description={
-            <div className="space-y-2">
-              <p>
-                Egg will copy the checked preview into production and stop the existing service.
-                {plan.originalServiceDisabledOnSuccess
-                  ? " After a successful cutover, Egg will disable the original service at boot."
-                  : " The original service is already disabled at boot and will stay that way."}
-              </p>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-label">
-                <dt className="text-muted-foreground">Repository branch</dt><dd>{plan.branch}</dd>
-                <dt className="text-muted-foreground">Commit</dt><dd className="break-all font-mono">{plan.commit}</dd>
-                <dt className="text-muted-foreground">Production port</dt><dd>{plan.port}</dd>
-                <dt className="text-muted-foreground">Existing files</dt><dd>{plan.workDir}</dd>
-              </dl>
-              <p>{plan.persistentData}</p>
-              <p className="text-label text-muted-foreground">This plan expires {new Date(plan.expiresAt).toLocaleString()}.</p>
-            </div>
-          }
-          confirmLabel="Import service"
-          pendingLabel="Importing…"
-          tone="destructive"
-          onConfirm={confirmImport}
-        />
-      ) : null}
-      {plan ? <p className="text-label text-muted-foreground">Preview port {plan.candidatePort}; the existing service is checked again before cutover.</p> : null}
-    </div>
   );
 }
 
@@ -498,7 +327,7 @@ function RecoveryPanel({
     setLoading(true);
     setError(null);
     try {
-      setInspection(await api<RecoveryInspection>("/api/admin/recovery"));
+      setInspection((await api<{ guards: RecoveryInspection }>("/api/admin/recovery")).guards);
     } catch (requestError) {
       setError(errorMessage(requestError));
     } finally {
@@ -512,8 +341,8 @@ function RecoveryPanel({
     let cancelled = false;
     void (async () => {
       try {
-        const result = await api<RecoveryInspection>("/api/admin/recovery");
-        if (!cancelled) setInspection(result);
+        const result = await api<{ guards: RecoveryInspection }>("/api/admin/recovery");
+        if (!cancelled) setInspection(result.guards);
       } catch (requestError) {
         if (!cancelled) setError(errorMessage(requestError));
       } finally {
@@ -604,16 +433,12 @@ export function ContainerContentsClient({
   serverLabel,
   inventory,
   inventoryError,
-  importCandidates,
-  importCandidateError = null,
   isAdmin,
 }: {
   serverId: string;
   serverLabel: string;
   inventory: Inventory | null;
   inventoryError: string | null;
-  importCandidates: ContainerImportCandidate[];
-  importCandidateError?: string | null;
   isAdmin: boolean;
 }) {
   const router = useRouter();
@@ -638,7 +463,10 @@ export function ContainerContentsClient({
               <ArrowClockwiseIcon aria-hidden="true" />
               {refreshing ? "Refreshing…" : inventory ? "Refresh" : "Try again"}
             </Button>
-      <Button variant="ghost" render={<Link href="/container" />} className="max-sm:flex-1">
+            <Button variant="outline" render={<Link href={`/container/${serverId}/import`} />} className="max-sm:flex-1">
+              Import a running app
+            </Button>
+            <Button variant="ghost" render={<Link href="/container" />} className="max-sm:flex-1">
               All containers
             </Button>
           </>
@@ -745,7 +573,7 @@ export function ContainerContentsClient({
                 id="container-unmanaged-heading"
                 title="Found but not managed"
                 count={view.unmanagedItems.length + view.otherPorts.length}
-                description="Services, folders and listening ports that Egg does not manage. Import is available for supported systemd services."
+                description="Services, folders and listening ports that Egg does not manage. A web app among them may be ready to import."
               >
                 {view.unmanagedItems.length === 0 && view.otherPorts.length === 0 ? (
                   <div className="px-4">
@@ -754,13 +582,7 @@ export function ContainerContentsClient({
                 ) : (
                   <ul className="divide-y">
                     {view.unmanagedItems.map((item) => (
-                      <OrphanRow key={item.id} item={item}>
-                        {item.kind === "service" && !item.id.startsWith("egg-") ? (
-                          <AdoptionImportForm serverId={serverId} unit={item.id} candidates={importCandidates} candidateError={importCandidateError} />
-                        ) : (
-                          <p className="text-label text-muted-foreground">This item has no supported import route.</p>
-                        )}
-                      </OrphanRow>
+                      <OrphanRow key={item.id} item={item} />
                     ))}
                     {view.otherPorts.map((port) => (
                       <li key={port.port} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">

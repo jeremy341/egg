@@ -82,7 +82,7 @@ Vercel's Geist docs name a component package (`@vercel/geistcn`), but it is not 
 | `src/server/deploy` | Build runner, container probe, Docker target contracts, release scripts, pipeline (deploy, revert, rollback, prune) |
 | `src/server/jobs.ts` | Durable queue and worker loop |
 | `src/server/github` | GitHub App auth, repository listing, webhook intake and replay protection |
-| `src/server/providers` | Git provider adapters (GitHub, GitLab, Forgejo, Codeberg and public HTTPS URLs) |
+| `src/server/providers` | Git provider adapters (GitHub, GitLab, Bitbucket Cloud, Forgejo, Codeberg and public HTTPS URLs), and Git submodules |
 | `src/server/analytics*` | Switch-based analytics collection, retention and reports |
 | `src/server/projects.ts`, `servers.ts`, `domains.ts` | Services used by the API and the pages |
 | `src/server/queries.ts` | Read models for the dashboard |

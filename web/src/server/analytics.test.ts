@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
-import { enableAnalytics, KEY_PREFIX, snippet } from "@/server/analytics";
+import { analyticsSummary, enableAnalytics, KEY_PREFIX, snippet } from "@/server/analytics";
 import { schema } from "@/server/db";
 import { createProject, type ProjectRow } from "@/server/projects";
 import { createServer } from "@/server/servers";
@@ -76,5 +76,35 @@ describe("enableAnalytics", () => {
       .get();
     expect(stored?.analyticsKey).toBe(first.key);
     expect(await enableAudits(project.id)).toHaveLength(1);
+  });
+});
+
+describe("analyticsSummary", () => {
+  it("uses the same UTC window and cutoff for totals, pages, and referrers", async () => {
+    const project = await makeProject();
+    const now = new Date("2026-11-04T12:00:00Z");
+    const views = [
+      ["/previous", "2026-11-03T23:59:59.999Z"],
+      ["/included", "2026-11-04T00:00:00Z"],
+      ["/included", "2026-11-04T12:00:00Z"],
+      ["/later", "2026-11-04T12:00:00.001Z"],
+      ["/tomorrow", "2026-11-05T00:00:00Z"],
+    ];
+    await ctx.db.insert(schema.pageviews).values(views.map(([path, at]) => ({
+      projectId: project.id,
+      at: new Date(at),
+      path,
+      visitor: at,
+      referrer: "site.example",
+    })));
+
+    expect(await analyticsSummary(userId, project.id, 1, now)).toEqual({
+      days: 1,
+      views: 2,
+      visitors: 2,
+      daily: [{ day: "2026-11-04", views: 2, visitors: 2 }],
+      pages: [{ path: "/included", views: 2 }],
+      referrers: [{ host: "site.example", views: 2 }],
+    });
   });
 });

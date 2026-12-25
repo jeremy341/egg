@@ -2,7 +2,9 @@ import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { deploymentIdInput, endpoint, NOT_FOUND_NOTE, type Endpoint } from "@/server/api-v1-kit";
 import { deploymentVolumes, operateDeployment, type LifecycleInput } from "@/server/deploy/lifecycle";
+import { HttpError } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
+import { SshError } from "@/server/ssh/connection";
 
 /**
  * Lifecycle verbs for one deployment: start, stop, restart and scale, plus a
@@ -28,18 +30,25 @@ const volumesResult = z.object({
   volumes: z.array(z.string()).describe("Names of the Docker volumes this deployment owns, sorted."),
 });
 
+function upstreamError(error: unknown): never {
+  if (error instanceof SshError) {
+    throw new HttpError(error.kind === "timeout" ? 504 : 502, error.message, "upstream");
+  }
+  throw error;
+}
+
 /** Every lifecycle verb opens one short SSH session to the container and changes the running service. */
 export async function apiOperateDeployment(p: Principal, deploymentId: string, input: LifecycleInput) {
   requireScope(p, "deployments:write");
   enforceRateLimit("sshSession", p.userId);
   enforceRateLimit("serviceRestart", p.userId);
-  return operateDeployment(p.userId, deploymentId, input);
+  return operateDeployment(p.userId, deploymentId, input).catch(upstreamError);
 }
 
 /** Read the Docker volume names of a Compose deployment. */
 export async function apiGetVolumes(p: Principal, deploymentId: string) {
   requireScope(p, "deployments:read");
-  return deploymentVolumes(p.userId, deploymentId);
+  return deploymentVolumes(p.userId, deploymentId).catch(upstreamError);
 }
 
 const memoryMb = z
@@ -67,10 +76,10 @@ export const LIFECYCLE_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Start a stopped deployment",
-    description: `Bring the deployment's production service back up on your container. A no-op when it is already running. Nothing is rebuilt; the current release is started as it is. ${OWNER_NOTE}Returns 502 if the container could not start it. ${NOT_FOUND_NOTE}`,
+    description: `Bring the deployment's production service back up on your container. If it is already running it restarts. Nothing is rebuilt; the current release is started as it is, and monitoring resumes. Returns 409 while a production deployment is running. ${OWNER_NOTE}Returns 502 if the container could not start it. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId: deploymentIdInput },
     response: lifecycleResult,
-    errors: [400, 404, 409, 502],
+    errors: [400, 404, 409, 502, 504],
     run: (p, i) => apiOperateDeployment(p, i.deploymentId, { action: "start" }),
   }),
   endpoint({
@@ -81,10 +90,10 @@ export const LIFECYCLE_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Stop a deployment without deleting it",
-    description: `Take the deployment's production service offline until start_deployment is called. Visitors will see the app go down. The build, variables, domains, volumes and data are all kept. ${OWNER_NOTE}Returns 502 if the container could not stop it. ${NOT_FOUND_NOTE}`,
+    description: `Take the deployment's production service offline until start_deployment is called. Visitors will see the app go down. The build, settings, variables, domains, volumes and data are all kept. The app stays stopped when the container reboots, monitoring stops checking it and sends no alert, and nothing starts it but start_deployment: pushes to the production branch are skipped, and a deploy hook, an archive upload, a deploy, a redeploy, a rollback and a restart are refused with 409 and the code app_stopped. Scheduled jobs and the other services of a Compose project keep running. Returns 409 while a production deployment is running. ${OWNER_NOTE}Returns 502 if the container could not stop it. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId: deploymentIdInput },
     response: lifecycleResult,
-    errors: [400, 404, 409, 502],
+    errors: [400, 404, 409, 502, 504],
     destructive: true,
     run: (p, i) => apiOperateDeployment(p, i.deploymentId, { action: "stop" }),
   }),
@@ -96,10 +105,10 @@ export const LIFECYCLE_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Restart a deployment's service",
-    description: `Restart the deployment's production service without building anything, the same as the dashboard's Restart button. Visitors may see a brief gap. Set memoryMb or cpuPercent with scale_deployment instead if you want to change its limits. ${OWNER_NOTE}Returns 502 if the container could not restart it. ${NOT_FOUND_NOTE}`,
+    description: `Restart the deployment's production service without building anything, the same as the dashboard's Restart button. Visitors may see a brief gap. Set memoryMb or cpuPercent with scale_deployment instead if you want to change its limits. Returns 409 (app_stopped) when the app is stopped: only start_deployment runs it again. ${OWNER_NOTE}Returns 502 if the container could not restart it. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId: deploymentIdInput },
     response: lifecycleResult,
-    errors: [400, 404, 409, 502],
+    errors: [400, 404, 409, 502, 504],
     run: (p, i) => apiOperateDeployment(p, i.deploymentId, { action: "restart" }),
   }),
   endpoint({
@@ -114,7 +123,7 @@ export const LIFECYCLE_ENDPOINTS: Endpoint[] = [
     pathParams: { deploymentId: deploymentIdInput },
     body: { memoryMb: memoryMb.optional(), cpuPercent: cpuPercent.optional() },
     response: lifecycleResult,
-    errors: [400, 404, 409, 502],
+    errors: [400, 404, 409, 502, 504],
     run: (p, i) => apiOperateDeployment(p, i.deploymentId, { action: "scale", memoryMb: i.memoryMb, cpuPercent: i.cpuPercent }),
   }),
   endpoint({
@@ -130,7 +139,7 @@ export const LIFECYCLE_ENDPOINTS: Endpoint[] = [
     untrusted: true,
     pathParams: { deploymentId: deploymentIdInput },
     response: volumesResult,
-    errors: [400, 404, 409, 502],
+    errors: [400, 404, 409, 502, 504],
     run: (p, i) => apiGetVolumes(p, i.deploymentId),
   }),
 ];

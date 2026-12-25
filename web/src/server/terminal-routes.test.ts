@@ -15,6 +15,10 @@ vi.mock("@/server/permission-guards", () => ({
   requireProjectFeature: async () => ({}),
   requireServerFeature: async () => {},
 }));
+vi.mock("@/server/projects", async (original) => ({
+  ...(await original<typeof import("@/server/projects")>()),
+  getProjectForUser: async () => ({}),
+}));
 
 import { GET as getActive, POST as openTerminal } from "@/app/api/projects/[id]/terminal/route";
 import { DELETE as closeTerminal } from "@/app/api/projects/[id]/terminal/[sessionId]/route";

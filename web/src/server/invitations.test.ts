@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { schema } from "@/server/db";
 import { sha256Hex } from "@/server/crypto";
@@ -11,6 +11,7 @@ import {
   cancelInvitation,
   createInvitation,
   listInvitations,
+  pendingInvitations,
   resendInvitation,
 } from "@/server/invitations";
 
@@ -197,6 +198,27 @@ describe("resend and cancel", () => {
     await expect(acceptInvitation("rs", tokenFrom(again.link), t0)).resolves.toMatchObject({ role: "guest" });
   });
 
+  it("keeps a replacement invitation usable if the original acceptance had already started", async () => {
+    const { id } = await createOrganization("owner", "Invitation rotation", t0);
+    const original = await createInvitation("owner", id, { email: "invitee@example.com", role: "member" }, t0);
+    if (original.delivery !== "link") throw new Error("expected link");
+
+    const transaction = ctx.db.transaction.bind(ctx.db);
+    let replacement: Awaited<ReturnType<typeof resendInvitation>> | undefined;
+    const interleave = vi.spyOn(ctx.db, "transaction").mockImplementationOnce(async (run, config) => {
+      replacement = await resendInvitation("owner", original.id, t0);
+      return transaction(run, config);
+    });
+    try {
+      await expect(acceptInvitation("invitee", tokenFrom(original.link), t0)).rejects.toMatchObject({ status: 410 });
+    } finally {
+      interleave.mockRestore();
+    }
+
+    if (replacement?.delivery !== "link") throw new Error("expected replacement link");
+    await expect(acceptInvitation("invitee", tokenFrom(replacement.link), t0)).resolves.toMatchObject({ orgId: id, role: "member" });
+  });
+
   it("a cancelled invitation cannot be accepted", async () => {
     await ctx.db.insert(schema.users).values({ id: "cx", hackClubId: "cx", name: "cx", email: "cx@example.com", emailVerified: true, createdAt: t0 });
     const inv = await createInvitation("owner", orgId, { email: "cx@example.com", role: "member" }, t0);
@@ -205,6 +227,17 @@ describe("resend and cancel", () => {
     await expect(acceptInvitation("cx", tokenFrom(inv.link), t0)).rejects.toMatchObject({ status: 410 });
     await expect(resendInvitation("owner", inv.id, t0)).rejects.toMatchObject({ status: 409 });
     expect(await orgRoleOf("cx", orgId)).toBeNull();
+  });
+
+  it("inviting the same address again replaces the earlier invitation", async () => {
+    await ctx.db.insert(schema.users).values({ id: "rep", hackClubId: "rep", name: "rep", email: "rep@example.com", emailVerified: true, createdAt: t0 });
+    const first = await createInvitation("owner", orgId, { email: "rep@example.com", role: "member" }, t0);
+    const second = await createInvitation("owner", orgId, { email: "Rep@example.com", role: "guest" }, t0);
+    if (first.delivery !== "link" || second.delivery !== "link") throw new Error("expected links");
+    const pending = (await pendingInvitations("owner", orgId, t0)).filter((i) => i.email === "rep@example.com");
+    expect(pending.map((i) => i.id)).toEqual([second.id]);
+    await expect(acceptInvitation("rep", tokenFrom(first.link), t0)).rejects.toMatchObject({ status: 410 });
+    await expect(acceptInvitation("rep", tokenFrom(second.link), t0)).resolves.toMatchObject({ role: "guest" });
   });
 
   it("a plain member cannot cancel or resend", async () => {

@@ -19,11 +19,13 @@ describe("target capabilities", () => {
     expect(result.runtimes).toEqual([...RUNTIMES]);
   });
 
-  it("enables Dockerfile but not Compose when the Compose CLI is missing", async () => {
+  it("enables Dockerfile but not Compose or image apps when the Compose CLI is missing", async () => {
     const target = session(fullOk.replace("compose=1", "compose=0"));
     const result = await probeTargetCapabilities(target as never);
     expect(result.deploymentModes.dockerfile).toBe(true);
     expect(result.deploymentModes.compose).toBe(false);
+    // Image apps run through a generated Compose file.
+    expect(result.deploymentModes.image).toBe(false);
   });
 
   it("keeps the container modes off with the honest reason when the engine cannot run them", async () => {

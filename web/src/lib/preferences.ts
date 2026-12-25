@@ -5,7 +5,7 @@
  */
 
 import type { AnalyticsDefaults } from "@/lib/analytics-defaults";
-import { THEME_TOKENS, customVars, type ThemeTokens } from "@/lib/custom-theme";
+import { THEME_TOKENS, customVars, type ThemeTokens } from "@/lib/theme-tokens";
 import { displayBootScript } from "@/lib/display";
 import { HEX_COLOR } from "@/lib/theme-color";
 

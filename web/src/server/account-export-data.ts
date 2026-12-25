@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { sessionHandle } from "@/server/account";
+import { listPasskeys } from "@/server/auth/passkey";
 import { getDb, schema } from "@/server/db";
 import { notFound } from "@/server/http";
 import type { AccountExportInput } from "@/server/account-export";
@@ -25,6 +26,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     githubInstallations,
     providerConnections,
     registryCredentials,
+    databases,
     sshKeys,
     projects,
     projectMemberships,
@@ -40,8 +42,10 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     oauthTokens,
     oauthRefreshTokens,
     sessions,
+    passkeys,
     auditEntries,
     organizationMemberships,
+    organizationInvitations,
     preferences,
     themes,
     deletedProjects,
@@ -80,6 +84,22 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       updatedAt: schema.registryCredentials.updatedAt,
     }).from(schema.registryCredentials).where(eq(schema.registryCredentials.userId, userId)),
     db.select({
+      id: schema.databases.id,
+      serverId: schema.databases.serverId,
+      projectId: schema.databases.projectId,
+      name: schema.databases.name,
+      engine: schema.databases.engine,
+      version: schema.databases.version,
+      hostPort: schema.databases.hostPort,
+      envName: schema.databases.envName,
+      backupHour: schema.databases.backupHour,
+      backupKeep: schema.databases.backupKeep,
+      state: schema.databases.state,
+      stoppedAt: schema.databases.stoppedAt,
+      createdAt: schema.databases.createdAt,
+      updatedAt: schema.databases.updatedAt,
+    }).from(schema.databases).where(eq(schema.databases.userId, userId)),
+    db.select({
       id: schema.sshKeys.id,
       projectId: schema.sshKeys.projectId,
       kind: schema.sshKeys.kind,
@@ -113,6 +133,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       containerPort: schema.projects.containerPort,
       prebuiltImage: schema.projects.prebuiltImage,
       dockerTargetStage: schema.projects.dockerTargetStage,
+      privateSubmodules: schema.projects.privateSubmodules,
       watchPathsInclude: schema.projects.watchPathsInclude,
       watchPathsExclude: schema.projects.watchPathsExclude,
       installCommand: schema.projects.installCommand,
@@ -125,6 +146,11 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       servicePorts: schema.projects.servicePorts,
       internalDomain: schema.projects.internalDomain,
       healthPath: schema.projects.healthPath,
+      healthTimeoutSeconds: schema.projects.healthTimeoutSeconds,
+      healthIntervalSeconds: schema.projects.healthIntervalSeconds,
+      healthDeployIntervalSeconds: schema.projects.healthDeployIntervalSeconds,
+      healthDeployWaitSeconds: schema.projects.healthDeployWaitSeconds,
+      stoppedAt: schema.projects.stoppedAt,
       autoDeploy: schema.projects.autoDeploy,
       notifyOn: schema.projects.notifyOn,
       monitorState: schema.projects.monitorState,
@@ -261,6 +287,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       createdAt: schema.sessions.createdAt,
       expiresAt: schema.sessions.expiresAt,
     }).from(schema.sessions).where(eq(schema.sessions.userId, userId)).orderBy(desc(schema.sessions.createdAt)),
+    listPasskeys(userId),
     db.select({
       id: schema.auditLog.id,
       userId: schema.auditLog.userId,
@@ -281,6 +308,18 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     }).from(schema.orgMembers)
       .innerJoin(schema.organizations, eq(schema.organizations.id, schema.orgMembers.orgId))
       .where(eq(schema.orgMembers.userId, userId)),
+    db.select({
+      id: schema.invitations.id,
+      organizationId: schema.invitations.orgId,
+      email: schema.invitations.email,
+      role: schema.invitations.role,
+      createdAt: schema.invitations.createdAt,
+      expiresAt: schema.invitations.expiresAt,
+      acceptedAt: schema.invitations.acceptedAt,
+      cancelledAt: schema.invitations.cancelledAt,
+    }).from(schema.invitations)
+      .where(or(eq(schema.invitations.invitedBy, userId), eq(schema.invitations.acceptedBy, userId)))
+      .orderBy(desc(schema.invitations.createdAt), desc(schema.invitations.id)),
     db.select({
       theme: schema.userPreferences.theme,
       accent: schema.userPreferences.accent,
@@ -375,6 +414,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     githubInstallations,
     providerConnections,
     registryCredentials,
+    databases,
     sshKeys,
     projects,
     projectMemberships,
@@ -401,8 +441,10 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       createdAt: session.createdAt,
       expiresAt: session.expiresAt,
     })),
+    passkeys,
     auditEntries,
     organizationMemberships,
+    organizationInvitations,
     preferences: preferences ?? null,
     themes,
     deletedProjects,

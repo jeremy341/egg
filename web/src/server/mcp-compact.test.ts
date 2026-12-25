@@ -8,7 +8,7 @@ import { addDomain } from "@/server/domains";
 import { schema } from "@/server/db";
 import { capOutput, COMPACT_OUTPUT_LIMIT, searchOperations } from "@/server/mcp-compact";
 import { FULL_VIEW } from "@/server/mcp-toolsets";
-import { createProject } from "@/server/projects";
+import { createProject, setEnvVar } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -185,6 +185,18 @@ describe("call_api", () => {
     expect(out.text).toMatch(/Unknown operation/);
     const env = await call(allTok, "call_api", { operationId: "list_env_vars", arguments: {} }, "?toolsets=logs");
     expect(env.text).toMatch(/Unknown operation/);
+  });
+
+  it("keeps the next cursor of a list whose whole copy would be cut off", async () => {
+    const project = await ctx.db.select().from(schema.projects).get();
+    for (let i = 0; i < 100; i++) {
+      await setEnvVar(userId, project!.id, { key: `K${String(i).padStart(3, "0")}_${"x".repeat(94)}`, value: "v", target: "all" });
+    }
+    const out = await call(allTok, "call_api", { operationId: "list_env_vars", arguments: { projectId: project!.id, limit: 80 } });
+    const page = JSON.parse(stripFrame(out.text)) as { items: unknown[]; total: number; nextCursor: string; env?: unknown };
+    expect(page).toMatchObject({ total: 100, nextCursor: expect.any(String) });
+    expect(page.items).toHaveLength(80);
+    expect(page.env).toBeUndefined();
   });
 
   it("never runs a write for a read-only token, even with confirm", async () => {

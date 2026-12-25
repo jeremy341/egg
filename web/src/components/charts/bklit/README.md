@@ -62,6 +62,15 @@ when motion is reduced (the device setting, or the choice in Settings), and give
 
 `@number-flow/react` is listed by the registry for the tooltip but nothing imports it, so it is not installed.
 
+## Files removed again
+
+Nothing imported these copies, so they were deleted: `area-chart-loading.tsx`, `bar-chart-loading.tsx`,
+`line-chart-loading.tsx`, `bar-squares.tsx`, `line-backdrop.tsx`, `line-series-terminal-marker.tsx`, `band.tsx`,
+`band-geometry.ts`, `use-animated-band.ts`, `bollinger.ts`, `projection-line.tsx`, `projection-line-end-marker.tsx`,
+`radial-ring-bar.tsx`, `radial-dot-bar.tsx`, `radial-dot-bar-layout.ts`, `radial-line.tsx`, `radial-area.tsx`,
+`radial-scrubber.tsx`, `visx-pattern.tsx` and the `patterns/` folder. The sections above record what was copied;
+take a file again from the commits they name.
+
 ## Licence
 
 MIT License

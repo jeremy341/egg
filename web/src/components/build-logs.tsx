@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   CaretRightIcon,
@@ -10,6 +10,9 @@ import {
 import { useDisplay } from "@/components/display-store";
 import { Input } from "@/components/ui/input";
 import { PixelLoader } from "@/components/ui/pixel-loader";
+import { useNow } from "@/components/use-now";
+import { visibleInterval } from "@/components/visible-interval";
+import type { LogTime } from "@/lib/display";
 import { formatBuildTime } from "@/lib/log-time";
 import { isActive } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -22,6 +25,29 @@ export type LogLine = {
 };
 
 const subscribeNone = () => () => {};
+
+/** Memoised: a streamed line adds one row, and the rows already there are not formatted and drawn again. */
+const BuildLine = memo(function BuildLine({ line, mounted, logTime, now }: { line: LogLine; mounted: boolean; logTime: LogTime; now: number }) {
+  // An age says nothing about the moment itself, so that stays one hover away.
+  const relative = mounted && logTime === "relative";
+  return (
+    // The message moves under the time when a long time format or larger text leaves no room beside it.
+    <p className="log-line flex flex-wrap gap-x-4 whitespace-pre-wrap">
+      <span className={cn("tabular shrink-0 text-subtle-foreground", relative && "min-w-[8ch]")} title={relative ? formatBuildTime(line.at, "utc") : undefined}>
+        {mounted ? formatBuildTime(line.at, logTime, now) : "--:--:--.---"}
+      </span>
+      <span
+        className={cn(
+          "min-w-0 grow basis-32 break-all",
+          line.level === "error" && "text-[var(--status-error)]",
+          line.level === "warn" && "text-warning"
+        )}
+      >
+        {line.message}
+      </span>
+    </p>
+  );
+});
 
 /**
  * The deployment log. While the deployment is running it streams new lines
@@ -48,6 +74,9 @@ export function BuildLogs({
   const stick = useRef(true);
   const active = isActive(rawState);
   const { logTime } = useDisplay();
+  const clock = useNow(logTime === "relative" && open);
+  // Only ages change with the clock, so other formats keep their memoised rows.
+  const now = logTime === "relative" ? clock : 0;
   // Local time after mount; the server render shows a placeholder so the two never disagree.
   const mounted = useSyncExternalStore(subscribeNone, () => true, () => false);
   // The newest line id this page has. The stream resumes after it. It is a ref, not an effect
@@ -78,8 +107,7 @@ export function BuildLogs({
   // Keep the status badge above the log fresh while a deployment runs.
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(() => router.refresh(), 4000);
-    return () => clearInterval(t);
+    return visibleInterval(() => router.refresh(), 4000);
   }, [active, router]);
 
   useEffect(() => {
@@ -157,20 +185,7 @@ export function BuildLogs({
                 )}
               </p>
             ) : (
-              visible.map((l) => (
-                <p key={l.id} className="log-line flex gap-4 whitespace-pre-wrap">
-                  <span className="tabular shrink-0 text-subtle-foreground">{mounted ? formatBuildTime(l.at, logTime) : "--:--:--.---"}</span>
-                  <span
-                    className={cn(
-                      "break-all",
-                      l.level === "error" && "text-[var(--status-error)]",
-                      l.level === "warn" && "text-warning"
-                    )}
-                  >
-                    {l.message}
-                  </span>
-                </p>
-              ))
+              visible.map((l) => <BuildLine key={l.id} line={l} mounted={mounted} logTime={logTime} now={now} />)
             )}
           </div>
         </div>

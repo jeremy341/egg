@@ -10,6 +10,12 @@ describe("repository URL entry", () => {
     expect(() => repositoryUrl("gitlab", "https://user:secret@gitlab.com/team/app")).toThrow("credentials");
     expect(() => repositoryUrl("codeberg", "https://github.com/team/app")).toThrow("codeberg.org");
   });
+  it("takes a Bitbucket repository on bitbucket.org, as workspace/name only", () => {
+    expect(repositoryUrl("bitbucket", "https://bitbucket.org/team/app.git/")).toBe("https://bitbucket.org/team/app");
+    expect(() => repositoryUrl("bitbucket", "https://bitbucket.org/team/app/src/main")).toThrow("branch or file path");
+    expect(() => repositoryUrl("bitbucket", "https://bitbucket.example.com/team/app")).toThrow("bitbucket.org");
+    expect(() => repositoryUrl("bitbucket", "https://me@bitbucket.org/team/app.git")).toThrow("credentials");
+  });
   it("normalizes a GitHub repository URL while keeping generic HTTPS Git usable", () => {
     expect(repositoryUrl("github", " https://github.com/team/app.git ")).toBe("https://github.com/team/app");
     expect(repositoryUrl("generic", "https://git.example.org/repos/app.git")).toBe("https://git.example.org/repos/app.git");

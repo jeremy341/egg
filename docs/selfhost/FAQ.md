@@ -18,7 +18,7 @@ Related: [More than one person](README.md#more-than-one-person) · [Self-hosting
 
 Yes, for an app on Nest you already own. Nest maps domains to ports in its own dashboard and has no API for it, so Egg shows you what to enter and then checks the DNS. A domain counts as valid when it has a CNAME to `<username>.hackclub.app` or a TXT record `domain-verification=<username>`; Egg also makes an HTTPS request to the domain to check the certificate and the app's response.
 
-On a server you own, that check cannot pass: its rules are Nest's, including reserved `hackclub.app` names. Put your own reverse proxy (Caddy or nginx) in front, get your own certificate and block the app's plain port from the internet. Each project can still require credentials for its valid custom domains with **Access protection**: off, a shared password, HTTP Basic, or Egg sign-in.
+On a server you own, that check cannot pass: its rules are Nest's, including reserved `hackclub.app` names. Put your own reverse proxy (Caddy or nginx) in front, get your own certificate and block the app's plain port from the internet. Egg cannot put a password or sign-in in front of an app: do that in your own proxy.
 
 The Egg dashboard itself can also live at your domain. In the Compose setup, Caddy gets and renews the certificate for `APP_HOST`, and `APP_URL` starts with `https://`. Only ports 80 and 443 are published; do not publish the app port yourself.
 

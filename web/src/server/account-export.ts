@@ -5,10 +5,12 @@ export const ACCOUNT_EXPORT_SCHEMA_VERSION = 1;
 export const ACCOUNT_EXPORT_USER_ID_TABLES = {
   apiTokens: "api_tokens",
   sessions: "sessions",
+  passkeys: "passkeys",
   servers: "servers",
   githubInstallations: "github_installations",
   providerConnections: "provider_connections",
   registryCredentials: "registry_credentials",
+  databases: "databases",
   orgMembers: "org_members",
   projects: "projects",
   projectMembers: "project_members",
@@ -40,6 +42,7 @@ export const ACCOUNT_EXPORT_EXCLUDED_USER_ID_TABLES = {
   localAuthCredentials: { table: "local_auth_credentials", reason: "Password and recovery-key hashes are authentication secrets." },
   oauthGrants: { table: "oauth_grants", reason: "Single-use OAuth authorization-code hashes and PKCE challenges are credential material." },
   loginLinks: { table: "login_links", reason: "Single-use sign-in-link hashes are credentials and expire independently." },
+  passkeyChallenges: { table: "passkey_challenges", reason: "Single-use WebAuthn challenges expire within minutes and are not account content." },
 } as const;
 
 export type AccountExportInput = {
@@ -48,6 +51,7 @@ export type AccountExportInput = {
   githubInstallations: readonly unknown[];
   providerConnections: readonly unknown[];
   registryCredentials: readonly unknown[];
+  databases: readonly unknown[];
   sshKeys: readonly unknown[];
   projects: readonly unknown[];
   projectMemberships: readonly unknown[];
@@ -63,8 +67,10 @@ export type AccountExportInput = {
   oauthTokens: readonly unknown[];
   oauthRefreshTokens: readonly unknown[];
   sessions: readonly unknown[];
+  passkeys: readonly unknown[];
   auditEntries: readonly unknown[];
   organizationMemberships: readonly unknown[];
+  organizationInvitations: readonly unknown[];
   preferences: unknown | null;
   themes: readonly unknown[];
   deletedProjects: readonly unknown[];
@@ -95,6 +101,7 @@ const PROJECT_SETTINGS = [
   "containerPort",
   "prebuiltImage",
   "dockerTargetStage",
+  "privateSubmodules",
   "watchPathsInclude",
   "watchPathsExclude",
   "installCommand",
@@ -107,6 +114,11 @@ const PROJECT_SETTINGS = [
   "servicePorts",
   "internalDomain",
   "healthPath",
+  "healthTimeoutSeconds",
+  "healthIntervalSeconds",
+  "healthDeployIntervalSeconds",
+  "healthDeployWaitSeconds",
+  "stoppedAt",
   "autoDeploy",
   "notifyOn",
   "monitorState",
@@ -247,6 +259,12 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
       createdAt: iso(row(value).createdAt),
       updatedAt: iso(row(value).updatedAt),
     })),
+    databases: input.databases.map((value) => ({
+      ...pick(value, ["id", "serverId", "projectId", "name", "engine", "version", "hostPort", "envName", "backupHour", "backupKeep", "state", "stoppedAt", "createdAt", "updatedAt"]),
+      stoppedAt: iso(row(value).stoppedAt),
+      createdAt: iso(row(value).createdAt),
+      updatedAt: iso(row(value).updatedAt),
+    })),
     sshKeys: input.sshKeys.map((value) => ({
       ...pick(value, ["id", "projectId", "kind", "name", "fingerprint", "externalId", "createdAt", "revokedAt"]),
       createdAt: iso(row(value).createdAt),
@@ -369,6 +387,11 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
       createdAt: iso(row(value).createdAt),
       expiresAt: iso(row(value).expiresAt),
     })),
+    passkeys: input.passkeys.map((value) => ({
+      ...pick(value, ["id", "name", "backedUp", "createdAt", "lastUsedAt"]),
+      createdAt: iso(row(value).createdAt),
+      lastUsedAt: iso(row(value).lastUsedAt),
+    })),
     auditEntries: input.auditEntries.map((value) => {
       const source = row(value);
       return {
@@ -385,6 +408,13 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
     organizationMemberships: input.organizationMemberships.map((value) => ({
       ...pick(value, ["organizationId", "name", "slug", "role", "createdAt"]),
       createdAt: iso(row(value).createdAt),
+    })),
+    organizationInvitations: input.organizationInvitations.map((value) => ({
+      ...pick(value, ["id", "organizationId", "email", "role"]),
+      createdAt: iso(row(value).createdAt),
+      expiresAt: iso(row(value).expiresAt),
+      acceptedAt: iso(row(value).acceptedAt),
+      cancelledAt: iso(row(value).cancelledAt),
     })),
     preferences: input.preferences === null ? null : {
       ...pick(input.preferences, [

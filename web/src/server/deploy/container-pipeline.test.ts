@@ -24,6 +24,7 @@ import {
   installFakeSystemd,
   nodeApp,
   type FixtureFiles,
+  movePreviewPort,
 } from "@/server/test/fake-nest";
 import { useFreshDb } from "@/server/test/db";
 import { linuxTestHostAvailable, startMockSsh, type MockSsh } from "@/server/test/mock-ssh";
@@ -365,8 +366,7 @@ describe.skipIf(!linuxTestHostAvailable())("two builds on one container", () => 
     const da = await deployBranch(userId, a.id, "main");
     const db = await deployBranch(userId, b.id, "feature/x");
     expect(db.env).toBe("preview");
-    // Test files run side by side on one machine and preview ports start at the same number in each database.
-    await ctx.db.update(schema.deployments).set({ port: await freePort() }).where(eq(schema.deployments.id, db.id));
+    await movePreviewPort(ctx.db, db.id);
     await Promise.all([runDeployJob(da.id, deps), runDeployJob(db.id, deps)]);
 
     const order = (await sh("cat $HOME/order.log")).split("\n");

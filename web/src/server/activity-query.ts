@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, like, lt, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, like, lt, or, sql, type SQL } from "drizzle-orm";
 import { describeAction } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
 import {
@@ -195,8 +195,13 @@ function toItem(
 }
 
 /** The SQL half of the filters: whose, what kind, how far back. Search is applied after, on the readable entry. */
-function conditions(userId: string, filters: ActivityFilters, now: Date): SQL[] {
+function conditions(userId: string, filters: ActivityFilters, now: Date, projectIds?: readonly string[]): SQL[] {
   const conds: SQL[] = [eq(schema.auditLog.userId, userId)];
+  if (projectIds?.length) {
+    // An entry belongs to a project when it targets the project or one of its deployments.
+    const deployments = sql`select ${schema.deployments.id} from ${schema.deployments} where ${inArray(schema.deployments.projectId, [...projectIds])}`;
+    conds.push(or(inArray(schema.auditLog.target, [...projectIds]), sql`${schema.auditLog.target} in (${deployments})`)!);
+  }
   if (filters.kind !== "all") {
     const prefixes = KIND_PREFIXES[filters.kind];
     // Prefixes are fixed strings that end in ".", so LIKE needs no escaping.
@@ -215,12 +220,12 @@ function conditions(userId: string, filters: ActivityFilters, now: Date): SQL[] 
 export async function queryActivity(
   userId: string,
   filters: ActivityFilters,
-  opts: { limit?: number; cursor?: string | null; now?: Date } = {}
+  opts: { limit?: number; cursor?: string | null; now?: Date; /** Only these projects' entries; empty means all. */ projectIds?: readonly string[] } = {}
 ): Promise<ActivityPage> {
   const limit = Math.min(Math.max(opts.limit ?? PAGE_SIZE, 1), 200);
   const now = opts.now ?? new Date();
   const db = await getDb();
-  const base = conditions(userId, filters, now);
+  const base = conditions(userId, filters, now, opts.projectIds);
   const lookups = await loadLookups(userId);
 
   const after = parseCursor(opts.cursor);

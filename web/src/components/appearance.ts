@@ -1,5 +1,6 @@
 import { api } from "@/components/api";
-import { THEME_TOKENS, customVarName, customVars, type ThemeScheme, type ThemeTokens } from "@/lib/custom-theme";
+import type { ThemeScheme } from "@/lib/custom-theme";
+import { THEME_TOKENS, customVarName, customVars, type ThemeTokens } from "@/lib/theme-tokens";
 import {
   DEFAULT_APPEARANCE,
   PREFS_COOKIE,

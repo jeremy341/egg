@@ -190,7 +190,7 @@
     "egg": "github contents",
     "endpoint": "get_repo_contents",
     "orchardTool": "get_repo_contents",
-    "reason": "The CLI parser requires every positional argument, so it cannot make the second path positional optional.",
+    "reason": "The CLI parser requires every positional argument, so it cannot make the second path positional optional. Egg also needs --installation to say which GitHub connection to read.",
     "spec": {
       "summary": "List files and directories at a repository path.",
       "args": ["owner/repo", "path (optional)"],

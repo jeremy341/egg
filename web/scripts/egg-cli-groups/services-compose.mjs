@@ -56,7 +56,7 @@ export const runners = {
       throw new kit.UsageError(`Pass --confirm with the exact stack name: ${kit.clean(name)}`);
     }
 
-    const data = await nest.deleteProject(stackId, { removeFromServer: true });
+    const data = await nest.deleteProject(stackId, flags.confirm, { removeFromServer: true });
     return kit.printData(data, flags, deps, out, () => `Deleted Compose stack ${kit.clean(name)} and its deployments.\n`);
   },
 };

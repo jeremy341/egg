@@ -1,19 +1,19 @@
 import { shellQuote } from "@/server/ssh/connection";
 import { audit } from "@/server/audit";
-import { getDb, schema } from "@/server/db";
-import { dockerComposeProjectName, dockerContainerName, startUnit } from "@/server/deploy/remote";
+import type { schema } from "@/server/db";
+import { appStoppedError, assertNoActiveDeployment, markAppStarted, markAppStopped, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
+import { dockerComposeProjectName, dockerContainerName, resumeUnit, stopUnit } from "@/server/deploy/remote";
 import { serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { HttpError } from "@/server/http";
 import { ownedDeployment } from "@/server/projects";
 import { getServerForUser, withServerSession } from "@/server/servers";
-import { probeSession } from "@/server/ssh/probe";
+import { forgetServiceStatus } from "@/server/service-status";
 
 export type LifecycleAction = "start" | "stop" | "restart" | "scale";
 export type LifecycleInput =
   | { action: "start" | "stop" | "restart" }
   | { action: "scale"; memoryMb?: number; cpuPercent?: number };
 
-type Deployment = typeof schema.deployments.$inferSelect;
 type Project = typeof schema.projects.$inferSelect;
 
 /** Build a command for one managed production service. Every identifier is generated from DB ids. */
@@ -26,8 +26,10 @@ export function lifecycleScript(args: {
   memoryMb?: number;
   cpuPercent?: number;
 }) {
-  if (args.action === "start" || args.action === "restart") return startUnit(args.unit);
-  if (args.action === "stop") return `set -euo pipefail\nsystemctl stop ${shellQuote(args.unit)}\necho ${shellQuote(`Stopped ${args.unit}`)}\n`;
+  if (args.action === "start" || args.action === "restart") return resumeUnit(args.unit);
+  if (args.action === "stop") {
+    return stopUnit(args.unit, args.deploymentMode === "native" ? undefined : dockerContainerName(args.slug, undefined, args.scope));
+  }
   if (args.action !== "scale") throw new HttpError(400, "Unknown lifecycle action.", "validation");
 
   const limits: string[] = [];
@@ -70,12 +72,9 @@ async function ownedProduction(userId: string, deploymentId: string) {
   return { dep, project };
 }
 
-async function run(userId: string, project: Project, script: string) {
+async function run(userId: string, project: Project, script: string, timeoutMs = 30_000) {
   const server = await getServerForUser(userId, project.serverId);
-  const result = await withServerSession(server, async (session) => {
-    await probeSession(session);
-    return session.script(script, { timeoutMs: 30_000 });
-  });
+  const result = await withServerSession(server, (session) => session.script(script, { timeoutMs }));
   if (result.code !== 0) throw new HttpError(502, "The deployment operation failed on your container.", "upstream");
   return result.stdout.trim();
 }
@@ -85,13 +84,32 @@ export async function operateDeployment(userId: string, deploymentId: string, in
   const server = await getServerForUser(userId, project.serverId);
   const scope = serverDiscriminator(server.id);
   const unit = unitName(project.slug, undefined, scope);
-  const output = await run(userId, project, lifecycleScript({
+  const script = lifecycleScript({
     ...input,
     unit,
     deploymentMode: project.deploymentMode,
     slug: project.slug,
     scope,
-  }));
+  });
+  let output: string;
+  // Restart is not Start: it would bring a stopped app up, and only Start does that.
+  if (input.action === "restart" && project.stoppedAt) throw appStoppedError();
+  if (input.action === "stop") {
+    await assertNoActiveDeployment(project.id);
+    // Recorded first, so a check that runs while the service goes down does not report an outage.
+    await markAppStopped(project.id, project.stoppedAt ?? new Date());
+    try {
+      output = await run(userId, project, script, STOP_TIMEOUT_MS);
+    } catch (err) {
+      if (!project.stoppedAt) await markAppStarted(project.id);
+      throw err;
+    }
+  } else {
+    if (input.action === "start") await assertNoActiveDeployment(project.id);
+    output = await run(userId, project, script);
+    if (input.action === "start" && project.stoppedAt) await markAppStarted(project.id);
+  }
+  forgetServiceStatus(project.id);
   await audit(userId, `deployment.${input.action}`, project.id, {
     deploymentId: dep.id,
     ...(input.action === "scale" ? { memoryMb: input.memoryMb ?? null, cpuPercent: input.cpuPercent ?? null } : {}),

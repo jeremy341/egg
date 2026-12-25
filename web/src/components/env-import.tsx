@@ -326,7 +326,8 @@ export function EnvImportButton({
 
   return (
     <div className="mt-4">
-      <Button type="button" variant="outline" onClick={() => void run()} loading={busy}>
+      {/* The label wraps on a narrow phone with larger text instead of widening the page. */}
+      <Button type="button" variant="outline" onClick={() => void run()} loading={busy} className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal max-sm:h-auto max-sm:min-h-10">
         {busy ? null : <DownloadSimpleIcon aria-hidden="true" />}
         {busy ? "Reading the repository…" : "Import names from the repository"}
       </Button>

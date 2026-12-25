@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { parseCli, run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_supersecrettokenvalue123";
 const URL_BASE = "https://egg.example.com";
@@ -832,5 +833,20 @@ describe("expanded CLI contract", () => {
     expect(r.calls[1].method).toBe("DELETE");
     expect(r.calls[1].search).toBe("?target=preview");
     expect(r.out).not.toContain("postgres");
+  });
+
+  // The API refuses these without confirmName; each command already names its exact target.
+  it.each([
+    { argv: ["env", "rm", "my-app", "DATABASE_URL"], method: "DELETE", path: "/env/DATABASE_URL", confirmName: "DATABASE_URL" },
+    { argv: ["hook", "rotate", "my-app"], method: "POST", path: "/hook/rotate", confirmName: "My app" },
+    { argv: ["hook", "revoke", "my-app"], method: "DELETE", path: "/hook", confirmName: "My app" },
+  ])("sends the confirmation the API requires: $argv.0 $argv.1", async ({ argv, method, path, confirmName }) => {
+    const r = await egg(argv, {
+      ...PROJECTS,
+      [`${method} /api/v1/projects/p_1${path}`]: reply(200, { deleted: [], revoked: true, hook: { url: "https://egg.example.com/h/x" } }),
+    });
+    expect(r.code, r.err).toBe(0);
+    expect(r.calls.at(-1)).toMatchObject({ method, body: { confirmName } });
+    expect(refusal(r.calls.at(-1)!)).toBeNull();
   });
 });

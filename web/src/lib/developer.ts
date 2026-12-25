@@ -190,19 +190,6 @@ export function limitNote(active: number): string {
 
 export const SECRET_NOTE = "Copy it now. It will not be shown again.";
 
-/** What a token cannot do at all. Matches what the API and the agent endpoint refuse. */
-export const TOKEN_CANNOT = [
-  "Remove leftovers.",
-  "Change container permissions.",
-  "Manage your account, your sessions or other tokens.",
-] as const;
-
-/** What a token can do only under tight limits. */
-export const TOKEN_LIMITED = [
-  "Use the terminal, only if you switched it on for that server, and only for 7 days at most.",
-  "Change files, only in a project's shared/ folder, only if you switched file changes on, and only for 7 days at most.",
-] as const;
-
 export const TOKEN_PLACEHOLDER = "egg_...";
 
 const trimSlash = (origin: string) => origin.replace(/\/+$/, "");

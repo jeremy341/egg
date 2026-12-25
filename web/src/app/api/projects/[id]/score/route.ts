@@ -1,7 +1,7 @@
 import { authed, handle, HttpError, ok } from "@/server/http";
 import { assertInstallationOwned, installationToken, headers as githubHeaders } from "@/server/github/app";
 import { getProjectForUser } from "@/server/projects";
-import { providerClientForUser, publicProviderClient, repositoryNameFromUrl } from "@/server/providers/connections";
+import { CONNECTABLE_PROVIDERS, providerClientForUser, publicProviderClient, repositoryNameFromUrl } from "@/server/providers/connections";
 import { parseScore, previewScore } from "@/server/score";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -24,8 +24,8 @@ export const GET = handle<Ctx>(async (_req, { params }) => {
       if (response.status === 404) throw new HttpError(404, "score.yaml was not found in the repository branch.", "not_found");
       if (!response.ok) throw new HttpError(502, "Could not read score.yaml from GitHub.", "upstream");
       source = await response.text();
-    } else if (["gitlab", "forgejo", "codeberg"].includes(project.sourceProvider)) {
-      const provider = project.sourceProvider as "gitlab" | "forgejo" | "codeberg";
+    } else if (CONNECTABLE_PROVIDERS.some((kind) => kind === project.sourceProvider)) {
+      const provider = project.sourceProvider as (typeof CONNECTABLE_PROVIDERS)[number];
       const client = project.providerConnectionId
         ? await providerClientForUser(user.id, project.providerConnectionId, provider)
         : publicProviderClient(provider, project.repoUrl);

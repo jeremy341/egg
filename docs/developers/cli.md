@@ -1,6 +1,6 @@
 # The Egg command line
 
-`egg` lets you use Egg from a terminal or a script without writing HTTP calls. It has no packages to install. It uses the typed client in `web/src/lib/sdk/egg.ts`, and sends registered operations without a dedicated REST wrapper through Egg's compact API using the same bearer token and scopes.
+`egg` lets you use Egg from a terminal or a script without writing HTTP calls. It has no packages to install. It uses the typed client in `web/src/lib/sdk/egg.ts`, and calls Egg's REST API under `/api/v1` with your token and its scopes.
 
 ## Set it up
 
@@ -21,6 +21,18 @@ node scripts/egg-cli.mjs whoami
 
 On Node 22.18 or newer this works as it is. On Node 20 or an older Node 22, run it through tsx: `npx tsx scripts/egg-cli.mjs whoami`. To get an `egg` command on your path, run `npm link` in `web/` (the `bin` entry in `web/package.json` points at the script).
 
+### Tab completion
+
+With `egg` on your path, `egg completion <shell>` prints a script that completes commands and their options. It needs no token and makes no request. Add one line to your shell's startup file:
+
+| Shell | Line | Startup file |
+| --- | --- | --- |
+| bash | `source <(egg completion bash)` | `~/.bashrc` (`~/.bash_profile` on macOS) |
+| zsh | `source <(egg completion zsh)` | `~/.zshrc`, after `autoload -Uz compinit && compinit` |
+| PowerShell | `egg completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+zsh users can instead save the output as a file named `_egg` in a folder on `$fpath`. The macOS system bash (3.2) does not read from `<(...)` with `source`; save the output to a file and source that. The script lists the commands of the version that printed it, so run it again after an update if you saved it to a file.
+
 From a checkout, `pnpm audit:prod` checks the production dependencies for high-severity advisories. CI runs the same check on Linux and macOS: a finding fails the Linux job, while the macOS job only reports it.
 
 ## Commands
@@ -31,7 +43,7 @@ From a checkout, `pnpm audit:prod` checks the production dependencies for high-s
 
 ### Command reference
 
-Egg has **153 commands**. The tables list every registered command once, including aliases and offline information commands. Arguments and supported option names come from the command registry. `--token <token>`, `--url <url>`, `--json`, `--show-secrets`, and `--help` (`-h`) are global. Without `--json`, output is plain text in a terminal and JSON when piped.
+Egg has **154 commands**. The tables list every registered command once, including aliases and offline information commands. Arguments and supported option names come from the command registry. `--token <token>`, `--url <url>`, `--json`, `--show-secrets`, and `--help` (`-h`) are global. Without `--json`, output is plain text in a terminal and JSON when piped.
 
 Most project and service commands accept a slug or id. `egg use <project|org> [--org <org>] [--env <environment>]` saves local context; `egg context show` and `egg context clear` inspect or remove it. Context is stored at `EGG_CONTEXT_FILE` when set, otherwise `~/.egg/context.json`. Offline commands never store or print a token. The offline information commands are `version`, `commands`, `exit-codes`, `licenses`, and `root`.
 
@@ -65,16 +77,16 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg logs` | `<deployment-id>` | `--follow` | Alias for deploy logs. |
 | `egg rollback` | `<deployment-id>` | `--wait`, `--timeout` | Alias for deploy rollback. |
 | `egg ops start` | `<deployment-id>` | — | Start a stopped production service. |
-| `egg ops stop` | `<deployment-id>` | — | Stop a production service without deleting its data. |
+| `egg ops stop` | `<deployment-id>` | — | Stop a production service and keep it stopped, without deleting its settings or data. |
 | `egg ops restart` | `<deployment-id>` | — | Restart a production service without rebuilding it. |
 | `egg ops scale` | `<deployment-id>` | `--memory-mb`, `--cpu-percent` | Change the current production service's CPU or memory limit. |
 | `egg ops volumes` | `<deployment-id>` | — | List the Docker volumes owned by a Compose deployment. |
-| `egg deploy delete` | `<deployment-id>` | `--confirm-name` | Delete a deployment after confirming its exact project slug. |
+| `egg deploy delete` | `<deployment-id>` | `--confirm-name` | Delete a deployment after confirming its exact project name. |
 | `egg deploy pods` | `<deployment-id>` | `--live` | List the current project containers for a deployment. |
 | `egg deploy metrics` | `<deployment-id>` | — | Show CPU, memory, and restart measurements for a deployment. |
 | `egg deploy releases` | `<deployment-id>` | `--limit` | List recent releases for a deployment's project. |
 | `egg deploy rollback-to` | `<id>` | `--confirm-deployment-id`, `--wait`, `--timeout` | Point production at a deployment after confirming its exact id. |
-| `egg deploy image set` | `<id>` `<image>` | `--wait`, `--timeout` | Set the image used by an image-based deployment. |
+| `egg deploy image set` | `<id>` `<image>` | — | Save the image reference of an image-based project. Egg cannot deploy it yet. |
 | `egg deploy history` | `<id>` | — | Show a deployment's image history. |
 | `egg deploy auto-deploy status` | `<id>` | — | Show a project's automatic deploy settings. |
 | `egg deploy auto-deploy disable` | `<id>` | — | Disable automatic deploys for a project. |
@@ -83,11 +95,10 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg deploy env unset` | `<id>` `<key>` | `--confirm-key` | Remove one deployment environment variable after confirming its exact key. |
 | `egg deploy resources set` | `<id>` | `--cpu`, `--memory` | Update the supplied deployment CPU or memory request. |
 | `egg deploy volumes get` | `<id>` | — | Show attached volume mount configuration. |
-| `egg deploy volumes set` | `<id>` | `--volume`, `--confirm-deployment` | Replace the deployment volume list after confirming its exact project name. |
-| `egg deploy strategy set` | `<id>` | `--type` | Choose rolling, recreate, or blue-green deployment updates. |
-| `egg deploy pull-policy set` | `<id>` | `--policy` | Set when deployment images are pulled for pod starts. |
-| `egg deploy health-check set` | `<id>` | `--path` | Set the supported deployment health-check path. |
-| `egg deploy build-root set` | `<id>` `<mode>` | `--depot`, `--persistent-cache` | Set the deployment build-root mode and optional accelerators. |
+| `egg deploy volumes set` | `<id>` | `--volume`, `--confirm-deployment` | Refused by Egg: volume mounts are declared in the project's Compose file. |
+| `egg deploy strategy set` | `<id>` | `--type` | Save a deployment strategy. Deploys do not use it yet. |
+| `egg deploy pull-policy set` | `<id>` | `--policy` | Set when an image app's image is pulled. |
+| `egg deploy health-check set` | `<id>` | `--path`, `--answer-timeout`, `--interval`, `--retries`, `--deploy-interval`, `--deploy-wait` | Update how an app is checked while it runs and while a new release starts. Times are in seconds. |
 | `egg deploy build-config set` | `<id>` | `--start-cmd`, `--root`, `--install-cmd`, `--build-cmd`, `--output-dir` | Update supported deployment build and start settings. |
 | `egg compose list` | — | — | List Compose stacks in the selected project. |
 | `egg compose show` | `<stack-id>` | — | Show a Compose stack and its managed deployments. |
@@ -211,8 +222,8 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg github status` | — | — | Report whether GitHub is connected and which app installations are available. |
 | `egg github installations` | — | — | List GitHub App installations visible to the linked account. |
 | `egg github repos` | — | — | List repositories available as deployment sources. |
-| `egg github contents` | `<owner/repo>` `<path>` | `--branch` | List files and directories at a repository path. |
-| `egg github dockerfile-info` | `<owner/repo>` `<dockerfile-path>` | `--branch` | Summarize build metadata from a repository Dockerfile. |
+| `egg github contents` | `<owner/repo>` `<path>` | `--installation`, `--branch` | List files and directories at a repository path. |
+| `egg github dockerfile-info` | `<owner/repo>` `<dockerfile-path>` | `--installation`, `--branch` | Summarize build metadata from a repository Dockerfile. |
 | `egg github branches` | `<owner/repo>` | `--installation`, `--limit` | List the branches of a GitHub repository. |
 | `egg github dockerfiles` | `<owner/repo>` | `--installation`, `--ref` | Find Dockerfiles in a GitHub repository. |
 
@@ -222,9 +233,9 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | --- | --- | --- | --- |
 | `egg orgs list` | — | — | List the organizations available to the signed-in user. |
 | `egg orgs get` | — | `--org` | Show an organization selected with --org or the current organization scope. |
-| `egg orgs registry list` | — | `--org` | List an organization's private registry logins without revealing passwords. |
-| `egg orgs registry set` | `<registry>` | `--org`, `--username`, `--password`, `--password-stdin` | Add or replace an organization's private registry login. |
-| `egg orgs registry remove` | `<id>` | `--org`, `--confirm` | Remove a registry login after confirming its exact registry host. |
+| `egg orgs registry list` | — | — | List your private registry logins without revealing passwords. |
+| `egg orgs registry set` | `<registry>` | `--username`, `--password`, `--password-stdin` | Add or replace a private registry login on your account. Egg has no organization-wide logins. |
+| `egg orgs registry remove` | `<id>` | `--confirm` | Remove a registry login after confirming its exact registry host. |
 
 #### Context and direct API
 
@@ -247,6 +258,7 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg exit-codes` | — | — | List documented process exit codes. |
 | `egg licenses` | — | — | Print the CLI package license. |
 | `egg root` | — | — | Show the bare CLI usage text. |
+| `egg completion` | `<shell>` | — | Print a tab completion script for bash, zsh or powershell. |
 
 ### Destructive commands
 
@@ -292,9 +304,9 @@ Full partial-entry reasons from the parity checklist:
 
 **bindings-env.json:** `env list`: Egg lists account-wide shared sets with id, name, and default status; it has no project namespaces or deployment counts. `env get`: The command can show an account-wide shared set, but the SDK exposes only id, name, and default status; namespace, resource counts, and creation time are unavailable. Use env get-default when no name is supplied. `env create`: Egg creates account-wide shared sets, not project namespaces, and its endpoint does not accept a slug; --slug is rejected. `env delete`: The command deletes an account-wide shared set after exact-name confirmation; Egg has no project namespace or contained project resources to remove. `env set-default`: Egg chooses one account-wide shared set, while the spec requires a default namespace within a project. `env vars get`: The command lists names and targets, but Egg's endpoint never returns values; --show-values is rejected. `env vars set`: Inline and dotenv input are supported, but Egg's endpoint has no secret marker and the shared parser accepts only one inline assignment per invocation. `env vars unset`: The command removes one shared key per invocation; the shared CLI parser cannot accept the spec's variable-length key list.
 
-**deploy-config.json:** `deploy env get`: The SDK endpoint is project-scoped and accepts a project id, while the spec requires a deployment id. `deploy env set`: The SDK writes one project variable per call; the CLI parser cannot accept zero or multiple positional assignments, and the endpoint applies changes on the next deploy rather than restarting immediately. `deploy env unset`: The SDK removes one project variable per call and the CLI parser retains only the last repeated --confirm-key, so multi-key confirmation cannot be represented safely. `deploy resources set`: Egg's resource endpoint changes live service CPU and memory limits, while this spec requires per-pod requests. `deploy volumes set`: The endpoint rejects volume edits because mounts must be changed in the Compose file; the CLI parser also retains only the last repeated --volume flag, so only one mount can be submitted. `deploy health-check set`: Egg supports only the health path; the endpoint and CLI lack probe type, enablement, timing, and liveness, readiness, and startup controls. `deploy build-root set`: The SDK can set an application subdirectory but cannot switch the Docker build context to the repository root or configure these build accelerators. `deploy build-config set`: Egg supports root, install, build, start, and output settings, but lacks build type, Dockerfile path and target, and builder selection; the CLI parser also rejects empty values needed to clear settings.
+**deploy-config.json:** `deploy env get`: The SDK endpoint is project-scoped and accepts a project id, while the spec requires a deployment id. `deploy env set`: The SDK writes one project variable per call; the CLI parser cannot accept zero or multiple positional assignments, and the endpoint applies changes on the next deploy rather than restarting immediately. `deploy env unset`: The SDK removes one project variable per call and the CLI parser retains only the last repeated --confirm-key, so multi-key confirmation cannot be represented safely. `deploy resources set`: Egg's resource endpoint changes live service CPU and memory limits, while this spec requires per-pod requests. `deploy volumes set`: The endpoint rejects volume edits because mounts must be changed in the Compose file; the CLI parser also retains only the last repeated --volume flag, so only one mount can be submitted. `deploy health-check set`: Egg supports the health path, interval, answer timeout and retries, and its own deploy interval and wait; the endpoint and CLI lack probe type, enablement, and separate liveness, readiness, and startup controls. `deploy build-root set`: The SDK can set an application subdirectory but cannot switch the Docker build context to the repository root or configure these build accelerators. `deploy build-config set`: Egg supports root, install, build, start, and output settings, but lacks build type, Dockerfile path and target, and builder selection; the CLI parser also rejects empty values needed to clear settings.
 
-**deploy-core.json:** `deploy delete`: Egg exposes the deployment's project slug but not a separate deployment name, so exact-name confirmation is limited to the project slug.
+**deploy-core.json:** `deploy delete`: Egg has no separate deployment resource: this deletes the deployment's project, confirmed by the project name, and leaves the app running on the server.
 
 **deploy-releases.json:** `deploy rollback`: The confirmed rollback command can target a deployment and wait for rollout, but Egg has no API support for selecting an image-history entry or restoring bound databases. `deploy history`: Egg can list image history, but no SDK method reads build logs for a selected history entry.
 
@@ -306,7 +318,7 @@ Full partial-entry reasons from the parity checklist:
 
 **meta.json:** `doctor`: local doctor checks this machine; server isolation and cluster self-test are not exposed
 
-**observe-events.json:** `observe logs`: Egg's getDeploymentLogs method provides structured deployment build output, not the requested runtime log stream. `observe http`: Egg's HTTP metrics endpoint reports pageview counts rather than request rate, error rate, or latency. `observe errors`: Egg's anomaly endpoint is project-scoped and has no server-side window filter; it does not return grouped deployment errors or recent trends. `observe activity`: Egg's activity feed is account-wide and typed items do not identify their deployment reliably; the CLI keeps only rows whose visible fields mention the requested deployment id. `events tail`: Egg only exposes paged project change feeds; the CLI aggregates and polls them, so --since-id is a project cursor and delivery lacks organization-wide event ids.
+**observe-events.json:** `observe logs`: Egg's getDeploymentLogs method provides structured deployment build output, not the requested runtime log stream. `observe http`: Egg's HTTP metrics endpoint reports pageview counts rather than request rate, error rate, or latency. `observe errors`: Egg's anomaly endpoint is project-scoped and has no server-side window filter; it does not return grouped deployment errors or recent trends. `observe activity`: Egg's activity feed is account-wide and typed items do not identify their deployment reliably; the CLI keeps only rows whose visible fields mention the requested deployment id. `events tail`: Egg only exposes paged project change feeds; the CLI aggregates and polls them, so --since-id takes one feed's cursor and replays entries after its time, and delivery lacks organization-wide event ids.
 
 **orgs.json:** `org get`: The Egg CLI parser cannot accept an optional positional slug-or-id alongside --org; use --org or the single-organization current scope. `org registry set`: The Egg CLI parser rejects the spec's -u and -p short aliases; the --username, --password, and --password-stdin forms are supported.
 

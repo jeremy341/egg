@@ -11,12 +11,17 @@ const mockedGetDb = vi.mocked(getDb);
 const configRow = (config: unknown) => ({ config_json: JSON.stringify(config) });
 
 function dbReturning(row: unknown) {
-  mockedGetDb.mockResolvedValue({ run: vi.fn(), get: vi.fn().mockResolvedValue(row) } as never);
+  mockedGetDb.mockResolvedValue({ run: vi.fn(), all: vi.fn().mockResolvedValue(row === undefined || row === null ? [] : [row]) } as never);
 }
 
 afterEach(() => vi.resetAllMocks());
 
 describe("resolveIngressProtection", () => {
+  it("returns null, not an error, when no row matches", async () => {
+    dbReturning(undefined);
+    await expect(resolveIngressProtection("unknown.example.com")).resolves.toBeNull();
+  });
+
   it("resolves a host to a valid custom domain's project configuration", async () => {
     dbReturning({ project_id: "p1", config_json: JSON.stringify({ mode: "egg", excludedPaths: ["/health"] }) });
     await expect(resolveIngressProtection("APP.Example.com.")).resolves.toEqual({ projectId: "p1", mode: "egg", excludedPaths: ["/health"] });

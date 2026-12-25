@@ -125,6 +125,13 @@ describe("status page collections", () => {
       releaseId: "public-release",
       createdAt: new Date(now.getTime() - 60 * 60 * 1000),
     });
+    // The age is that of the newest successful production release: not an older one, a preview or a failure.
+    const release = { projectId: firstProjectId, source: "manual" as const, branch: "main", port: 3000 };
+    await ctx.db.insert(schema.deployments).values([
+      { ...release, id: "older-ready", env: "production", state: "ready", releaseId: "older", createdAt: new Date(now.getTime() - 5 * 86_400_000) },
+      { ...release, id: "newer-failed", env: "production", state: "error", releaseId: "failed", createdAt: new Date(now.getTime() - 60_000) },
+      { ...release, id: "newer-preview", env: "preview", state: "ready", releaseId: "preview", createdAt: new Date(now.getTime() - 60_000) },
+    ]);
     const published = await publishStatusCollection(owner.id, collection.id);
     const key = published.url!.split("/").at(-1)!;
 
@@ -141,7 +148,7 @@ describe("status page collections", () => {
       name: "First app",
       monitorState: "down",
       monitorSince: "2026-12-03T11:00:00.000Z",
-      lastDeployAge: expect.any(String),
+      lastDeployAge: "1h ago",
     });
     expect(JSON.stringify(body)).not.toContain(owner.id);
     expect(JSON.stringify(body)).not.toContain(firstProjectId);

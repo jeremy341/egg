@@ -14,6 +14,8 @@ import { closeDbForTests, getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { createServer } from "@/server/servers";
 import { rateLimiter } from "@/server/rate-limit";
+import { endpointById } from "@/server/api-v1";
+import { SENSITIVE_TOOLS } from "@/server/mcp-toolsets";
 import { useFreshDb } from "@/server/test/db";
 import { POST as createProjectRoute } from "@/app/api/v1/projects/route";
 
@@ -303,5 +305,12 @@ describe("secret-bearing answers are never replayed", () => {
     const row = await rowFor("tok", "k-secret");
     expect(row).toMatchObject({ state: "done", sensitive: true, body: "" });
     expect(JSON.stringify(row)).not.toContain(secret);
+  });
+});
+
+describe("answers that show a secret", () => {
+  it("are never kept for replay by any tool that is marked as returning one", () => {
+    const kept = [...SENSITIVE_TOOLS].filter((id) => endpointById(id)?.sensitive !== true);
+    expect(kept).toEqual([]);
   });
 });

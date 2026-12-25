@@ -22,7 +22,10 @@ export async function withMaintenanceLease<T>(name: string, work: () => Promise<
     clearInterval(timer);
     const mine = and(eq(schema.maintenanceLeases.name, name), eq(schema.maintenanceLeases.owner, owner));
     if (cooldownMs > 0) {
-      await db.update(schema.maintenanceLeases).set({ expiresAt: new Date(Math.max(Date.now(), startedAt + cooldownMs)), updatedAt: new Date() }).where(mine);
+      // Callers repeat on a timer of this same period, which can tick a little short of it by the clock.
+      // Ending the cooldown slightly early keeps that tick from being skipped for a whole period.
+      const nextAt = startedAt + cooldownMs - Math.min(1000, cooldownMs / 10);
+      await db.update(schema.maintenanceLeases).set({ expiresAt: new Date(Math.max(Date.now(), nextAt)), updatedAt: new Date() }).where(mine);
     } else await db.delete(schema.maintenanceLeases).where(mine);
   }
 }

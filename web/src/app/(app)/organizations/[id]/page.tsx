@@ -5,6 +5,7 @@ import { canInvite } from "@/lib/org-roles";
 import { requireUser } from "@/server/auth/current";
 import { getOrganizationFor, listOrgMembers } from "@/server/organizations";
 import { pendingInvitations } from "@/server/invitations";
+import { listOrgProjects } from "@/server/project-move";
 import { HttpError } from "@/server/http";
 
 export const metadata = { title: "Organization" };
@@ -26,8 +27,10 @@ export default async function OrganizationPage({ params }: Props) {
     throw err;
   }
   const members = await listOrgMembers(user.id, id);
-  // Only admins and owners may see invitations; the server refuses anyone else, so the page asks only when allowed.
-  const invitations = canInvite(org.role) ? await pendingInvitations(user.id, id) : [];
+  // Only admins and owners may see invitations and every project; the server refuses anyone else, so the page asks only when allowed.
+  const manages = canInvite(org.role);
+  const invitations = manages ? await pendingInvitations(user.id, id) : [];
+  const projects = manages ? await listOrgProjects(user.id, id) : [];
 
   return (
     <div className="motion-enter">
@@ -39,6 +42,7 @@ export default async function OrganizationPage({ params }: Props) {
         myRole={org.role}
         members={members.map((m) => ({ userId: m.userId, name: m.name, email: m.email, role: m.role }))}
         invitations={invitations.map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt.toISOString() }))}
+        projects={projects}
       />
     </div>
   );

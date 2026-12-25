@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { and, asc, count, desc, eq, gte, inArray, lte, max, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
+import { shownMonitorState } from "@/server/deploy/app-state";
 import type { BuildLocation, DeployState } from "@/server/db/schema";
 import { isNestName, ownedParentOf } from "@/server/domain-policy";
 import { notFound } from "@/server/http";
@@ -11,6 +12,7 @@ import { parseWatchPaths } from "@/server/github/watch-paths";
 import { notifySummary } from "@/server/notify";
 import { getReadableProject } from "@/server/projects";
 import { projectReadableBy } from "@/server/project-roles";
+import { projectPushWebhook } from "@/server/providers/project-webhook";
 import { RIGHT_SIZE_WINDOW_DAYS, suggestRightSize, type RightSize } from "@/server/right-size";
 import { parseStoredCheck } from "@/server/deploy-regression";
 import { statusUrl } from "@/server/status-page";
@@ -40,6 +42,10 @@ export type ProjectView = {
   composeFilePath: string | null;
   composeService: string | null;
   prebuiltImage: string | null;
+  /** Image apps only: the image, when Docker pulls it, and the registry login that pulls it. */
+  imageRef: string | null;
+  pullPolicy: "auto" | "always" | "cached";
+  registryCredentialId: string | null;
   containerPort: number | null;
   /** Build stage to end the image at, or null for the last stage; used only in dockerfile mode. */
   dockerTargetStage: string | null;
@@ -55,13 +61,26 @@ export type ProjectView = {
   startCommand: string | null;
   port: number;
   healthPath: string;
+  healthTimeoutSeconds: number;
+  /** Null follows the server's own schedule. */
+  healthIntervalSeconds: number | null;
+  healthDeployIntervalSeconds: number;
+  healthDeployWaitSeconds: number;
+  /** Failed checks in a row before the app counts as down. Changed under Alerts. */
+  failuresBeforeDown: number;
+  /** When the app was stopped on purpose, or null while it is meant to run. */
+  stoppedAt: string | null;
   autoDeploy: boolean;
+  /** Whether submodules are fetched signed in with the Git connection. */
+  privateSubmodules: boolean;
   /** Refuses deletion while on. Switched from the danger zone of the settings page. */
   deletionProtected: boolean;
   buildLocation: BuildLocation;
   /** True when a deploy hook exists. The URL is only ever shown when it is created. */
   hookActive: boolean;
   hookCreatedAt: string | null;
+  /** Only on projects whose Git host has a push webhook: its address, and whether its secret is set. */
+  pushWebhook?: ReturnType<typeof projectPushWebhook>;
   notify: { kind: "discord" | "slack"; on: "all" | "failures" } | null;
   serverId: string;
   nestUsername: string;
@@ -115,13 +134,15 @@ export type DeploymentView = {
   createdAt: string;
   /** Always true for the owner unless a caller explicitly hides actions. */
   canAct?: boolean;
+  /** The owner stopped the app, so production deploys and rollbacks are off until they press Start. */
+  appStopped?: boolean;
 };
 
 type DeploymentRow = typeof schema.deployments.$inferSelect;
 
 function toDeploymentView(
   d: DeploymentRow,
-  project: { id: string; userId: string; slug: string; name: string; repoFullName: string | null },
+  project: { id: string; userId: string; slug: string; name: string; repoFullName: string | null; stoppedAt?: Date | null },
   userId: string,
   canAct = true
 ): DeploymentView {
@@ -131,6 +152,7 @@ function toDeploymentView(
     projectSlug: project.userId === userId ? project.slug : `~${project.id}`,
     projectName: project.name,
     canAct,
+    appStopped: Boolean(project.stoppedAt),
     repo: project.repoFullName,
     env: d.env,
     state: uiState(d.state),
@@ -201,6 +223,9 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       composeFilePath: p.composeFilePath,
       composeService: p.composeService,
       prebuiltImage: p.prebuiltImage,
+      imageRef: p.imageRef,
+      pullPolicy: p.pullPolicy,
+      registryCredentialId: p.registryCredentialId,
       containerPort: p.containerPort,
       dockerTargetStage: p.dockerTargetStage,
       watchPathsInclude: parseWatchPaths(p.watchPathsInclude),
@@ -212,11 +237,19 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       startCommand: p.startCommand,
       port: p.port,
       healthPath: p.healthPath,
+      healthTimeoutSeconds: p.healthTimeoutSeconds,
+      healthIntervalSeconds: p.healthIntervalSeconds,
+      healthDeployIntervalSeconds: p.healthDeployIntervalSeconds,
+      healthDeployWaitSeconds: p.healthDeployWaitSeconds,
+      failuresBeforeDown: p.alertFailures,
+      stoppedAt: p.stoppedAt ? p.stoppedAt.toISOString() : null,
       autoDeploy: p.autoDeploy,
+      privateSubmodules: p.privateSubmodules,
       deletionProtected: p.deletionProtected,
       buildLocation: p.buildLocation,
       hookActive: Boolean(p.hookHash),
       hookCreatedAt: p.hookCreatedAt ? p.hookCreatedAt.toISOString() : null,
+      pushWebhook: projectPushWebhook(p),
       notify: notifySummary(p),
       serverId: p.serverId,
       nestUsername: nest,
@@ -228,7 +261,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       lastShaFull: d?.commitSha ?? null,
       lastAge: d ? timeAgo(d.createdAt) : null,
       latestDeploymentId: d?.id ?? null,
-      monitor: p.monitorState,
+      monitor: shownMonitorState(p),
       monitorSince: p.monitorSince ? timeAgo(p.monitorSince) : null,
       analyticsKey: p.analyticsKey,
       statusUrl: p.statusKey ? statusUrl(p.statusKey) : null,
@@ -487,7 +520,8 @@ export async function projectResources(
       serverId: schema.projects.serverId,
       slug: schema.projects.slug,
       name: schema.projects.name,
-      monitor: schema.projects.monitorState,
+      monitorState: schema.projects.monitorState,
+      stoppedAt: schema.projects.stoppedAt,
       monitorSince: schema.projects.monitorSince,
     })
     .from(schema.projects)
@@ -518,7 +552,7 @@ export async function projectResources(
   }
 
   const now = Date.now();
-  return projects.map((p) => {
+  return projects.map(({ monitorState, stoppedAt, ...p }) => {
     const rows = byProject.get(p.id) ?? [];
     const raw = rows.map((r) => ({ at: r.at.getTime(), memMb: r.memMb, cpuPercent: r.cpuPercent }));
     // With a range, the points are averaged into that range's buckets.
@@ -527,6 +561,7 @@ export async function projectResources(
     const cpu = rows.filter((r) => r.cpuPercent !== null);
     return {
       ...p,
+      monitor: shownMonitorState({ monitorState, stoppedAt }),
       monitorSince: p.monitorSince ? p.monitorSince.getTime() : null,
       memNow: rows.at(-1)?.memMb ?? null,
       memPeak: mem.length ? Math.max(...mem.map((r) => r.memMb as number)) : null,
@@ -777,7 +812,8 @@ export async function resourceOverview(userId: string, hours = 24): Promise<Over
     const newest = db
       .select({
         projectId: schema.projectSamples.projectId,
-        at: max(schema.projectSamples.at).as("at"),
+        // Not "at": the join below would name it without the subquery, and SQLite calls that ambiguous.
+        at: max(schema.projectSamples.at).as("newest_at"),
       })
       .from(schema.projectSamples)
       .where(inArray(schema.projectSamples.projectId, rows.map((r) => r.id)))

@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { LIVE_WINDOW_MS } from "@/server/analytics";
 import { getFeatures } from "@/server/analytics-config";
 import { lastDays } from "@/server/analytics-events";
@@ -63,6 +63,10 @@ export function returnRate(
     const limit = first + horizonDays * DAY_MS;
     if (times.some((t) => Math.floor(t / DAY_MS) > firstDay && t <= limit)) returned += 1;
   }
+  return summarizeReturnRate(cohort, returned);
+}
+
+function summarizeReturnRate(cohort: number, returned: number): ReturnRate {
   const enough = cohort >= MIN_COHORT;
   return { cohort, returned, percent: enough ? share(returned, cohort) : null, enough };
 }
@@ -116,50 +120,61 @@ export async function retentionSummary(userId: string, projectId: string, now = 
     .where(and(base, gte(schema.pageviews.at, new Date(t - 7 * DAY_MS)), lte(schema.pageviews.at, now)))
     .get();
 
-  // Visitors whose first stored visit is within the last 37 days, and every visit they made.
-  const since = new Date(t - 37 * DAY_MS);
-  const fresh = db
-    .select({ vid: schema.pageviews.vid })
-    .from(schema.pageviews)
-    .where(base)
-    .groupBy(schema.pageviews.vid)
-    .having(sql`min(${schema.pageviews.at}) >= ${since.getTime()}`);
-  const rows = await db
-    .select({ vid: schema.pageviews.vid, at: schema.pageviews.at })
-    .from(schema.pageviews)
-    .where(and(base, inArray(schema.pageviews.vid, fresh)))
-    .limit(200_000);
-  const visits: Visit[] = rows.flatMap((r) => (r.vid ? [{ vid: r.vid, at: r.at.getTime() }] : []));
-
-  // New against returning, per day of the last 30.
+  // Use one row per visitor per UTC day. The earliest visit on the next distinct
+  // day is enough to decide whether that visitor returned within either horizon.
   const window = lastDays(30, now);
-  const dayOf = sql<string>`strftime('%Y-%m-%d', ${schema.pageviews.at} / 1000, 'unixepoch')`;
-  const inRange = and(base, gte(schema.pageviews.at, new Date(`${window[0]}T00:00:00Z`)), lte(schema.pageviews.at, now));
-  const perDay = await db
-    .selectDistinct({ vid: schema.pageviews.vid, day: dayOf })
-    .from(schema.pageviews)
-    .where(inRange)
-    .limit(200_000);
-  const seen = db.selectDistinct({ vid: schema.pageviews.vid }).from(schema.pageviews).where(inRange);
-  const firsts = await db
-    .select({ vid: schema.pageviews.vid, first: sql<number>`min(${schema.pageviews.at})` })
-    .from(schema.pageviews)
-    .where(and(base, inArray(schema.pageviews.vid, seen)))
-    .groupBy(schema.pageviews.vid);
-  const firstSeen = new Map(
-    firsts.flatMap((r) => (r.vid ? [[r.vid, new Date(Number(r.first)).toISOString().slice(0, 10)] as const] : []))
-  );
+  const cutoff = new Date(t - 37 * DAY_MS).toISOString().slice(0, 10);
+  const rows = await db.all<{
+    day: string;
+    new_visitors: number;
+    returning_visitors: number;
+    week_cohort: number;
+    week_returned: number;
+    month_cohort: number;
+    month_returned: number;
+  }>(sql`
+    with visitor_days as (
+      select vid, date(at / 1000, 'unixepoch') as day, min(at) as first_at
+      from pageviews
+      where project_id = ${project.id} and vid != '' and at <= ${t}
+      group by vid, day
+    ), ordered_visits as (
+      select day, first_at,
+        lag(first_at) over visitor as previous_at,
+        lead(first_at) over visitor as next_at
+      from visitor_days
+      window visitor as (partition by vid order by day)
+    ), eligible as (
+      select *,
+        previous_at is null and first_at >= ${t - 14 * DAY_MS} and first_at < ${t - 7 * DAY_MS} as in_week,
+        previous_at is null and first_at >= ${t - 37 * DAY_MS} and first_at < ${t - 30 * DAY_MS} as in_month
+      from ordered_visits
+      where day >= ${cutoff}
+    )
+    select day,
+      count(*) filter (where previous_at is null) as new_visitors,
+      count(*) filter (where previous_at is not null) as returning_visitors,
+      count(*) filter (where in_week) as week_cohort,
+      count(*) filter (where in_week and next_at <= first_at + ${7 * DAY_MS}) as week_returned,
+      count(*) filter (where in_month) as month_cohort,
+      count(*) filter (where in_month and next_at <= first_at + ${30 * DAY_MS}) as month_returned
+    from eligible
+    group by day
+  `);
+  const byDay = new Map(rows.map((row) => [row.day, row]));
+  const total = (key: "week_cohort" | "week_returned" | "month_cohort" | "month_returned") =>
+    rows.reduce((sum, row) => sum + Number(row[key]), 0);
 
   return {
     visitorsThisWeek: Number(thisWeek?.n ?? 0),
-    week: returnRate(visits, t, 14, 7, 7),
-    month: returnRate(visits, t, 37, 30, 30),
+    week: summarizeReturnRate(total("week_cohort"), total("week_returned")),
+    month: summarizeReturnRate(total("month_cohort"), total("month_returned")),
     minimum: MIN_COHORT,
-    daily: splitReturning(
-      window,
-      perDay.flatMap((r) => (r.vid ? [{ vid: r.vid, day: r.day }] : [])),
-      firstSeen
-    ),
+    daily: window.map((day) => ({
+      day,
+      newVisitors: Number(byDay.get(day)?.new_visitors ?? 0),
+      returning: Number(byDay.get(day)?.returning_visitors ?? 0),
+    })),
   };
 }
 

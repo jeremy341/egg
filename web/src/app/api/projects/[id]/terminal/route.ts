@@ -2,6 +2,7 @@ import { readJsonLimited } from "@/server/body-limit";
 import { z } from "zod";
 import { authed, handle, ok } from "@/server/http";
 import { requireProjectFeature } from "@/server/permission-guards";
+import { getProjectForUser } from "@/server/projects";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { terminals, TERMINAL_LIMITS } from "@/server/terminal";
 
@@ -31,5 +32,6 @@ export const POST = handle<Ctx>(async (req, { params }) => {
 export const GET = handle<Ctx>(async (_req, { params }) => {
   const user = await authed();
   const { id } = await params;
+  await getProjectForUser(user.id, id);
   return ok({ session: terminals().active(user.id, id) });
 });

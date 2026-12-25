@@ -13,6 +13,13 @@ export const TRASH_KEEP_MS = 30 * 86_400_000;
 type Tx = Parameters<Parameters<Awaited<ReturnType<typeof getDb>>["transaction"]>[0]>[0];
 type Row = Record<string, unknown>;
 
+/** SQLite takes 32,766 bound values per statement, and an app's deployment history is never pruned. */
+const RESTORE_BATCH = 500;
+
+async function inBatches(rows: Row[], insert: (batch: Record<string, unknown>[]) => Promise<unknown>) {
+  for (let i = 0; i < rows.length; i += RESTORE_BATCH) await insert(rows.slice(i, i + RESTORE_BATCH).map(unpack));
+}
+
 /** Restore the project and selected child rows with sealed fields and ids intact; omit analytics and log history. */
 export type TrashSnapshot = {
   project: Row;
@@ -149,24 +156,16 @@ export async function restoreTrashedProject(userId: string, projectId: string): 
   try {
     await db.transaction(async (tx) => {
       await tx.insert(schema.projects).values(project as typeof schema.projects.$inferInsert);
-      if (snapshot.deployments.length) {
-        await tx.insert(schema.deployments).values(snapshot.deployments.map((r) => unpack(r) as typeof schema.deployments.$inferInsert));
-      }
-      if (snapshot.envVars.length) {
-        await tx.insert(schema.envVars).values(snapshot.envVars.map((r) => unpack(r) as typeof schema.envVars.$inferInsert));
-      }
-      if (snapshot.scheduledJobs.length) {
-        await tx.insert(schema.scheduledJobs).values(snapshot.scheduledJobs.map((r) => unpack(r) as typeof schema.scheduledJobs.$inferInsert));
-      }
+      await inBatches(snapshot.deployments, (batch) => tx.insert(schema.deployments).values(batch as (typeof schema.deployments.$inferInsert)[]));
+      await inBatches(snapshot.envVars, (batch) => tx.insert(schema.envVars).values(batch as (typeof schema.envVars.$inferInsert)[]));
+      await inBatches(snapshot.scheduledJobs, (batch) => tx.insert(schema.scheduledJobs).values(batch as (typeof schema.scheduledJobs.$inferInsert)[]));
       if (snapshot.domainIds.length) {
         await tx
           .update(schema.domains)
           .set({ projectId: project.id })
           .where(and(inArray(schema.domains.id, snapshot.domainIds), isNull(schema.domains.projectId)));
       }
-      if (snapshot.alertRules?.length) {
-        await tx.insert(schema.alertRules).values(snapshot.alertRules.map((r) => unpack(r) as typeof schema.alertRules.$inferInsert));
-      }
+      await inBatches(snapshot.alertRules ?? [], (batch) => tx.insert(schema.alertRules).values(batch as (typeof schema.alertRules.$inferInsert)[]));
       await tx.delete(schema.projectTrash).where(eq(schema.projectTrash.projectId, projectId));
     });
   } catch (err) {

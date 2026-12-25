@@ -11,6 +11,12 @@ import { lineLevels, type LogLevel } from "@/lib/log-filter";
  * `at` in seconds since the epoch.
  */
 
+/**
+ * How often the log page reads again while automatic refresh is on. Each read opens an SSH session and is
+ * rate-limited (10 a minute), so this must leave room for the person's other container actions.
+ */
+export const LOG_REFRESH_MS = 10_000;
+
 export type LogCursor = { at: number; skip: number };
 
 export function encodeLogCursor(c: LogCursor): string {

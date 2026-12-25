@@ -1,6 +1,6 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, type Db } from "@/server/db";
 import { audit } from "@/server/audit";
 import { HttpError } from "@/server/http";
 import { instanceAdminId, isInstanceAdmin } from "@/server/admin-identity";
@@ -11,13 +11,26 @@ import { emitSecurityEvent } from "@/server/security-events";
 const emailInput = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
 export const userIdInput = z.object({ userId: z.string().min(1).max(100) });
 
-export async function requireAdmin(actorId: string, freshSignIn: boolean): Promise<void> {
-  if (!(await isInstanceAdmin(actorId))) {
+export async function requireAdmin(actorId: string, freshSignIn: boolean, db?: Pick<Db, "select">): Promise<void> {
+  if (!(await isInstanceAdmin(actorId, db))) {
     throw new HttpError(403, "Only an instance administrator can change administrators.", "forbidden");
   }
   if (!freshSignIn) {
     throw new HttpError(403, "Sign in again to change administrators.", "reauth_required");
   }
+}
+
+/** Call inside the transaction that removes the account or its grant. */
+export async function isLastInstanceAdmin(userId: string, db: Pick<Db, "select">): Promise<boolean> {
+  if (!(await isInstanceAdmin(userId, db))) return false;
+  const configured = instanceAdminId();
+  if (configured && configured !== userId) {
+    const account = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, configured)).get();
+    if (account) return false;
+  }
+  const other = await db.select({ userId: schema.instanceAdmins.userId }).from(schema.instanceAdmins)
+    .where(ne(schema.instanceAdmins.userId, userId)).limit(1).get();
+  return !other;
 }
 
 /** Everyone who administers the instance: the configured account first, then the granted ones. */
@@ -96,25 +109,21 @@ async function grantAdminTo(actorId: string, targetId: string) {
 
 /** Remove a granted administrator. The configured account is not in the grant table and is refused here. */
 export async function revokeInstanceAdmin(actorId: string, raw: unknown, freshSignIn: boolean) {
-  await requireAdmin(actorId, freshSignIn);
-  const { userId } = userIdInput.parse(raw);
-  if (userId === instanceAdminId()) {
-    throw new HttpError(400, "The account set in SECURITY_REPORT_ADMIN_ID cannot be removed here.", "invalid");
-  }
   const db = await getDb();
-  // Without an account named in the environment, removing the last granted administrator would leave the
-  // instance unclaimed again: signups would reopen and anyone with the setup token could take it over.
-  if (!instanceAdminId()) {
-    const granted = await db.select({ userId: schema.instanceAdmins.userId }).from(schema.instanceAdmins).limit(2).all();
-    if (granted.length <= 1 && granted.some((row) => row.userId === userId)) {
+  const { userId, changed } = await db.transaction(async (tx) => {
+    await requireAdmin(actorId, freshSignIn, tx);
+    const { userId } = userIdInput.parse(raw);
+    if (userId === instanceAdminId()) {
+      throw new HttpError(400, "The account set in SECURITY_REPORT_ADMIN_ID cannot be removed here.", "invalid");
+    }
+    if (await isLastInstanceAdmin(userId, tx)) {
       throw new HttpError(400, "That is the last administrator. Make someone else an administrator first.", "invalid");
     }
-  }
-  const removed = await db
-    .delete(schema.instanceAdmins)
-    .where(eq(schema.instanceAdmins.userId, userId))
-    .returning({ userId: schema.instanceAdmins.userId });
-  if (removed.length === 0) return { userId, changed: false };
+    const removed = await tx.delete(schema.instanceAdmins).where(eq(schema.instanceAdmins.userId, userId))
+      .returning({ userId: schema.instanceAdmins.userId });
+    return { userId, changed: removed.length > 0 };
+  });
+  if (!changed) return { userId, changed };
   await audit(actorId, "admin.revoke", userId, undefined, { level: "instance" });
   emitSecurityEvent({ type: "admin.revoked", userId: actorId });
   return { userId, changed: true };

@@ -1,6 +1,6 @@
 import { count, eq } from "drizzle-orm";
 import { z } from "zod";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import { endpoint, NOT_FOUND_NOTE, projectIdInput, type Endpoint } from "@/server/api-v1-kit";
 import { deploymentSchema, paginateList, toDeployment } from "@/server/api-v1-models";
 import { deploymentPage, deploymentView, projectViews } from "@/server/queries";
@@ -38,7 +38,9 @@ function composeStack(projects: ProjectView[], projectId: string) {
 
 export async function apiListComposeStacks(p: Principal, limit = 20, cursor?: string) {
   requireScope(p, "projects:read");
-  const rows = (await projectViews(p.userId)).filter((project) => project.deploymentMode === "compose").map(stackView);
+  const rows = (await projectViews(p.userId))
+    .filter((project) => project.deploymentMode === "compose" && tokenAllowsProject(p, project.id))
+    .map(stackView);
   const page = paginateList(rows, { limit, cursor }, (row) => row.id);
   return { stacks: page.items, ...page };
 }

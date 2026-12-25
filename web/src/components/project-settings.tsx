@@ -6,6 +6,8 @@ import Link from "next/link";
 import { CaretRightIcon, PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
 import { Swap } from "@/components/motion/swap";
+import { PushWebhookCard } from "@/components/push-webhook-card";
+import { GitConnectionCard, hasGitConnection } from "@/components/git-connection-card";
 import { GithubBuildCard } from "@/components/github-build-card";
 import { HomepageFeedCard } from "@/components/homepage-feed-card";
 import { StatisticsCard } from "@/components/statistics-card";
@@ -26,12 +28,16 @@ import { PixelAvatar } from "@/components/ui/pixel-avatar";
 import { AdvancedSection } from "@/components/ui/advanced-section";
 import type { ProjectView } from "@/server/queries";
 import { cn } from "@/lib/utils";
+import { AppPowerCard } from "@/components/app-power-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { AccessProtectionCard } from "@/components/access-protection-card";
 import { DbBackupCard } from "@/components/db-backup-card";
+import { ProjectDatabasesCard } from "@/components/project-databases-card";
+import { ImageSourceCard } from "@/components/image-source-card";
 import { ScorePreviewCard } from "@/components/score-preview-card";
 import { SecurityChecksCard } from "@/components/security-checks-card";
 import { AlertRulesCard } from "@/components/alert-rules-card";
+import { MoveProjectCard } from "@/components/move-project";
 import { ProjectMembersCard } from "@/components/project-members-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
@@ -153,12 +159,24 @@ function FieldGroup({ id, title, summary, children }: { id: string; title: strin
   );
 }
 
+/** How often the running app can be checked, in seconds. An empty value follows the server's schedule. */
+const CHECK_INTERVALS = [
+  { value: "60", label: "Every minute" },
+  { value: "120", label: "Every 2 minutes" },
+  { value: "300", label: "Every 5 minutes" },
+  { value: "600", label: "Every 10 minutes" },
+  { value: "900", label: "Every 15 minutes" },
+];
+
 export function ProjectSettings({
   project,
   env: initialEnv,
+  currentDeploymentId = null,
 }: {
   project: ProjectView;
   env: EnvVar[];
+  /** The live production deployment, or null before the first one. */
+  currentDeploymentId?: string | null;
 }) {
   const router = useRouter();
 
@@ -169,7 +187,12 @@ export function ProjectSettings({
     startCommand: project.startCommand ?? "",
     productionBranch: project.branch,
     healthPath: project.healthPath,
+    healthTimeout: String(project.healthTimeoutSeconds),
+    healthInterval: project.healthIntervalSeconds === null ? "" : String(project.healthIntervalSeconds),
+    healthDeployInterval: String(project.healthDeployIntervalSeconds),
+    healthDeployWait: String(project.healthDeployWaitSeconds),
     autoDeploy: project.autoDeploy,
+    privateSubmodules: project.privateSubmodules,
   });
   // Runtime, install, build, output and root directory load after the page does.
   const [build, setBuild] = useState<BuildForm | null>(null);
@@ -186,6 +209,13 @@ export function ProjectSettings({
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const githubPush = project.repoUrl.startsWith("https://github.com/") && project.repo !== null;
+  const pushDeploys = githubPush || project.pushWebhook?.configured === true;
+  // The webhook card switches push deploys on and off, so a later save must not undo it.
+  const [savedAutoDeploy, setSavedAutoDeploy] = useState(project.autoDeploy);
+  if (savedAutoDeploy !== project.autoDeploy) {
+    setSavedAutoDeploy(project.autoDeploy);
+    setForm((f) => ({ ...f, autoDeploy: project.autoDeploy }));
+  }
   useEffect(() => {
     let live = true;
     async function loadCapabilities() {
@@ -222,12 +252,21 @@ export function ProjectSettings({
           ...containerDeploymentBody(form.deploymentMode, project.workloadKind, container),
           startCommand: form.startCommand.trim() || null,
           productionBranch: form.productionBranch.trim(),
-          ...(project.workloadKind === "web" ? { healthPath: form.healthPath.trim() || "/" } : {}),
-          autoDeploy: githubPush && form.autoDeploy,
+          healthIntervalSeconds: form.healthInterval === "" ? null : Number(form.healthInterval),
+          ...(project.workloadKind === "web"
+            ? {
+                healthPath: form.healthPath.trim() || "/",
+                healthTimeoutSeconds: Number(form.healthTimeout),
+                healthDeployIntervalSeconds: Number(form.healthDeployInterval),
+                healthDeployWaitSeconds: Number(form.healthDeployWait),
+              }
+            : {}),
+          autoDeploy: pushDeploys && form.autoDeploy,
+          privateSubmodules: form.privateSubmodules,
           ...(build ? buildBody(build) : {}),
         },
       });
-      setSaveMsg({ ok: true, text: "Saved. Changes apply to the next deployment." });
+      setSaveMsg({ ok: true, text: "Saved. Build and run changes apply to the next deployment." });
       router.refresh();
     } catch (err) {
       setSaveMsg({ ok: false, text: err instanceof Error ? err.message : "Could not save" });
@@ -290,6 +329,9 @@ export function ProjectSettings({
     }, 180);
   }
 
+  /** Counts moves, so the member list reloads: a move can remove people's project roles. */
+  const [moves, setMoves] = useState(0);
+
   // ---- danger zone
   const [confirm, setConfirm] = useState("");
   const [removeRemote, setRemoteRemoval] = useState(true);
@@ -338,6 +380,7 @@ export function ProjectSettings({
 
         <div className="min-w-0 space-y-10">
           <Section id="section-build" title="Build">
+          {project.deploymentMode === "image" ? <ImageSourceCard project={project} /> : null}
           <Card
             id="run-heading"
             title="Build and Run"
@@ -404,21 +447,37 @@ export function ProjectSettings({
                 <input
                   type="checkbox"
                   checked={form.autoDeploy}
-                  disabled={!githubPush}
+                  disabled={!pushDeploys}
                   onChange={(e) => setForm({ ...form, autoDeploy: e.target.checked })}
                 />
                 Deploy automatically on push
               </label>
-              {!githubPush && <p className="text-label text-muted-foreground sm:col-span-2">Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook.</p>}
+              {!pushDeploys && <p className="text-label text-muted-foreground sm:col-span-2">{project.pushWebhook ? "Set up the push webhook below to deploy automatically." : "Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook."}</p>}
+              {hasGitConnection(project) && (
+                <div className="sm:col-span-2">
+                  <label className="touch-target inline-flex min-h-10 items-center gap-2 sm:min-h-9">
+                    <input
+                      type="checkbox"
+                      checked={form.privateSubmodules}
+                      onChange={(e) => setForm({ ...form, privateSubmodules: e.target.checked })}
+                      aria-describedby="ps-submodules-note"
+                    />
+                    Fetch private submodules
+                  </label>
+                  <p id="ps-submodules-note" className="text-label text-muted-foreground">
+                    Anyone who can push to this repository can then pull any repository on the same host that your Git connection can read.
+                  </p>
+                </div>
+              )}
 
               <SettingsGroup
                 title="Build and run settings"
-                summary="Workload, runtime, commands, port and health check. Most projects never change these."
+                summary="Workload, runtime, commands, port and health checks. Most projects never change these."
                 problem={containerError !== null || capabilityError !== null || saveMsg?.ok === false}
                 className="sm:col-span-2"
               >
                 <div className="space-y-6">
-                  <FieldGroup id="ps-run-group" title="How it runs" summary="Where the app runs, how it starts and how Egg checks it.">
+                  <FieldGroup id="ps-run-group" title="How it runs" summary="Where the app runs and how it starts.">
                     <HostingOptions prefix="ps" workloadKind={project.workloadKind} workloadLocked deploymentMode={form.deploymentMode} capabilities={capabilities} onWorkloadChange={() => {}} onModeChange={(value) => setForm({ ...form, deploymentMode: value })} />
                     {capabilityError && <Alert role="alert" tone="error" className="sm:col-span-2" action={<Button type="button" variant="outline" size="sm" onClick={() => { setCapabilityError(null); setCapabilityAttempt((attempt) => attempt + 1); }}>Try again</Button>}>Could not load target capabilities: {capabilityError} Container modes remain unavailable until the check succeeds.</Alert>}
                     <ContainerDeploymentFields prefix="ps" mode={form.deploymentMode} workloadKind={project.workloadKind} value={container} onChange={setContainer} />
@@ -434,15 +493,6 @@ export function ProjectSettings({
                       />
                       {project.workloadKind === "worker" && <p className="text-label text-muted-foreground">Fill this only if the bot must receive webhooks over HTTP. A domain can point at it once it is set. Leave it empty to keep the worker closed.</p>}
                     </div>
-                    {project.workloadKind === "web" && <div>
-                      <Label htmlFor="ps-health">Health check path</Label>
-                      <Input
-                        id="ps-health"
-                        value={form.healthPath}
-                        onChange={(e) => setForm({ ...form, healthPath: e.target.value })}
-                        className="font-mono"
-                      />
-                    </div>}
                     <div className="sm:col-span-2">
                       <Label htmlFor="ps-start">Start command</Label>
                       <Input
@@ -455,6 +505,82 @@ export function ProjectSettings({
                       />
                       <StartCommandHelp runtime={build?.runtime ?? project.runtime} id="ps-start-help" />
                     </div>
+                  </FieldGroup>
+                  <FieldGroup
+                    id="ps-checks-group"
+                    title="Health checks"
+                    summary={project.workloadKind === "worker" ? "How often Egg checks that the worker is running." : "How Egg decides whether the app is up, during a deploy and afterwards."}
+                  >
+                    {project.workloadKind === "web" && (
+                      <>
+                        <div>
+                          <Label htmlFor="ps-health">Health check path</Label>
+                          <Input
+                            id="ps-health"
+                            value={form.healthPath}
+                            onChange={(e) => setForm({ ...form, healthPath: e.target.value })}
+                            className="font-mono"
+                          />
+                        </div>
+                        <div>
+                          <Label htmlFor="ps-health-timeout">Answer timeout (seconds)</Label>
+                          <Input
+                            id="ps-health-timeout"
+                            inputMode="numeric"
+                            value={form.healthTimeout}
+                            onChange={(e) => setForm({ ...form, healthTimeout: e.target.value })}
+                            aria-describedby="ps-health-timeout-note"
+                          />
+                          <p id="ps-health-timeout-note" className="mt-1.5 text-label text-muted-foreground">A slower answer counts as a failed check. 1 to 30.</p>
+                        </div>
+                      </>
+                    )}
+                    <div className={project.workloadKind === "web" ? "sm:col-span-2" : undefined}>
+                      <Label htmlFor="ps-health-interval">Check the running {project.workloadKind === "worker" ? "worker" : "app"}</Label>
+                      <NativeSelect
+                        id="ps-health-interval"
+                        value={form.healthInterval}
+                        onChange={(e) => setForm({ ...form, healthInterval: e.target.value })}
+                        aria-describedby="ps-health-interval-note"
+                      >
+                        <option value="">On the server&apos;s schedule</option>
+                        {/* The API accepts any number of seconds, so a value set there stays selectable. */}
+                        {project.healthIntervalSeconds !== null && !CHECK_INTERVALS.some((i) => i.value === String(project.healthIntervalSeconds)) && (
+                          <option value={project.healthIntervalSeconds}>Every {project.healthIntervalSeconds} seconds</option>
+                        )}
+                        {CHECK_INTERVALS.map((i) => <option key={i.value} value={i.value}>{i.label}</option>)}
+                      </NativeSelect>
+                      <p id="ps-health-interval-note" className="mt-1.5 text-label text-muted-foreground">
+                        The server&apos;s schedule is every 5 minutes unless its operator changed it. How many failed checks count as down is set under{" "}
+                        <a href="#alerts-heading" className="link">Alerts</a>.
+                      </p>
+                    </div>
+                    {project.workloadKind === "web" && (
+                      <>
+                        <div>
+                          <Label htmlFor="ps-health-wait">Deploy wait (seconds)</Label>
+                          <Input
+                            id="ps-health-wait"
+                            inputMode="numeric"
+                            value={form.healthDeployWait}
+                            onChange={(e) => setForm({ ...form, healthDeployWait: e.target.value })}
+                            aria-describedby="ps-health-wait-note"
+                          />
+                          <p id="ps-health-wait-note" className="mt-1.5 text-label text-muted-foreground">How long a new release may take to answer before the deploy fails. 10 to 600.</p>
+                        </div>
+                        <div>
+                          <Label htmlFor="ps-health-pause">Pause between deploy checks (seconds)</Label>
+                          <Input
+                            id="ps-health-pause"
+                            inputMode="numeric"
+                            value={form.healthDeployInterval}
+                            onChange={(e) => setForm({ ...form, healthDeployInterval: e.target.value })}
+                            aria-describedby="ps-health-pause-note"
+                          />
+                          <p id="ps-health-pause-note" className="mt-1.5 text-label text-muted-foreground">How long to wait before asking a starting release again. 1 to 30.</p>
+                        </div>
+                      </>
+                    )}
                   </FieldGroup>
                   <FieldGroup id="ps-build-group" title="How it builds" summary="The commands that turn your code into a running app. Change them if a build fails.">
                     <ProjectBuildFields
@@ -479,6 +605,8 @@ export function ProjectSettings({
           </Card>
 
           <GithubBuildCard project={project} />
+          {hasGitConnection(project) ? <GitConnectionCard project={project} /> : null}
+          {project.pushWebhook && project.deploymentMode !== "image" && project.repo ? <PushWebhookCard project={project} /> : null}
           </Section>
 
           <Section id="section-env" title="Environment">
@@ -588,6 +716,7 @@ export function ProjectSettings({
               <p className="mt-4 text-muted-foreground">No variables yet.</p>
             )}
           </Card>
+          <ProjectDatabasesCard projectId={project.id} />
           </Section>
 
           <Section id="section-automation" title="Automation">
@@ -628,6 +757,12 @@ export function ProjectSettings({
             <AccessProtectionCard projectId={project.id} />
             <SecurityChecksCard projectId={project.id} />
             <SettingsGroup
+              title="Stop or start the app"
+              summary={project.stoppedAt ? "This app is stopped. Its settings and data are kept." : "Take the app offline for a while without losing its settings or data."}
+            >
+              <AppPowerCard project={project} deploymentId={currentDeploymentId} />
+            </SettingsGroup>
+            <SettingsGroup
               title="Backups and config file"
               summary="Back up your database, and check what a score.yaml file declares."
             >
@@ -639,7 +774,20 @@ export function ProjectSettings({
           </Section>
 
           <Section id="members-heading" title="Members">
-            <ProjectMembersCard projectId={project.id} />
+            <ProjectMembersCard key={moves} projectId={project.id} />
+            <MoveProjectCard
+              projectId={project.id}
+              projectName={project.name}
+              onMoved={(access) => {
+                // Giving the project up to someone else's personal space leaves nothing here to open.
+                if (access === "none") {
+                  router.push("/projects");
+                  return;
+                }
+                setMoves((n) => n + 1);
+                router.refresh();
+              }}
+            />
           </Section>
 
           <Section id="section-danger" title="Danger zone" description="These remove things. Read what each one does before you confirm.">

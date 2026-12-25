@@ -317,8 +317,3 @@ export function jobStatus(args: { slug: string; jobIds: string[]; scope?: string
       .join("") + `true\n`
   );
 }
-
-/** The job's recent output from the journal. */
-export function jobLogs(args: { slug: string; jobId: string; runId: string; lines: number; scope?: string }) {
-  return jobRunLogs(args);
-}

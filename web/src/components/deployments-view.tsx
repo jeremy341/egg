@@ -417,11 +417,12 @@ export function DeploymentsView({
               className="pl-8 max-sm:h-10"
             />
           </div>
+          {/* Side by side on phones, or one under the other when larger text would cut off a choice. */}
           <NativeSelect
             aria-label="Sort deployments"
             value={query.sort}
             onChange={(e) => set("sort", e.target.value as SortKey)}
-            className="w-auto max-sm:w-[calc(50%-0.25rem)]"
+            className="w-auto max-sm:grow max-sm:basis-32"
             selectClassName="max-sm:h-10"
           >
             {SORTS.map((s) => (
@@ -434,7 +435,7 @@ export function DeploymentsView({
             aria-label="Filter by time"
             value={query.range}
             onChange={(e) => set("range", e.target.value as RangeFilter)}
-            className="w-auto max-sm:w-[calc(50%-0.25rem)]"
+            className="w-auto max-sm:grow max-sm:basis-32"
             selectClassName="max-sm:h-10"
           >
             {RANGES.map((r) => (

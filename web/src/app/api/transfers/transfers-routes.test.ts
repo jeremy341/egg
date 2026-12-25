@@ -229,10 +229,16 @@ describe("project move: preview, then confirm", () => {
     expect((await previewRoute(req("POST", { toOrgId: "orgB" }), idCtx(p))).status).toBe(404);
   });
 
-  it("the target organization needs admin from the actor, with 403", async () => {
+  it("an organization the actor is not in looks the same as a missing one, with 404", async () => {
     const p = await project("orgA", []);
     as("orgAdminA");
-    expect((await previewRoute(req("POST", { toOrgId: "orgB" }), idCtx(p))).status).toBe(403);
+    const answers = [];
+    for (const toOrgId of ["orgB", "nope"]) {
+      const res = await previewRoute(req("POST", { toOrgId }), idCtx(p));
+      answers.push([res.status, await res.json()]);
+    }
+    expect(answers[0][0]).toBe(404);
+    expect(answers[0]).toEqual(answers[1]);
   });
 
   it("refuses a move to the place the project already is, with 400", async () => {

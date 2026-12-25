@@ -2,7 +2,7 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { assertAccountCanWrite } from "@/server/account-standing";
 import { audit, auditKeyNames } from "@/server/audit";
-import { newId, open, seal } from "@/server/crypto";
+import { newId, seal } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { envInput } from "@/server/projects";

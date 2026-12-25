@@ -1,9 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as tar from "tar";
+import { and, eq } from "drizzle-orm";
+import { schema, type Db } from "@/server/db";
 import { createHash } from "node:crypto";
 import { statSync, readFileSync } from "node:fs";
 import type { Builder, BuildRequest } from "@/server/deploy/build";
@@ -22,6 +24,19 @@ export function freePort(): Promise<number> {
     });
     s.on("error", reject);
   });
+}
+
+/**
+ * Every test database hands out preview ports from 20000, but all mock containers share one
+ * network, so test files, parallel runs and leftover servers would fight over the same port.
+ * Call this between queueing a preview and running it. Production rows are left alone.
+ */
+export async function movePreviewPort(db: Db, deploymentId: string) {
+  const port = await freePort();
+  await db
+    .update(schema.deployments)
+    .set({ port, listenPort: port })
+    .where(and(eq(schema.deployments.id, deploymentId), eq(schema.deployments.env, "preview")));
 }
 
 /**
@@ -167,12 +182,4 @@ export function fakeBuilder(
       workDir: work,
     };
   };
-}
-
-export function removeDir(dir: string) {
-  try {
-    rmSync(dir, { recursive: true, force: true });
-  } catch {
-    /* Windows may still hold files from a stopped process */
-  }
 }

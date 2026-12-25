@@ -13,13 +13,14 @@ type Json = Record<string, unknown>;
 const ERROR_TEXT: Record<number, string> = {
   400: "The request was invalid.",
   401: "Missing or invalid access token. The response has a WWW-Authenticate: Bearer header. Revoked, expired and unknown tokens look the same.",
-  403: "The token does not have the scope this endpoint needs. The message names it.",
+  403: "The token lacks a required scope, or the account lacks permission for this action.",
   404: "No such item, or it belongs to someone else.",
   409: "The item is in a state that does not allow this.",
   413: "The request body or the file is too large.",
   503: "Too many terminals are open on the service right now.",
-  429: "Too many requests for this token. Wait the number of seconds in the Retry-After header.",
+  429: "Too many requests. Wait the number of seconds in the Retry-After header.",
   502: "The container could not be reached.",
+  504: "The container did not respond in time.",
 };
 
 const DESCRIPTION = `Manage your Egg projects from scripts and AI agents: read and change projects, deployments, environment variables, domains and settings; inspect saved jobs and their current systemd state; run saved jobs; and (with tightly limited permissions) use a terminal and files on the container.
@@ -27,7 +28,7 @@ const DESCRIPTION = `Manage your Egg projects from scripts and AI agents: read a
 Authenticate every request with a personal access token created in Account:
 \`Authorization: Bearer egg_...\`. Browser sessions (cookies) are never accepted here. Each token has scopes; an endpoint needs the one listed on it.
 
-Rate limits are per token: ${API_LIMITS.read.limit} requests a minute for reads and ${API_LIMITS.write.limit} a minute for changes. Anything that opens an SSH session to your container (inventory, file access, deployment logs, resource history, opening a terminal) shares a smaller allowance of ${API_LIMITS.ssh.limit} a minute, and terminal keystrokes get ${API_LIMITS.input.limit} a minute. Past that you get 429 with a Retry-After header.
+Endpoint rate limits are shared across your tokens: ${API_LIMITS.read.limit} requests a minute for reads and ${API_LIMITS.write.limit} a minute for changes. SSH-intensive operations have a separate allowance of ${API_LIMITS.ssh.limit} a minute, and terminal keystrokes get ${API_LIMITS.input.limit} a minute. Tokens also have their own overall limits. Past a limit you get 429 with a Retry-After header.
 
 Errors are always JSON: \`{ "error": { "code": "...", "message": "..." } }\`.
 

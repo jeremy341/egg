@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  CubeIcon,
   GitBranchIcon,
   GithubLogoIcon,
   HardDrivesIcon,
@@ -23,10 +24,12 @@ import { AdvancedSection } from "@/components/ui/advanced-section";
 import { BuildLocationChoice } from "@/components/build-location-choice";
 import { ProjectConflicts } from "@/components/project-conflicts";
 import { HostingOptions, RUNTIME_OPTIONS, StartCommandHelp, runtimeHint, runtimeLabel, workloadForRuntime, type DeploymentMode, type TargetCapabilities, type WorkloadKind } from "@/components/hosting-options";
+import { NewImageApp } from "@/components/new-image-app";
 import { ProviderConnections } from "@/components/provider-connections";
 import { SOURCE_PROVIDERS, providerLabel, repositoryUrl, type SourceProvider } from "@/components/repository-source";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import type { Conflict } from "@/server/adoption";
+import { onlyRunningAppInTheWay } from "@/lib/import-guide";
 import type { BuildLocation } from "@/server/db/schema";
 import type { RepoDetection } from "@/server/repo-detect";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -358,22 +361,33 @@ export function Configure({
   const portBlocks = (workloadKind === "web" || port.trim() !== "") && !portOk;
   const startMissing = deploymentMode === "native" && NEEDS_START.includes(runtime) && !startCommand.trim() && !detecting;
   const unknownProject = detection !== null && detection.runtime === null && !edits.runtime;
+  // The app being moved into Egg is itself what blocks the deploy. The project can then be saved without one,
+  // and the guided import takes over. The kinds listed here are the ones that import supports.
+  const canImport =
+    onlyRunningAppInTheWay(blocking) &&
+    source.sourceProvider === "github" &&
+    workloadKind === "web" &&
+    deploymentMode === "native" &&
+    runtime !== "python" &&
+    !buildsOnGithub;
   const portInTheWay = blocking.some((c) => c.kind === "port" || c.kind === "process");
 
   /** Why the button is off, said next to it, so the reason is never only inside a closed section. */
   const whyDisabled = !nameOk
     ? "Fix the project name to continue."
-    : portBlocks
-      ? "Fix the port under Advanced to continue."
-      : !modeReady
-        ? "This server is not ready to run the app that way. Change “How it runs” under Advanced."
-        : !runtimeReady
-          ? "This server cannot run that app type. Change “Application preset” under Advanced."
-          : containerError
-            ? "Fix the container settings under Advanced to continue."
-            : detecting
-              ? "Wait a moment while Egg reads your code."
-              : null;
+    : !branch.trim()
+      ? "Enter the production branch under Advanced to continue."
+      : portBlocks
+        ? "Fix the port under Advanced to continue."
+        : !modeReady
+          ? "This server is not ready to run the app that way. Change “How it runs” under Advanced."
+          : !runtimeReady
+            ? "This server cannot run that app type. Change “Application preset” under Advanced."
+            : containerError
+              ? "Fix the container settings under Advanced to continue."
+              : detecting
+                ? "Wait a moment while Egg reads your code."
+                : null;
 
   // Anything inside Advanced that is invalid, unavailable or in the way opens it.
   const attention = [
@@ -409,7 +423,8 @@ export function Configure({
     .filter(Boolean)
     .join(" · ");
 
-  async function submit() {
+  /** Create the project, then deploy it, or hand it to the guided import when `importInstead` is set. */
+  async function submit(importInstead = false) {
     setError(null);
     setBusy(true);
     try {
@@ -435,9 +450,9 @@ export function Configure({
             buildCommand: buildCommand.trim() || null,
             outputDir: runtime === "static" ? outputDir.trim() || null : null,
             listenPort: workloadKind === "worker" ? (port.trim() === "" ? null : Number(port)) : Number(port),
-            autoDeploy: source.sourceProvider === "github" && source.installationId !== null && !adopted,
+            autoDeploy: source.sourceProvider === "github" && source.installationId !== null && !adopted && !importInstead,
             // The server turns automatic deploys off for an adopted project.
-            adopted,
+            adopted: adopted || importInstead,
             ...(canChooseBuild ? { buildLocation } : {}),
           },
         });
@@ -457,6 +472,10 @@ export function Configure({
             }`
           );
         }
+      }
+      if (importInstead) {
+        router.push(`/container/${serverId}/import?project=${encodeURIComponent(project.slug)}`);
+        return;
       }
       if (buildsOnGithub) {
         // A GitHub Actions build waits for a release that only the workflow can send, and the workflow is not
@@ -701,7 +720,9 @@ export function Configure({
                     ? "The first deploy is manual, and automatic deploys start only after you confirm that first deploy works. Egg changes nothing it did not create, so stop your old process yourself if it holds the port."
                     : source.sourceProvider === "github" && source.installationId !== null
                       ? "Tick this if you already run this repository here by hand. Otherwise automatic deploys stay on."
-                      : "Tick this if you already run this repository here by hand. This source uses manual deployments or a deploy hook; automatic push deployments are off."}
+                      : source.sourceProvider === "bitbucket"
+                        ? "Tick this if you already run this repository here by hand. Automatic push deployments stay off until you set up the Bitbucket webhook in the project’s settings."
+                        : "Tick this if you already run this repository here by hand. This source uses manual deployments or a deploy hook; automatic push deployments are off."}
                 </p>
               </div>
 
@@ -751,6 +772,24 @@ export function Configure({
               change {blocking.length === 1 ? "it" : "them"} for you. Fix {blocking.length === 1 ? "it" : "them"}{" "}
               on your container, or change the project name, server or port (under Advanced).
             </p>
+            {canImport ? (
+              <div className="mt-3">
+                <p>
+                  Is this the app you want to move into Egg? Create the project without deploying, and Egg guides you
+                  through the move. Your app keeps running until the last step.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-2 whitespace-normal max-sm:h-auto max-sm:min-h-10 max-sm:py-2"
+                  onClick={() => void submit(true)}
+                  loading={busy}
+                  disabled={!serverId || whyDisabled !== null}
+                >
+                  Create and import the running app
+                </Button>
+              </div>
+            ) : null}
             <p className="mt-1.5">
               <Link href="/container" target="_blank" rel="noopener" className="touch-target link inline-flex min-h-10 items-center">
                 Open container status<span className="sr-only"> (opens in a new tab)</span>
@@ -920,13 +959,17 @@ export function NewProjectFlow({
   servers,
   github,
   defaultBranch = "main",
+  startWithImage = false,
 }: {
   servers: Server[];
   github: GithubState;
   /** From Settings > Deploys: the production branch pre-filled for a repository URL. */
   defaultBranch?: string;
+  /** Open on "Run a container image" instead of the repository list. */
+  startWithImage?: boolean;
 }) {
   const [source, setSource] = useState<Source | null>(null);
+  const [imageApp, setImageApp] = useState(startWithImage);
   const [installation, setInstallation] = useState<number | null>(github.installations[0]?.id ?? null);
   const [query, setQuery] = useState("");
   const [url, setUrl] = useState("");
@@ -937,8 +980,20 @@ export function NewProjectFlow({
 
   // Coming back from the configure step: focus the title, not the void.
   useEffect(() => {
-    if (!source && returned) headingRef.current?.focus({ preventScroll: true });
-  }, [source, returned]);
+    if (!source && !imageApp && returned) headingRef.current?.focus({ preventScroll: true });
+  }, [source, imageApp, returned]);
+
+  if (imageApp) {
+    return (
+      <NewImageApp
+        servers={servers}
+        onBack={() => {
+          setReturned(true);
+          setImageApp(false);
+        }}
+      />
+    );
+  }
 
   if (source) {
     return (
@@ -1148,6 +1203,20 @@ export function NewProjectFlow({
             </Link>
           </p>
         ) : null}
+      </section>
+
+      <section aria-labelledby="image-choice-heading" className="mt-8 border-t pt-6">
+        <h2 id="image-choice-heading" className="text-title-2">
+          Or run a container image
+        </h2>
+        <p className="mt-1 text-muted-foreground">
+          No code to build? Run a ready-made image from Docker Hub, GitHub or another registry, such as nginx or an
+          image your own CI builds.
+        </p>
+        <Button variant="outline" className="mt-3 px-3" onClick={() => setImageApp(true)}>
+          <CubeIcon aria-hidden="true" />
+          Run a container image
+        </Button>
       </section>
     </div>
   );

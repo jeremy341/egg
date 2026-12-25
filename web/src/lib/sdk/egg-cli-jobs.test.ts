@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_jobs_test_secret_123";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -123,7 +124,8 @@ describe("job CLI client calls", () => {
       "DELETE /api/v1/projects/p_1/jobs/job_1": reply(200, { deleted: true }),
     });
     expect(r.code).toBe(0);
-    expect(r.calls[2]).toMatchObject({ method: "DELETE", path: "/api/v1/projects/p_1/jobs/job_1" });
+    expect(r.calls[2]).toMatchObject({ method: "DELETE", path: "/api/v1/projects/p_1/jobs/job_1", body: { confirmName: "Build job" } });
+    expect(refusal(r.calls[2])).toBeNull();
   });
 
   it("replaces the steps using the SDK endpoint", async () => {
@@ -147,7 +149,8 @@ describe("job CLI client calls", () => {
       "POST /api/v1/projects/p_1/jobs/job_1/run": reply(202, { started: true }),
     });
     expect(r.code).toBe(0);
-    expect(r.calls[2]).toMatchObject({ method: "POST", path: "/api/v1/projects/p_1/jobs/job_1/run", body: {} });
+    expect(r.calls[2]).toMatchObject({ method: "POST", path: "/api/v1/projects/p_1/jobs/job_1/run", body: { confirmName: "Build job" } });
+    expect(refusal(r.calls[2])).toBeNull();
   });
 
   it("gets a specific run without printing secret fields", async () => {

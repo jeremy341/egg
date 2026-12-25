@@ -5,7 +5,7 @@ import { enforceRateLimit } from "@/server/rate-limit";
 import { getProjectForUser } from "@/server/projects";
 import { readRepo, type RepoSource } from "@/server/repo-read";
 import { repoFromProject } from "@/server/root-detect";
-import { providerClientForUser, publicProviderClient, repositoryNameFromUrl, validateProviderSource } from "@/server/providers/connections";
+import { CONNECTABLE_PROVIDERS, providerClientForUser, publicProviderClient, repositoryNameFromUrl, validateProviderSource } from "@/server/providers/connections";
 import { detectProviderRepository } from "@/server/providers/detect";
 
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -61,7 +61,7 @@ export const GET = handle(async (req) => {
   );
   if (params.sourceProvider && params.sourceProvider !== "github") {
     const providerQuery = z.object({
-      sourceProvider: z.enum(["gitlab", "forgejo", "codeberg"]),
+      sourceProvider: z.enum(CONNECTABLE_PROVIDERS),
       providerConnectionId: z.string().min(1).max(64).optional(),
       repo: z.string().min(3).max(200),
       branch: z.string().min(1).max(200),

@@ -132,6 +132,12 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
                 </div>
               </nav>
             </div>
+            {/* The wordmark again, large and faint, as the last thing on the page. Decoration: the logo above is the link. */}
+            <div aria-hidden="true" className="board-col overflow-hidden pb-4 select-none">
+              <p className="eg-foot-mark font-pixel text-[clamp(96px,22vw,320px)] leading-[1.2] font-semibold tracking-[-0.02em] text-foreground/[0.07]">
+                Egg
+              </p>
+            </div>
           </footer>
         }
       />

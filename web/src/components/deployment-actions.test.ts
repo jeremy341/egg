@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { writeActions } from "@/components/deployment-actions";
+import { disabledReason, writeActions } from "@/components/deployment-actions";
 
 const deployment = {
   id: "d1234567890",
@@ -19,5 +19,15 @@ describe("the deployment action list", () => {
 
   it("offers a viewer none, because the server refuses them all", () => {
     expect(writeActions(false, deployment)).toEqual([]);
+  });
+
+  it("switches production redeploys and rollbacks off, with the reason, while the app is stopped", () => {
+    const stopped = { ...deployment, appStopped: true };
+    expect(disabledReason("redeploy", stopped)).toContain("Press Start");
+    expect(disabledReason("rollback", stopped)).toContain("Press Start");
+    expect(disabledReason("cancel", stopped)).toBeNull();
+    expect(disabledReason("redeploy", deployment)).toBeNull();
+    // A preview runs as its own service, so it stays available.
+    expect(disabledReason("redeploy", { ...stopped, env: "preview" })).toBeNull();
   });
 });

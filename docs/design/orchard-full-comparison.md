@@ -20,9 +20,9 @@ Counted from the tables below (a row can be a group of closely related features)
 
 | Area | Have | Part | Gap | N/A | Egg+ |
 | --- | --- | --- | --- | --- | --- |
-| 1. Deploy and build | 12 | 5 | 4 | 4 | 3 |
-| 2. Run and configure | 10 | 7 | 4 | 4 | 1 |
-| 3. Databases | 0 | 0 | 0 | 10 | 0 |
+| 1. Deploy and build | 13 | 4 | 4 | 4 | 3 |
+| 2. Run and configure | 10 | 8 | 3 | 4 | 1 |
+| 3. Databases | 0 | 2 | 0 | 8 | 0 |
 | 4. Observe and secure | 8 | 3 | 1 | 2 | 2 |
 | 5. Teams and identity | 7 | 3 | 3 | 0 | 0 |
 | 6. AI and agents | 11 | 2 | 4 | 0 | 1 |
@@ -46,7 +46,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Replace a departed member's provider link | **Part** | Provider connections are per account (`provider_connections`). No "replace the owner's link" flow found. |
 | Deploy a local folder (`orchard up`) | **Have** | `egg up <project>` (alias `egg upload`), `docs/developers/cli.md`; upload routes and archive deploys. Orchard needs S3; Egg does not. |
 | Import a GitHub repo from the terminal (`orchard import`) | **Have** | `egg projects create`, `egg import` group. |
-| Deploy a container image from any registry | **Part** | Compose pulls use per-project registry credentials. There is no "run this image" project type. |
+| Deploy a container image from any registry | **Have** | The "Container image" app type (`deploymentMode: "image"`) runs an image through the generated Compose path, with an account registry login, the shared health check, rollback and Stop/Start. Needs Compose on the target. [projects.ts](../../web/src/server/projects.ts), [prebuilt-compose.ts](../../web/src/server/deploy/prebuilt-compose.ts) |
 | Builds without a Dockerfile | **Have** | Runtime presets: Node.js, Bun, Python, Go, Rust, Ruby, PHP, Java, static, custom. |
 | Dockerfile builds, build arguments | **Have** | Build args sealed at rest. Dockerfile and Compose modes only appear when the capability probe allows them. |
 | Build steps, queue, per-build logs | **Have** | One build at a time per container (`build_lock_*`), streamed logs, deployment timeline. |
@@ -61,7 +61,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Health-checked deploy, automatic revert | **Have** | The new release must answer before promotion; the old one is kept and restored on failure. |
 | Rolling, recreate, blue/green strategies | **N/A** | No replica set or traffic controller. |
 | Rollback to an earlier build | **Have** | Deployments tab; env values restored with the release. |
-| Database restore during rollback | **N/A** | Egg has no managed database. |
+| Database restore during rollback | **N/A** | A rollback never touches database data. A one-click database is restored from its own dumps instead. |
 | Restart an app | **Have** | `egg projects restart`, MCP `restart_service`. |
 | Deploy hook / webhook to restart or update from CI | **Have** | Deploy hooks (hash stored, URL shown once). |
 | Deployment comparison | **Egg+** | `deployment-compare.tsx`. |
@@ -83,7 +83,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Shared variables with named references | **Have** | `shared_env_sets`, `shared_env_vars`; `${NAME}` references expand at deploy time. |
 | Secrets (write-only) | **Have** | |
 | Pull variables to a local file | **Have** | `egg env pull`. |
-| Reference a database or another app's connection details | **Gap** | No resource-binding model. Values are typed by hand. |
+| Reference a database or another app's connection details | **Part** | A one-click database linked to an app hands it `DATABASE_URL` or `REDIS_URL` at each production deploy, and container apps join its network. There is no general binding between apps. [databases.ts](../../web/src/server/databases.ts) |
 | Extra environments beyond production | **Part** | Production and preview only. No staging environment. |
 | Build-only secrets | **Part** | Build credentials and sealed build args exist (`build_credentials`); separate build-only secrets are not confirmed. |
 | Cron and on-demand multi-step jobs | **Have** | `scheduled_jobs`, `scheduled_job_runs`; systemd timers, ordered steps, IANA time zones, run now, pause. |
@@ -101,9 +101,14 @@ Counted from the tables below (a row can be a group of closely related features)
 
 ## 3. Databases
 
-Orchard manages Postgres: create, size, users, backups with point-in-time restore, checkpoints, forks, upgrades, high availability, read replicas, pooler, extensions, parameters, monitoring, protection, storage growth, public access, database dumps. **Egg has none of this and should not pretend to.** Every one of the ten rows is **N/A**.
+Orchard manages Postgres: create, size, users, backups with point-in-time restore, checkpoints, forks, upgrades, high availability, read replicas, pooler, extensions, parameters, monitoring, protection, storage growth, public access, database dumps. Egg now has the small, honest version of two of these, on a target that can run Docker Compose.
 
-What Egg offers instead: a connection string you set as an environment variable, and (on a self-hosted target) a database you run as a Compose service. A "database as a Compose service with a backup job" template is the realistic version of this area.
+| Orchard feature | Egg | Evidence and notes |
+| --- | --- | --- |
+| Create a database | **Part** | One-click Postgres 17 or 16, or Redis 7.4: a generated password sealed like other secrets, a named volume, a port on 127.0.0.1 only, and a linked app that gets the URL without retyping it. One container per database, with no sizing, users or extensions. [databases.ts](../../web/src/server/databases.ts), [database-scripts.ts](../../web/src/server/deploy/database-scripts.ts) |
+| Backups and database dumps | **Part** | Daily dumps by a systemd timer on the target, each read back before it counts, the newest N kept. Restore takes a safety dump first. No point-in-time restore, and the dumps stay on the same server. |
+
+The other eight (checkpoints, forks, upgrades, high availability and read replicas, the pooler, extensions and parameters, monitoring and storage growth, public access) stay **N/A**. The Databases page says that there is one copy and no failover.
 
 ## 4. Observe and secure
 

@@ -4,7 +4,7 @@ import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { newId, open, seal } from "@/server/crypto";
 import { getDb, schema, type Db } from "@/server/db";
-import { isUniqueViolation } from "@/server/db/errors";
+import { isLockError, isUniqueViolation } from "@/server/db/errors";
 import { HttpError, notFound } from "@/server/http";
 import { assertServersEnabled } from "@/server/instance-flags";
 import { terminals } from "@/server/terminal";
@@ -351,7 +351,7 @@ export async function connectToServer(
         });
         break;
       } catch (err) {
-        if (attempt >= 49 || !(err instanceof Error) || !/SQLITE_BUSY|SQLITE_LOCKED/.test(err.message)) throw err;
+        if (attempt >= 49 || !isLockError(err)) throw err;
         await new Promise((resolve) => setTimeout(resolve, 20 + attempt * 5));
       }
     }

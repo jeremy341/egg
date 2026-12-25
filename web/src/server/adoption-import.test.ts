@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { createSession, upsertUser } from "@/server/auth/session";
+import { deleteAccount } from "@/server/account";
 import { schema } from "@/server/db";
 import { createProject, deployBranch } from "@/server/projects";
 import { createServer } from "@/server/servers";
@@ -190,6 +191,22 @@ describe("import copy: disk space, size budget and partial copy cleanup", () => 
     expect(c.scripts.some(s => s.includes("rm -rf"))).toBe(false);
     expect(c.execs()).toBe(0);
   };
+
+  it("preserves the account and cutover record when remote recovery is still unresolved", async () => {
+    const { server, project, plan, token } = await planned();
+    const c = container((script) => {
+      if (script.includes(COPY_MARK) || script.includes("rm -rf")) return { code: 1, stdout: "", stderr: "" };
+    });
+    await expect(confirmImport(owner, project.id, plan.id, { confirm: true }, token, async () => c.session as never))
+      .rejects.toThrow(/partial copy could not be confirmed removed/i);
+    expect(await stateOf(plan.id)).toBe("executing");
+
+    await expect(deleteAccount(owner, "Owner", "Owner")).rejects.toMatchObject({ status: 409 });
+
+    expect(await stateOf(plan.id)).toBe("executing");
+    expect(await guards(server.id)).toHaveLength(1);
+    expect(await ctx.db.select().from(schema.servers).where(eq(schema.servers.id, server.id)).get()).toBeTruthy();
+  });
 
   it("measures the size and free space before it copies, and copies when there is room", async () => {
     const { project, plan, token } = await planned();

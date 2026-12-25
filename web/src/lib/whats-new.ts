@@ -15,6 +15,12 @@ export type WhatsNewEntry = {
 
 export const WHATS_NEW: readonly [WhatsNewEntry, ...WhatsNewEntry[]] = [
   {
+    id: "move-projects",
+    date: "2026-12-24",
+    title: "Move a project, or change its Git connection",
+    body: "Project settings can now move a project to another organization or make it personal, after showing whose access changes. The project owner can also replace the Git connection it deploys with.",
+  },
+  {
     id: "deployment-controls",
     date: "2026-12-23",
     title: "Start, stop and restart a live release",

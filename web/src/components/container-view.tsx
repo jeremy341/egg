@@ -664,6 +664,44 @@ function Body({
   );
 }
 
+// Outside the inventory body, so a full disk that breaks the read does not hide the way to free space.
+function BuildCacheSection({ serverId, serverLabel }: { serverId: string; serverLabel: string }) {
+  /** Throws on failure so the confirm dialog stays open and shows the message. */
+  async function clear() {
+    const { freed } = await api<{ freed: string | null }>(`/api/servers/${serverId}/build-cache`, {
+      method: "POST",
+      body: { confirm: true },
+    });
+    toast.success(freed ? `Cleared the build cache and freed ${freed}` : "Cleared the build cache");
+  }
+
+  return (
+    <Section
+      id="container-build-cache"
+      title="Build cache"
+      description="Docker keeps parts of earlier builds to make the next one faster. Clearing them frees disk space."
+      learnMore={{ href: "/docs/container#container-build-cache", topic: "the build cache" }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4">
+        <p className="text-label text-muted-foreground">Images, containers and volumes are kept.</p>
+        <ConfirmDialog
+          trigger={
+            <Button type="button" variant="outline" className="max-sm:w-full">
+              Clear build cache
+            </Button>
+          }
+          tone="destructive"
+          title={`Clear the build cache on ${serverLabel}?`}
+          description="This removes all unused Docker build cache on the server, including cache from apps Egg did not deploy. Images, containers and volumes are not touched. The next build of each app takes longer."
+          confirmLabel="Clear build cache"
+          pendingLabel="Clearing…"
+          onConfirm={clear}
+        />
+      </div>
+    </Section>
+  );
+}
+
 export function ContainerView({ servers }: { servers: ContainerServer[] }) {
   const [serverId, setServerId] = useState(servers[0]?.id ?? "");
   const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -813,6 +851,7 @@ export function ContainerView({ servers }: { servers: ContainerServer[] }) {
       {serverId ? (
         <div className="mt-6 space-y-6">
           <BuildMemoryField key={serverId} serverId={serverId} />
+          <BuildCacheSection key={`cache-${serverId}`} serverId={serverId} serverLabel={serverLabel} />
         </div>
       ) : null}
     </div>

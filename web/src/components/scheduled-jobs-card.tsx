@@ -239,7 +239,6 @@ export function ScheduledJobsCard({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     // Reading the container is an external side effect, which is what effects are for.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
     const timer = setInterval(() => {
       if (!document.hidden) void load();

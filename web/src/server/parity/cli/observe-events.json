@@ -144,7 +144,7 @@
     "egg": "events tail",
     "endpoint": "get_changes",
     "orchardTool": null,
-    "reason": "Egg only exposes paged project change feeds; the CLI aggregates and polls them, so --since-id is a project cursor and delivery lacks organization-wide event ids.",
+    "reason": "Egg only exposes paged project change feeds; the CLI aggregates and polls them, so --since-id takes one feed's cursor and replays entries after its time, and delivery lacks organization-wide event ids.",
     "spec": {
       "summary": "Continuously emit organization events, optionally filter by type, and resume after reconnecting from a supplied event identifier.",
       "args": [],

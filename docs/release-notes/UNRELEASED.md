@@ -6,26 +6,41 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 
 ## Headlines
 
+- **One-click Postgres and Redis databases** on your own server, with a generated password, daily dumps and restore. There is one copy, and the dumps stay on the same server. Needs Docker Compose. Not yet run against a real container.
+- **Container image apps.** Run a registry image, including a private one, as an app without a Git repository. Needs Docker Compose. Not yet run against a real container.
+- **Passkeys** to sign in and to confirm a recent sign-in. They need `APP_URL` on HTTPS with a domain name, or `localhost`. Resetting a password removes them.
+- **Bitbucket Cloud as a Git source**, with its own signed push webhook for deploy on push. Tested against a mocked Bitbucket API only.
+- **Deploy on push for GitLab, Forgejo and Codeberg.** These projects have the same kind of per-project webhook as Bitbucket. Before, their automatic deploy switch could not be turned on. Tested against sample payloads only.
+- **Private Git submodules.** A deploy now fetches submodules on the repository's own host with the project's credential. A project with a connection fails to deploy when such a submodule cannot be read; before, its folder was left empty.
 - **Self-hosting without Hack Club.** Sign-in can use OIDC or a local password. A first-admin claim and host-neutral labels support installs that do not use Hack Club accounts.
 - **Email-code and one-time login links** for sign-in, with guessing limits on email codes.
 - **Invite-only signup mode** for instances that should not accept new accounts by default.
 - **Host admin recovery CLI** for an operator who has lost admin access.
 - **Scheduled database backups**, a remote backup script, and a safe restore path; instance health reports whether automatic backups are on and recent.
+- **Backups page** under Administration: see recent backups, make one now, and run the restore check on a backup. The check works on a temporary copy; restoring is still done on the server with Egg stopped.
+- **Guided import of a running app.** From Container contents or New Project, Egg finds a systemd service that runs the project's GitHub repository, builds a test copy beside it, checks both, and switches after one confirmation. Refusals now say which requirement is not met.
 - **Instance health report** and a database-backed health endpoint.
 - **Prometheus metrics endpoint** for self-hosted monitoring.
 - **Session management**: list and revoke sessions, browser session policy, and an admin audit export.
 - **Personal data export** from the account page.
 - **Signed security event webhooks** for instance-level security notices.
 - **Per-server container contents dashboard**, showing what is running on each Nest container.
+- **Move a project** to another organization or back to personal, from project settings or the organization page. The review shows who gains and who loses access. The project owner can also **replace its Git connection**, such as one a former member left behind. Moving now takes the project's owner, or an owner or admin of its organization, and the owner must belong to the destination; a project admin role alone is no longer enough.
 - **CLI commands for existing API features**: `egg projects import-score` (Score v1b1 to a project), `egg projects security [scan]` (configuration findings), `egg projects usage`, `egg projects recommendations` (advisory right-sizing; nothing is changed) and `egg usage` (account-wide; `--window 24h|7d|30d`). Import prints the Compose path to commit and variable names only, never values. The API behind these is not new in this range.
 - **Security review fixes**: one-time login links, email-code guessing limits, protection for unclaimed signups and the last admin, and webhook keys.
 - **Persisted rate limits** for security-sensitive actions, so a limit survives a restart.
+- **Configurable health checks.** Each project sets how long one request may take, how often the running app is checked (every 1 to 15 minutes, or the server's schedule), and how long and how often a new release is tried during a deploy. Set in the project's settings, with `egg deploy health-check set`, or through `PATCH /api/v1/deployments/{deploymentId}/health-check`. Existing projects keep today's behavior: a 3 second request, a 1 second pause and a 45 second deploy wait.
+- **Stop and start an app** from the project's settings, `egg ops stop` and `egg ops start`, or the lifecycle API. A stopped app keeps its release, settings, variables, domains and data, stays off when the container restarts, is not monitored and raises no alert, and is not deployed by a push. Only Start runs it again: a deploy hook, an archive upload, a deploy, a redeploy, a rollback and a restart are refused with "This app is stopped. Press Start in its settings" (409, code `app_stopped`), and a push is skipped with the same note.
+- **Backups copied off the server.** With `BACKUP_S3_*` set, every scheduled or manual database backup is also uploaded to S3-compatible storage. The Backups page shows the last copy and why one failed, and `node web/scripts/backup-s3.mjs list` and `get` fetch copies for a restore. See `docs/selfhost/README.md`.
+- **Shell completion** for the CLI: `egg completion bash`, `zsh` or `powershell`.
+- **Relative log timestamps**, a new choice in the log timestamps preference.
+- **Clear a server's Docker build cache** from the Container page, after a confirmation. It runs `docker builder prune`, so images, containers and volumes are kept, and each clear is recorded in Activity.
 
 ## Breaking changes
 
 None found in this range. Checked by:
 
-- Database migrations `0080` to `0085` only add tables and indexes (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`). No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
+- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
 - No `web/src/app/api/v1` endpoint or `web/src/server/api-v1.ts` entry is removed in this range.
 - The CLI still runs every existing command; the new commands are additions.
 - Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.
@@ -39,6 +54,6 @@ None found in this range. Checked by:
 ## Known limits (not fixed in this release)
 
 - Real-container validation is pending: [docs/planning/09-real-container-verification.md](../planning/09-real-container-verification.md).
-- Guided UI for importing a running app and the restore check have no dashboard screens yet ([roadmap status](../planning/08-roadmap-status.md)).
+- The guided import covers only what its server supports: a systemd web app from a clean GitHub checkout, without an environment file. PM2, Docker, background workers and Python apps are refused, and it has not been run against a real container.
 - Less SSH authority (a restricted deploy user) is not started.
 - Attack-attempt findings, SSO/SCIM and a Terraform provider are not built ([feature checklist](../design/orchard-feature-checklist.md)).

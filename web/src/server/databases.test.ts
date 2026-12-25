@@ -1,0 +1,277 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { upsertUser } from "@/server/auth/session";
+import type { Principal } from "@/server/api-tokens";
+import { DATABASE_ENDPOINTS } from "@/server/api-v1-databases";
+import { newId } from "@/server/crypto";
+import { schema } from "@/server/db";
+import {
+  createDatabase,
+  deleteDatabase,
+  getDatabase,
+  linkedDatabaseEnv,
+  restoreDatabase,
+  startDatabase,
+  stopDatabase,
+  updateDatabase,
+  type DatabaseDeps,
+} from "@/server/databases";
+import { HttpError } from "@/server/http";
+import { createProject } from "@/server/projects";
+import { createServer } from "@/server/servers";
+import { useFreshDb } from "@/server/test/db";
+
+let ctx: Awaited<ReturnType<typeof useFreshDb>>;
+let userId: string;
+let serverId: string;
+let otherServerId: string;
+
+type Reply = { code: number; stdout?: string; stderr?: string };
+
+/** A fake SSH session: records every script and answers with `reply`. */
+function fake(reply: (script: string) => Reply = () => ({ code: 0 }), compose = true) {
+  const scripts: string[] = [];
+  const session = {
+    exec: async () => ({ code: 0, stdout: "/home/nest", stderr: "" }),
+    script: async (script: string) => {
+      scripts.push(script);
+      const r = reply(script);
+      return { code: r.code, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+    },
+  };
+  const deps: DatabaseDeps = {
+    withSession: async (_server, fn) => fn(session as never),
+    composeReady: async () => ({ ok: compose, reason: compose ? null : "the Docker Compose CLI is not installed" }),
+  };
+  return { deps, scripts };
+}
+
+/** The password the setup script wrote into the secret file. */
+function passwordFrom(scripts: string[]) {
+  for (const s of scripts) {
+    for (const m of s.matchAll(/put '[^']*\/(?:db\.env|redis\.conf)' \d+ '([^']+)'/g)) {
+      const text = Buffer.from(m[1], "base64").toString("utf8");
+      const pw = /POSTGRES_PASSWORD=(\S+)/.exec(text)?.[1] ?? /requirepass (\S+)/.exec(text)?.[1];
+      if (pw) return pw;
+    }
+  }
+  throw new Error("no password in the scripts");
+}
+
+async function status(promise: Promise<unknown>) {
+  return promise.then(() => 200, (e: unknown) => (e instanceof HttpError ? e.status : e instanceof Error && e.name === "ZodError" ? 400 : 500));
+}
+
+let nextPort = 9100;
+function imageApp(name: string, server = serverId) {
+  return createProject(userId, { serverId: server, name, deploymentMode: "image", imageRef: "nginx:1.27", repoUrl: "", port: nextPort++ });
+}
+
+/** A source app inserted directly, so no repository check runs. */
+async function nativeApp(slug: string, port: number) {
+  const [row] = await ctx.db.insert(schema.projects).values({
+    id: newId(), userId, serverId, slug, name: slug, repoUrl: `https://github.com/acme/${slug}.git`, runtime: "node", port, listenPort: port,
+    createdAt: new Date(), updatedAt: new Date(),
+  }).returning();
+  return row;
+}
+
+beforeAll(async () => {
+  ctx = await useFreshDb();
+  userId = (await upsertUser({ id: "db-owner", name: "Owner", email: null, slackId: null })).id;
+  serverId = (await createServer(userId, "db-server")).id;
+  otherServerId = (await createServer(userId, "db-server-2")).id;
+});
+
+afterAll(async () => {
+  await ctx.cleanup();
+});
+
+describe("creating a database", () => {
+  it("refuses a server whose Docker Compose check fails, and keeps no record", async () => {
+    const { deps, scripts } = fake(undefined, false);
+    const err = await createDatabase(userId, { serverId, engine: "postgres", name: "nocompose" }, deps).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).status).toBe(400);
+    expect((err as HttpError).message).toContain("Docker Compose CLI is not installed");
+    expect(scripts).toHaveLength(0);
+    expect(await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "nocompose"))).toHaveLength(0);
+  });
+
+  it("creates a running Postgres linked to an app, named after it, and never shows the password", async () => {
+    const app = await imageApp("Shop");
+    const { deps, scripts } = fake();
+    const view = await createDatabase(userId, { serverId, engine: "postgres", projectId: app.id }, deps);
+    expect(view).toMatchObject({ name: "shop-db", engine: "postgres", version: "17", state: "running", envName: "DATABASE_URL", projectSlug: "shop", backupHour: 3, backupKeep: 7 });
+    expect(view.hostPort).toBeGreaterThanOrEqual(15432);
+    // A fresh setup, then the daily timer.
+    expect(scripts[0]).toContain("docker volume inspect");
+    expect(scripts[1]).toContain("systemctl enable --now");
+    const password = passwordFrom(scripts);
+    expect(password).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(JSON.stringify(view)).not.toContain(password);
+    expect(JSON.stringify(await getDatabase(userId, view.id))).not.toContain(password);
+  });
+
+  it("picks a port no app or database on the server uses", async () => {
+    await nativeApp("taken-port", 16379);
+    const { deps } = fake();
+    const view = await createDatabase(userId, { serverId, engine: "redis", name: "cache" }, deps);
+    expect(view.hostPort).toBe(16380);
+    expect(view.envName).toBe("REDIS_URL");
+    expect(await status(createDatabase(userId, { serverId, engine: "redis", name: "cache-two", hostPort: 16380 }, fake().deps))).toBe(409);
+  });
+
+  it("refuses a data volume left by an earlier database of the same name, and keeps no record", async () => {
+    const { deps } = fake(() => ({ code: 41, stderr: "A data volume called eggdb-old-x_data is already on this server." }));
+    expect(await status(createDatabase(userId, { serverId, engine: "postgres", name: "old" }, deps))).toBe(409);
+    expect(await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "old"))).toHaveLength(0);
+  });
+
+  it("records a failed start so it can be retried", async () => {
+    const { deps } = fake(() => ({ code: 1, stderr: "pull access denied" }));
+    expect(await status(createDatabase(userId, { serverId, engine: "postgres", name: "broken" }, deps))).toBe(502);
+    const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "broken"));
+    expect(row.state).toBe("failed");
+    expect(row.lastError).toContain("pull access denied");
+  });
+
+  it("links only to an app on the same server, and never gives one app the same variable twice", async () => {
+    const elsewhere = await imageApp("Elsewhere", otherServerId);
+    expect(await status(createDatabase(userId, { serverId, engine: "postgres", name: "cross", projectId: elsewhere.id }, fake().deps))).toBe(400);
+    const app = await imageApp("Twice");
+    await createDatabase(userId, { serverId, engine: "postgres", projectId: app.id }, fake().deps);
+    expect(await status(createDatabase(userId, { serverId, engine: "postgres", name: "twice-2", projectId: app.id }, fake().deps))).toBe(409);
+    const second = await createDatabase(userId, { serverId, engine: "postgres", name: "twice-3", projectId: app.id, envName: "ANALYTICS_URL" }, fake().deps);
+    expect(second.envName).toBe("ANALYTICS_URL");
+  });
+
+  it("refuses variable names Egg sets itself", async () => {
+    expect(await status(createDatabase(userId, { serverId, engine: "redis", name: "reserved", envName: "PORT" }, fake().deps))).toBe(400);
+  });
+});
+
+describe("the connection variable", () => {
+  it("gives a container app the container name and network, and a native app 127.0.0.1", async () => {
+    const container = await imageApp("Container App");
+    const native = await nativeApp("native-app", 9500);
+    const a = fake();
+    const pgView = await createDatabase(userId, { serverId, engine: "postgres", projectId: container.id }, a.deps);
+    const b = fake();
+    const redisView = await createDatabase(userId, { serverId, engine: "redis", projectId: native.id }, b.deps);
+
+    const forContainer = await linkedDatabaseEnv(container);
+    expect(forContainer.env.DATABASE_URL).toBe(`postgres://egg:${passwordFrom(a.scripts)}@${pgView.container}:5432/app`);
+    expect(forContainer.networks).toEqual([`${pgView.container}_default`]);
+
+    const forNative = await linkedDatabaseEnv(native);
+    expect(forNative.env.REDIS_URL).toBe(`redis://default:${passwordFrom(b.scripts)}@127.0.0.1:${redisView.hostPort}/0`);
+    expect(forNative.networks).toEqual([]);
+  });
+
+  it("leaves out a database that never started, with a note for the deploy log", async () => {
+    const app = await imageApp("Never Started");
+    await createDatabase(userId, { serverId, engine: "postgres", projectId: app.id }, fake(() => ({ code: 1 })).deps).catch(() => {});
+    const linked = await linkedDatabaseEnv(app);
+    expect(linked.env).toEqual({});
+    expect(linked.notes.join(" ")).toContain("has not started yet");
+  });
+
+  it("keeps the variable for a stopped database, and after a failed Start", async () => {
+    const app = await imageApp("Paused");
+    const view = await createDatabase(userId, { serverId, engine: "postgres", projectId: app.id }, fake().deps);
+    await stopDatabase(userId, view.id, fake().deps);
+    expect(await status(startDatabase(userId, view.id, fake(() => ({ code: 1, stderr: "no space left" })).deps))).toBe(502);
+    const row = await getDatabase(userId, view.id);
+    expect(row.state).toBe("stopped");
+    expect(row.lastError).toContain("no space left");
+    expect(Object.keys((await linkedDatabaseEnv(app)).env)).toEqual(["DATABASE_URL"]);
+    const started = await startDatabase(userId, view.id, fake().deps);
+    expect(started).toMatchObject({ state: "running", stoppedAt: null, lastError: null });
+  });
+
+  it("moves to another app when relinked, and stops when unlinked", async () => {
+    const first = await imageApp("First");
+    const second = await imageApp("Second");
+    const view = await createDatabase(userId, { serverId, engine: "redis", name: "moving", projectId: first.id }, fake().deps);
+    const { deps, scripts } = fake();
+    await updateDatabase(userId, view.id, { projectId: second.id }, deps);
+    // Linking never touches the server.
+    expect(scripts).toHaveLength(0);
+    expect(Object.keys((await linkedDatabaseEnv(first)).env)).toEqual([]);
+    expect(Object.keys((await linkedDatabaseEnv(second)).env)).toEqual(["REDIS_URL"]);
+    await updateDatabase(userId, view.id, { projectId: null }, deps);
+    expect(Object.keys((await linkedDatabaseEnv(second)).env)).toEqual([]);
+  });
+
+  it("rewrites the scripts and the timer when the schedule changes", async () => {
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "sched" }, fake().deps);
+    const { deps, scripts } = fake();
+    const updated = await updateDatabase(userId, view.id, { backupHour: null, backupKeep: 3 }, deps);
+    expect(updated).toMatchObject({ backupHour: null, backupKeep: 3 });
+    expect(scripts[0]).not.toContain("compose -p");
+    expect(scripts[1]).toContain("rm -f");
+  });
+});
+
+describe("restore and delete", () => {
+  it("restores only with the exact name, a dump of this engine, and a running database", async () => {
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "restorable" }, fake().deps);
+    const file = "postgres-20261224-030000.dump";
+    expect(await status(restoreDatabase(userId, view.id, { file, confirmName: "Restorable" }, fake().deps))).toBe(400);
+    expect(await status(restoreDatabase(userId, view.id, { file: "redis-20261224-030000.rdb", confirmName: "restorable" }, fake().deps))).toBe(400);
+    expect(await status(restoreDatabase(userId, view.id, { file: "../x.dump", confirmName: "restorable" }, fake().deps))).toBe(400);
+
+    const { deps, scripts } = fake(() => ({ code: 0, stdout: "Saved the current data as postgres-20261225-101500.dump\nRestored x\n" }));
+    expect(await restoreDatabase(userId, view.id, { file, confirmName: "restorable" }, deps)).toEqual({ restored: file, safetyDump: "postgres-20261225-101500.dump" });
+    expect(scripts[0]).toContain(`/restore.sh' '${file}'`);
+
+    await stopDatabase(userId, view.id, fake().deps);
+    expect(await status(restoreDatabase(userId, view.id, { file, confirmName: "restorable" }, fake().deps))).toBe(409);
+  });
+
+  it("keeps the data volume unless deleting data is asked for, and needs the exact name either way", async () => {
+    const keep = await createDatabase(userId, { serverId, engine: "postgres", name: "keep-me" }, fake().deps);
+    expect(await status(deleteDatabase(userId, keep.id, { confirmName: "keep" }, fake().deps))).toBe(400);
+    const a = fake(() => ({ code: 0, stdout: "Kept the data volume x\n" }));
+    const kept = await deleteDatabase(userId, keep.id, { confirmName: "keep-me" }, a.deps);
+    expect(kept).toMatchObject({ deleted: true, dataDeleted: false, keptVolume: `${keep.container}_data` });
+    expect(a.scripts[0]).not.toContain("docker volume rm");
+    expect(await status(getDatabase(userId, keep.id))).toBe(404);
+
+    const wipe = await createDatabase(userId, { serverId, engine: "redis", name: "wipe-me" }, fake().deps);
+    const b = fake();
+    expect(await deleteDatabase(userId, wipe.id, { confirmName: "wipe-me", deleteData: true }, b.deps)).toMatchObject({ dataDeleted: true, keptVolume: null });
+    expect(b.scripts[0]).toContain("docker volume rm");
+  });
+
+  it("keeps a database when its app is deleted, unlinked", async () => {
+    const app = await imageApp("Short Lived");
+    const view = await createDatabase(userId, { serverId, engine: "postgres", projectId: app.id }, fake().deps);
+    await ctx.db.delete(schema.projects).where(eq(schema.projects.id, app.id));
+    expect(await getDatabase(userId, view.id)).toMatchObject({ projectId: null, state: "running" });
+  });
+});
+
+describe("ports shared with apps", () => {
+  it("refuses an app on a port a database holds", async () => {
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "port-holder" }, fake().deps);
+    const err = await createProject(userId, { serverId, name: "Port Clash", deploymentMode: "image", imageRef: "nginx:1.27", repoUrl: "", port: view.hostPort }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).message).toContain("port-holder");
+  });
+});
+
+describe("project-scoped tokens", () => {
+  it("only see the databases of their own projects", async () => {
+    const mine = await imageApp("Scoped Mine");
+    const view = await createDatabase(userId, { serverId, engine: "redis", name: "scoped-db", projectId: mine.id }, fake().deps);
+    const other = await createDatabase(userId, { serverId, engine: "redis", name: "unscoped-db" }, fake().deps);
+    const scoped: Principal = { userId, tokenId: "t", scopes: ["projects:read"], projectIds: [mine.id] };
+    const ep = (id: string) => DATABASE_ENDPOINTS.find((e) => e.id === id)!;
+    const listed = (await ep("list_databases").run(scoped, {} as never)) as { databases: { id: string }[] };
+    expect(listed.databases.map((d) => d.id)).toEqual([view.id]);
+    expect(await status(Promise.resolve().then(() => ep("get_database").run(scoped, { databaseId: other.id } as never)))).toBe(404);
+    expect(await ep("get_database").run(scoped, { databaseId: view.id } as never)).toMatchObject({ database: { name: "scoped-db" } });
+  });
+});

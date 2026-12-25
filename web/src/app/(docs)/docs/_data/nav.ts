@@ -81,13 +81,35 @@ export const DOCS_NAV: DocsGroup[] = [
         title: "Projects and runtimes",
         subsections: [
           { id: "projects-settings", title: "Settings" },
+          { id: "projects-submodules", title: "Private Git submodules" },
           { id: "projects-runtimes", title: "Runtimes" },
           { id: "projects-guarantees", title: "What every app can rely on" },
           { id: "projects-resource-limits", title: "Runtime resource limits" },
+          { id: "projects-stop", title: "Stopping and starting an app" },
           { id: "projects-docker", title: "Dockerfile and Compose modes" },
           { id: "projects-build-args", title: "Build arguments and target stage" },
           { id: "projects-private-images", title: "Private image pulls" },
           { id: "projects-image-tags", title: "Mutable image tags" },
+        ],
+      },
+      {
+        id: "image-apps",
+        title: "Run a container image",
+        subsections: [
+          { id: "image-apps-start", title: "Start one" },
+          { id: "image-apps-private", title: "Private images" },
+          { id: "image-apps-updates", title: "Updates, rollbacks and Stop" },
+        ],
+      },
+      {
+        id: "databases",
+        title: "Databases",
+        subsections: [
+          { id: "databases-create", title: "Add a database" },
+          { id: "databases-connect", title: "Connecting an app" },
+          { id: "databases-dumps", title: "Dumps and restore" },
+          { id: "databases-limits", title: "What it is not" },
+          { id: "databases-delete", title: "Stopping and deleting" },
         ],
       },
       {
@@ -175,6 +197,8 @@ export const DOCS_NAV: DocsGroup[] = [
         subsections: [
           { id: "hooks-deploy-url", title: "The deploy hook URL" },
           { id: "hooks-push-webhooks", title: "Push webhooks from other Git hosts" },
+          { id: "hooks-signed", title: "GitLab, Forgejo and Codeberg push webhooks" },
+          { id: "hooks-bitbucket", title: "Bitbucket push webhooks" },
           { id: "hooks-reference", title: "Limits, errors and example" },
         ],
       },

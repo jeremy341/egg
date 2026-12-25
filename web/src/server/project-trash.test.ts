@@ -119,6 +119,24 @@ describe("project trash", () => {
     expect((await getProjectForUser(userId, project.id)).id).toBe(project.id);
   });
 
+  it("restores an app with more deployments than one statement can carry", async () => {
+    const project = await newProject("long-history");
+    const db = await getDb();
+    // SQLite takes 32,766 values per statement, which is about 1,400 deployment rows.
+    for (let start = 0; start < 1500; start += 500) {
+      await db.insert(schema.deployments).values(
+        Array.from({ length: 500 }, (_, i) => ({
+          id: `history-${start + i}`, projectId: project.id, env: "production" as const, state: "ready" as const,
+          source: "manual" as const, branch: "main", port: project.port, releaseId: `release-${start + i}`,
+          createdAt: new Date(start + i),
+        }))
+      );
+    }
+    await trashProject(userId, project.id);
+    await restoreTrashedProject(userId, project.id);
+    expect(await db.$count(schema.deployments, eq(schema.deployments.projectId, project.id))).toBe(1500);
+  }, 120_000);
+
   it("refuses a restore when another app has taken the same name on the server", async () => {
     const original = await newProject("clash");
     await trashProject(userId, original.id);

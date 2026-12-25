@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { requireScope, type Principal, tokenAllowsProject } from "@/server/api-tokens";
 import { endpoint, type Endpoint } from "@/server/api-v1-kit";
 import { config, githubConfigured } from "@/server/config";
 import {
@@ -544,7 +544,7 @@ export async function listGithubDeployTargets(p: Principal, repo?: string) {
   const [servers, projects] = await Promise.all([serverViews(p.userId), projectViews(p.userId)]);
   const needle = repo?.trim().toLocaleLowerCase();
   const matching = needle
-    ? projects.filter((project) => project.repo?.toLocaleLowerCase() === needle)
+    ? projects.filter((project) => project.repo?.toLocaleLowerCase() === needle && tokenAllowsProject(p, project.id))
     : [];
   return {
     targets: servers.map((server) => ({

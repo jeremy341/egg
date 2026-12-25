@@ -619,8 +619,12 @@ export async function resolveAlert(
     eq(schema.alertEvents.type, type),
     isNull(schema.alertEvents.resolvedAt)
   );
-  const rows = await db.select({ id: schema.alertEvents.id, muted: schema.alertEvents.muted }).from(schema.alertEvents).where(where);
-  if (rows.length) await db.update(schema.alertEvents).set({ resolvedAt: now }).where(where);
+  const rows = await db
+    .update(schema.alertEvents)
+    .set({ resolvedAt: now })
+    .where(where)
+    .returning({ id: schema.alertEvents.id, muted: schema.alertEvents.muted });
+  if (!rows.length) return;
   const channel = type === "down" ? project.alertOnRecovery : project.alertOnResource;
   if (channel && !isMuted(project, now) && !rows.some((r) => r.muted)) {
     await deliver(project, type, "resolve", message, fetcher);
@@ -628,7 +632,7 @@ export async function resolveAlert(
       title: titleFor(project, type, "resolve"),
       detail: message,
       link: appLink(`/projects/${project.slug}`),
-    }, fetcher, {}, rows[0] ? { kind: "alert", id: rows[0].id } : undefined);
+    }, fetcher, {}, { kind: "alert", id: rows[0].id });
   }
 }
 

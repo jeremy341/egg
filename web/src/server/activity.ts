@@ -19,7 +19,7 @@ export type KindFilter = "all" | Exclude<ActivityKind, "other">;
 /** Action name prefixes per kind. An action that matches none is "other" and only shows under All. */
 export const KIND_PREFIXES: Record<Exclude<ActivityKind, "other">, readonly string[]> = {
   projects: ["project.", "env.", "envset.", "security.", "analytics.", "statistics.", "status.", "job.", "adoption.", "homepage_feed.", "resource-limits."],
-  deployments: ["deploy.", "deployment.", "hook.", "build_token.", "build_credentials."],
+  deployments: ["deploy.", "deployment.", "hook.", "push_webhook.", "build_token.", "build_credentials."],
   domains: ["domain."],
   servers: ["server.", "container."],
   access: ["token.", "account.", "auth.", "oauth.", "webhook.", "admin.", "host.", "instance.", "settings.", "signup_invite.", "graft.", "security_report.", "provider.", "key.", "registry.", "org.", "destination.", "backup."],
@@ -378,6 +378,7 @@ const FIELD_LABELS: Record<string, string> = {
   count: "Count",
   expiresInDays: "Expires in",
   keys: "Variables",
+  freed: "Space freed",
 };
 
 const ACTION_FIELD_LABELS: Record<string, Record<string, string>> = {
@@ -444,6 +445,8 @@ function suffixFor(action: string, m: Record<string, Scalar>): string | null {
       return branch ? `from branch ${branch}` : null;
     case "deploy.rollback":
       return s("sha") ? `to commit ${s("sha")}` : null;
+    case "server.build_cache_clear":
+      return s("freed") ? `(freed ${s("freed")})` : null;
     case "file.write":
     case "file.mkdir":
     case "file.delete":

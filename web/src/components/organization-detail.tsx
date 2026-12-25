@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/components/api";
+import { LocalDate } from "@/components/local-time";
+import { OrgProjects, type OrgProjectView } from "@/components/org-projects";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +12,6 @@ import { NativeSelect } from "@/components/ui/native-select";
 import {
   assignableRoles,
   canChangeRoles,
-  canInvite,
   canRemoveMember,
   ORG_ROLE_LABELS,
   type OrgRoleName,
@@ -26,12 +27,14 @@ type Props = {
   myRole: OrgRoleName;
   members: OrgMemberView[];
   invitations: OrgInvitationView[];
+  /** Empty for people who may not manage the organization; the server only lists them for owners and admins. */
+  projects: OrgProjectView[];
 };
 
 type InvitationReply = { invitation: { delivery: string; link?: string } };
 
 /** The people and settings of one organization. These controls only hide what the role cannot do; the server checks each action. */
-export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invitations }: Props) {
+export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invitations, projects }: Props) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +165,8 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
         </ul>
       </section>
 
+      {canManage ? <OrgProjects projects={projects} myId={myId} /> : null}
+
       {canManage ? (
         <section aria-labelledby="org-invites" className="space-y-3">
           <h2 id="org-invites" className="text-title-2">Pending invitations</h2>
@@ -174,7 +179,7 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
                   <div className="min-w-0">
                     <div className="truncate font-medium">{inv.email}</div>
                     <div className="text-sm text-muted-foreground">
-                      {ORG_ROLE_LABELS[inv.role]}, expires {new Date(inv.expiresAt).toLocaleDateString()}
+                      {ORG_ROLE_LABELS[inv.role]}, expires <LocalDate iso={inv.expiresAt} />
                     </div>
                   </div>
                   <div className="flex gap-2">

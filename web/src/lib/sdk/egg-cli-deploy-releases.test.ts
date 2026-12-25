@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_test_token_deploy_releases";
 const URL_BASE = "https://egg.example.com";
@@ -67,19 +68,16 @@ describe("deploy release commands", () => {
     expect(wrong.calls).toHaveLength(0);
   });
 
-  it("parses image updates and sends the requested image through the SDK", async () => {
-    const argv = ["deploy", "image", "set", "dep_1", "ghcr.io/acme/app:v2", "--wait", "--timeout", "5s", "--json"];
-
-    const result = await egg(argv, {
-      "PATCH /api/v1/deployments/dep_1/image": reply(200, { deployment: { id: "dep_1", state: "queued" } }),
-      "GET /api/v1/deployments/dep_1": reply(200, { deployment: { id: "dep_1", state: "ready", image: "ghcr.io/acme/app:v2" } }),
+  it("sends the image reference and reports the saved setting, since nothing is deployed", async () => {
+    const result = await egg(["deploy", "image", "set", "p_1", "ghcr.io/acme/app:v2"], {
+      "PATCH /api/v1/deployments/p_1/image": reply(200, { project: { id: "p_1", slug: "my-app" } }),
     });
-    expect(result.code).toBe(0);
-    expect(result.calls).toEqual([
-      { method: "PATCH", path: "/api/v1/deployments/dep_1/image", body: { image: "ghcr.io/acme/app:v2" } },
-      { method: "GET", path: "/api/v1/deployments/dep_1", body: undefined },
+    expect(result.code, result.err).toBe(0);
+    expect(result.calls).toMatchObject([
+      { method: "PATCH", path: "/api/v1/deployments/p_1/image", body: { imageRef: "ghcr.io/acme/app:v2" } },
     ]);
-    expect(JSON.parse(result.out)).toEqual({ deployment: { id: "dep_1", state: "ready", image: "ghcr.io/acme/app:v2" } });
+    expect(refusal(result.calls[0])).toBeNull();
+    expect(result.out).toContain("my-app");
   });
 
   it("parses history lookup and resolves a deployment to its project's image history", async () => {

@@ -16,10 +16,7 @@ import {
   MAX_DESTINATIONS_PER_USER,
   MAX_REPLAY_PER_CALL,
   MAX_ROUTES_PER_PROJECT,
-  type DestinationDeliveryView,
   type DestinationReplaySummary,
-  type DestinationRouteView,
-  type DestinationView,
 } from "@/server/notify";
 
 /**
@@ -72,10 +69,6 @@ export const notificationReplayResponseSchema = z
     failures: z.array(z.object({ deliveryId: z.string(), errorCode: z.string().nullable() })),
   })
   .meta({ id: "NotificationReplaySummary" });
-
-export type PublicNotificationDestination = DestinationView;
-export type PublicNotificationRoute = DestinationRouteView;
-export type PublicNotificationDelivery = DestinationDeliveryView;
 
 export async function apiListNotificationDestinations(p: Principal) {
   requireScope(p, "notifications:read");

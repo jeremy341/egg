@@ -560,7 +560,7 @@ See "Deployment page". Stored per deployment, searchable in the page ("Find in l
 ### Runtime logs (Logs page)
 
 - **Label:** page "Logs", region "Runtime logs" (`components/logs-view.tsx`).
-- **Controls:** project select, "Search logs" ("Search the last 1000 lines…"), "Time range" ("1 hour", "24 hours", "7 days", default 7 days), "Level" ("All lines", "Warnings and errors"), checkbox "Refresh every 5s" (shows "Live"), "Download", "Refresh".
+- **Controls:** project select, "Search logs" ("Search the last 1000 lines…"), "Time range" ("1 hour", "24 hours", "7 days", default 7 days), "Level" ("All lines", "Warnings and errors"), checkbox "Refresh every 10s" (shows "Live"), "Download", "Refresh".
 - **What it does:** reads the production service's journal over SSH (`journalctl -u egg-<slug>.service ... -o short-iso`) (`server/deploy/remote.ts:174-179`). Shows up to 300 lines. A search or the "Warnings and errors" level reads the newest 1000 lines first, filters them, then keeps the newest 300 (`server/runtime-info.ts:14-42`). The API clamps `lines` to 1 to 1000 (`app/api/projects/[id]/runtime-logs/route.ts:10-11`).
 - **Level detection:** read from the line text: `[ERROR]`, `level=warn`, JSON level fields, pino numbers, systemd `<n>` priorities, words like error, failed, fatal, exception, traceback, warning, deprecated, error class names, stack frames, npm `ERR!`, Node `ERR_` codes. Counts of zero such as "0 errors" do not count. Stack trace lines take the level of the error above (`lib/log-filter.ts:39-258`). Lines marked "Error" or "Warning" in the "Warnings and errors" view.
 - **Download:** saves exactly the lines on screen as a plain text file named like `recipe-api-logs-24h-2026-11-05.txt` (`log-filter.ts:261-273`). The button label includes the count. Disabled with no lines.
@@ -912,7 +912,7 @@ See "Start with automatic deploys off and container conflict check" under Projec
 
 ## Checked against the existing docs (`web/src/app/(app)/docs/_content/`)
 
-This comparison was written against the old single-page file `web/src/app/(marketing)/docs/_content/sections.tsx`. The docs are now separate pages under `web/src/app/(app)/docs/_content/` (`index.ts`, `sections.tsx`, `guide-a.tsx` to `guide-e.tsx`), so the section numbers below are historical. Items 5 and 6 were fixed in the code; the rest were not rechecked on 2026-11-22.
+This comparison was written against the old single-page file `web/src/app/(marketing)/docs/_content/sections.tsx`. The docs are now separate pages under `web/src/app/(app)/docs/_content/` (`index.ts`, `guide-a.tsx` to `guide-e.tsx`), so the section numbers below are historical. Items 5 and 6 were fixed in the code; the rest were not rechecked on 2026-11-22.
 
 Claims the code contradicts or qualifies:
 

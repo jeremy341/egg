@@ -1,7 +1,7 @@
 "use client";
 
+import { lazy, Suspense } from "react";
 import Link from "next/link";
-import { BklitMap } from "@/components/charts/bklit-map";
 import { ChartFrame, type SeriesSpec, type Table } from "@/components/charts/bklit-kit";
 import { plural } from "@/components/charts/bklit-visits";
 import { classFill, locationScale } from "@/lib/location-scale";
@@ -10,6 +10,9 @@ import type { LocationsSummary } from "@/server/analytics-locations";
 import type { CountryCollection } from "@/server/world-map";
 
 const TITLE = "Where visitors are";
+
+// The map code is large and only this tab draws it, so it is fetched when the map is shown.
+const BklitMap = lazy(() => import("@/components/charts/bklit-map").then((m) => ({ default: m.BklitMap })));
 
 /** The database's terms ask for this line. */
 const ATTRIBUTION = "This product includes GeoLite2 data created by MaxMind, available from https://www.maxmind.com.";
@@ -82,23 +85,26 @@ export function LocationsBklit({ summary, shapes }: { summary: LocationsSummary 
       legend={legend}
       note={`${KEPT} ${ATTRIBUTION}`}
     >
-      <BklitMap
-        data={shapes}
-        fill={(p) => classFill(scale.classOf(rowOf({ properties: p })?.count))}
-        tooltip={(p) => {
-          const row = rowOf({ properties: p });
-          return {
-            title: row?.name ?? String(p.name ?? ""),
-            rows: [
-              {
-                color: classFill(scale.classOf(row?.count)),
-                label: "Page views",
-                value: row ? formatCount(row.count) : "No data",
-              },
-            ],
-          };
-        }}
-      />
+      {/* An empty box of the map's own shape stands in until the code arrives. */}
+      <Suspense fallback={<div className="w-full" style={{ aspectRatio: "2 / 1" }} />}>
+        <BklitMap
+          data={shapes}
+          fill={(p) => classFill(scale.classOf(rowOf({ properties: p })?.count))}
+          tooltip={(p) => {
+            const row = rowOf({ properties: p });
+            return {
+              title: row?.name ?? String(p.name ?? ""),
+              rows: [
+                {
+                  color: classFill(scale.classOf(row?.count)),
+                  label: "Page views",
+                  value: row ? formatCount(row.count) : "No data",
+                },
+              ],
+            };
+          }}
+        />
+      </Suspense>
     </ChartFrame>
   );
 }

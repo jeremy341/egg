@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
+import { createOrganization } from "@/server/organizations";
 import { createProject, enqueueDeployment } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -66,6 +67,31 @@ describe("durable cleanup requests", () => {
     expect((await getCleanupStatus(userId, job.id)).state).toBe("draining");
   });
 
+  it("leaves no lease heartbeat running when reading the cleanup's items fails", async () => {
+    const job = await requestProjectCleanup(userId, project.id);
+    await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
+    const select = ctx.db.select.bind(ctx.db);
+    const spy = vi.spyOn(ctx.db, "select").mockImplementation(((...args: Parameters<typeof select>) => {
+      const builder = select(...args);
+      const from = builder.from.bind(builder);
+      builder.from = ((table: Parameters<typeof from>[0]) => {
+        if (table === schema.cleanupItems) throw new Error("database is locked");
+        return from(table);
+      }) as typeof builder.from;
+      return builder;
+    }) as typeof ctx.db.select);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await runCleanupOnce({ connect: vi.fn(), closeTerminals: async () => {}, unitDir: "/tmp/units" });
+      // A heartbeat left behind would renew the lease for ever, so the cleanup could never be retried.
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      spy.mockRestore();
+    }
+    expect(await getCleanupStatus(userId, job.id)).toMatchObject({ state: "failed", error: "database is locked" });
+  });
+
   it("does not delete a user's data or call GitHub uninstall on failed account cleanup", async () => {
     const job = await requestAccountCleanup(userId, "Cleanup User", "Cleanup User");
     await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
@@ -127,5 +153,39 @@ describe("durable cleanup requests", () => {
     await runCleanupOnce(deps, new Date(retry.notBefore.getTime() + 1));
     expect(removed).toEqual(["first", "second"]);
     expect(await ctx.db.select().from(schema.users).where(eq(schema.users.id, userId)).get()).toBeUndefined();
+  });
+
+  it("finishes account removal and transfers organization ownership after remote cleanup", async () => {
+    const successor = await upsertUser({ id: "cleanup-successor", name: "Successor", email: null, slackId: null });
+    const { id: orgId } = await createOrganization(userId, "Cleanup organization");
+    await ctx.db.insert(schema.orgMembers).values({ orgId, userId: successor.id, role: "member", createdAt: new Date() });
+    const job = await requestAccountCleanup(userId, "Cleanup User", "Cleanup User");
+    const session = {
+      script: async (script: string) => ({
+        code: 0, stdout: script.includes('echo "uid=') ? "uid=1\nhome=/home/cleanup\n" : "", stderr: "",
+      }),
+      close: vi.fn(),
+    } as unknown as NestSession;
+    await runCleanupOnce({ connect: async () => session, closeTerminals: async () => {}, unitDir: "/tmp/units" },
+      new Date(job.notBefore.getTime() + 1));
+
+    expect(await ctx.db.select().from(schema.users).where(eq(schema.users.id, userId)).get()).toBeUndefined();
+    expect(await ctx.db.select().from(schema.organizations).where(eq(schema.organizations.id, orgId)).get())
+      .toMatchObject({ ownerId: successor.id });
+    expect(await ctx.db.select().from(schema.orgMembers).where(eq(schema.orgMembers.orgId, orgId)))
+      .toMatchObject([{ userId: successor.id, role: "owner" }]);
+  });
+
+  it("refuses to schedule remote cleanup for the last administrator", async () => {
+    vi.stubEnv("SECURITY_REPORT_ADMIN_ID", "");
+    try {
+      await ctx.db.insert(schema.instanceAdmins).values({ userId, grantedAt: new Date() });
+
+      await expect(requestAccountCleanup(userId, "Cleanup User", "Cleanup User")).rejects.toMatchObject({ status: 409 });
+
+      expect(await ctx.db.select().from(schema.cleanupJobs)).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

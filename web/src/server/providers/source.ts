@@ -5,11 +5,18 @@ import * as tar from "tar";
 import { inspectArchive } from "@/server/builds/archive-check";
 import { BuildError, detectFiles, packArchiveWithHash, resolveInside, type BuildRequest, type BuildResult } from "@/server/deploy/build";
 import { resolveRuntime } from "@/server/deploy/runtime";
+import type { GitCredential } from "@/server/providers/git-fetch";
+import { fetchSubmodules } from "@/server/providers/submodules";
 
 // tar 8 reads and writes through the fs it is handed; only the mkdir return type keeps fs/promises from fitting directly.
 const tarFs = fsPromises as unknown as tar.ExtractFS & tar.TarFS;
 
-type ArchiveClient = { branchCommit(repo: string, ref: string): Promise<string>; downloadArchive(repo: string, sha: string, destination: string, signal?: AbortSignal): Promise<void> };
+type ArchiveClient = {
+  branchCommit(repo: string, ref: string): Promise<string>;
+  downloadArchive(repo: string, sha: string, destination: string, signal?: AbortSignal): Promise<void>;
+  /** The project's connection as a Git credential, for submodules on the same host. */
+  gitCredential?(): GitCredential | null;
+};
 export async function buildProviderSource(req: BuildRequest, api: ArchiveClient, repo: string, selection: { sha: string | null; requireBranchMatch: boolean }, workDir: string): Promise<BuildResult> {
   const head = await api.branchCommit(repo, req.source.branch);
   const sha = selection.sha ?? head;
@@ -34,6 +41,12 @@ export async function buildProviderSource(req: BuildRequest, api: ArchiveClient,
     } });
     if (invalid || !entries || !root) throw new BuildError("The provider archive contains unsafe entries.");
     await tar.x({ file: incoming, fs: tarFs, cwd: sourceDir, strip: 1, strict: true, preservePaths: false });
+    // Provider archives leave submodule folders empty. Signing in for them is the project owner's choice.
+    const connection = api.gitCredential?.() ?? null;
+    await fetchSubmodules({
+      sourceDir, workDir, rootDir: req.rootDir, repoUrl: req.source.cloneUrl, commit: sha,
+      credential: req.source.privateSubmodules ? connection : null, signInOff: !req.source.privateSubmodules && connection !== null, appendGitSuffix: true, pinHost: true, log: req.log, signal: req.signal,
+    });
     const appDir = resolveInside(sourceDir, req.rootDir);
     if (!existsSync(appDir)) throw new BuildError("The root directory does not exist in this repository.");
     const files = detectFiles(appDir); const spec = resolveRuntime(req.runtime, files);

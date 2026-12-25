@@ -3,6 +3,9 @@ import { isIP } from "node:net";
 import { validateCloneUrl } from "./index";
 import { resolvePublicHost, type ProviderResolver } from "./api";
 
+/** "No global config" for a spawned git. Git for Windows cannot open the device path `devNull` gives there. */
+export const GIT_NO_CONFIG = process.platform === "win32" ? "NUL" : devNull;
+
 export function validateGitVersion(version: string): void {
   const m = /^git version (\d+)\.(\d+)(?:\.|\s|$)/.exec(version);
   if (!m || Number(m[1]) < 2 || (Number(m[1]) === 2 && Number(m[2]) < 37)) throw new Error("Generic Git requires Git 2.37 or newer for safe address pinning.");
@@ -21,7 +24,7 @@ export async function genericGitEnvironment(input: string, resolver?: ProviderRe
     ["http.curloptResolve", `${url.hostname}:${url.port || "443"}:${isIP(address) === 6 ? `[${address}]` : address}`],
     ["http.followRedirects", "false"], ["http.proxy", ""], ["credential.helper", ""], ["http.extraHeader", ""], ["http.sslVerify", "true"],
   ];
-  env.GIT_CONFIG_NOSYSTEM = "1"; env.GIT_CONFIG_GLOBAL = devNull;
+  env.GIT_CONFIG_NOSYSTEM = "1"; env.GIT_CONFIG_GLOBAL = GIT_NO_CONFIG;
   env.GIT_TERMINAL_PROMPT = "0"; env.GIT_ASKPASS = "echo"; env.GIT_ALLOW_PROTOCOL = "https";
   env.GIT_CONFIG_COUNT = String(settings.length);
   settings.forEach(([key, value], i) => { env[`GIT_CONFIG_KEY_${i}`] = key; env[`GIT_CONFIG_VALUE_${i}`] = value; });

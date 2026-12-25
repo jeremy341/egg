@@ -126,6 +126,50 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_user_idx").on(t.userId)]
 );
 
+/**
+ * WebAuthn credentials an account added in settings. Only the public key is stored; the private key never
+ * leaves the person's device. A passkey is an extra way into an existing account, never a way to create one.
+ */
+export const passkeys = sqliteTable(
+  "passkeys",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Base64url, as the browser reports it. */
+    credentialId: text("credential_id").notNull(),
+    /** Base64url of the COSE public key. */
+    publicKey: text("public_key").notNull(),
+    /** The authenticator's signature counter. Synced passkeys always report 0. */
+    counter: integer("counter").notNull().default(0),
+    /** JSON array of the transports the browser reported, such as `internal` or `usb`. */
+    transports: text("transports").notNull().default("[]"),
+    backedUp: integer("backed_up", { mode: "boolean" }).notNull().default(false),
+    name: text("name").notNull(),
+    createdAt: ts("created_at").notNull(),
+    lastUsedAt: ts("last_used_at"),
+  },
+  (t) => [uniqueIndex("passkeys_credential_idx").on(t.credentialId), index("passkeys_user_idx").on(t.userId)]
+);
+
+/** One pending WebAuthn challenge. It is deleted the first time it is read, and expires after a few minutes. */
+export const passkeyChallenges = sqliteTable(
+  "passkey_challenges",
+  {
+    /** SHA-256 of the handle in the asking browser's cookie. */
+    id: text("id").primaryKey(),
+    purpose: text("purpose", { enum: ["register", "login", "reauth"] }).notNull(),
+    challenge: text("challenge").notNull(),
+    /** Null for a sign-in, where the account is not known yet. */
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    /** Hash of the session that asked, so another session cannot spend it. */
+    sessionHash: text("session_hash"),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("passkey_challenges_expires_idx").on(t.expiresAt), index("passkey_challenges_user_idx").on(t.userId)]
+);
+
 export const servers = sqliteTable(
   "servers",
   {
@@ -193,7 +237,7 @@ export const githubInstallations = sqliteTable("github_installations", {
 export const providerConnections = sqliteTable("provider_connections", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  provider: text("provider", { enum: ["gitlab", "forgejo", "codeberg"] }).notNull(),
+  provider: text("provider", { enum: ["gitlab", "forgejo", "codeberg", "bitbucket"] }).notNull(),
   label: text("label").notNull(),
   host: text("host").notNull(),
   tokenEnc: text("token_enc").notNull(),
@@ -207,10 +251,11 @@ export const WORKLOAD_KINDS = ["web", "worker"] as const;
 export const DEPLOYMENT_MODES = ["native", "dockerfile", "compose", "image"] as const;
 
 /**
- * How a new release replaces the running one. "rolling" (the default) starts the new copy before the
- * old one stops; "recreate" stops first; "blue_green" brings the new copy up beside the old one and
- * switches once it is healthy. An app whose containers mount a volume must use "recreate", because
- * two copies must never share a volume at once.
+ * How a new release should replace the running one. "rolling" (the default) is to start the new copy
+ * before the old one stops; "recreate" to stop first; "blue_green" to bring the new copy up beside the
+ * old one and switch once it is healthy. Deploys do not read this yet, so all three behave the same.
+ * An app whose containers mount a volume must use "recreate", because two copies must never share a
+ * volume at once.
  */
 export const DEPLOY_STRATEGIES = ["rolling", "recreate", "blue_green"] as const;
 export type DeployStrategy = (typeof DEPLOY_STRATEGIES)[number];
@@ -306,7 +351,7 @@ export const projects = sqliteTable(
     repoFullName: text("repo_full_name"),
     /** Clone URL. For public repos without the App this is all we have. */
     repoUrl: text("repo_url").notNull(),
-    sourceProvider: text("source_provider", { enum: ["github", "gitlab", "forgejo", "codeberg", "generic"] }).notNull().default("github"),
+    sourceProvider: text("source_provider", { enum: ["github", "gitlab", "forgejo", "codeberg", "bitbucket", "generic"] }).notNull().default("github"),
     providerConnectionId: text("provider_connection_id").references(() => providerConnections.id, { onDelete: "restrict" }),
     providerWebhookSecretEnc: text("provider_webhook_secret_enc"),
     installationId: integer("installation_id"),
@@ -347,6 +392,8 @@ export const projects = sqliteTable(
      */
     buildArgs: text("build_args"),
     /** JSON array of glob path patterns a push must touch before an auto-deploy runs. Empty means every path. */
+    /** Whether a deploy may sign in with the project's Git connection to fetch submodules. Off unless the owner turns it on. */
+    privateSubmodules: integer("private_submodules", { mode: "boolean" }).notNull().default(false),
     watchPathsInclude: text("watch_paths_include").notNull().default("[]"),
     /** JSON array of glob path patterns that never count towards an auto-deploy, even when an include pattern matched. */
     watchPathsExclude: text("watch_paths_exclude").notNull().default("[]"),
@@ -365,6 +412,18 @@ export const projects = sqliteTable(
     /** Optional private service name recorded by Egg; DNS is managed outside Egg. */
     internalDomain: text("internal_domain"),
     healthPath: text("health_path").notNull().default("/"),
+    /** How long one request to the health path may take, during a deploy and while the app runs. */
+    healthTimeoutSeconds: integer("health_timeout_seconds").notNull().default(3),
+    /** Seconds between checks of the running app. Null follows the server's own schedule (MONITOR_INTERVAL_MS). */
+    healthIntervalSeconds: integer("health_interval_seconds"),
+    /** Seconds between tries while a new release starts. */
+    healthDeployIntervalSeconds: integer("health_deploy_interval_seconds").notNull().default(1),
+    /** How long a new release may take to answer before the deploy fails and the old one is put back. */
+    healthDeployWaitSeconds: integer("health_deploy_wait_seconds").notNull().default(45),
+    /** When the last check on the project's own interval began. Unused without `healthIntervalSeconds`. */
+    healthCheckedAt: ts("health_checked_at"),
+    /** Set while someone has stopped the app on purpose. Monitoring leaves it alone and pushes do not deploy it. */
+    stoppedAt: ts("stopped_at"),
     autoDeploy: integer("auto_deploy", { mode: "boolean" })
       .notNull()
       .default(true),
@@ -671,6 +730,8 @@ export const deployments = sqliteTable(
   (t) => [
     index("deployments_project_idx").on(t.projectId, t.createdAt, t.id),
     index("deployments_state_idx").on(t.state),
+    // One app in one state. Without it SQLite answers from the state index and reads every app's ready releases.
+    index("deployments_project_state_idx").on(t.projectId, t.state, t.createdAt),
     // Closes the check-then-act race in the webhook dedupe: a retried or racing
     // push for the same commit cannot start a second active build.
     uniqueIndex("deployments_active_webhook_commit_idx")
@@ -791,6 +852,8 @@ export const jobs = sqliteTable(
   },
   (t) => [
     index("jobs_state_idx").on(t.state, t.createdAt),
+    // Deleting a deployment cascades here. The index below it is partial, so SQLite read every job per deployment.
+    index("jobs_deployment_idx").on(t.deploymentId),
     // One live job per deployment, so a double enqueue cannot run it twice.
     uniqueIndex("jobs_active_deployment_idx")
       .on(t.deploymentId)
@@ -955,6 +1018,8 @@ export const auditLog = sqliteTable("audit_log", {
   // Retention pruning deletes by timestamp alone.
   index("audit_log_at_idx").on(t.at),
   index("audit_log_org_idx").on(t.orgId, t.at),
+  // A person's own activity: the feed, its total and the account export.
+  index("audit_log_user_at_idx").on(t.userId, t.at),
 ]);
 
 /** Server load, memory and disk, sampled by the worker so the dashboard can show trends. */
@@ -2033,7 +2098,11 @@ export const imageScanFindings = sqliteTable(
     scanner: text("scanner").notNull().default("trivy"),
     scannedAt: ts("scanned_at").notNull(),
   },
-  (t) => [index("image_scan_findings_project_idx").on(t.projectId, t.scannedAt)]
+  (t) => [
+    index("image_scan_findings_project_idx").on(t.projectId, t.scannedAt),
+    // Deleting a deployment clears this link; without the index that read every stored report.
+    index("image_scan_findings_deployment_idx").on(t.deploymentId),
+  ]
 );
 
 /** A named group of projects shown together on one public status page. */
@@ -2167,3 +2236,52 @@ export const signupInvites = sqliteTable(
     index("signup_invites_email_created_idx").on(t.email, t.createdAt),
   ]
 );
+
+export const DATABASE_ENGINES = ["postgres", "redis"] as const;
+export type DatabaseEngine = (typeof DATABASE_ENGINES)[number];
+export const DATABASE_STATES = ["creating", "running", "stopped", "failed"] as const;
+
+/**
+ * A one-click database: one Postgres or Redis container that Egg runs as its own small Compose stack
+ * on a server that can run Docker Compose. Its data lives in a named Docker volume that Egg never
+ * removes without an explicit confirmation. The password is sealed like an environment variable and
+ * never returned. `projectId` is the app that receives the connection variable `envName` at deploy time.
+ */
+export const databases = sqliteTable(
+  "databases",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    serverId: text("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
+    /** The app that gets the connection variable. Null when no app is linked. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /** Lowercase letters, digits and hyphens. Used in the container, volume and folder names. */
+    name: text("name").notNull(),
+    engine: text("engine", { enum: DATABASE_ENGINES }).notNull(),
+    /** The image's major version, such as "17" for postgres:17-alpine. */
+    version: text("version").notNull(),
+    passwordEnc: text("password_enc").notNull(),
+    /** Published on 127.0.0.1 only, for apps that run directly on the server. */
+    hostPort: integer("host_port").notNull(),
+    /** The variable the linked app receives, such as DATABASE_URL. */
+    envName: text("env_name").notNull(),
+    /** Hour of the day (UTC) of the daily dump. Null means scheduled dumps are off. */
+    backupHour: integer("backup_hour"),
+    /** How many dumps are kept on the server. */
+    backupKeep: integer("backup_keep").notNull().default(7),
+    state: text("state", { enum: DATABASE_STATES }).notNull().default("creating"),
+    lastError: text("last_error"),
+    /** Set while the owner has stopped the database on purpose. Only Start runs it again. */
+    stoppedAt: ts("stopped_at"),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("databases_server_name_idx").on(t.serverId, t.name),
+    uniqueIndex("databases_server_port_idx").on(t.serverId, t.hostPort),
+    index("databases_project_idx").on(t.projectId),
+    index("databases_user_idx").on(t.userId),
+  ]
+);
+
+export type DatabaseRow = typeof databases.$inferSelect;

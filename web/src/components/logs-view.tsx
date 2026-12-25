@@ -15,11 +15,13 @@ import { StatusIndicator } from "@/components/status-dot";
 import { ConnectionAlert } from "@/components/connection-alert";
 import { CrashPanel } from "@/components/crash-panel";
 import { useDisplay } from "@/components/display-store";
+import { useNow } from "@/components/use-now";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { visibleInterval } from "@/components/visible-interval";
 import {
   DEFAULT_LOG_RANGE,
   LOG_RANGES,
@@ -30,8 +32,8 @@ import {
   type LogLevel,
   type LogRange,
 } from "@/lib/log-filter";
-import { newerLines } from "@/lib/log-page";
-import { formatLogLine } from "@/lib/log-time";
+import { LOG_REFRESH_MS, newerLines } from "@/lib/log-page";
+import { formatLogLine, logStamp } from "@/lib/log-time";
 import { cn } from "@/lib/utils";
 
 /**
@@ -95,7 +97,6 @@ export function LogsView({
   const [range, setRange] = useState<LogRange>(DEFAULT_LOG_RANGE);
   const [level, setLevel] = useState<LogLevel>("all");
   const [auto, setAuto] = useState(false);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   // Only the newest request may write its result, so a slow answer for the
   // project you just left cannot land under the one you are looking at.
   const latest = useRef(0);
@@ -118,7 +119,7 @@ export function LogsView({
   }, [query]);
 
   // `quiet` is the automatic refresh: it does not touch the Refresh button, so
-  // nothing on screen flickers every five seconds.
+  // nothing on screen flickers on each read.
   const load = useCallback(
     async (quiet = false) => {
       if (!projectId) return;
@@ -130,7 +131,7 @@ export function LogsView({
         );
         if (mine !== latest.current) return;
         // With older lines on screen the automatic refresh only adds what is new
-        // under them, so reading further back is not undone every five seconds.
+        // under them, so reading further back is not undone by the next read.
         const shown = shownRef.current;
         const added =
           quiet && shown.older.length > 0 ? newerLines([...shown.older, ...shown.lines], res.lines) : null;
@@ -172,7 +173,12 @@ export function LogsView({
   const levels = useMemo(() => (level === "problems" ? lineLevels(all) : null), [level, all]);
   // Only the drawn text takes the chosen timestamp format; levels, paging and downloads read the server's lines.
   const { logTime } = useDisplay();
-  const drawn = useMemo(() => all.map((l) => formatLogLine(l, logTime)), [all, logTime]);
+  const clock = useNow(logTime === "relative");
+  // Only ages change with the clock, so other formats are not rewritten on every tick.
+  const now = logTime === "relative" ? clock : 0;
+  const drawn = useMemo(() => all.map((l) => formatLogLine(l, logTime, now)), [all, logTime, now]);
+  // An age says nothing about the moment itself, so the server's stamp stays one hover away.
+  const stampTitle = (i: number) => (logTime === "relative" ? (logStamp(all[i]) ?? undefined) : undefined);
 
   // Older lines go above the ones on screen. Keep what the reader was looking at in place.
   useLayoutEffect(() => {
@@ -217,11 +223,8 @@ export function LogsView({
   }
 
   useEffect(() => {
-    if (timer.current) clearInterval(timer.current);
-    if (auto) timer.current = setInterval(() => void load(true), 5000);
-    return () => {
-      if (timer.current) clearInterval(timer.current);
-    };
+    if (!auto) return;
+    return visibleInterval(() => void load(true), LOG_REFRESH_MS);
   }, [auto, load]);
 
   if (projects.length === 0) {
@@ -295,7 +298,7 @@ export function LogsView({
           onChange={(e) => setQuery(e.target.value)}
           className="min-w-[14rem] max-w-96 flex-1 max-sm:max-w-none max-sm:basis-full"
         />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             onClick={download}
@@ -348,7 +351,7 @@ export function LogsView({
         />
         <label className="touch-target inline-flex min-h-10 items-center gap-2 text-label text-muted-foreground sm:min-h-8">
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-          Refresh every 5s
+          Refresh every {LOG_REFRESH_MS / 1000}s
         </label>
         {auto ? (
           <StatusIndicator tone="ready" label="Live" className="motion-fade text-label" />
@@ -428,13 +431,13 @@ export function LogsView({
               const mark = levels?.[i];
               if (!levels) {
                 return (
-                  <p key={i} className="log-line whitespace-pre-wrap break-all">
+                  <p key={i} className="log-line whitespace-pre-wrap break-all" title={stampTitle(i)}>
                     {l}
                   </p>
                 );
               }
               return (
-                <p key={i} className="log-line flex gap-3 whitespace-pre-wrap">
+                <p key={i} className="log-line flex gap-3 whitespace-pre-wrap" title={stampTitle(i)}>
                   <LevelMark level={mark ?? "info"} />
                   <span className="min-w-0 flex-1 break-all">{l}</span>
                 </p>

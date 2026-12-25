@@ -24,7 +24,7 @@ export const commands = [
     name: "deploy resources set",
     args: ["id"],
     options: ["cpu", "memory"],
-    description: "Update the supplied deployment CPU or memory request.",
+    description: "Change the running production service's CPU (millicores) or memory limit.",
     runner: "deployResourcesSet",
   },
   { name: "deploy volumes get", args: ["id"], description: "Show attached volume mount configuration.", runner: "deployVolumesGet" },
@@ -33,7 +33,7 @@ export const commands = [
     args: ["id"],
     required: ["confirm-deployment"],
     options: ["volume", "confirm-deployment"],
-    description: "Replace the deployment volume list after confirming its exact project name.",
+    description: "Refused by Egg: volume mounts are declared in the project's Compose file.",
     runner: "deployVolumesSet",
   },
   {
@@ -41,30 +41,23 @@ export const commands = [
     args: ["id"],
     required: ["type"],
     options: ["type"],
-    description: "Choose rolling, recreate, or blue-green deployment updates.",
+    description: "Save a deployment strategy. Deploys do not use it yet.",
     runner: "deployStrategySet",
   },
   {
     name: "deploy pull-policy set",
-    args: ["id"],
+    args: ["project-id"],
     required: ["policy"],
     options: ["policy"],
-    description: "Set when deployment images are pulled for pod starts.",
+    description: "Set when an image app's image is pulled.",
     runner: "deployPullPolicySet",
   },
   {
     name: "deploy health-check set",
-    args: ["id"],
-    options: ["path"],
-    description: "Set the supported deployment health-check path.",
+    args: ["project-id"],
+    options: ["path", "answer-timeout", "interval", "retries", "deploy-interval", "deploy-wait"],
+    description: "Update how an app is checked while it runs and while a new release starts. Times are in seconds.",
     runner: "deployHealthCheckSet",
-  },
-  {
-    name: "deploy build-root set",
-    args: ["id", "mode"],
-    options: ["depot", "persistent-cache"],
-    description: "Set the deployment build-root mode and optional accelerators.",
-    runner: "deployBuildRootSet",
   },
   {
     name: "deploy build-config set",
@@ -86,8 +79,11 @@ export const optionTypes = {
   type: "value",
   policy: "value",
   path: "value",
-  depot: "flag",
-  "persistent-cache": "flag",
+  "answer-timeout": "value",
+  interval: "value",
+  retries: "value",
+  "deploy-interval": "value",
+  "deploy-wait": "value",
   "start-cmd": "value",
   root: "value",
   "install-cmd": "value",
@@ -210,12 +206,15 @@ export const runners = {
     const changes = {};
     if (flags.cpu !== undefined) {
       const cpu = Number(flags.cpu);
-      if (!Number.isSafeInteger(cpu) || cpu < 0) throw new kit.UsageError("--cpu needs a non-negative integer number of millicores.");
-      changes.cpu = cpu;
+      // The API takes a percentage of one core: 1000 millicores is 100.
+      if (!Number.isSafeInteger(cpu) || cpu < 10 || cpu % 10 !== 0) {
+        throw new kit.UsageError("--cpu needs millicores in steps of 10; 1000 is one core.");
+      }
+      changes.cpuPercent = cpu / 10;
     }
     if (flags.memory !== undefined) {
       try {
-        changes.memory = memoryBytes(flags.memory);
+        changes.memoryMb = Math.floor(memoryBytes(flags.memory) / 1024 ** 2);
       } catch (error) {
         throw new kit.UsageError(error instanceof Error ? error.message : String(error));
       }
@@ -247,15 +246,7 @@ export const runners = {
     if (flags.confirmDeployment !== project.name) {
       throw new kit.UsageError(`Pass --confirm-deployment with the exact deployment name: ${project.name}`);
     }
-    const volumes = [];
-    if (flags.volume !== undefined) {
-      const equals = flags.volume.indexOf("=");
-      if (equals <= 0 || equals === flags.volume.length - 1) {
-        throw new kit.UsageError("--volume must use mount-path=size.");
-      }
-      volumes.push({ mountPath: flags.volume.slice(0, equals), size: flags.volume.slice(equals + 1) });
-    }
-    const data = await nest.updateDeploymentVolumes(id, { volumes });
+    const data = await nest.updateDeploymentVolumes(id, { volumes: flags.volume === undefined ? [] : [flags.volume] });
     return printSummary(data, flags, out, deps, kit, () => `Updated volumes for deployment ${id}.\n`);
   },
 
@@ -263,31 +254,46 @@ export const runners = {
     if (!["rolling", "recreate", "blue-green"].includes(flags.type)) {
       throw new kit.UsageError("--type must be rolling, recreate, or blue-green.");
     }
-    const data = await nest.updateDeploymentStrategy(id, { type: flags.type });
+    const deployStrategy = flags.type === "blue-green" ? "blue_green" : flags.type;
+    const data = await nest.updateDeploymentStrategy(id, { deployStrategy });
     return printSummary(data, flags, out, deps, kit, () => `Updated strategy for deployment ${id}.\n`);
   },
 
   async deployPullPolicySet(nest, [id], flags, out, deps, _fail, kit) {
-    if (!["auto", "always", "if-not-present"].includes(flags.policy)) {
-      throw new kit.UsageError("--policy must be auto, always, or if-not-present.");
+    // if-not-present is the Kubernetes name for what Egg calls auto.
+    const pullPolicy = flags.policy === "if-not-present" ? "auto" : flags.policy;
+    if (!["auto", "always", "cached"].includes(pullPolicy)) {
+      throw new kit.UsageError("--policy must be auto, always, or cached.");
     }
-    const data = await nest.updateDeploymentPullPolicy(id, { policy: flags.policy });
+    const data = await nest.updateDeploymentPullPolicy(id, { pullPolicy });
     return printSummary(data, flags, out, deps, kit, () => `Updated pull policy for deployment ${id}.\n`);
   },
 
   async deployHealthCheckSet(nest, [id], flags, out, deps, _fail, kit) {
-    if (flags.path === undefined) throw new kit.UsageError("Egg currently supports only --path for deployment health checks.");
-    const data = await nest.updateDeploymentHealthCheck(id, { path: flags.path });
-    return printSummary(data, flags, out, deps, kit, () => `Updated health-check path for deployment ${id}.\n`);
-  },
-
-  async deployBuildRootSet(nest, [id, mode], flags, out, deps, _fail, kit) {
-    if (mode !== "on" && mode !== "off") throw new kit.UsageError("mode must be on or off.");
-    const changes = { mode };
-    if (flags.depot) changes.depot = true;
-    if (flags.persistentCache) changes.persistentCache = true;
-    const data = await nest.updateDeploymentBuildConfig(id, changes);
-    return printSummary(data, flags, out, deps, kit, () => `Updated build-root settings for deployment ${id}.\n`);
+    const changes = {};
+    if (flags.path !== undefined) changes.healthPath = flags.path;
+    const numbers = {
+      answerTimeout: "healthTimeoutSeconds",
+      interval: "healthIntervalSeconds",
+      retries: "failuresBeforeDown",
+      deployInterval: "healthDeployIntervalSeconds",
+      deployWait: "healthDeployWaitSeconds",
+    };
+    for (const [flag, field] of Object.entries(numbers)) {
+      if (flags[flag] === undefined) continue;
+      if (flag === "interval" && flags.interval === "default") {
+        changes[field] = null;
+        continue;
+      }
+      const name = flag.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+      if (!/^\d+$/.test(flags[flag])) throw new kit.UsageError(`--${name} needs a whole number${flag === "interval" ? " or default" : ""}.`);
+      changes[field] = Number(flags[flag]);
+    }
+    if (Object.keys(changes).length === 0) {
+      throw new kit.UsageError("Pass at least one of --path, --answer-timeout, --interval, --retries, --deploy-interval or --deploy-wait.");
+    }
+    const data = await nest.updateDeploymentHealthCheck(id, changes);
+    return printSummary(data, flags, out, deps, kit, () => `Updated the health check for deployment ${id}.\n`);
   },
 
   async deployBuildConfigSet(nest, [id], flags, out, deps, _fail, kit) {

@@ -21,6 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
+import { APP_STOPPED_HINT } from "@/lib/app-stopped";
 import { isActive } from "@/lib/status";
 
 export type ActionableDeployment = {
@@ -30,6 +31,8 @@ export type ActionableDeployment = {
   rawState: string;
   isCurrent: boolean;
   cleanedUp: boolean;
+  /** The owner stopped the app: production redeploys and rollbacks are off until they press Start. */
+  appStopped?: boolean;
 };
 
 type Action = "redeploy" | "rollback" | "cancel";
@@ -57,6 +60,11 @@ export function writeActions(
   }
   if (isActive(d.rawState)) actions.push("cancel");
   return actions;
+}
+
+/** Why an action is switched off, or null when it is available. A stopped app is only started with Start. */
+export function disabledReason(action: Action, d: Pick<ActionableDeployment, "env" | "appStopped">): string | null {
+  return d.appStopped && d.env === "production" && action !== "cancel" ? APP_STOPPED_HINT : null;
 }
 
 /** Redeploy, roll back, cancel. Each calls the API and refreshes the page. A viewer, who can only read, gets the log link. */
@@ -100,7 +108,7 @@ export function DeploymentActions({
         >
           <DotsThreeIcon aria-hidden="true" weight="bold" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-52">
+        <DropdownMenuContent align="end" className="w-52 max-w-[min(20rem,90vw)]">
           <DropdownMenuItem
             render={<Link href={`/projects/${d.projectSlug}/deployments/${d.id}`} />}
           >
@@ -109,12 +117,16 @@ export function DeploymentActions({
           </DropdownMenuItem>
           {writeActions(canAct, d).map((action, i) => {
             const ActionIcon = ACTION_ICON[action];
+            const reason = disabledReason(action, d);
             return (
               <Fragment key={action}>
                 {i > 0 ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuItem onClick={() => void run(action)}>
+                <DropdownMenuItem disabled={reason !== null} onClick={() => void run(action)}>
                   <ActionIcon />
-                  {ACTION_TEXT[action]}
+                  <span className="flex flex-col">
+                    {ACTION_TEXT[action]}
+                    {reason ? <span className="text-label font-normal text-muted-foreground">{reason}</span> : null}
+                  </span>
                 </DropdownMenuItem>
               </Fragment>
             );

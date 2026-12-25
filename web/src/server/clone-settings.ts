@@ -17,8 +17,6 @@ export const CLONE_FIELDS = [
   "healthPath",
 ] as const;
 
-export type CloneField = (typeof CLONE_FIELDS)[number];
-
 export type CloneSettings = {
   runtime: import("@/server/db/schema").Runtime;
   installCommand: string | null;

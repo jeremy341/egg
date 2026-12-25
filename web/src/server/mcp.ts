@@ -316,7 +316,13 @@ export async function runEndpoint(p: Principal, ep: Endpoint, args: unknown): Pr
   } catch (err) {
     // The message of an HttpError can itself carry remote bytes (SSH stderr,
     // inventory/repo text), so it is framed just like a success payload.
-    if (err instanceof HttpError) return { payload: `${err.code}: ${err.message}`, isError: true };
+    if (err instanceof HttpError) {
+      return {
+        payload: `${err.code}: ${err.message}`,
+        isError: true,
+        ...(err.status >= 500 ? { internal: true } : {}),
+      };
+    }
     // Control-flow errors from Next.js and anything unexpected: say nothing about internals.
     console.error("MCP tool failed", ep.id, err instanceof Error ? err.name : "unknown");
     return { payload: "internal: Something went wrong on our side.", isError: true, internal: true };

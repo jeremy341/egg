@@ -8,7 +8,6 @@
  */
 
 export const OFFICIAL_URL = "https://status.hackclub.app";
-export const OFFICIAL_HOST = "status.hackclub.app";
 /** The page is read at most this often, however many people look. */
 export const OFFICIAL_MIN_AGE_MS = 60_000;
 export const OFFICIAL_TIMEOUT_MS = 10_000;

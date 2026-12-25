@@ -19,6 +19,8 @@ import { localModeEnabled } from "@/server/config";
 import { LocalPasswordCard } from "@/components/local-password-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { PasswordSignInCard } from "@/components/password-signin-card";
+import { PasskeysCard } from "@/components/passkeys-card";
+import { listPasskeys, passkeysAvailable } from "@/server/auth/passkey";
 import { hasOtherSignIn, passwordCredential, signInEnvironment } from "@/server/auth/password-signin";
 import { serverAddress } from "@/lib/site";
 
@@ -50,12 +52,13 @@ export const instant = false;
 export default async function AccountPage() {
   const user = await requireUser();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const [sessions, installations, servers, prefs, passwordSignIn] = await Promise.all([
+  const [sessions, installations, servers, prefs, passwordSignIn, passkeys] = await Promise.all([
     listSessions(user.id, token),
     listInstallations(user.id),
     listServers(user.id),
     getPreferences(user.id),
     passwordCredential(user.id),
+    listPasskeys(user.id),
   ]);
 
   return (
@@ -134,6 +137,16 @@ export default async function AccountPage() {
             canTurnOff={hasOtherSignIn(user, signInEnvironment())}
           />
         )}
+        <PasskeysCard
+          available={passkeysAvailable()}
+          passkeys={passkeys.map((p) => ({
+            id: p.id,
+            name: p.name,
+            added: timeAgo(p.createdAt),
+            lastUsed: p.lastUsedAt ? timeAgo(p.lastUsedAt) : null,
+            synced: p.backedUp,
+          }))}
+        />
         <CleanupCard name={user.name} />
 
         <AccountView

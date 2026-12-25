@@ -63,7 +63,9 @@ function shellEnv(fixture: Fixture, overrides: Record<string, string> = {}): Nod
   for (const key of [
     "EGG_DB", "EGG_DATA_DIR", "EGG_CONTAINER_DB", "EGG_DATA_MOUNT", "DATABASE_URL", "EGG_SKIP_IF_MISSING",
     "BACKUP_DIR", "BACKUP_KEEP", "BACKUP_REMOTE_HOOK", "BACKUP_RCLONE_REMOTE", "BACKUP_VERIFY",
-    "FAKE_APP_ID", "FAKE_SQLITE_SOURCE", "HOOK_RECORD", "NODE_RECORD", "RCLONE_RECORD",
+    "FAKE_APP_ID", "FAKE_SQLITE_SOURCE", "HOOK_RECORD", "NODE_RECORD", "RCLONE_RECORD", "FAKE_NODE_STATUS",
+    "BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_REGION", "BACKUP_S3_ACCESS_KEY_ID",
+    "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_S3_PREFIX", "BACKUP_S3_ALLOW_HTTP",
   ]) delete env[key];
   return {
     ...env,
@@ -154,6 +156,40 @@ describe("self-hosting backup and restore scripts", () => {
       expect(args[0]).toBe("copyto");
       expect(path.basename(args[1])).toBe(path.basename(backup));
       expect(args[2]).toBe("b2:egg-backups/" + path.basename(backup));
+    });
+  });
+
+  it.skipIf(!hasSh)("copies to S3 from the settings in .env, beside the hook, without keys on a command line", async () => {
+    await withFixture(async (fixture) => {
+      await writeFile(path.join(fixture.root, ".env"), "BACKUP_S3_BUCKET=backups\nBACKUP_S3_SECRET_ACCESS_KEY=very-secret-value\n", "utf8");
+      // Stands in for Node: answers the version question, then records how the upload was started.
+      await writeExecutable(path.join(fixture.bin, "node"), [
+        "#!/bin/sh",
+        "[ \"$1\" = -e ] && exit 0",
+        "printf '%s\\n' \"$*\" > \"$NODE_RECORD\"",
+        "exit \"${FAKE_NODE_STATUS:-0}\"",
+      ]);
+      await writeExecutable(path.join(fixture.root, "deploy", "record-hook.sh"), [
+        "#!/bin/sh",
+        "printf '%s\\n' \"$1\" > \"$HOOK_RECORD\"",
+      ]);
+      const settings = { NODE_RECORD: "node-arguments.txt", BACKUP_REMOTE_HOOK: "deploy/record-hook.sh", HOOK_RECORD: "hook-argument.txt" };
+
+      const result = runScript(fixture, "deploy/backup.sh", [], settings);
+      expect(result.status, result.stderr).toBe(0);
+      const backup = await onlyBackup(fixture);
+      const call = (await readFile(path.join(fixture.root, "node-arguments.txt"), "utf8")).trim();
+      expect(call).toContain("web/scripts/backup-s3.mjs put ");
+      expect(call.endsWith(path.basename(backup))).toBe(true);
+      expect(call).not.toContain("very-secret-value");
+
+      await rm(path.join(fixture.root, "hook-argument.txt"));
+      const failed = runScript(fixture, "deploy/backup.sh", [], { ...settings, FAKE_NODE_STATUS: "7", BACKUP_KEEP: "1" });
+      expect(failed.status).toBe(7);
+      expect(failed.stderr).toContain("S3 copy failed (exit 7); local backup kept at");
+      // The hook still ran, and nothing was pruned.
+      expect(existsSync(path.join(fixture.root, "hook-argument.txt"))).toBe(true);
+      expect((await readdir(path.join(fixture.root, "backups"))).filter((name) => name.endsWith(".db.gz"))).toHaveLength(2);
     });
   });
 

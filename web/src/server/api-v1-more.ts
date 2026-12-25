@@ -1,8 +1,6 @@
 import { z } from "zod";
-import type { ErrorGroupAction } from "@/lib/error-status";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
-import { listGithubRepos } from "@/server/api-v1-github";
 import { DEPLOY_STATES } from "@/server/db/schema";
 import {
   capLogResponse,
@@ -43,8 +41,6 @@ import {
   verifyDomain,
 } from "@/server/domains";
 import { HttpError, notFound } from "@/server/http";
-import { changeErrorGroup, errorGroups } from "@/server/error-groups";
-import { userInstallations } from "@/server/github/app";
 import { createDeployHook, hookStatus, revokeDeployHook } from "@/server/hooks";
 import { getInventory, type Inventory } from "@/server/inventory";
 import { getAlerts, notifySummary, sendTestNotification } from "@/server/notify";
@@ -112,7 +108,7 @@ const createBody = {
   serverId: serverIdInput.describe("The server that will host it, from list_servers."),
   name: create.name.describe("Display name, up to 60 characters."),
   slug: create.slug.describe("Lowercase letters, digits and hyphens, up to 40. Defaults to the name."),
-  repoUrl: create.repoUrl.describe("Plain https URL of a public repository on a supported host, such as https://github.com/owner/name.git."),
+  repoUrl: create.repoUrl.describe("Plain https URL of a public repository on a supported host, such as https://github.com/owner/name.git. Leave empty for an image app."),
   productionBranch: create.productionBranch.describe("Branch that deploys to production. Defaults to main."),
   rootDir: create.rootDir.describe("Folder inside the repository to build, relative. Defaults to the repository root."),
   runtime: create.runtime,
@@ -121,7 +117,10 @@ const createBody = {
   dockerfilePath: create.dockerfilePath.describe("Dockerfile path relative to the repository root; used in Dockerfile mode."),
   composeFilePath: create.composeFilePath.describe("Compose file path relative to the repository root; used in Compose mode."),
   composeService: create.composeService.describe("Compose service to run; used in Compose mode."),
-  containerPort: create.containerPort.describe("Port the container image listens on; used in Docker modes."),
+  containerPort: create.containerPort.describe("Port the container image listens on; used in Docker modes. For an image app it defaults to port."),
+  imageRef: create.imageRef.describe("Image apps only (deploymentMode image): the registry image to run, such as nginx:1.27 or ghcr.io/owner/app:1.2.0. No repository is needed."),
+  pullPolicy: create.pullPolicy.describe("Image apps only: auto pulls when the image is not on the server yet, always pulls on every deploy, cached never pulls. Defaults to auto."),
+  registryCredentialId: create.registryCredentialId.describe("Image apps only: your registry login (from list_registry_credentials) for a private image. It must be for the image's own host. Omit for a public image."),
   dockerTargetStage: create.dockerTargetStage.describe("Build stage the image ends at, or null for the last stage; used in Dockerfile mode."),
   buildArgs: create.buildArgs.describe("Docker build-time arguments for Dockerfile mode: a map of name to value. Values are sealed on save and never returned."),
   watchPathsInclude: create.watchPathsInclude.describe("Glob path patterns a push must touch before an auto-deploy runs; empty matches every path."),
@@ -155,7 +154,7 @@ const updateBody = {
   startCommand: create.startCommand.describe("Start command, one line. Null restores the runtime's default."),
   outputDir: create.outputDir.describe("Folder of built files to serve, for static sites."),
   port: create.port.optional().describe("Port the app listens on."),
-  healthPath: create.healthPath.removeDefault().optional().describe("Path the uptime check requests."),
+  healthPath: create.healthPath.removeDefault().optional().describe("Path the uptime check requests. Set its timing with update_deployment_health_check."),
   autoDeploy: create.autoDeploy.removeDefault().optional().describe("Whether a push deploys."),
 };
 
@@ -194,11 +193,6 @@ export async function apiDeleteProject(p: Principal, projectId: string, confirmN
   }
   await tagAudit(p, "project.delete", () => deleteProject(p.userId, projectId, { remote: removeFromServer }), { removedFromServer: removeFromServer });
   return { deleted: true, projectId, removedFromServer: removeFromServer };
-}
-
-/** List repositories reachable through this token owner's GitHub App installations. */
-export async function apiListGithubRepos(p: Principal, installationId?: number) {
-  return listGithubRepos(p, installationId);
 }
 
 // ------------------------------------------------------------ build output
@@ -251,18 +245,6 @@ const envEntrySchema = z.object({
   key: z.string(),
   target: z.enum(["all", "production", "preview"]).describe("Which deployments get it."),
 });
-
-export async function apiListEnv(p: Principal, projectId: string, limit = 100, cursor?: string) {
-  requireScope(p, "env:read");
-  const rows = await listEnvVars(p.userId, projectId);
-  // The store orders by name; add the target as a tie-breaker so the same name
-  // on two targets always has the same place in the pages.
-  const env = rows
-    .map((r) => ({ key: r.key, target: r.target }))
-    .sort((a, b) => a.key.localeCompare(b.key) || a.target.localeCompare(b.target));
-  // `env` keeps the whole list; `items` is the page requested by limit + cursor.
-  return { env, ...paginateList(env, { limit, cursor }, (r) => `${r.key}|${r.target}`) };
-}
 
 export async function apiSetEnv(p: Principal, projectId: string, key: string, value: string, target: "all" | "production" | "preview") {
   requireScope(p, "env:write");
@@ -497,39 +479,6 @@ export async function apiGetAlerts(p: Principal, projectId: string) {
   requireScope(p, "alerts:read");
   return getAlerts(p.userId, projectId);
 }
-export async function apiListDeploymentErrors(
-  p: Principal,
-  projectId: string,
-  days: number,
-  status: "all" | "open" | "resolved" | "ignored",
-  limit: number,
-) {
-  requireScope(p, "analytics:read");
-  const all = await errorGroups(p.userId, projectId, days);
-  const matching = status === "all" ? all : all.filter((group) => group.status === status);
-  return {
-    projectId,
-    source: "client-analytics" as const,
-    groups: matching.slice(0, limit),
-    truncated: matching.length > limit,
-  };
-}
-
-export async function apiTriageDeploymentError(
-  p: Principal,
-  projectId: string,
-  fingerprint: string,
-  action: ErrorGroupAction,
-  assigneeId: string | null | undefined,
-) {
-  requireScope(p, "projects:write");
-  if (action === "assign" && assigneeId === undefined) {
-    throw new HttpError(400, "Send assigneeId when the action is assign.", "validation");
-  }
-  const groups = await errorGroups(p.userId, projectId, 90);
-  if (!groups.some((group) => group.fingerprint === fingerprint)) throw notFound("Error group not found");
-  return changeErrorGroup(p.userId, projectId, fingerprint, action, assigneeId ?? null);
-}
 
 // -------------------------------------------------------------- status page
 
@@ -697,19 +646,6 @@ export async function apiGetDeploymentNextSteps(p: Principal, deploymentId: stri
   return { deploymentId, projectId: project.id, steps, unavailable };
 }
 
-export async function apiGetGithubStatus(p: Principal) {
-  requireScope(p, "projects:read");
-  const installations = await userInstallations(p.userId);
-  return {
-    connected: installations.length > 0,
-    installations: installations.map((installation) => ({
-      id: installation.id,
-      accountLogin: installation.accountLogin,
-      accountType: installation.accountType,
-      createdAt: installation.createdAt.toISOString(),
-    })),
-  };
-}
 const overviewUsageSchema = z.object({
   at: z.string().describe("ISO 8601 time the sample was taken, UTC."),
   cpuLoad: z.number().nullable().describe("Measured: the 1-minute load average as the container itself reports it."),
@@ -1000,7 +936,7 @@ export async function apiGetActivity(
   const page = await queryActivity(
     p.userId,
     { kind: q.kind as never, range: q.range as never, q: "" },
-    { limit: q.limit, cursor: q.cursor ?? null }
+    { limit: q.limit, cursor: q.cursor ?? null, projectIds: p.projectIds }
   );
   return {
     items: page.items.map((i) => ({
@@ -1040,7 +976,7 @@ export const EXPANDED_ENDPOINTS: Endpoint[] = [
     tag: "Projects",
     summary: "Create a project",
     description:
-      "Create a project on one of the owner's servers from a public https repository. It does not deploy anything: call deploy_branch afterwards. The build, install and start commands run on the owner's container at deploy time, so only set them when the user asked. Projects made through the API have no GitHub App link (no private repositories, no push-to-deploy). Returns 409 if the slug or the port is already used.",
+      "Create a project on one of the owner's servers from a public https repository, or (deploymentMode image, imageRef set) an image app that runs a registry image with no repository; image apps need a server whose Docker capability check passes. It does not deploy anything: call deploy_branch afterwards (without a branch for an image app, which has no previews). The build, install and start commands run on the owner's container at deploy time, so only set them when the user asked. Projects made through the API have no GitHub App link (no private repositories, no push-to-deploy). Returns 409 if the slug or the port is already used.",
     body: createBody,
     response: z.object({ project: projectSchema }),
     errors: [400, 404, 409],
@@ -1360,6 +1296,7 @@ export const EXPANDED_ENDPOINTS: Endpoint[] = [
   }),
   endpoint({
     id: "create_build_credentials",
+    sensitive: true,
     method: "POST",
     path: "/projects/{projectId}/build-credentials",
     scope: "deployments:write",

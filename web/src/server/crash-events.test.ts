@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { newId } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { schema } from "@/server/db";
 import {
   boundCrashOutput,
   captureCrashEventSafe,

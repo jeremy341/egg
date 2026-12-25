@@ -1,3 +1,4 @@
+import { getDb } from "@/server/db";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetConfigForTests } from "@/server/config";
@@ -139,6 +140,9 @@ describe("local sign-in", () => {
       confirmPassword: PASSWORD,
     });
     const oldToken = decodeURIComponent(cookie(initial).split(";")[0].split("=").slice(1).join("="));
+    const owner = await userForSessionToken(oldToken);
+    const db = await getDb();
+    await db.insert(schema.passkeys).values({ id: "planted", userId: owner!.id, credentialId: "planted", publicKey: "key", name: "Planted", createdAt: new Date() });
     const updated = await post(undefined, {}, {
       flow: "reset",
       recoveryKey: LOCAL_SECRET,
@@ -147,6 +151,7 @@ describe("local sign-in", () => {
     });
     expect(updated.status).toBe(303);
     expect(await userForSessionToken(oldToken)).toBeNull();
+    expect(await db.select().from(schema.passkeys).all()).toEqual([]);
     const loggedIn = await post(undefined, {}, { flow: "login", password: "new and different owner password" });
     expect(loggedIn.status).toBe(303);
   });

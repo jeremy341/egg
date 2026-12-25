@@ -8,18 +8,13 @@ import {
   createEnvironmentSet,
   deleteEnvironmentSet,
   deleteSharedEnvironmentVariables,
-  ENVIRONMENT_SET_LIMIT,
   environmentSetInput,
   listEnvironmentSets,
   listSharedEnvironmentVariables,
   mergeSharedEnvironmentVariables,
-  SHARED_ENV_VAR_LIMIT,
   updateEnvironmentSet,
 } from "@/server/shared-environments";
 
-/** Compatibility API over the existing shared-environment implementation. */
-export const ENV_SET_VAR_LIMIT = SHARED_ENV_VAR_LIMIT;
-export const ENV_SET_LIMIT = ENVIRONMENT_SET_LIMIT;
 export const envSetName = environmentSetInput.shape.name;
 
 export const createEnvSetInput = z.object({
