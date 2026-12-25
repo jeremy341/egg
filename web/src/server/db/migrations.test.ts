@@ -132,6 +132,43 @@ describe("database migrations", () => {
     expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   }, 90_000);
 
+  it("adds the passkey tables to a database at the previous schema without touching its accounts", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "egg-passkey-migration-"));
+    dirs.push(dir);
+    const migrations = path.join(dir, "drizzle");
+    cpSync(path.join(process.cwd(), "drizzle"), migrations, { recursive: true });
+    const journalFile = path.join(migrations, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalFile, "utf8"));
+    const latest = journal.entries.find((entry: { tag: string }) => entry.tag === "0088_passkeys");
+    expect(latest).toBeDefined();
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < latest.idx);
+    writeFileSync(journalFile, JSON.stringify(journal));
+    const client = createClient({ url: `file:${path.join(dir, "test.db").replace(/\\/g, "/")}` });
+    clients.push(client);
+    await client.execute("PRAGMA foreign_keys=ON");
+    await migrateDatabase(client, migrations);
+    const tables = async () =>
+      (await client.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'passkey%' ORDER BY name"))
+        .rows.map((row) => row.name);
+    expect(await tables()).toEqual([]);
+    await client.execute("INSERT INTO users (id, hack_club_id, name, created_at) VALUES ('u', 'hc', 'User', 1)");
+    await client.execute("INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES ('s', 'u', 2, 1)");
+
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    expect(await tables()).toEqual(["passkey_challenges", "passkeys"]);
+    expect((await client.execute("SELECT id FROM sessions")).rows).toEqual([{ id: "s" }]);
+    await client.execute("INSERT INTO passkeys (id, user_id, credential_id, public_key, name, created_at) VALUES ('p', 'u', 'c', 'k', 'Laptop', 1)");
+    expect((await client.execute("SELECT counter, transports, backed_up, last_used_at FROM passkeys")).rows[0])
+      .toMatchObject({ counter: 0, transports: "[]", backed_up: 0, last_used_at: null });
+    // One credential belongs to one account, and it goes with the account.
+    await expect(client.execute("INSERT INTO passkeys (id, user_id, credential_id, public_key, name, created_at) VALUES ('p2', 'u', 'c', 'k', 'Copy', 1)")).rejects.toThrow();
+    await client.execute("DELETE FROM users WHERE id = 'u'");
+    expect((await client.execute("SELECT id FROM passkeys")).rows).toEqual([]);
+    // Running it again changes nothing.
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+  }, 90_000);
+
   it("recovers when first migrations compete across separate connections", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "egg-migration-race-"));
     dirs.push(dir);

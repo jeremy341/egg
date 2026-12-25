@@ -126,6 +126,50 @@ export const sessions = sqliteTable(
   (t) => [index("sessions_user_idx").on(t.userId)]
 );
 
+/**
+ * WebAuthn credentials an account added in settings. Only the public key is stored; the private key never
+ * leaves the person's device. A passkey is an extra way into an existing account, never a way to create one.
+ */
+export const passkeys = sqliteTable(
+  "passkeys",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Base64url, as the browser reports it. */
+    credentialId: text("credential_id").notNull(),
+    /** Base64url of the COSE public key. */
+    publicKey: text("public_key").notNull(),
+    /** The authenticator's signature counter. Synced passkeys always report 0. */
+    counter: integer("counter").notNull().default(0),
+    /** JSON array of the transports the browser reported, such as `internal` or `usb`. */
+    transports: text("transports").notNull().default("[]"),
+    backedUp: integer("backed_up", { mode: "boolean" }).notNull().default(false),
+    name: text("name").notNull(),
+    createdAt: ts("created_at").notNull(),
+    lastUsedAt: ts("last_used_at"),
+  },
+  (t) => [uniqueIndex("passkeys_credential_idx").on(t.credentialId), index("passkeys_user_idx").on(t.userId)]
+);
+
+/** One pending WebAuthn challenge. It is deleted the first time it is read, and expires after a few minutes. */
+export const passkeyChallenges = sqliteTable(
+  "passkey_challenges",
+  {
+    /** SHA-256 of the handle in the asking browser's cookie. */
+    id: text("id").primaryKey(),
+    purpose: text("purpose", { enum: ["register", "login", "reauth"] }).notNull(),
+    challenge: text("challenge").notNull(),
+    /** Null for a sign-in, where the account is not known yet. */
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    /** Hash of the session that asked, so another session cannot spend it. */
+    sessionHash: text("session_hash"),
+    expiresAt: ts("expires_at").notNull(),
+  },
+  (t) => [index("passkey_challenges_expires_idx").on(t.expiresAt), index("passkey_challenges_user_idx").on(t.userId)]
+);
+
 export const servers = sqliteTable(
   "servers",
   {

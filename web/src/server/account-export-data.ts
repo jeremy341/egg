@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { sessionHandle } from "@/server/account";
+import { listPasskeys } from "@/server/auth/passkey";
 import { getDb, schema } from "@/server/db";
 import { notFound } from "@/server/http";
 import type { AccountExportInput } from "@/server/account-export";
@@ -40,6 +41,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     oauthTokens,
     oauthRefreshTokens,
     sessions,
+    passkeys,
     auditEntries,
     organizationMemberships,
     organizationInvitations,
@@ -267,6 +269,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       createdAt: schema.sessions.createdAt,
       expiresAt: schema.sessions.expiresAt,
     }).from(schema.sessions).where(eq(schema.sessions.userId, userId)).orderBy(desc(schema.sessions.createdAt)),
+    listPasskeys(userId),
     db.select({
       id: schema.auditLog.id,
       userId: schema.auditLog.userId,
@@ -419,6 +422,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       createdAt: session.createdAt,
       expiresAt: session.expiresAt,
     })),
+    passkeys,
     auditEntries,
     organizationMemberships,
     organizationInvitations,

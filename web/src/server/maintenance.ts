@@ -64,5 +64,5 @@ export function maintenanceExemptRequest(path: string, method: string): boolean 
     || /^\/api\/(?:v1\/)?deployments\/[^/]+\/cancel$/.test(path)
     || path === "/api/deployments/bulk-cancel"
     || (["PATCH", "DELETE"].includes(method) && /^\/api\/cleanup\/[^/]+$/.test(path))
-    || (method === "DELETE" && (/^\/api\/account\/sessions(?:\/|$)/.test(path) || /^\/api\/tokens\/[^/]+$/.test(path) || /^\/api\/(?:v1\/)?projects\/[^/]+\/terminal\/[^/]+$/.test(path)));
+    || (method === "DELETE" && (/^\/api\/account\/sessions(?:\/|$)/.test(path) || /^\/api\/account\/passkeys\/[^/]+$/.test(path) || /^\/api\/tokens\/[^/]+$/.test(path) || /^\/api\/(?:v1\/)?projects\/[^/]+\/terminal\/[^/]+$/.test(path)));
 }

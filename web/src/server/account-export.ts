@@ -5,6 +5,7 @@ export const ACCOUNT_EXPORT_SCHEMA_VERSION = 1;
 export const ACCOUNT_EXPORT_USER_ID_TABLES = {
   apiTokens: "api_tokens",
   sessions: "sessions",
+  passkeys: "passkeys",
   servers: "servers",
   githubInstallations: "github_installations",
   providerConnections: "provider_connections",
@@ -40,6 +41,7 @@ export const ACCOUNT_EXPORT_EXCLUDED_USER_ID_TABLES = {
   localAuthCredentials: { table: "local_auth_credentials", reason: "Password and recovery-key hashes are authentication secrets." },
   oauthGrants: { table: "oauth_grants", reason: "Single-use OAuth authorization-code hashes and PKCE challenges are credential material." },
   loginLinks: { table: "login_links", reason: "Single-use sign-in-link hashes are credentials and expire independently." },
+  passkeyChallenges: { table: "passkey_challenges", reason: "Single-use WebAuthn challenges expire within minutes and are not account content." },
 } as const;
 
 export type AccountExportInput = {
@@ -63,6 +65,7 @@ export type AccountExportInput = {
   oauthTokens: readonly unknown[];
   oauthRefreshTokens: readonly unknown[];
   sessions: readonly unknown[];
+  passkeys: readonly unknown[];
   auditEntries: readonly unknown[];
   organizationMemberships: readonly unknown[];
   organizationInvitations: readonly unknown[];
@@ -374,6 +377,11 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
       ...pick(value, ["handle", "userAgent", "createdAt", "expiresAt"]),
       createdAt: iso(row(value).createdAt),
       expiresAt: iso(row(value).expiresAt),
+    })),
+    passkeys: input.passkeys.map((value) => ({
+      ...pick(value, ["id", "name", "backedUp", "createdAt", "lastUsedAt"]),
+      createdAt: iso(row(value).createdAt),
+      lastUsedAt: iso(row(value).lastUsedAt),
     })),
     auditEntries: input.auditEntries.map((value) => {
       const source = row(value);

@@ -7,6 +7,8 @@ export const SECURITY_EVENT_TYPES = [
   "signin.failed",
   "account.registered",
   "account.password_changed",
+  "account.passkey_added",
+  "account.passkey_removed",
   "admin.granted",
   "admin.revoked",
   "instance.claimed",

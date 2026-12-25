@@ -46,7 +46,7 @@ describe("account export table coverage", () => {
       servers: [], githubInstallations: [], providerConnections: [], registryCredentials: [], sshKeys: [], projects: [],
       projectMemberships: [], environmentVariables: [], sharedEnvironmentSets: [], deployments: [], domains: [],
       notificationDestinations: [], notificationRoutes: [], webhooks: [], apiTokens: [], oauthClients: [], oauthTokens: [],
-      oauthRefreshTokens: [], sessions: [], auditEntries: [], organizationMemberships: [], organizationInvitations: [], preferences: null, themes: [],
+      oauthRefreshTokens: [], sessions: [], passkeys: [], auditEntries: [], organizationMemberships: [], organizationInvitations: [], preferences: null, themes: [],
       deletedProjects: [], instanceAdmin: null, adoptionPlans: [], announcementDismissals: [], forumVotes: [],
       greenhouseWorkspaces: [], statusPageCollections: [], statusPageCollectionMembers: [], signupInvitations: [],
     });

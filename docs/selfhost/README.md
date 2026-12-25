@@ -162,6 +162,7 @@ Egg has several ways to sign in. Which ones you see depends on the settings. To 
 | **Hack Club** | `HACKCLUB_CLIENT_ID` and `HACKCLUB_CLIENT_SECRET`, both set | Anyone with a Hack Club account who can open your site. |
 | **Local password** (local mode) | `LOCAL_MODE=1` and `LOCAL_MODE_SECRET` | One account, called "Owner". |
 | **Email and password** | The person turns it on in Account | Only an account that already has an email address. See "Adding a password to an existing account". |
+| **Passkey** | The person adds one in Account. Needs `APP_URL` on HTTPS with a domain name, or `localhost` | Only an account that already exists. See "Passkeys". |
 | **Development sign-in** | `DEV_LOGIN=1`, outside a production build | You, while developing Egg. |
 
 ### What the login page shows
@@ -176,6 +177,8 @@ The login page changes with the settings.
 | `DEV_LOGIN=1` in `pnpm dev` | A "Development sign-in" form at the bottom, with a name field. It also asks for the local password when local mode is on. |
 
 Every version also has a **Sign in with a password** link. It opens an email and password form. In local mode no account can use that form, because the local owner has no email address (see below).
+
+Where passkeys can work (see "Passkeys"), it also shows **Sign in with a passkey**, except before the first local password is set.
 
 If no sign-in method is set up and someone opens `/api/auth/login`, Egg sends them back to the login page with the same message.
 
@@ -208,7 +211,7 @@ What local mode does and does not do:
 
 Some changes need a sign-in from the last 5 minutes: turning on **Terminal** or **File changes** for a server, and turning on email and password sign-in. Egg calls this a fresh sign-in. The number comes from `REAUTH_WINDOW_MS` in `web/src/server/auth/session.ts`. Turning a switch off never needs it.
 
-How Egg gets the fresh sign-in depends on the settings:
+An account with a passkey gets a confirmation page that offers the passkey, with a button for its usual method where that is a provider. A passkey sign-in also counts as fresh. Without a passkey, how Egg gets the fresh sign-in depends on the settings:
 
 | Settings | What happens when you turn on Terminal or File changes |
 | --- | --- |
@@ -231,6 +234,16 @@ The **Sign in with a password** card on Account (email and password) is a second
 - Without a fresh sign-in, Egg answers "Confirm your sign-in first. Turning on password sign-in needs a sign-in in the last 5 minutes."
 
 A password added this way keeps working if you later remove the provider the account came from. Egg refuses to turn a password off when it is the account's only way in: "This is the only way you can sign in, so it cannot be turned off."
+
+### Passkeys
+
+The **Passkeys** card on Account adds, names and removes passkeys (a fingerprint, face, device PIN or security key). A passkey is an extra way into an account that already exists. It never creates one, and the account's other sign-in methods keep working.
+
+- **Address.** A passkey is tied to the host name in `APP_URL`. Browsers allow passkeys only over HTTPS on a domain name, or at `localhost`. They do not work at an IP address such as `127.0.0.1`. If you change the host name, people have to add their passkeys again.
+- **Adding and removing** need a sign-in from the last 5 minutes. Renaming does not.
+- **Every use** asks the device for its PIN or biometric.
+- **The last passkey** cannot be removed while it is the account's only way in.
+- **A lost device.** Sign in another way and remove its passkey. Changing a password or signing out other browsers does not remove passkeys, so check the list if you think someone else has had access.
 
 ### More than one person
 
