@@ -127,16 +127,23 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
   }
 
   /** Run it against a container on which every command succeeds unless `fails` says otherwise. */
-  async function deploy(deploymentId: string, fails: (script: string) => boolean = () => false, unitFile = "", job = runDeployJob) {
+  async function deploy(
+    deploymentId: string,
+    fails: (script: string) => boolean = () => false,
+    unitFile = "",
+    job = runDeployJob,
+    stored: (path: string) => string | null = () => RESOLVED_COMPOSE,
+  ) {
     const scripts: string[] = [];
     const composeReads: string[] = [];
     const files: Record<string, string> = {};
     const session = {
       exec: async (command: string) => {
         const compose = command.endsWith(".compose.json'");
-        if (compose) composeReads.push(command);
-        const stdout = compose ? RESOLVED_COMPOSE : command.startsWith("cat ") ? unitFile : "";
-        return { code: 0, stdout, stderr: "" };
+        const form = compose ? stored(command) : null;
+        if (compose && command.startsWith("cat ")) composeReads.push(command);
+        if (compose) return { code: form === null ? 1 : 0, stdout: command.startsWith("cat ") ? form ?? "" : "", stderr: "" };
+        return { code: 0, stdout: command.startsWith("cat ") ? unitFile : "", stderr: "" };
       },
       script: async (script: string) => {
         scripts.push(script);
@@ -223,6 +230,110 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
 
     const restore = scripts.find((s) => s.includes(`Switched to release ${live.releaseId.slice(0, 8)}`));
     expect(restore).toContain("docker rm -f -- 'egg-game-");
+    expect(scripts.filter(isSwitch)).toHaveLength(1);
+  });
+
+  const CONTAINER_UNIT = "[Service]\nExecStart=/bin/bash -lc \"exec docker start -a egg-game\"\n";
+
+  /** A resolved Compose form whose main service keeps its data in `volume`. */
+  const withVolume = (volume: string) => JSON.stringify({
+    services: { web: { image: "nginx:1.27", volumes: [`${volume}:/data`] }, db: { image: "postgres:17" } },
+    volumes: { [volume]: {} },
+  });
+
+  /** A live Compose release on its own port, and the forms stored for it and for every later release. */
+  async function liveCompose() {
+    const { project, queue } = await queued(compose);
+    const live = await queue();
+    await ctx.db.update(schema.deployments).set({ state: "ready", isCurrent: true, port: 4100 + n }).where(eq(schema.deployments.id, live.id));
+    await ctx.db.update(schema.projects).set({ hasVolumes: true }).where(eq(schema.projects.id, project.id));
+    const stored = (path: string) => withVolume(path.includes(live.releaseId) ? "olddata" : "newdata");
+    return { project, queue, live, stored, port: 4100 + n };
+  }
+
+  const failFirstHealthCheck = () => {
+    let checks = 0;
+    return (s: string) => isHealthCheck(s) && checks++ === 0;
+  };
+
+  it("reverts a failed Compose release with the previous release's own services, volumes and port", async () => {
+    const { queue, live, stored, port } = await liveCompose();
+
+    const { scripts, row } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, stored);
+
+    expect(row.state).toBe("error");
+    const [, revert] = scripts.filter(isSwitch);
+    expect(revert).toContain("_olddata:/data");
+    expect(revert).not.toContain("_newdata");
+    expect(revert).toContain(`'-p' '127.0.0.1:${port}:8080'`);
+    expect(scripts.filter(isHealthCheck)[1]).toContain(`port=${port}\n`);
+    const ups = scripts.filter((s) => s.includes("up -d --remove-orphans"));
+    expect(ups).toHaveLength(2);
+    expect(ups[1]).toContain(`${live.releaseId}.compose.yaml`);
+  });
+
+  it("does not revert onto the failed release's volumes when the previous form cannot be read", async () => {
+    const { queue, live } = await liveCompose();
+    const stored = (path: string) => (path.includes(live.releaseId) ? "not json" : withVolume("newdata"));
+
+    const { scripts, row } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, stored);
+
+    expect(row.state).toBe("error");
+    expect(scripts.filter(isSwitch)).toHaveLength(1);
+  });
+
+  it("reverts a release from before the switch to Compose as the plain container it was", async () => {
+    const { queue, live } = await liveCompose();
+    await ctx.db.update(schema.projects).set({ hasVolumes: false }).where(eq(schema.projects.id, live.projectId));
+    const stored = (path: string) => (path.includes(live.releaseId) ? null : withVolume("newdata"));
+
+    const { scripts } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, stored);
+
+    const [, revert] = scripts.filter(isSwitch);
+    expect(revert).toContain(live.releaseId.slice(0, 8));
+    expect(revert).not.toContain("_newdata");
+    expect(revert).not.toContain("'--network'");
+  });
+
+  /** Roll back to an older release while `live` serves. */
+  async function rollbackFrom(fails: (script: string) => boolean, forms?: (live: string) => (path: string) => string | null) {
+    const { project, live, stored, port } = await liveCompose();
+    const older = await enqueueDeployment(
+      project,
+      { env: "production", source: "rollback", branch: "main", port: project.port },
+      "rollback"
+    );
+    const result = await deploy(older.id, fails, CONTAINER_UNIT, runRollbackJob, forms?.(live.releaseId) ?? stored);
+    return { ...result, live, port };
+  }
+
+  it("says the live release was restored only after it answers again", async () => {
+    const { scripts, row, port } = await rollbackFrom(failFirstHealthCheck());
+
+    expect(row.error).toContain("the release that was live before was restored");
+    const [, restore] = scripts.filter(isSwitch);
+    expect(restore).toContain("_olddata:/data");
+    expect(restore).toContain(`'-p' '127.0.0.1:${port}:8080'`);
+    expect(scripts.filter(isHealthCheck)[1]).toContain(`port=${port}\n`);
+  });
+
+  it("says so when a failed rollback cannot restore the live release either", async () => {
+    let switches = 0;
+    const failedRestore = await rollbackFrom((s) => isHealthCheck(s) || (isSwitch(s) && ++switches === 2));
+    expect(failedRestore.row.error).toContain("could not be restored");
+    expect(failedRestore.row.error).not.toContain("nothing was changed");
+
+    const unhealthy = await rollbackFrom(isHealthCheck);
+    expect(unhealthy.row.error).toContain("could not be restored");
+  });
+
+  it("never restores a release without its volumes when its stored form cannot be read", async () => {
+    const { scripts, row } = await rollbackFrom(
+      failFirstHealthCheck(),
+      (live) => (path) => (path.includes(live) ? "not json" : withVolume("newdata")),
+    );
+
+    expect(row.error).toContain("could not be restored");
     expect(scripts.filter(isSwitch)).toHaveLength(1);
   });
 
