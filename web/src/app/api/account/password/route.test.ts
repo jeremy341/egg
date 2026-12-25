@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { resetConfigForTests } from "@/server/config";
+import { SECURITY_EVENT_TYPES } from "@/server/security-events";
 import { SESSION_COOKIE, createSession, markFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { sha256Hex } from "@/server/crypto";
 import { hashLocalPassword, verifyLocalPassword } from "@/server/auth/local-password";
@@ -41,6 +42,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   resetConfigForTests();
 });
 
@@ -198,12 +200,28 @@ describe("turning it off", () => {
 });
 
 describe("changing the password", () => {
-  it("revokes every session, including the one making the change", async () => {
+  it("emits a listed event and revokes every session, including the one making the change", async () => {
     const { user, session } = await person();
     await turnedOn(user.id);
     const other = await createSession(user.id);
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
     const res = await call({ action: "change", currentPassword: PASSWORD, newPassword: NEXT_PASSWORD, confirmPassword: NEXT_PASSWORD });
     expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const events = fetchMock.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(events.map((event) => event.type)).toEqual(["sessions.revoked_all", "account.password_changed"]);
+    for (const event of events) {
+      expect(event.userId).toBe(user.id);
+      expect(SECURITY_EVENT_TYPES).toContain(event.type);
+    }
     expect(await userForSessionToken(session.token)).toBeNull();
     expect(await userForSessionToken(other.token)).toBeNull();
     const cleared = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))!;

@@ -129,9 +129,12 @@ describe("NestSession against a mock Nest", () => {
 
   it("rejects a key the container does not know", async () => {
     const other = generateServerKey("other");
-    await expect(connect({ privateKey: other.privateKey })).rejects.toMatchObject({
-      kind: "auth",
-    });
+    const error = await connect({ privateKey: other.privateKey }).then(
+      () => null,
+      (reason: unknown) => reason
+    );
+    expect(error).toBeInstanceOf(SshError);
+    expect(error).toMatchObject({ kind: "auth" });
   });
 
   it("refuses a changed host key", async () => {

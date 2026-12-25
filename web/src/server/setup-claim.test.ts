@@ -3,6 +3,7 @@ import { resetConfigForTests } from "@/server/config";
 import { schema } from "@/server/db";
 import { upsertUser } from "@/server/auth/session";
 import { HttpError } from "@/server/http";
+import { SECURITY_EVENT_TYPES } from "@/server/security-events";
 import { useFreshDb } from "@/server/test/db";
 import { claimInstance, setupToken } from "@/server/setup-claim";
 
@@ -30,6 +31,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   resetConfigForTests();
 });
 
@@ -65,6 +67,24 @@ describe("claimInstance", () => {
     expect(rows[0]).toMatchObject({ userId: ids.a, grantedBy: null });
     const audit = await ctx.db.select().from(schema.auditLog);
     expect(audit).toEqual([expect.objectContaining({ userId: ids.a, action: "instance.claim" })]);
+  });
+
+  it("emits a listed event after the instance is claimed", async () => {
+    vi.stubEnv("SECURITY_EVENT_WEBHOOK_URL", "https://events.example.test/hook");
+    resetConfigForTests();
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      void url;
+      void init;
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await claimInstance(ids.a, setupToken());
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const event = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(event).toMatchObject({ type: "instance.claimed", userId: ids.a });
+    expect(SECURITY_EVENT_TYPES).toContain(event.type);
   });
 
   it("refuses a wrong token with a 403 and leaves the instance unclaimed", async () => {
