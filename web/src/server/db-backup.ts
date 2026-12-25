@@ -31,7 +31,13 @@ export type BackupDependencies = {
   spawn: (command: string, args: string[], options: { env: NodeJS.ProcessEnv; shell: false; stdio: ["pipe", "pipe", "pipe"] }) => Child;
   /** Upload one finished file under the storage's prefix. Returns the object's full key. */
   upload: (config: S3Config, name: string, file: string) => Promise<{ key: string }>;
+  /** How long one pg_dump may run. */
+  dumpTimeoutMs?: number;
 };
+
+/** A database that stops answering must not hold up every later scheduled backup. */
+const DUMP_TIMEOUT_MS = 60 * 60_000;
+const CONNECT_TIMEOUT_SECONDS = "30";
 
 function connectionEnv(databaseUrl: string): NodeJS.ProcessEnv {
   let url: URL;
@@ -82,19 +88,25 @@ const defaultDependencies: BackupDependencies = { now: () => new Date(), spawn: 
 function dumpTo(file: string, databaseUrl: string, env: NodeJS.ProcessEnv, deps: BackupDependencies): Promise<void> {
   const pgEnv = connectionEnv(databaseUrl);
   const child = deps.spawn("pg_dump", [...buildPgDumpArgs(databaseUrl), `--file=${file}`], {
-    env: { ...pgEnv, ...pickBackupPgVariables(env, pgEnv) }, shell: false, stdio: ["pipe", "pipe", "pipe"],
+    env: { PGCONNECT_TIMEOUT: CONNECT_TIMEOUT_SECONDS, ...pgEnv, ...pickBackupPgVariables(env, pgEnv) }, shell: false, stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdin.end();
   child.stdout.resume();
   let errorText = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => { errorText = (errorText + chunk).slice(-4000); });
+  const timeoutMs = deps.dumpTimeoutMs ?? DUMP_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   return new Promise<void>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`pg_dump did not finish within ${Math.ceil(timeoutMs / 60_000)} minutes and was stopped.`));
+      child.kill("SIGKILL");
+    }, timeoutMs);
     child.once("error", (err: NodeJS.ErrnoException) => reject(err.code === "ENOENT"
       ? new Error("pg_dump is not installed where Egg runs, so the database could not be copied.")
       : err));
     child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`pg_dump failed${errorText ? `: ${errorText.trim()}` : "."}`)));
-  });
+  }).finally(() => clearTimeout(timer));
 }
 
 export async function runDatabaseBackup(
