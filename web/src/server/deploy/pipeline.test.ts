@@ -24,6 +24,7 @@ import {
   containerReadyFacts,
   installFakeContainerBuild,
   installFakeSystemd,
+  movePreviewPort,
   nodeApp,
   type FixtureFiles,
 } from "@/server/test/fake-nest";
@@ -54,8 +55,13 @@ async function sh(command: string) {
   }
 }
 
+/** The port the app itself gave the last deploy, before a preview was moved off it. */
+let allocatedPort = 0;
+
 async function deploy(branch = "main") {
   const dep = await deployBranch(userId, project.id, branch);
+  allocatedPort = dep.port;
+  await movePreviewPort(ctx.db, dep.id);
   await runDeployJob(dep.id, deps);
   if (process.env.DEBUG_DEPLOY) {
     const logs = await deploymentLogs(userId, dep.id);
@@ -73,11 +79,6 @@ const previewUnit = (releaseId: string) => unitName("demo-app", { releaseId }, s
 beforeAll(async () => {
   ctx = await useFreshDb();
   userId = (await upsertUser({ id: "u1", name: "Sam", email: null, slackId: null })).id;
-
-  mock = await startMockSsh({ authorizedKeys: [] });
-  installFakeSystemd(mock);
-  installFakeContainerBuild(mock);
-  await mock.stop();
 
   // Create the server first so we know the key, then start the mock with it.
   server = await createServer(userId, "sam-r", { host: "127.0.0.1", port: 1 });
@@ -119,10 +120,12 @@ afterAll(async () => {
   await ctx.cleanup();
 });
 
-// A deploy is roughly 15 SSH commands; tests that deploy several times in a row get a longer budget.
-const DEPLOY_LOOP_TIMEOUT = 90000;
+// A deploy is roughly 15 SSH commands, and each is a separate wsl.exe start on Windows. One deploy
+// can use most of the global 20s on a busy machine, and a timeout here fails the tests after it too,
+// because they build on what it shipped. Several of these tests deploy more than once.
+const DEPLOY_TIMEOUT = 180_000;
 
-describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
+describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", { timeout: DEPLOY_TIMEOUT }, () => {
   let v1: typeof schema.deployments.$inferSelect;
   let v2: typeof schema.deployments.$inferSelect;
 
@@ -243,7 +246,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     expect(canceled?.state).toBe("canceled");
     expect(currentRows.some((row) => row.projectId === project.id && row.releaseId === v1.releaseId)).toBe(true);
     expect(await answer(project.port)).toBe("v1:hello-secret-value");
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("reverts automatically when a new release is unhealthy", async () => {
     files = brokenApp();
@@ -277,7 +280,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     await ctx.db.update(schema.projects).set({ stoppedAt: null }).where(eq(schema.projects.id, project.id));
     expect((await deploy()).state).toBe("ready");
     expect(await answer(project.port)).toBe("v1:hello-secret-value");
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("checks a new release with the project's own wait, pause and answer timeout", async () => {
     await ctx.db.update(schema.projects)
@@ -308,7 +311,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     await ctx.db.update(schema.projects)
       .set({ healthDeployWaitSeconds: 45, healthDeployIntervalSeconds: 1, healthTimeoutSeconds: 3 })
       .where(eq(schema.projects.id, project.id));
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("runs a preview on its own port and leaves production alone", async () => {
     files = nodeApp("preview");
@@ -316,7 +319,8 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     expect(pv.env).toBe("preview");
     expect(pv.state, pv.error ?? "").toBe("ready");
     expect(pv.isCurrent).toBe(false);
-    expect(pv.port).toBeGreaterThanOrEqual(20000);
+    expect(allocatedPort).toBeGreaterThanOrEqual(20000);
+    expect(allocatedPort).toBeLessThanOrEqual(29999);
     expect(await answer(pv.port)).toBe("preview:hello-secret-value");
     expect(await answer(project.port)).toBe("v1:hello-secret-value");
   });
@@ -335,9 +339,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     // The oldest preview's service was stopped and its folder removed.
     expect(await answer(ports[0])).toBe("");
     expect(await answer(ports[2])).toBe("p3:hello-secret-value");
-    // Each deploy is about 15 commands, and every command is a separate wsl.exe start on Windows, so
-    // several deploys in one test need more than the global 20s.
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("prunes old production releases but never the live one", async () => {
     for (let i = 0; i < 6; i++) {
@@ -352,7 +354,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     expect(dirs.length).toBeLessThanOrEqual(5 + 2); // 5 production + up to 2 previews
     expect(await answer(project.port)).toBe("r5:hello-secret-value");
     expect(rows.some((r) => r.cleanedUp && r.env === "production")).toBe(true);
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("refuses to roll back to a release that was pruned", async () => {
     await expect(rollback(userId, v1.id)).rejects.toMatchObject({ status: 409 });
@@ -382,14 +384,15 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     const after = await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, dep.id)).get();
     expect(after?.state).toBe("ready");
     expect(after?.activationStartedAt).toBeInstanceOf(Date);
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 });
 
-describe.skipIf(!linuxTestHostAvailable())("deploy state races", () => {
+describe.skipIf(!linuxTestHostAvailable())("deploy state races", { timeout: DEPLOY_TIMEOUT }, () => {
   it.each([false, true])("does not revive a preview closed after its health check (removal fails: %s)", async (removalFails) => {
     files = nodeApp("closed-preview");
     const dep = await deployBranch(userId, project.id, "closed-pr");
     await ctx.db.update(schema.deployments).set({ prNumber: 99 }).where(eq(schema.deployments.id, dep.id));
+    await movePreviewPort(ctx.db, dep.id);
     // Keep the worker's guard until it has completely stopped touching the release.
     await ctx.db.update(schema.jobs).set({ state: "running" }).where(eq(schema.jobs.deploymentId, dep.id));
     let closed = false;
@@ -423,7 +426,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy state races", () => {
     expect(row?.cleanedUp).toBe(!removalFails);
     expect(await sh(`test -d "$HOME/.egg/demo-app/releases/${dep.releaseId}" && echo exists || echo absent`)).toBe(removalFails ? "exists" : "absent");
     await ctx.db.update(schema.jobs).set({ state: "done" }).where(eq(schema.jobs.deploymentId, dep.id));
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("keeps a live preview when tidying up older ones fails afterwards", async () => {
     files = nodeApp("older-a");
@@ -470,7 +473,7 @@ describe.skipIf(!linuxTestHostAvailable())("deploy state races", () => {
   });
 });
 
-describe.skipIf(!linuxTestHostAvailable())("runtime variables stay out of the release folder", () => {
+describe.skipIf(!linuxTestHostAvailable())("runtime variables stay out of the release folder", { timeout: DEPLOY_TIMEOUT }, () => {
   const home = () => mock.home.replace(/\\/g, "/");
   const proj = () => `${home()}/.egg/demo-app`;
 
@@ -485,7 +488,7 @@ describe.skipIf(!linuxTestHostAvailable())("runtime variables stay out of the re
     const unit = await sh(`cat ${home()}/units/${prodUnit()}`);
     expect(unit).toContain(`EnvironmentFile=${proj()}/current.env`);
     expect(unit).not.toContain("current/.env");
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("a preview reads its own file, and removing the preview removes the file", async () => {
     // Earlier tests leave preview services running on their ports; stop them so this one can have a port.
@@ -502,7 +505,7 @@ describe.skipIf(!linuxTestHostAvailable())("runtime variables stay out of the re
     }
     // The first preview is beyond the newest two now: its folder and its file are both gone.
     expect(await sh(`test -e '${proj()}/releases/${pv.releaseId}' || test -e '${proj()}/env/${pv.releaseId}.env' && echo left || echo gone`)).toBe("gone");
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("a rollback brings back the variables its target was deployed with", async () => {
     await setEnvVar(userId, project.id, { key: "GREETING", value: "first-value", target: "all" });
@@ -519,7 +522,7 @@ describe.skipIf(!linuxTestHostAvailable())("runtime variables stay out of the re
     await runRollbackJob(rb.id, deps);
     expect(await answer(project.port)).toBe("A:first-value");
     expect(await sh(`readlink '${proj()}/current.env'`)).toBe(`${proj()}/env/${a.releaseId}.env`);
-  }, DEPLOY_LOOP_TIMEOUT);
+  });
 
   it("a release deployed before the move still rolls back, and its old .env leaves the release folder", async () => {
     await setEnvVar(userId, project.id, { key: "GREETING", value: "legacy-one", target: "all" });
@@ -553,5 +556,5 @@ sed -i "s|^EnvironmentFile=.*|EnvironmentFile=$p/current/.env|" '${home()}/units
     expect(l3.state, l3.error ?? "").toBe("ready");
     expect(await sh(`ls -A ${proj()}/releases/*/.env 2>/dev/null | wc -l`)).toBe("0");
     expect(await sh(`cat '${proj()}/env/${l2.releaseId}.env'`)).toBe('GREETING="legacy-two"');
-  }, DEPLOY_LOOP_TIMEOUT * 2);
+  }, DEPLOY_TIMEOUT * 2);
 });

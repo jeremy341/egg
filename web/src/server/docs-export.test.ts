@@ -1,16 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { DOCS_NAV, DOCS_SECTIONS } from "@/app/(docs)/docs/_data/nav";
 import { buildDocsMarkdown, buildLlmsTxt, docsMarkdownPath } from "@/server/docs-export";
 
 describe("docs Markdown export", () => {
+  // The first export compiles react-dom/server and every docs page, well over a minute on a busy
+  // machine. Paid here, so it does not count against whichever test runs first and the ones after it.
+  beforeAll(async () => {
+    await buildDocsMarkdown("api");
+  }, 300_000);
+
   it("renders the in-app React content as Markdown with headings and code blocks", async () => {
     const markdown = await buildDocsMarkdown("api");
     expect(markdown).not.toBeNull();
     expect(markdown).toMatch(/^# /m);
     expect(markdown).toMatch(/^## /m);
     expect(markdown).toMatch(/^```/m);
-    // The first call compiles react-dom/server and the docs content, which can exceed the default 20 s.
-  }, 120_000);
+  });
 
   it("maps every navigation page and lists each live Markdown URL once", async () => {
     const index = buildLlmsTxt();
