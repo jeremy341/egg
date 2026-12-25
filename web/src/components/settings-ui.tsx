@@ -70,8 +70,9 @@ export function Card({
       )}
     >
       <div className="p-5">
-        <div className="flex items-start justify-between gap-3">
-          <h2 id={id} className="scroll-mt-20 text-title-2">
+        {/* The docs link moves under the title when larger text leaves no room beside it. */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h2 id={id} className="min-w-0 grow basis-32 scroll-mt-20 text-title-2">
             {title}
           </h2>
           {docsHref ? <DocsLink href={docsHref} topic={docsTopic ?? title.toLowerCase()} label={docsLabel} /> : null}

@@ -298,7 +298,7 @@ export function LogsView({
           onChange={(e) => setQuery(e.target.value)}
           className="min-w-[14rem] max-w-96 flex-1 max-sm:max-w-none max-sm:basis-full"
         />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             onClick={download}

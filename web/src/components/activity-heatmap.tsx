@@ -53,10 +53,11 @@ export function ActivityHeatmap({
 
       <p className="text-label">{summary}</p>
 
-      <div className="overflow-x-auto pb-1">
+      {/* Reversed so a narrow screen starts at the newest weeks, not a year ago. */}
+      <div className="flex flex-row-reverse overflow-x-auto pb-1">
         <div
           aria-hidden="true"
-          className="grid grid-flow-col grid-rows-7 gap-[3px] w-max"
+          className="grid grid-flow-col grid-rows-7 gap-[3px] w-max shrink-0 mr-auto"
         >
           {weeks.map((week, w) =>
             week.map((cell, d) =>

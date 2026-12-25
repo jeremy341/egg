@@ -31,13 +31,14 @@ const BuildLine = memo(function BuildLine({ line, mounted, logTime, now }: { lin
   // An age says nothing about the moment itself, so that stays one hover away.
   const relative = mounted && logTime === "relative";
   return (
-    <p className="log-line flex gap-4 whitespace-pre-wrap">
+    // The message moves under the time when a long time format or larger text leaves no room beside it.
+    <p className="log-line flex flex-wrap gap-x-4 whitespace-pre-wrap">
       <span className={cn("tabular shrink-0 text-subtle-foreground", relative && "min-w-[8ch]")} title={relative ? formatBuildTime(line.at, "utc") : undefined}>
         {mounted ? formatBuildTime(line.at, logTime, now) : "--:--:--.---"}
       </span>
       <span
         className={cn(
-          "break-all",
+          "min-w-0 grow basis-32 break-all",
           line.level === "error" && "text-[var(--status-error)]",
           line.level === "warn" && "text-warning"
         )}

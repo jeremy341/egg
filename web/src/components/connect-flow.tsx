@@ -103,10 +103,11 @@ function Probe({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex justify-between gap-3">
+    <div className="flex flex-wrap justify-between gap-x-3">
       <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      {/* Phones wrap every value so nothing is cut; from sm up a short value keeps one line. */}
-      <dd title={title} className={cn("min-w-0 text-right", wrap ? "break-all" : "break-words sm:truncate")}>
+      {/* Phones wrap every value so nothing is cut; from sm up a short value keeps one line.
+          With no room beside the label, the value moves under it. */}
+      <dd title={title} className={cn("min-w-0 grow basis-24 text-right", wrap ? "break-all" : "break-words sm:truncate")}>
         {children}
       </dd>
     </div>
@@ -415,7 +416,8 @@ function ServerCard({
             <Link
               ref={nextRef}
               href="/new"
-              className={cn(buttonVariants({ variant: blocked ? "outline" : "default" }), "px-3 max-sm:w-full")}
+              // The long label wraps on a narrow phone with larger text instead of being cut at both ends.
+              className={cn(buttonVariants({ variant: blocked ? "outline" : "default" }), "h-auto min-h-8 max-w-full px-3 py-1.5 text-center whitespace-normal max-sm:h-auto max-sm:min-h-10 max-sm:w-full")}
             >
               {hasProjects ? "Next: deploy another project" : "Next: deploy your first project"}
               <ArrowRightIcon aria-hidden="true" className="size-4" />

@@ -383,7 +383,8 @@ export function SettingsForm({
           </div>
 
           <Fieldset legend="Character" hint="A small pixel character beside your name. There are no uploads." hintId={`${ids}-char-hint`}>
-            <div className="grid grid-cols-4 gap-2 sm:max-w-[420px]">
+            {/* Fewer columns on a narrow phone or with larger text, so the longest name stays inside its tile. */}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(4.5rem,1fr))] gap-2 sm:max-w-[26.25rem] sm:grid-cols-4">
               {AVATARS.map((a) => (
                 <label key={a.id} className="touch-target relative block min-w-0 cursor-pointer">
                   <input

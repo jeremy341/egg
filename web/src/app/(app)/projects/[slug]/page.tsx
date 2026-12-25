@@ -326,7 +326,6 @@ async function ProjectContent({ params }: Props) {
       {live ? <ServiceCard projectId={project.id} workloadKind={project.workloadKind} stopped={Boolean(project.stoppedAt)} /> : null}
       {live ? <ProjectResources points={metrics} /> : null}
       {live ? <RightSizeCard suggestion={rightSize} /> : null}
-      {live ? <RightSizeCard suggestion={rightSize} /> : null}
 
       <div className="grid gap-4 md:grid-cols-2">
         <section aria-labelledby="domains-heading" className="h-full rounded-lg bg-card p-4 shadow-border-small">

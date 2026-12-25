@@ -22,7 +22,7 @@ function Choice<T extends string>({
   return (
     <fieldset aria-describedby={hintId} className="min-w-0">
       <legend className="mb-1.5 font-medium tracking-[-0.02em]">{legend}</legend>
-      <Segmented<T> label={legend} value={value} onChange={onChange} options={options} className="max-w-full flex-wrap" />
+      <Segmented<T> label={legend} value={value} onChange={onChange} options={options} />
       <p id={hintId} className="mt-1.5 max-w-[60ch] text-label text-muted-foreground">
         {hint}
       </p>

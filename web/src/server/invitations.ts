@@ -88,6 +88,18 @@ export async function createInvitation(
   const token = newToken();
   const id = randomUUID();
   const expiresAt = new Date(now.getTime() + INVITATION_DAYS * DAY_MS);
+  // Inviting the same address again replaces the earlier invitation, so cancelling the one listed leaves no other link working.
+  await db
+    .update(schema.invitations)
+    .set({ cancelledAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(schema.invitations.orgId, orgId),
+        eq(schema.invitations.email, email),
+        isNull(schema.invitations.acceptedAt),
+        isNull(schema.invitations.cancelledAt)
+      )
+    );
   await db.insert(schema.invitations).values({
     id,
     orgId,

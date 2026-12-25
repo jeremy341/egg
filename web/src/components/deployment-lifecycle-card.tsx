@@ -24,6 +24,8 @@ export function DeploymentLifecycleCard({ deploymentId, appStopped = false }: { 
   const endpoint = `/api/deployments/${encodeURIComponent(deploymentId)}/lifecycle`;
   const [volumes, setVolumes] = useState<string[] | null>(null);
   const [volumeError, setVolumeError] = useState<string | null>(null);
+  /** The server answers "conflict" when there are no Docker volumes to speak of, as for a native app. */
+  const [noDocker, setNoDocker] = useState(false);
   const [memoryMb, setMemoryMb] = useState("");
   const [cpuPercent, setCpuPercent] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,8 +39,10 @@ export function DeploymentLifecycleCard({ deploymentId, appStopped = false }: { 
         const data = await api<{ deploymentId: string; volumes: string[] }>(endpoint);
         if (alive) setVolumes(data.volumes);
       } catch (err) {
+        if (!alive) return;
         // A native deployment has no Docker volumes; that is not an error worth showing.
-        if (alive && apiErrorCode(err) !== "conflict") setVolumeError(err instanceof Error ? err.message : "Could not list volumes.");
+        if (apiErrorCode(err) === "conflict") setNoDocker(true);
+        else setVolumeError(err instanceof Error ? err.message : "Could not list volumes.");
       }
     })();
     return () => { alive = false; };
@@ -125,7 +129,7 @@ export function DeploymentLifecycleCard({ deploymentId, appStopped = false }: { 
         {result ? <Alert role="status" tone="success">{result}</Alert> : null}
         {error ? <Alert role="alert" tone="error">{error}</Alert> : null}
 
-        <div className="space-y-1">
+        <div className="space-y-1" hidden={noDocker}>
           <h3 className="text-label text-muted-foreground">Docker volumes</h3>
           {volumeError ? <p className="text-muted-foreground">{volumeError}</p> : null}
           {volumes === null && !volumeError ? <p className="text-muted-foreground">Loading volumes…</p> : null}

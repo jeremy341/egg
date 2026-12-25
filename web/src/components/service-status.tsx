@@ -146,11 +146,12 @@ export function ServiceCard({ projectId, workloadKind = "web", stopped = false }
       aria-labelledby="service-heading"
       className="overflow-hidden rounded-lg bg-card shadow-border-small"
     >
-      <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+      {/* Wraps on a narrow phone or with larger text, so neither button is cut off at the card edge. */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
         <h2 id="service-heading" className="text-title-3">
           {worker ? "Worker process" : "Service"}
         </h2>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <ConfirmDialog
             trigger={
               <Button

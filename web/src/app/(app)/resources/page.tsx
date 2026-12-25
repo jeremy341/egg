@@ -45,6 +45,21 @@ function Advanced({ label = "Advanced", children }: { label?: string; children: 
 
 const gb = (mb: number) => (mb / 1024).toFixed(1);
 
+/** The newest reading and the window's peak. A stopped or crashed service keeps its peak but has nothing now. */
+function Reading({ now, peak, digits, unit }: { now: number | null; peak: number | null; digits: number; unit: string }) {
+  if (now === null && peak === null) return <span className="font-sans text-muted-foreground">No readings</span>;
+  return (
+    <>
+      {now === null ? <span className="font-sans text-muted-foreground">No reading now</span> : `${now.toFixed(digits)}${unit}`}
+      <span className="text-muted-foreground"> / peak {(peak ?? 0).toFixed(digits)}</span>
+    </>
+  );
+}
+
+/** True when the window holds no memory or CPU reading at all. */
+const noReadings = (p: { memNow: number | null; cpuNow: number | null; memPeak: number | null; cpuPeak: number | null }) =>
+  p.memNow === null && p.cpuNow === null && p.memPeak === null && p.cpuPeak === null;
+
 async function ResourcesContent({ searchParams }: Props) {
   const user = await requireUser();
   const { range: rawRange, server: serverId } = await searchParams;
@@ -106,14 +121,18 @@ async function ResourcesContent({ searchParams }: Props) {
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <nav aria-label="Time range" className="shadow-border-base inline-flex gap-0.5 rounded-md bg-background p-0.5">
+        {/* Two by two on phones, where four labels in one row would break onto several lines inside each link. */}
+        <nav
+          aria-label="Time range"
+          className="shadow-border-base grid grid-cols-2 gap-0.5 rounded-md bg-background p-0.5 max-sm:w-full sm:inline-flex sm:max-w-full sm:flex-wrap"
+        >
           {RANGES.map((r) => (
             <Link
               key={r.value}
               href={href(r.value)}
               aria-current={r.value === range.value ? "true" : undefined}
               className={cn(
-                "touch-target transition-colors duration-(--dur-fast) ease-snappy inline-flex h-7 items-center rounded-[4px] px-3 text-[13px] font-medium tracking-[-0.02em] max-sm:h-10",
+                "touch-target transition-colors duration-(--dur-fast) ease-snappy inline-flex h-7 items-center justify-center whitespace-nowrap rounded-[4px] px-3 text-[13px] font-medium tracking-[-0.02em] max-sm:h-10",
                 r.value === range.value
                   ? "bg-[var(--ds-gray-200)] text-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -199,31 +218,17 @@ async function ResourcesContent({ searchParams }: Props) {
                     </Link>
                     {p.monitor === "down" ? <StatusIndicator tone="error" label="Down" /> : null}
                   </div>
-                  {p.memNow === null && p.cpuNow === null ? (
+                  {noReadings(p) ? (
                     <p className="mt-1 text-label text-muted-foreground">No readings yet. They appear after a few checks.</p>
                   ) : (
                   <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
                     <dt className="text-label text-muted-foreground">Memory</dt>
                     <dd className="tabular font-mono text-[13px]">
-                      {p.memNow !== null ? (
-                        <>
-                          {p.memNow.toFixed(0)} MB
-                          <span className="text-muted-foreground"> / peak {(p.memPeak ?? 0).toFixed(0)}</span>
-                        </>
-                      ) : (
-                        <span className="font-sans text-muted-foreground">No readings</span>
-                      )}
+                      <Reading now={p.memNow} peak={p.memPeak} digits={0} unit=" MB" />
                     </dd>
                     <dt className="text-label text-muted-foreground">CPU</dt>
                     <dd className="tabular font-mono text-[13px]">
-                      {p.cpuNow !== null ? (
-                        <>
-                          {p.cpuNow.toFixed(1)}%
-                          <span className="text-muted-foreground"> / peak {(p.cpuPeak ?? 0).toFixed(1)}</span>
-                        </>
-                      ) : (
-                        <span className="font-sans text-muted-foreground">No readings</span>
-                      )}
+                      <Reading now={p.cpuNow} peak={p.cpuPeak} digits={1} unit="%" />
                     </dd>
                     <dt className="text-label text-muted-foreground">Restarts</dt>
                     <dd className="tabular font-mono text-[13px]">{p.restarts ?? "No reading"}</dd>
@@ -277,31 +282,17 @@ async function ResourcesContent({ searchParams }: Props) {
                           </span>
                         ) : null}
                       </th>
-                      {p.memNow === null && p.cpuNow === null ? (
+                      {noReadings(p) ? (
                         <td colSpan={3} className="px-4 py-3 text-muted-foreground">
                           No readings yet. They appear after a few checks.
                         </td>
                       ) : (
                         <>
                           <td className="tabular px-4 py-3 font-mono text-[13px]">
-                            {p.memNow !== null ? (
-                              <>
-                                {p.memNow.toFixed(0)} MB
-                                <span className="text-muted-foreground"> / peak {(p.memPeak ?? 0).toFixed(0)}</span>
-                              </>
-                            ) : (
-                              <span className="font-sans text-muted-foreground">No readings</span>
-                            )}
+                            <Reading now={p.memNow} peak={p.memPeak} digits={0} unit=" MB" />
                           </td>
                           <td className="tabular px-4 py-3 font-mono text-[13px]">
-                            {p.cpuNow !== null ? (
-                              <>
-                                {p.cpuNow.toFixed(1)}%
-                                <span className="text-muted-foreground"> / peak {(p.cpuPeak ?? 0).toFixed(1)}</span>
-                              </>
-                            ) : (
-                              <span className="font-sans text-muted-foreground">No readings</span>
-                            )}
+                            <Reading now={p.cpuNow} peak={p.cpuPeak} digits={1} unit="%" />
                           </td>
                           <td className="tabular px-4 py-3 font-mono text-[13px]">{p.restarts ?? "No reading"}</td>
                         </>
