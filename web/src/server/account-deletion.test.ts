@@ -128,7 +128,10 @@ describe("account deletion cleanup", () => {
       id: "delete-credential", userId: user.id, passwordHash: "password-hash", recoveryKeyHash: "recovery-hash",
       createdAt: now, updatedAt: now,
     });
-    await ctx.db.insert(schema.instanceAdmins).values({ userId: user.id, grantedBy: other.id, grantedAt: now });
+    await ctx.db.insert(schema.instanceAdmins).values([
+      { userId: user.id, grantedBy: other.id, grantedAt: now },
+      { userId: other.id, grantedAt: now },
+    ]);
     await ctx.db.insert(schema.adoptionPlans).values({
       id: "delete-adoption", userId: user.id, projectId: "delete-project-owner", payloadEnc: "sealed", createdAt: now,
       expiresAt: new Date(now.getTime() + 86_400_000),
@@ -167,10 +170,10 @@ describe("account deletion cleanup", () => {
     await ctx.db.insert(schema.auditLog).values({
       userId: other.id, action: "org.member.add", target: user.id, level: "organization", orgId, at: now,
     });
-    await ctx.db.insert(schema.idempotencyKeys).values({
-      scope: "delete-api-token", key: "delete-key", claimId: "claim", fingerprint: "fingerprint", state: "done",
+    await ctx.db.insert(schema.idempotencyKeys).values(["delete-api-token", "delete-oauth-token", "other-api-token"].map((scope) => ({
+      scope, key: "delete-key", claimId: "claim", fingerprint: "fingerprint", state: "done" as const,
       body: "{}", headers: "[]", sensitive: false, createdAt: now, expiresAt: new Date(now.getTime() + 86_400_000),
-    });
+    })));
 
     await deleteAccount(user.id, user.name, user.name);
 
@@ -202,6 +205,8 @@ describe("account deletion cleanup", () => {
     expect(await ctx.db.select().from(schema.graftForumVotes).where(eq(schema.graftForumVotes.userId, other.id))).toHaveLength(1);
     expect(await ctx.db.select().from(schema.auditLog).where(eq(schema.auditLog.userId, other.id))).toMatchObject([{ target: "Deleted account" }]);
     expect(await ctx.db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.scope, "delete-api-token"))).toHaveLength(0);
+    expect(await ctx.db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.scope, "delete-oauth-token"))).toHaveLength(0);
+    expect(await ctx.db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.scope, "other-api-token"))).toHaveLength(1);
   });
 
   it("deletes an organization when its departing owner has no successor", async () => {

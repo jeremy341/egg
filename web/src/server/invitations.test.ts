@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { schema } from "@/server/db";
 import { sha256Hex } from "@/server/crypto";
@@ -195,6 +195,27 @@ describe("resend and cancel", () => {
     expect(tokenFrom(again.link)).not.toBe(tokenFrom(inv.link));
     await expect(acceptInvitation("rs", tokenFrom(inv.link), t0)).rejects.toMatchObject({ status: 404 });
     await expect(acceptInvitation("rs", tokenFrom(again.link), t0)).resolves.toMatchObject({ role: "guest" });
+  });
+
+  it("keeps a replacement invitation usable if the original acceptance had already started", async () => {
+    const { id } = await createOrganization("owner", "Invitation rotation", t0);
+    const original = await createInvitation("owner", id, { email: "invitee@example.com", role: "member" }, t0);
+    if (original.delivery !== "link") throw new Error("expected link");
+
+    const transaction = ctx.db.transaction.bind(ctx.db);
+    let replacement: Awaited<ReturnType<typeof resendInvitation>> | undefined;
+    const interleave = vi.spyOn(ctx.db, "transaction").mockImplementationOnce(async (run, config) => {
+      replacement = await resendInvitation("owner", original.id, t0);
+      return transaction(run, config);
+    });
+    try {
+      await expect(acceptInvitation("invitee", tokenFrom(original.link), t0)).rejects.toMatchObject({ status: 410 });
+    } finally {
+      interleave.mockRestore();
+    }
+
+    if (replacement?.delivery !== "link") throw new Error("expected replacement link");
+    await expect(acceptInvitation("invitee", tokenFrom(replacement.link), t0)).resolves.toMatchObject({ orgId: id, role: "member" });
   });
 
   it("a cancelled invitation cannot be accepted", async () => {

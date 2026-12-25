@@ -65,6 +65,7 @@ export type AccountExportInput = {
   sessions: readonly unknown[];
   auditEntries: readonly unknown[];
   organizationMemberships: readonly unknown[];
+  organizationInvitations: readonly unknown[];
   preferences: unknown | null;
   themes: readonly unknown[];
   deletedProjects: readonly unknown[];
@@ -390,6 +391,13 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
     organizationMemberships: input.organizationMemberships.map((value) => ({
       ...pick(value, ["organizationId", "name", "slug", "role", "createdAt"]),
       createdAt: iso(row(value).createdAt),
+    })),
+    organizationInvitations: input.organizationInvitations.map((value) => ({
+      ...pick(value, ["id", "organizationId", "email", "role"]),
+      createdAt: iso(row(value).createdAt),
+      expiresAt: iso(row(value).expiresAt),
+      acceptedAt: iso(row(value).acceptedAt),
+      cancelledAt: iso(row(value).cancelledAt),
     })),
     preferences: input.preferences === null ? null : {
       ...pick(input.preferences, [

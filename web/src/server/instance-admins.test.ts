@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
 import { upsertUser } from "@/server/auth/session";
+import { deleteAccount } from "@/server/account";
 import { isInstanceAdmin } from "@/server/admin-identity";
 import { grantInstanceAdmin, listInstanceAdmins, revokeInstanceAdmin } from "@/server/instance-admins";
 
@@ -91,6 +92,43 @@ describe("instance administrators", () => {
       // With a second administrator, removing one is fine.
       await ctx.db.insert(schema.instanceAdmins).values({ userId: carol, grantedBy: alice, grantedAt: new Date() });
       await expect(revokeInstanceAdmin(alice, { userId: carol }, true)).resolves.toMatchObject({ changed: true });
+    } finally {
+      process.env.SECURITY_REPORT_ADMIN_ID = saved;
+      await ctx.db.delete(schema.instanceAdmins);
+    }
+  });
+
+  it("keeps an administrator when two administrators revoke their own grants concurrently", async () => {
+    const saved = process.env.SECURITY_REPORT_ADMIN_ID;
+    try {
+      process.env.SECURITY_REPORT_ADMIN_ID = "";
+      const grantedAt = new Date();
+      await ctx.db.insert(schema.instanceAdmins).values([{ userId: alice, grantedAt }, { userId: carol, grantedAt }]);
+
+      const results = await Promise.allSettled([
+        revokeInstanceAdmin(alice, { userId: alice }, true),
+        revokeInstanceAdmin(carol, { userId: carol }, true),
+      ]);
+
+      expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+      expect(await ctx.db.select().from(schema.instanceAdmins)).toHaveLength(1);
+    } finally {
+      process.env.SECURITY_REPORT_ADMIN_ID = saved;
+      await ctx.db.delete(schema.instanceAdmins);
+    }
+  });
+
+  it("preserves the last administrator's account when they try to delete it", async () => {
+    const saved = process.env.SECURITY_REPORT_ADMIN_ID;
+    const user = await upsertUser({ id: "hc-last-admin", name: "Last Admin", email: null, slackId: null });
+    try {
+      process.env.SECURITY_REPORT_ADMIN_ID = "";
+      await ctx.db.insert(schema.instanceAdmins).values({ userId: user.id, grantedAt: new Date() });
+
+      await expect(deleteAccount(user.id, user.name, user.name)).rejects.toMatchObject({ status: 409 });
+
+      expect(await isInstanceAdmin(user.id)).toBe(true);
+      expect(await ctx.db.select().from(schema.users).where(eq(schema.users.id, user.id)).get()).toBeTruthy();
     } finally {
       process.env.SECURITY_REPORT_ADMIN_ID = saved;
       await ctx.db.delete(schema.instanceAdmins);

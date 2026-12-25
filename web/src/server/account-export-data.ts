@@ -42,6 +42,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     sessions,
     auditEntries,
     organizationMemberships,
+    organizationInvitations,
     preferences,
     themes,
     deletedProjects,
@@ -287,6 +288,18 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       .innerJoin(schema.organizations, eq(schema.organizations.id, schema.orgMembers.orgId))
       .where(eq(schema.orgMembers.userId, userId)),
     db.select({
+      id: schema.invitations.id,
+      organizationId: schema.invitations.orgId,
+      email: schema.invitations.email,
+      role: schema.invitations.role,
+      createdAt: schema.invitations.createdAt,
+      expiresAt: schema.invitations.expiresAt,
+      acceptedAt: schema.invitations.acceptedAt,
+      cancelledAt: schema.invitations.cancelledAt,
+    }).from(schema.invitations)
+      .where(or(eq(schema.invitations.invitedBy, userId), eq(schema.invitations.acceptedBy, userId)))
+      .orderBy(desc(schema.invitations.createdAt), desc(schema.invitations.id)),
+    db.select({
       theme: schema.userPreferences.theme,
       accent: schema.userPreferences.accent,
       matchDevice: schema.userPreferences.matchDevice,
@@ -408,6 +421,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     })),
     auditEntries,
     organizationMemberships,
+    organizationInvitations,
     preferences: preferences ?? null,
     themes,
     deletedProjects,

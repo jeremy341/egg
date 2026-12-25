@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { assertAccountErasureAllowed, eraseAccountRecords } from "@/server/account-erasure";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { newId } from "@/server/crypto";
@@ -143,9 +144,7 @@ export async function requestAccountCleanup(userId: string, userName: string, ty
   const now = new Date();
   const job = createJobRow(userId, "account", null, now);
   await db.transaction(async (tx) => {
-    const adoption = await tx.select({ id: schema.adoptionPlans.id }).from(schema.adoptionPlans)
-      .where(and(eq(schema.adoptionPlans.userId, userId), eq(schema.adoptionPlans.state, "executing"))).get();
-    if (adoption) throw new HttpError(409, "An app cutover needs to finish before cleanup.", "adoption_in_progress");
+    await assertAccountErasureAllowed(tx, userId);
     if (await userCleanupExists(tx, userId)) {
       throw new HttpError(409, "Cleanup is already in progress for this account.", "cleanup_in_progress");
     }
@@ -444,23 +443,23 @@ async function finalizeProject(userId: string, jobId: string, projectId: string)
   await audit(userId, "project.delete", null, { projectId, remoteCleanup: "complete" });
 }
 
-async function finalizeAccount(userId: string) {
+async function finalizeAccount(userId: string, jobId: string, workerId: string) {
   const db = await getDb();
-  const servers = await db.select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.userId, userId));
-  const serverIds = servers.map((s) => s.id);
-  if (serverIds.length > 0) {
-    const ops = await db.select({ id: schema.cleanupOperations.id }).from(schema.cleanupOperations).where(inArray(schema.cleanupOperations.serverId, serverIds));
-    if (ops.length > 0) throw new Error("An SSH session is still open on a connected server. Wait for it to close before account cleanup can finish.");
-  }
-  const dbJobs = await db.select().from(schema.cleanupJobs)
-    .where(and(eq(schema.cleanupJobs.userId, userId), eq(schema.cleanupJobs.scope, "account")));
-  const job = dbJobs[0];
-  if (!job) return;
-  const items = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.cleanupJobId, job.id));
-  if (items.some((i) => i.state !== "done")) throw new Error("Some project cleanup steps are incomplete; account records were kept.");
-  // GitHub App installations can be shared and are intentionally never uninstalled here.
-  await db.delete(schema.auditLog).where(eq(schema.auditLog.userId, userId));
-  await db.delete(schema.users).where(eq(schema.users.id, userId));
+  await db.transaction(async (tx) => {
+    const job = await tx.select({ id: schema.cleanupJobs.id }).from(schema.cleanupJobs).where(and(
+      eq(schema.cleanupJobs.id, jobId), eq(schema.cleanupJobs.userId, userId),
+      eq(schema.cleanupJobs.state, "running"), eq(schema.cleanupJobs.leaseOwner, workerId),
+    )).get();
+    if (!job) return;
+    const ops = await tx.select({ id: schema.cleanupOperations.id }).from(schema.cleanupOperations)
+      .innerJoin(schema.servers, eq(schema.servers.id, schema.cleanupOperations.serverId))
+      .where(eq(schema.servers.userId, userId)).limit(1).get();
+    if (ops) throw new Error("An SSH session is still open on a connected server. Wait for it to close before account cleanup can finish.");
+    const incomplete = await tx.select({ id: schema.cleanupItems.id }).from(schema.cleanupItems)
+      .where(and(eq(schema.cleanupItems.cleanupJobId, job.id), ne(schema.cleanupItems.state, "done"))).limit(1).get();
+    if (incomplete) throw new Error("Some project cleanup steps are incomplete; account records were kept.");
+    await eraseAccountRecords(tx, userId);
+  });
 }
 
 export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date(), workerId = `cleanup-${randomUUID()}`) {
@@ -474,7 +473,10 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
   const items = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.cleanupJobId, job.id));
   const failures: string[] = [];
   try {
-    if (job.scope === "account") await deps.closeTerminals(job.userId);
+    if (job.scope === "account") {
+      await assertAccountErasureAllowed(db, job.userId);
+      await deps.closeTerminals(job.userId);
+    }
     for (const item of items) {
       if (item.state === "done") continue;
       await db.update(schema.cleanupItems).set({ state: "running", step: "waiting_for_work", error: null, attempts: sql`${schema.cleanupItems.attempts} + 1`, updatedAt: now }).where(eq(schema.cleanupItems.id, item.id));
@@ -511,7 +513,7 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
         await setJobWait(job.id, workerId, "draining", now);
         return job.id;
       }
-      await finalizeAccount(job.userId);
+      await finalizeAccount(job.userId, job.id, workerId);
     }
     return job.id;
   } catch (err) {

@@ -8,8 +8,8 @@
  *   - the file is an SQLite database (a .gz is decompressed to a temporary folder first)
  *   - PRAGMA integrity_check returns "ok"
  *   - PRAGMA foreign_key_check finds no violations
- *   - the Drizzle migrations table exists, and its row count is compared with the *.sql
- *     files in web/drizzle (a newer backup fails; an older one is reported and passes)
+ *   - the Drizzle migrations table exists, and its count and latest timestamp are compared
+ *     with the local migration history (a newer backup fails; an older one is reported and passes)
  *   - the core tables exist (users, servers, projects, deployments, domains, env_vars, jobs),
  *     and their row counts are printed; a missing table fails the check
  *   - one sealed value opens with APP_SECRET from the environment (see web/src/server/crypto.ts)
@@ -22,7 +22,7 @@
  */
 import { createDecipheriv, hkdfSync } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { copyFile, mkdtemp, open, readdir, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, open, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -81,11 +81,6 @@ async function tableExists(db, name) {
 async function countRows(db, table) {
   const result = await db.execute(`SELECT COUNT(*) AS n FROM "${table}"`);
   return Number(result.rows[0][0]);
-}
-
-async function countMigrationFiles() {
-  const names = await readdir(DRIZZLE_DIR);
-  return names.filter((name) => name.endsWith(".sql")).length;
 }
 
 // One sealed column per source. The context strings must match the code that seals them.
@@ -214,10 +209,14 @@ async function main(argv) {
         record(false, "migrations", "no __drizzle_migrations table, so this is not an Egg database");
         return;
       }
-      const applied = await countRows(db, "__drizzle_migrations");
-      const files = await countMigrationFiles();
-      if (applied > files) {
-        record(false, "migrations", `${applied} applied but ${files} migration files: backup is newer than this code`);
+      const { readMigrationFiles } = await import("drizzle-orm/migrator");
+      const migrations = readMigrationFiles({ migrationsFolder: DRIZZLE_DIR });
+      const files = migrations.length;
+      const latest = Math.max(...migrations.map((migration) => migration.folderMillis));
+      const { rows: [history] } = await db.execute("SELECT COUNT(*) AS applied, MAX(created_at) AS latest FROM __drizzle_migrations");
+      const applied = Number(history.applied);
+      if (Number(history.latest) > latest || applied > files) {
+        record(false, "migrations", "backup is newer than this code; restore it with a matching or newer Egg release");
       } else if (applied < files) {
         record(true, "migrations", `${files - applied} migrations behind, the app will migrate on start`);
       } else {
