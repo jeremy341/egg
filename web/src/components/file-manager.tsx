@@ -200,6 +200,13 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
 
   // ---- Navigation ----------------------------------------------------------
 
+  /** A folder change closes the dialog, except while its request runs: it still has to report the outcome. */
+  const dialogBusy = useRef(false);
+  const shownPath = useRef(path);
+  useEffect(() => {
+    shownPath.current = path;
+  }, [path]);
+
   const go = useCallback(
     (next: string, push = true) => {
       setPath(next);
@@ -207,7 +214,7 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
       setActiveName(null);
       setEdit(null);
       setSaveError(null);
-      setDialogOpen(false);
+      if (!dialogBusy.current) setDialogOpen(false);
       if (push) window.history.pushState(null, "", pageHref(pageBase, next));
     },
     [pageBase]
@@ -337,7 +344,14 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
   async function confirmDialog(value: string) {
     if (!dialog) return;
     const { action, body } = dialogRequest(dialog, value);
-    await filePost(base, action, body);
+    dialogBusy.current = true;
+    try {
+      await filePost(base, action, body);
+    } finally {
+      dialogBusy.current = false;
+    }
+    // Selection belongs to the folder on screen, which Back may have changed while the request ran.
+    const stillThere = shownPath.current === dialog.dir;
     if (dialog.kind === "mkdir") {
       toast.success("Folder created", value.trim());
     } else {
@@ -346,11 +360,11 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
       setEdit((cur) => (cur?.path === from ? null : cur));
       if (dialog.kind === "rename") {
         const name = value.trim();
-        if (selectedName === dialog.entry.name) setSelectedName(name);
-        setActiveName(name);
+        if (stillThere && selectedName === dialog.entry.name) setSelectedName(name);
+        if (stillThere) setActiveName(name);
         toast.success("Renamed", name);
       } else {
-        if (selectedName === dialog.entry.name) setSelectedName(null);
+        if (stillThere && selectedName === dialog.entry.name) setSelectedName(null);
         toast.success("Deleted", dialog.entry.name);
       }
     }
