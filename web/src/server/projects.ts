@@ -594,7 +594,7 @@ function createProjectConflict(err: unknown, slug: string, portMessage: string):
 }
 
 /** 409 when another project on this server already has the port. Call inside the write transaction. */
-async function assertPortFree(tx: Tx, serverId: string, port: number, message: string, exceptId?: string) {
+export async function assertPortFree(tx: Tx, serverId: string, port: number, message: string, exceptId?: string) {
   const taken = await tx
     .select({ id: schema.projects.id })
     .from(schema.projects)
