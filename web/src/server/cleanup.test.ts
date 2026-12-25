@@ -92,6 +92,45 @@ describe("durable cleanup requests", () => {
     expect(await getCleanupStatus(userId, job.id)).toMatchObject({ state: "failed", error: "database is locked" });
   });
 
+  it.each([["succeeded", 0], ["failed", 44]])("leaves a taken-over cleanup alone when the old worker's removal %s", async (_how, code) => {
+    const job = await requestProjectCleanup(userId, project.id);
+    const due = () => ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
+    await due();
+    const session = {
+      script: async (script: string) => {
+        if (script.includes('echo "uid=')) return { code: 0, stdout: "uid=1\nhome=/home/cleanup\n", stderr: "" };
+        // The lease runs out mid-removal and the owner retries, as after a worker they believe is stopped.
+        await ctx.db.update(schema.cleanupJobs).set({ leaseUntil: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
+        await retryCleanup(userId, job.id, true);
+        return { code, stdout: "", stderr: code ? "stop failed" : "" };
+      },
+      close: vi.fn(),
+    } as unknown as NestSession;
+
+    await runCleanupOnce({ connect: async () => session, closeTerminals: async () => {}, unitDir: "/tmp/units" });
+
+    const status = await getCleanupStatus(userId, job.id);
+    expect(status).toMatchObject({ state: "draining", step: "draining" });
+    expect(status.items[0]).toMatchObject({ state: "pending", error: null });
+    expect(await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get()).toBeTruthy();
+  });
+
+  it("does not start removing when the lease was lost while connecting", async () => {
+    const job = await requestProjectCleanup(userId, project.id);
+    await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
+    const script = vi.fn(async () => ({ code: 0, stdout: "uid=1\nhome=/home/cleanup\n", stderr: "" }));
+    await runCleanupOnce({
+      connect: async () => {
+        await ctx.db.update(schema.cleanupJobs).set({ leaseOwner: "another-worker" }).where(eq(schema.cleanupJobs.id, job.id));
+        return { script, close: vi.fn() } as unknown as NestSession;
+      },
+      closeTerminals: async () => {},
+      unitDir: "/tmp/units",
+    });
+    // Only the home folder probe ran.
+    expect(script).toHaveBeenCalledTimes(1);
+  });
+
   it("does not delete a user's data or call GitHub uninstall on failed account cleanup", async () => {
     const job = await requestAccountCleanup(userId, "Cleanup User", "Cleanup User");
     await ctx.db.update(schema.cleanupJobs).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(schema.cleanupJobs.id, job.id));
