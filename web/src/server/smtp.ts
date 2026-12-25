@@ -34,6 +34,7 @@ export type SmtpErrorCode =
   | "smtp_not_configured"
   | "smtp_configuration_invalid"
   | "smtp_auth_failed"
+  | "smtp_tls_required"
   | "smtp_timeout"
   | "smtp_connect_failed"
   | "smtp_protocol_failed"
@@ -390,7 +391,10 @@ export async function sendMail(
     if (Math.floor(greeting.code / 100) !== 2) throw new SmtpSendError("smtp_rejected");
 
     const ehlo = await channel.command("EHLO localhost", 2, commandTimeout);
-    if (!settings.secure && extensions(ehlo).has("STARTTLS")) {
+    const startTls = !settings.secure && extensions(ehlo).has("STARTTLS");
+    // Also refused when STARTTLS was stripped on the way: AUTH PLAIN is the password in readable form.
+    if (settings.username && !settings.secure && !startTls) throw new SmtpSendError("smtp_tls_required");
+    if (startTls) {
       await channel.command("STARTTLS", 2, commandTimeout);
       const plainSocket = channel.detachSocket();
       const upgraded = deps.upgradeTls
@@ -424,7 +428,8 @@ export async function sendMail(
     ].join("\r\n");
     const accepted = await channel.sendData(message, commandTimeout);
     if (Math.floor(accepted.code / 100) !== 2) throw new SmtpSendError("smtp_rejected");
-    await channel.command("QUIT", 2, commandTimeout);
+    // The mail is accepted by now. A goodbye that goes wrong must not make it look unsent.
+    await channel.command("QUIT", 2, commandTimeout).catch(() => {});
   } catch (error) {
     if (error instanceof SmtpSendError) throw error;
     throw new SmtpSendError("smtp_connect_failed");
