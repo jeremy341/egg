@@ -46,7 +46,7 @@ export const commands = [
   },
   {
     name: "deploy pull-policy set",
-    args: ["id"],
+    args: ["project-id"],
     required: ["policy"],
     options: ["policy"],
     description: "Set when deployment images are pulled for pod starts.",
@@ -54,7 +54,7 @@ export const commands = [
   },
   {
     name: "deploy health-check set",
-    args: ["id"],
+    args: ["project-id"],
     options: ["path", "answer-timeout", "interval", "retries", "deploy-interval", "deploy-wait"],
     description: "Update how an app is checked while it runs and while a new release starts. Times are in seconds.",
     runner: "deployHealthCheckSet",

@@ -72,6 +72,12 @@ export const TOOLSET_OF: Record<string, Toolset> = {
   delete_shared_env_vars: "env",
 
   update_project: "projects",
+  list_project_move_destinations: "projects",
+  preview_project_move: "projects",
+  move_project: "projects",
+  find_running_app: "projects",
+  plan_app_import: "projects",
+  get_app_import_status: "projects",
   delete_project: "projects",
   get_resource_quota: "projects",
 

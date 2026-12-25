@@ -102,6 +102,42 @@ export type Project = {
   latestDeployment: DeploymentSummary | null;
 };
 
+export type ProjectMoveDestination = { orgId: string | null; name: string };
+export type ProjectMoveAccessLevel = "admin" | "edit" | "view" | "none";
+export type ProjectMoveAccessChange = {
+  userId: string;
+  name: string;
+  before: ProjectMoveAccessLevel;
+  after: ProjectMoveAccessLevel;
+  via: "org" | "project";
+};
+export type ProjectMovePreview = {
+  projectId: string;
+  fromOrgId: string | null;
+  toOrgId: string | null;
+  digest: string;
+  losing: ProjectMoveAccessChange[];
+  gaining: ProjectMoveAccessChange[];
+  removedRoles: string[];
+  backups: { id: string; name: string }[];
+};
+export type ProjectMoveResult = {
+  fromOrgId: string | null;
+  toOrgId: string | null;
+  actorAccess: ProjectMoveAccessLevel;
+};
+export type AppImportPlan = {
+  id: string;
+  expiresAt: string;
+  unit: string;
+  workDir: string;
+  commit: string;
+  port: number;
+  candidateId: string;
+  originalServiceDisabledOnSuccess: boolean;
+  persistentData: string;
+};
+
 export type Deployment = DeploymentSummary & {
   projectId: string;
   projectSlug: string;
@@ -1138,6 +1174,30 @@ export class Egg {
   /** Change only the settings you send. Needs `projects:write`. */
   updateProject(projectId: string, changes: UpdateProjectInput): Promise<{ project: Project }> {
     return this.request("PATCH", `/projects/${seg(projectId)}`, {}, changes);
+  }
+
+  listProjectMoveDestinations(projectId: string): Promise<{ current: ProjectMoveDestination; destinations: ProjectMoveDestination[] }> {
+    return this.request("GET", `/projects/${seg(projectId)}/move`);
+  }
+
+  previewProjectMove(projectId: string, toOrgId: string | null): Promise<{ preview: ProjectMovePreview }> {
+    return this.request("POST", `/projects/${seg(projectId)}/move/preview`, {}, { toOrgId });
+  }
+
+  moveProject(projectId: string, toOrgId: string | null, digest: string): Promise<{ move: ProjectMoveResult }> {
+    return this.request("POST", `/projects/${seg(projectId)}/move`, {}, { toOrgId, digest });
+  }
+
+  findRunningApp(projectId: string): Promise<{ app: { services: { unit: string; running: boolean; folder: string }[]; portInUse: boolean | null } }> {
+    return this.request("GET", `/projects/${seg(projectId)}/adoption`);
+  }
+
+  planAppImport(projectId: string, input: { unit: string; candidateId: string }): Promise<{ plan: AppImportPlan }> {
+    return this.request("POST", `/projects/${seg(projectId)}/adoption`, {}, input);
+  }
+
+  getAppImportStatus(projectId: string, planId: string): Promise<{ plan: { state: string; error: string | null; expiresAt: string } }> {
+    return this.request("GET", `/projects/${seg(projectId)}/adoption/${seg(planId)}`);
   }
 
   /** Delete a project. With `removeFromServer` also stop its service and delete its releases. Needs `projects:write`. */

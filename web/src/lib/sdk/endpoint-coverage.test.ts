@@ -13,6 +13,7 @@ type Call = { url: string; init: FetchInit };
 
 const PARAMS: Record<string, string> = {
   projectId: "P",
+  planId: "PLAN",
   deploymentId: "D",
   environmentId: "ENV",
   serverId: "S",
@@ -67,6 +68,12 @@ const CLIENT_CALLS: Record<string, Call$> = {
     n.createProject({ serverId: "S", name: "App", repoUrl: "https://github.com/a/b.git", runtime: "node", port: 3000 }),
   create_project_from_template: (n) => n.createProjectFromTemplate({ template: "static-vite", serverId: "S" }),
   update_project: (n) => n.updateProject("P", { autoDeploy: false }),
+  list_project_move_destinations: (n) => n.listProjectMoveDestinations("P"),
+  preview_project_move: (n) => n.previewProjectMove("P", null),
+  move_project: (n) => n.moveProject("P", null, "0".repeat(64)),
+  find_running_app: (n) => n.findRunningApp("P"),
+  plan_app_import: (n) => n.planAppImport("P", { unit: "demo.service", candidateId: "D" }),
+  get_app_import_status: (n) => n.getAppImportStatus("P", "PLAN"),
   delete_project: (n) => n.deleteProject("P"),
   list_deployments: (n) => n.listDeployments("P"),
   get_project_usage: (n) => n.getProjectUsage("P", { window: "24h" }),
