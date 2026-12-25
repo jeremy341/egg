@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/server/db";
+import { isLockError } from "@/server/db/errors";
 import { keyedDigestHex, newId, open, seal } from "@/server/crypto";
 import { HttpError, notFound } from "@/server/http";
 import { audit } from "@/server/audit";
@@ -295,7 +296,7 @@ export async function createSecurityReport(
       return { used: used + 1, bytes: bytes + storedBytes };
     });
   } catch (err) {
-    if (err instanceof Error && /SQLITE_BUSY|SQLITE_LOCKED/.test(err.message))
+    if (isLockError(err))
       throw new HttpError(
         503,
         "The inbox is busy. Please try again shortly.",

@@ -30,9 +30,7 @@ const stored = sql`CASE WHEN json_valid(${schema.userPreferences.onboarding}) TH
 
 /*
  * Each change is ONE upsert statement that reads the stored object, changes one key and writes it
- * back, so two quick requests cannot lose each other's update. It is a single statement rather than
- * a transaction on purpose: libsql gives each transaction its own pooled connection without a busy
- * timeout, so two overlapping transactions fail with SQLITE_BUSY instead of waiting. The row is
+ * back, so two quick requests cannot lose each other's update without a transaction. The row is
  * created when it is missing, and the other preferences keep their defaults.
  */
 
