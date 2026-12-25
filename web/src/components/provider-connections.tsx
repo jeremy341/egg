@@ -23,6 +23,7 @@ export function ProviderConnections({ provider, onPick }: {
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [connectionId, setConnectionId] = useState("");
   const [repositories, setRepositories] = useState<ProviderRepository[] | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
   const [host, setHost] = useState(HOSTS[provider] ?? "");
@@ -63,10 +64,14 @@ export function ProviderConnections({ provider, onPick }: {
     let live = true;
     async function loadRepositories() {
       try {
-        const { repositories: providerRepositories } = await api<{
+        const { repositories: providerRepositories, truncated: cutShort } = await api<{
           repositories: ProviderRepository[];
+          truncated: boolean;
         }>(`/api/providers/${provider}/repositories?connectionId=${encodeURIComponent(connectionId)}`);
-        if (live) setRepositories(providerRepositories);
+        if (live) {
+          setRepositories(providerRepositories);
+          setTruncated(cutShort);
+        }
       } catch (error) {
         if (live) {
           setRepositories(null);
@@ -127,6 +132,7 @@ export function ProviderConnections({ provider, onPick }: {
     </form> : <Button variant="outline" disabled={!connections} onClick={() => setAdding(true)}>Add a connection</Button>}
     {loading && <p role="status" className="text-label text-muted-foreground">Loading repositories…</p>}
     {!loading && repositories && <div className="space-y-3"><Label htmlFor="provider-search">Search repositories</Label><Input id="provider-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search repositories…" />
+      {truncated && <p role="status" className="text-label text-muted-foreground">Only the first {repositories.length} repositories are listed and searched. A public repository that is missing can be imported by its URL below.</p>}
       {list.length ? <ul className="hairline-y">{list.map((r) => <li key={r.id} className="flex items-center justify-between gap-3 py-3"><span className="min-w-0 break-words font-medium">{r.fullName}{r.private && <Badge variant="outline" className="ml-2">Private</Badge>}</span><Button size="sm" onClick={() => onPick(r, connectionId)}>Import<span className="sr-only"> {r.fullName}</span></Button></li>)}</ul> : <p className="text-label text-muted-foreground">{query ? "No matching repositories." : "No repositories are available to this connection."}</p>}
     </div>}
     <p className="text-label text-muted-foreground">Repository access and deployment are separate. Push automation and preview support depend on this provider&apos;s configured capabilities.</p>

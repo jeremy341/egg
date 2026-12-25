@@ -37,6 +37,10 @@ export const nodeHttpsTransport: ProviderTransport = ({ hostname, port, address,
   req.end();
 });
 function fail(): never { throw new Error("Invalid provider API response or request"); }
+/** The host answered with a failing status, kept so a caller can tell a missing file from refused access. */
+export class ProviderStatusError extends Error {
+  constructor(readonly status: number) { super("Invalid provider API response or request"); }
+}
 function object(v: unknown): Record<string, unknown> { if (!v || typeof v !== "object" || Array.isArray(v)) return fail(); return v as Record<string, unknown>; }
 function string(v: unknown): string { if (typeof v !== "string" || !v) return fail(); return v; }
 function validPath(value: string): boolean { return value.length > 0 && value.length <= 1024 && !/[\u0000-\u001f\u007f\\]/.test(value) && value.split("/").every((p) => !!p && p !== "." && p !== ".."); }
@@ -81,7 +85,7 @@ export function createProviderRequester(options: RequesterOptions) {
       const addresses = await resolve(host);
       if (controller.signal.aborted || !addresses.length || addresses.some((a) => !publicIp(a))) return fail();
       const response = await transport({ hostname: host, port, address: addresses[0], path, headers: { ...headers, ...request.headers }, signal: controller.signal, method: request.method, body: request.body });
-      if (response.status < 200 || response.status >= 300) return fail();
+      if (response.status < 200 || response.status >= 300) throw new ProviderStatusError(response.status);
       return consume(response.body, controller.signal);
     };
     let timer: ReturnType<typeof setTimeout> | undefined;

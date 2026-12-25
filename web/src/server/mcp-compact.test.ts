@@ -241,3 +241,19 @@ function stripFrame(t: string): string {
   const m = t.match(/<egg-untrusted\|([0-9a-f]{32})>\n([\s\S]*)\n<\/egg-untrusted\|\1>/);
   return m ? m[2] : t;
 }
+
+describe("operations that MCP cannot carry", () => {
+  const transportOnly = ["get_prometheus_metrics", "deploy_project_archive"];
+
+  it("does not list them in search_api, and reads them as unknown to describe_operation and call_api", async () => {
+    for (const operationId of transportOnly) {
+      const found = await call(allTok, "search_api", { query: operationId.replace(/_/g, " "), limit: 50 });
+      expect(found.text).not.toContain(`"${operationId}"`);
+      for (const tool of ["describe_operation", "call_api"]) {
+        const res = await call(allTok, tool, { operationId });
+        expect(res.isError).toBe(true);
+        expect(res.text).toBe(`Unknown operation: ${operationId}`);
+      }
+    }
+  });
+});

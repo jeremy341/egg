@@ -14,7 +14,7 @@ import { HttpError } from "@/server/http";
  * A second request that arrives while the first is still running is 409, so two
  * copies of one retry cannot both act.
  *
- * Only answers below 500 are kept. A server error is not a result, so its key is
+ * Server errors and 429s are not kept. Neither is a result, so the key is
  * released and a retry runs the request again. A sensitive answer (one that shows a
  * secret) is never kept: its key stays claimed, and a repeat is refused with 409.
  *
@@ -159,7 +159,7 @@ async function runClaimed(
   let body: string;
   try {
     res = await opts.run();
-    if (res.status >= 500) {
+    if (res.status >= 500 || res.status === 429) {
       await release();
       return res;
     }

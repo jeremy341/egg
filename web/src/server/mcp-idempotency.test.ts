@@ -21,12 +21,14 @@ let serverId: string;
 let tokenA: string;
 let tokenB: string;
 let hookProjectId: string;
+let userId: string;
 
 const ALL: Scope[] = [...SCOPES];
 
 beforeAll(async () => {
   ctx = await useFreshDb();
   const me = await upsertUser({ id: "mcp-idem-1", name: "Sam", email: null, slackId: null });
+  userId = me.id;
   serverId = (await createServer(me.id, "mcp-idem-server")).id;
   tokenA = (await createApiToken(me.id, { name: "mcp-idem-a", scopes: ALL })).secret;
   tokenB = (await createApiToken(me.id, { name: "mcp-idem-b", scopes: ALL })).secret;
@@ -157,5 +159,18 @@ describe("MCP write tools with Idempotency-Key", () => {
     const rows = await ctx.db.select().from(schema.idempotencyKeys).where(eq(schema.idempotencyKeys.key, "mcp-hook-1"));
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain(url);
+  });
+});
+
+describe("MCP write tools refused by a service rate limit", () => {
+  it("does not keep the 429, so a later retry with the same key runs", async () => {
+    for (let i = 0; i < 10; i++) rateLimiter().check(`sshSession:${userId}`, 10, 60_000);
+    const body = call("restart_deployment", { deploymentId: "no-such-deployment", idempotencyKey: "mcp-limited" });
+    const limited = (await (await send(body, tokenA)).json()) as Rpc;
+    expect(limited.result?.content[0].text).toContain("rate_limited");
+
+    rateLimiter().clear();
+    const retry = (await (await send(body, tokenA)).json()) as Rpc;
+    expect(retry.result?.content[0].text).toContain("not_found");
   });
 });
