@@ -101,7 +101,7 @@ async function ConsentBody({
                       return (
                         <li key={scope}>
                           <label className={cn("flex min-h-11 cursor-pointer items-start gap-3 px-3 py-2.5", risky && "bg-[var(--tone-warning-bg)]")}>
-                            <input type="checkbox" name="scopes" value={scope} defaultChecked className="mt-1 shrink-0" aria-describedby={noteId} />
+                            <input type="checkbox" name="scopes" value={scope} defaultChecked={!risky} className="mt-1 shrink-0" aria-describedby={noteId} />
                             <span className="min-w-0">
                               <span className="block">{SCOPE_LABEL[scope]}</span>
                               <span className="block font-mono text-caption text-muted-foreground">{scope}</span>

@@ -7,6 +7,7 @@ import {
   isPublicOAuthClient,
   startAuthorization,
 } from "@/server/auth/oauth-server";
+import { oauthCookieName, oauthCookieOptions, RETURN_COOKIE } from "@/server/auth/oauth-cookie";
 import { safeNextPath } from "@/server/auth/redirect";
 import { SCOPES } from "@/server/api-tokens";
 import { readCappedText } from "@/server/api-v1-http";
@@ -99,7 +100,10 @@ function loginRedirectTo(nextPath: string) {
   const next = safeNextPath(nextPath);
   const url = new URL("/login", config().APP_URL);
   url.searchParams.set("next", next);
-  return NextResponse.redirect(url, 303);
+  const res = NextResponse.redirect(url, 303);
+  // The sign-in methods all land on /projects, where the proxy picks this up again.
+  res.cookies.set(oauthCookieName(RETURN_COOKIE), next, oauthCookieOptions());
+  return res;
 }
 
 /** The consent screen, with only values that already passed validation. */
@@ -161,7 +165,11 @@ async function publicAuthorizeGet(req: NextRequest) {
   if (!check.ok) return publicRedirect(check.redirectTo);
 
   const user = await getCurrentUser();
-  if (!user) return publicRedirect(new URL("/login", publicOAuthBaseUrl()));
+  if (!user) {
+    const res = loginRedirectTo(`${req.nextUrl.pathname}${req.nextUrl.search}`);
+    res.headers.set("Cache-Control", "no-store");
+    return res;
+  }
 
   const requestId = await startAuthorization(user.id, check);
   const consent = new URL("/oauth/public-consent", publicOAuthBaseUrl());

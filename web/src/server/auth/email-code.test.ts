@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { resetConfigForTests } from "@/server/config";
-import { EMAIL_CODE_TTL_MS, issueEmailCode, signInWithEmailCode, spendEmailCode } from "@/server/auth/email-code";
+import { EMAIL_CODE_MAX_PER_HOUR, EMAIL_CODE_TTL_MS, issueEmailCode, signInWithEmailCode, spendEmailCode } from "@/server/auth/email-code";
 import { hasOtherSignIn, signInEnvironment, type SignInEnvironment } from "@/server/auth/password-signin";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
@@ -256,5 +256,13 @@ describe("lockout rule for email accounts", () => {
     expect(signInEnvironment().emailCode).toBe(true);
     setMailSenderForTests(null);
     expect(signInEnvironment().emailCode).toBe(false);
+  });
+});
+
+describe("the hourly cap under parallel requests", () => {
+  it("creates and mails no more than the cap", async () => {
+    await Promise.all(Array.from({ length: 20 }, () => issueEmailCode(EMAIL)));
+    expect(await ctx.db.select().from(schema.emailLoginCodes).all()).toHaveLength(EMAIL_CODE_MAX_PER_HOUR);
+    expect(sent).toHaveLength(EMAIL_CODE_MAX_PER_HOUR);
   });
 });

@@ -13,6 +13,12 @@ export function safeNextPath(raw: unknown, fallback = "/account"): string {
   return raw;
 }
 
+/** The only places a sign-in may resume: an authorization request, or its consent screen. */
+export function resumableOauthPath(raw: unknown): string | null {
+  const path = safeNextPath(raw, "");
+  return path.startsWith("/api/oauth/authorize?") || path.startsWith("/oauth/consent?") ? path : null;
+}
+
 const oauthCookie = z.object({
   s: z.string().min(1),
   v: z.string().min(1),

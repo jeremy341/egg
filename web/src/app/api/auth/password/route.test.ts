@@ -11,6 +11,9 @@ import {
 } from "@/server/auth/password-signin";
 import { sha256Hex } from "@/server/crypto";
 import { useFreshDb } from "@/server/test/db";
+import { plantGrant } from "@/server/test/oauth-grant";
+import { createApiToken, principalFor } from "@/server/api-tokens";
+import { principalForOAuthToken } from "@/server/oauth";
 import { schema } from "@/server/db";
 import { rateLimiter } from "@/server/rate-limit";
 import { POST as signIn } from "@/app/api/auth/password/route";
@@ -331,5 +334,26 @@ describe("reset with the recovery key", () => {
     const res = await resetWith({ recoveryKey });
     expect(res.status).toBe(200);
     expect(await verifyLocalPassword(NEXT_PASSWORD, (await rows())[0].passwordHash)).toBe(true);
+  });
+});
+
+describe("password reset and API access", () => {
+  it("ends API tokens and app grants, and only for the account it resets", async () => {
+    const { user, recoveryKey } = await member();
+    const other = await upsertUser({ id: "ident!pat", name: "Pat", email: "pat@example.com", slackId: null });
+    const mine = await createApiToken(user.id, { name: "Planted", scopes: ["env:write"] });
+    const theirs = await createApiToken(other.id, { name: "Theirs", scopes: ["projects:read"] });
+    const grant = await plantGrant(user.id);
+    const theirGrant = await plantGrant(other.id);
+
+    expect((await resetWith({ recoveryKey: generateRecoveryKey() })).status).toBe(403);
+    expect(await principalFor(mine.secret)).not.toBeNull();
+
+    expect((await resetWith({ recoveryKey })).status).toBe(200);
+    expect(await principalFor(mine.secret)).toBeNull();
+    expect(await principalForOAuthToken(grant.access_token)).toBeNull();
+    await expect(grant.refresh()).rejects.toMatchObject({ code: "invalid_grant" });
+    expect(await principalFor(theirs.secret)).not.toBeNull();
+    expect(await principalForOAuthToken(theirGrant.access_token)).not.toBeNull();
   });
 });

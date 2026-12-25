@@ -6,6 +6,9 @@ import { SESSION_COOKIE, createSession, isFreshAuth, upsertUser, userForSessionT
 import { localCredential } from "@/server/auth/local-credential";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
+import { plantGrant } from "@/server/test/oauth-grant";
+import { createApiToken, principalFor } from "@/server/api-tokens";
+import { principalForOAuthToken } from "@/server/oauth";
 import { schema } from "@/server/db";
 import { GET as reauth } from "@/app/api/auth/reauth/route";
 import { POST as local } from "@/app/api/auth/local/route";
@@ -143,6 +146,8 @@ describe("local sign-in", () => {
     const owner = await userForSessionToken(oldToken);
     const db = await getDb();
     await db.insert(schema.passkeys).values({ id: "planted", userId: owner!.id, credentialId: "planted", publicKey: "key", name: "Planted", createdAt: new Date() });
+    const token = await createApiToken(owner!.id, { name: "Planted", scopes: ["env:write"] });
+    const grant = await plantGrant(owner!.id);
     const updated = await post(undefined, {}, {
       flow: "reset",
       recoveryKey: LOCAL_SECRET,
@@ -152,6 +157,8 @@ describe("local sign-in", () => {
     expect(updated.status).toBe(303);
     expect(await userForSessionToken(oldToken)).toBeNull();
     expect(await db.select().from(schema.passkeys).all()).toEqual([]);
+    expect(await principalFor(token.secret)).toBeNull();
+    expect(await principalForOAuthToken(grant.access_token)).toBeNull();
     const loggedIn = await post(undefined, {}, { flow: "login", password: "new and different owner password" });
     expect(loggedIn.status).toBe(303);
   });

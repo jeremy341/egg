@@ -1,4 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { expireOauthCookie, oauthCookieName, RETURN_COOKIE } from "@/server/auth/oauth-cookie";
+import { resumableOauthPath } from "@/server/auth/redirect";
 import { trustProxyEnabled } from "@/server/config";
 import { refusalText, admitRequest, type Admission } from "@/server/rate-limit-core";
 import { recordIngress } from "@/server/backend-metrics";
@@ -63,6 +65,16 @@ function refused(admission: Extract<Admission, { refused: true }>, pathname: str
   return new NextResponse(`${refusalText(admission.banned, admission.retryAfterSeconds)}\n`, { status: 429, headers });
 }
 
+/** Sign-in ends on /projects; an app's authorization request that asked for it continues from there. */
+function resumeAuthorization(req: NextRequest) {
+  const name = oauthCookieName(RETURN_COOKIE);
+  const path = resumableOauthPath(req.cookies.get(name)?.value);
+  if (!path) return null;
+  const res = NextResponse.redirect(new URL(path, req.nextUrl.origin));
+  expireOauthCookie(res, name);
+  return res;
+}
+
 export function proxy(req: NextRequest) {
   // Apply ingress limits and temporary bans before route work.
   const path = req.nextUrl.pathname;
@@ -82,6 +94,10 @@ export function proxy(req: NextRequest) {
   // Serve the public Markdown form through its route handler.
   const markdown = /^\/docs\/([^/]+)\.md$/.exec(pathname);
   if (markdown) return NextResponse.rewrite(new URL(`/docs-md/${markdown[1]}`, req.url));
+  if (pathname === "/projects" && req.method === "GET" && req.cookies.has("egg_session")) {
+    const resumed = resumeAuthorization(req);
+    if (resumed) return resumed;
+  }
   if (PUBLIC.some((p) => p.test(pathname))) return NextResponse.next();
   if (req.cookies.has("egg_session")) return NextResponse.next();
   if (!DASHBOARD.test(pathname) && !pathname.startsWith("/api/")) return NextResponse.next();

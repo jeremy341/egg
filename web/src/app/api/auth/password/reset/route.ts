@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { revokeAllApiAccess } from "@/server/api-tokens";
 import { audit } from "@/server/audit";
 import { localPasswordProblem } from "@/server/auth/local-password";
 import { removeAllPasskeys } from "@/server/auth/passkey";
@@ -76,6 +77,8 @@ export const POST = handle(async (req: NextRequest) => {
   // Passkeys first, so a session opened with one in the meantime ends with the others.
   await removeAllPasskeys(account.userId);
   await revokeAllSessions(account.userId);
+  // After the sessions, so none of them can make a new token behind this.
+  await revokeAllApiAccess(account.userId);
   await audit(account.userId, "account.password_reset");
   emitSecurityEvent({ type: "account.password_changed", userId: account.userId });
   return NextResponse.json({ reset: true, recoveryKey });

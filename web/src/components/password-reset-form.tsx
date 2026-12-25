@@ -43,7 +43,7 @@ export function PasswordResetForm() {
     return (
       <div className="space-y-3">
         <Alert tone="success" role="status">
-          Your password is reset and you are signed out everywhere. Any passkeys were removed; add them again under Account.
+          Your password is reset and you are signed out everywhere. Passkeys, API tokens and connected apps were removed; set them up again.
         </Alert>
         <div>
           <p className={labelClass}>Your new recovery key</p>
