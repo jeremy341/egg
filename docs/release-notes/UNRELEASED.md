@@ -6,6 +6,9 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 
 ## Headlines
 
+- **One-click Postgres and Redis databases** on your own server, with a generated password, daily dumps and restore. There is one copy, and the dumps stay on the same server. Needs Docker Compose. Not yet run against a real container.
+- **Container image apps.** Run a registry image, including a private one, as an app without a Git repository. Needs Docker Compose. Not yet run against a real container.
+- **Passkeys** to sign in and to confirm a recent sign-in. They need `APP_URL` on HTTPS with a domain name, or `localhost`. Resetting a password removes them.
 - **Bitbucket Cloud as a Git source**, with its own signed push webhook for deploy on push. Tested against a mocked Bitbucket API only.
 - **Deploy on push for GitLab, Forgejo and Codeberg.** These projects have the same kind of per-project webhook as Bitbucket. Before, their automatic deploy switch could not be turned on. Tested against sample payloads only.
 - **Private Git submodules.** A deploy now fetches submodules on the repository's own host with the project's credential. A project with a connection fails to deploy when such a submodule cannot be read; before, its folder was left empty.
@@ -37,7 +40,7 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 
 None found in this range. Checked by:
 
-- Database migrations `0080` to `0086` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null). No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
+- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
 - No `web/src/app/api/v1` endpoint or `web/src/server/api-v1.ts` entry is removed in this range.
 - The CLI still runs every existing command; the new commands are additions.
 - Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.
