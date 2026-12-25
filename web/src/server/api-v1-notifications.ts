@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { requireScope, type Principal, tokenAllowsProject } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
 import { endpoint, NOT_FOUND_NOTE, type Endpoint } from "@/server/api-v1-kit";
 import { HttpError, notFound } from "@/server/http";
@@ -96,9 +96,14 @@ const isEvent = (value: string): value is WebhookEventName => (EVENTS as readonl
 
 // ------------------------------------------------------------- channel CRUD
 
+/** A limited token sees no channel that is bound to a project outside its selection. */
+async function visibleChannels(p: Principal): Promise<WebhookView[]> {
+  return (await listWebhooks(p.userId)).filter((c) => !c.projectId || tokenAllowsProject(p, c.projectId));
+}
+
 export async function apiListNotificationChannels(p: Principal) {
   requireScope(p, "webhooks:read");
-  const channels: WebhookView[] = await listWebhooks(p.userId);
+  const channels: WebhookView[] = await visibleChannels(p);
   // `webhooks` stays for callers written before the Orchard-style naming.
   return { channels, webhooks: channels };
 }
@@ -148,7 +153,7 @@ export async function apiDeleteNotificationChannel(p: Principal, channel: string
 
 export async function apiListNotificationRules(p: Principal) {
   requireScope(p, "webhooks:read");
-  return { rules: (await listWebhooks(p.userId)).map(ruleFor) };
+  return { rules: (await visibleChannels(p)).map(ruleFor) };
 }
 
 export async function apiCreateNotificationRule(

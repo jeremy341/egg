@@ -85,7 +85,7 @@ export async function apiGetAuditLog(p: Principal, q: AuditLogQuery) {
   const page = await queryActivity(
     p.userId,
     { kind: q.kind as never, range: q.range as never, q: "" },
-    { limit: q.limit, cursor: q.cursor ?? null }
+    { limit: q.limit, cursor: q.cursor ?? null, projectIds: p.projectIds }
   );
 
   // `queryActivity` has already decided which entries belong to this page and

@@ -798,7 +798,8 @@ export async function resourceOverview(userId: string, hours = 24): Promise<Over
     const newest = db
       .select({
         projectId: schema.projectSamples.projectId,
-        at: max(schema.projectSamples.at).as("at"),
+        // Not "at": the join below would name it without the subquery, and SQLite calls that ambiguous.
+        at: max(schema.projectSamples.at).as("newest_at"),
       })
       .from(schema.projectSamples)
       .where(inArray(schema.projectSamples.projectId, rows.map((r) => r.id)))

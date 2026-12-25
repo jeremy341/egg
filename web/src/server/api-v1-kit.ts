@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import type { Principal, Scope } from "@/server/api-tokens";
+import { assertAccountWideToken, type Principal, type Scope } from "@/server/api-tokens";
 import { getDb, schema } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { rateLimiter } from "@/server/rate-limit";
@@ -127,7 +127,7 @@ export function endpoint<P extends Shape = Empty, Q extends Shape = Empty, B ext
   const query = (def.query ?? {}) as Q;
   const body = (def.body ?? {}) as B;
   const run = async (p: Principal, input: z.output<z.ZodObject<P & Q & B>>) => {
-    await enforceProjectScope(p, input);
+    await enforceProjectScope(p, input, def.method !== "GET");
     const result = await def.run(p, input);
     return filterProjectCollections(def.id, result, p.projectIds ?? []);
   };
@@ -161,7 +161,7 @@ export function endpoint<P extends Shape = Empty, Q extends Shape = Empty, B ext
  * service function can read or mutate project data. Most routes carry a
  * projectId directly; deployments and attached domains use their own ids.
  */
-async function enforceProjectScope(p: Principal, input: unknown): Promise<void> {
+async function enforceProjectScope(p: Principal, input: unknown, write: boolean): Promise<void> {
   const allowed = p.projectIds ?? [];
   if (allowed.length === 0 || !input || typeof input !== "object") return;
 
@@ -171,7 +171,15 @@ async function enforceProjectScope(p: Principal, input: unknown): Promise<void> 
     if (!allowedSet.has(id)) throw notFound(message);
   };
 
+  // A write that names no project acts on the whole account, such as creating a project whose
+  // build command runs next to the others, or changing variables that other projects share.
+  if (write && !["projectId", "projectIds", "serviceId", "deploymentId", "domainId"].some((key) => fields[key] !== undefined)) {
+    assertAccountWideToken(p);
+  }
+
   if (typeof fields.projectId === "string") assertProject(fields.projectId);
+  // A service is a project under another name.
+  if (typeof fields.serviceId === "string") assertProject(fields.serviceId);
   if (Array.isArray(fields.projectIds)) {
     for (const id of fields.projectIds) {
       if (typeof id === "string") assertProject(id);
@@ -183,10 +191,31 @@ async function enforceProjectScope(p: Principal, input: unknown): Promise<void> 
     const target = await db
       .select({ projectId: schema.deployments.projectId })
       .from(schema.deployments)
-      .innerJoin(schema.projects, eq(schema.projects.id, schema.deployments.projectId))
-      .where(and(eq(schema.deployments.id, fields.deploymentId), eq(schema.projects.userId, p.userId)))
+      // Not only the owner's deployments: an organization role reaches other people's projects too.
+      .where(eq(schema.deployments.id, fields.deploymentId))
       .get();
-    if (target && !allowedSet.has(target.projectId)) throw notFound("Project not found");
+    // Some /deployments routes take a project id here, so an id that is no deployment's is checked as a project's.
+    assertProject(target?.projectId ?? fields.deploymentId);
+  }
+
+  if (typeof fields.crashId === "string") {
+    const db = await getDb();
+    const target = await db
+      .select({ projectId: schema.crashReports.projectId })
+      .from(schema.crashReports)
+      .where(eq(schema.crashReports.id, fields.crashId))
+      .get();
+    if (target && !allowedSet.has(target.projectId)) throw notFound("Crash report not found");
+  }
+
+  if (typeof fields.channelId === "string") {
+    const db = await getDb();
+    const target = await db
+      .select({ projectId: schema.webhooks.projectId })
+      .from(schema.webhooks)
+      .where(eq(schema.webhooks.id, fields.channelId))
+      .get();
+    if (target?.projectId && !allowedSet.has(target.projectId)) throw notFound("Webhook not found");
   }
 
   if (typeof fields.domainId === "string") {
@@ -197,6 +226,8 @@ async function enforceProjectScope(p: Principal, input: unknown): Promise<void> 
       .where(and(eq(schema.domains.id, fields.domainId), eq(schema.domains.userId, p.userId)))
       .get();
     if (target?.projectId && !allowedSet.has(target.projectId)) throw notFound("Domain not found");
+    // A domain attached to no project is the account's, like one that is added without a project.
+    if (write && target && !target.projectId && !fields.projectId && !fields.serviceId) assertAccountWideToken(p);
   }
 }
 
@@ -214,17 +245,6 @@ function filterProjectCollections(id: string, result: unknown, projectIds: reado
   if (projectIds.length === 0 || !isRecord(result)) return result;
   const allowed = new Set(projectIds);
 
-  if (id === "list_projects") {
-    return { ...result, projects: filterRows(result.projects, "id", allowed) };
-  }
-  if (id === "list_domains" && Array.isArray(result.domains)) {
-    return {
-      ...result,
-      domains: result.domains.filter(
-        (domain) => !isRecord(domain) || typeof domain.projectId !== "string" || allowed.has(domain.projectId)
-      ),
-    };
-  }
   if (id === "get_resource_overview" && Array.isArray(result.servers)) {
     return {
       ...result,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { assertAccountWideToken, requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import { endpoint, NOT_FOUND_NOTE, type Endpoint } from "@/server/api-v1-kit";
 import {
   createStatusCollection,
@@ -33,7 +33,8 @@ export async function apiCreateStatusCollection(p: Principal, input: { name: str
 
 export async function apiListStatusCollections(p: Principal) {
   requireScope(p, "projects:read");
-  return { collections: await listStatusCollections(p.userId) };
+  const collections = await listStatusCollections(p.userId);
+  return { collections: collections.filter((c) => c.projectIds.every((id) => tokenAllowsProject(p, id))) };
 }
 
 export async function apiUpdateStatusCollection(
@@ -42,6 +43,8 @@ export async function apiUpdateStatusCollection(
   input: { name?: string; projectIds?: string[]; published?: boolean }
 ) {
   requireScope(p, "projects:write");
+  // A collection can list any of the account's projects, and this replaces or publishes that list.
+  assertAccountWideToken(p);
   return { collection: await updateStatusCollection(p.userId, id, input) };
 }
 

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { endpointById, enforceApiRate } from "@/server/api-v1";
 import { authenticate } from "@/server/api-v1-http";
 import { apiDeployArchive } from "@/server/api-v1-deploy-archive";
-import { requireScope } from "@/server/api-tokens";
+import { requireScope, tokenAllowsProject } from "@/server/api-tokens";
 import { handle, notFound } from "@/server/http";
 
 type Ctx = { params: Promise<{ projectId: string }> };
@@ -19,7 +19,7 @@ export const POST = handle<Ctx>(
 
     const { projectId } = await ctx.params;
     const input = ep.input.parse({ projectId }) as { projectId: string };
-    if (principal.projectIds?.length && !principal.projectIds.includes(input.projectId)) {
+    if (!tokenAllowsProject(principal, input.projectId)) {
       throw notFound("Project not found");
     }
     const rawLength = req.headers.get("content-length");

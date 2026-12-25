@@ -96,8 +96,11 @@ async function enforceAccountWrites(req: NextRequest) {
   if (accountExemptRequest(path, req.method.toUpperCase())) return;
   let userId: string | null = null;
   if (path.startsWith("/api/v1/")) {
+    // An OAuth access token writes for its account just as a personal token does.
     const { bearerFrom, principalFor } = await import("@/server/api-tokens");
-    userId = (await principalFor(bearerFrom(req)))?.userId ?? null;
+    const { principalForOAuthToken } = await import("@/server/oauth");
+    const secret = bearerFrom(req);
+    userId = ((await principalForOAuthToken(secret)) ?? (await principalFor(secret)))?.userId ?? null;
   } else {
     // Direct route-handler calls (tests, scripts) have no Next request scope,
     // so session lookup cannot run. There is no user to check in that case.

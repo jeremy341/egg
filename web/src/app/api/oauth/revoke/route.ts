@@ -2,6 +2,7 @@ import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 import { readCappedText } from "@/server/api-v1-http";
 import { measureBackendRequest } from "@/server/backend-metrics";
+import { isPublicOAuthClient, OAuthTokenError, revokePublicToken } from "@/server/auth/oauth-server";
 import { safeEqual } from "@/server/crypto";
 import { HttpError } from "@/server/http";
 import { clientIdForToken, getClient, hashToken, revokeToken } from "@/server/oauth";
@@ -78,6 +79,7 @@ function oauthRoute(fn: Handler): Handler {
         return await fn(req);
       } catch (err) {
         unstable_rethrow(err);
+        if (err instanceof OAuthTokenError) return oauthError(err.error, err.description);
         if (err instanceof HttpError) {
           const code = OAUTH_CODES.has(err.code) ? err.code : "invalid_request";
           return oauthError(code, err.message, err.status === 429 ? 429 : 400, err.headers);
@@ -109,6 +111,12 @@ export const POST = oauthRoute(async (req: NextRequest) => {
     );
   }
 
+  // A public client has no secret, and its access token is an ordinary API token.
+  if (fields.client_id && (await isPublicOAuthClient(fields.client_id))) {
+    await revokePublicToken(token, fields.client_id);
+    return NextResponse.json({}, { status: 200, headers: NO_STORE });
+  }
+
   if (fields.client_id) {
     const client = await getClient(fields.client_id);
     if (!client) problem("invalid_client", "Invalid client.");
@@ -125,7 +133,7 @@ export const POST = oauthRoute(async (req: NextRequest) => {
 
   // Unknown tokens are a no-op, matching RFC 7009. The client id check above
   // still protects a client's live tokens from being revoked by another client.
-  await revokeToken(token);
+  if (!(await revokeToken(token)) && !fields.client_id) await revokePublicToken(token);
   return NextResponse.json({}, { status: 200, headers: NO_STORE });
 });
 

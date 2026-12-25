@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
 import { apiCreateProject, apiDeleteProject, apiUpdateProject } from "@/server/api-v1-more";
 import { domainIdInput, endpoint, flagInput, NOT_FOUND_NOTE, projectIdInput, serverIdInput, type Endpoint } from "@/server/api-v1-kit";
@@ -52,7 +52,7 @@ export async function apiCreateService(p: Principal, input: Parameters<typeof ap
 
 export async function apiListServices(p: Principal, limit = 100, cursor?: string) {
   requireScope(p, "projects:read");
-  const views = await projectViews(p.userId);
+  const views = (await projectViews(p.userId)).filter((view) => tokenAllowsProject(p, view.id));
   const latest = await Promise.all(views.map((view) => latestFor(p.userId, view)));
   const services = views.map((view, index) => ({
     ...toProject(view, latest[index]),

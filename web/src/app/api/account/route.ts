@@ -7,8 +7,8 @@ import { authed, handle } from "@/server/http";
 /** Delete the account. The body must carry the user's name as confirmation. */
 export const DELETE = handle(async (req) => {
   const user = await authed();
-  const body = (await readJsonLimited(req, { fallback: {} })) as { confirm?: unknown };
-  await deleteAccount(user.id, user.name, body.confirm);
+  const body = (await readJsonLimited(req, { fallback: {} })) as { confirm?: unknown } | null;
+  await deleteAccount(user.id, user.name, body?.confirm);
   const res = NextResponse.json({ ok: true });
   res.cookies.delete(SESSION_COOKIE);
   return res;

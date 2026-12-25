@@ -1,6 +1,7 @@
 import { readObjectBody, webhookRoute } from "@/server/webhooks-http";
 import { deleteWebhook, getWebhook, listDeliveries, updateWebhook } from "@/server/webhooks";
 import { notFound } from "@/server/http";
+import { tokenAllowsProject } from "@/server/api-tokens";
 
 const need = (id: string | undefined) => {
   if (!id) throw notFound("Webhook not found");
@@ -8,9 +9,11 @@ const need = (id: string | undefined) => {
 };
 
 /** One webhook and its recent deliveries (id, event, status, attempts, last error code). */
-export const GET = webhookRoute("webhooks:read", "read", async (p, _req, id) => ({
-  data: { webhook: await getWebhook(p.userId, need(id)), deliveries: await listDeliveries(p.userId, need(id)) },
-}));
+export const GET = webhookRoute("webhooks:read", "read", async (p, _req, id) => {
+  const webhook = await getWebhook(p.userId, need(id));
+  if (webhook.projectId && !tokenAllowsProject(p, webhook.projectId)) throw notFound("Webhook not found");
+  return { data: { webhook, deliveries: await listDeliveries(p.userId, need(id)) } };
+});
 
 /** Change the URL, the events or whether it is active. */
 export const PATCH = webhookRoute("webhooks:write", "write", async (p, req, id) => ({

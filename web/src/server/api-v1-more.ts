@@ -933,7 +933,7 @@ export async function apiGetActivity(
   const page = await queryActivity(
     p.userId,
     { kind: q.kind as never, range: q.range as never, q: "" },
-    { limit: q.limit, cursor: q.cursor ?? null }
+    { limit: q.limit, cursor: q.cursor ?? null, projectIds: p.projectIds }
   );
   return {
     items: page.items.map((i) => ({
@@ -1293,6 +1293,7 @@ export const EXPANDED_ENDPOINTS: Endpoint[] = [
   }),
   endpoint({
     id: "create_build_credentials",
+    sensitive: true,
     method: "POST",
     path: "/projects/{projectId}/build-credentials",
     scope: "deployments:write",

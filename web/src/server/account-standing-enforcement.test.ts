@@ -15,6 +15,7 @@ import { createProject, enqueueDeployment, setEnvVar, updateProject, type NewDep
 import type { ProjectRow } from "@/server/projects";
 import { POST as reportPost } from "@/app/api/security-reports/route";
 import { createServer } from "@/server/servers";
+import { ACCESS_TOKEN_PREFIX, hashToken } from "@/server/oauth";
 
 vi.mock("@/server/auth/current", () => ({ getCurrentUser: vi.fn(), requireUser: vi.fn() }));
 
@@ -93,6 +94,25 @@ describe("suspended accounts: browser routes", () => {
   it("keeps a graced account's writes open", async () => {
     vi.mocked(getCurrentUser).mockResolvedValue(graced);
     expect((await route(new NextRequest("http://localhost:3000/api/projects", { method: "POST" }), undefined)).status).toBe(200);
+  });
+
+  it("refuses a blocked account's API write made with an OAuth access token", async () => {
+    const secret = `${ACCESS_TOKEN_PREFIX}blocked-write`;
+    await ctx.db.insert(schema.oauthTokens).values({
+      id: "enforce-oauth-token",
+      clientId: "eggcli_enforce",
+      userId: blocked.id,
+      tokenHash: hashToken(secret),
+      scopes: JSON.stringify(["mcp:deploy"]),
+      expiresAt: FUTURE_END,
+      createdAt: new Date(),
+      familyId: "enforce-family",
+    });
+    const headers = { authorization: `Bearer ${secret}` };
+    const res = await route(new NextRequest("http://localhost:3000/api/v1/webhooks/w1", { method: "PATCH", headers }), undefined);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("account_suspended");
+    expect((await route(new NextRequest("http://localhost:3000/api/v1/webhooks/w1", { headers }), undefined)).status).toBe(200);
   });
 
   it("refuses a security report submitted from a blocked signed-in account", async () => {

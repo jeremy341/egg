@@ -2,7 +2,7 @@ import { z } from "zod";
 import { count, eq } from "drizzle-orm";
 import { type LogLevel, type LogRange } from "@/lib/log-filter";
 import { audit } from "@/server/audit";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import {
   API_LIMITS,
   capLogResponse,
@@ -102,8 +102,8 @@ export type { PublicDeployment, PublicProject } from "@/server/api-v1-models";
 
 export async function apiListProjects(p: Principal, limit = 100, cursor?: string) {
   requireScope(p, "projects:read");
-  const allowed = new Set(p.projectIds);
-  const views = (await projectViews(p.userId)).filter((view) => allowed.size === 0 || allowed.has(view.id));
+  // Filtered before paging, so `items`, `total` and the cursor cannot describe other projects.
+  const views = (await projectViews(p.userId)).filter((v) => tokenAllowsProject(p, v.id));
   const latest = await Promise.all(views.map((v) => latestFor(p.userId, v)));
   // `projects` stays the whole list for callers written before pagination;
   // `items` is the page an MCP client asks for with limit + cursor.
@@ -227,10 +227,7 @@ export async function apiGetLogContext(
 
 export async function apiListDomains(p: Principal, limit = 100, cursor?: string) {
   requireScope(p, "domains:read");
-  const allowed = new Set(p.projectIds);
-  const rows = (await domainViews(p.userId)).filter((row) =>
-    allowed.size === 0 || row.projectId === null || allowed.has(row.projectId)
-  );
+  const rows = (await domainViews(p.userId)).filter((d) => !d.projectId || tokenAllowsProject(p, d.projectId));
   // Same additive shape as the other lists: `domains` is unchanged, the page
   // lives in `items` alongside `total` and `nextCursor`.
   const domains = rows.map((d) => ({
