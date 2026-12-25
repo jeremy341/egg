@@ -2881,9 +2881,11 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       <P>
         The payload needs a branch <C>ref</C> and a valid commit in <C>after</C>. <C>commits</C>,{" "}
         <C>head_commit</C> and <C>pusher</C> are optional. Tags and deleted branches are ignored. Automatic
-        deployments must already be enabled. The current Settings switch enables them for GitHub-connected projects,
-        and for Bitbucket projects with the webhook below, not for the hosts this route serves. If <C>autoDeploy</C> is off, the route still returns <C>202</C> but queues no deployment. When
-        enabled, the production branch creates a production deployment, and other branches create previews.
+        deployments must already be on. A GitLab, Forgejo or Codeberg project turns them on by setting up its own
+        webhook, described below. A project added by a public Git address cannot turn them on yet, so this route
+        accepts its deliveries and queues nothing. If <C>autoDeploy</C> is off, the route still returns <C>202</C>{" "}
+        but queues no deployment. When enabled, the production branch creates a production deployment, and other
+        branches create previews.
       </P>
       <P>
         If the project has watch paths, Egg filters a push when the reported changed paths do not match. If the
@@ -2899,6 +2901,19 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         For a generic Git project, the worker clones anonymously but pins the build to the reported commit named by{" "}
         <C>after</C>. The branch can move before the worker starts and the deployment still uses that
         commit. The ordinary <C>/api/hooks/deploy/</C> URL cannot name a commit and builds the branch tip.
+      </P>
+      <H3 id="hooks-signed" />
+      <P>
+        A project imported from GitLab, Forgejo or Codeberg has its own webhook and does not need the <C>ndh_</C>{" "}
+        token. Open the project’s Settings, find the <B>Push Webhook</B> card for that host, and press{" "}
+        <B>Set up push deploys</B>. The card shows a URL and a secret, and the secret is shown once. Add a webhook in
+        the repository settings with both. GitLab sends the secret back in <C>X-Gitlab-Token</C>. Forgejo and
+        Codeberg sign the body with it, so keep the content type as JSON.
+      </P>
+      <P>
+        Setting it up turns <B>Deploy automatically on push</B> on. A delivery with a missing or wrong secret answers
+        401, and one for another repository queues nothing. Watch paths apply, except when the host lists only some
+        of the commits of a large push: Egg then deploys without filtering.
       </P>
       <H3 id="hooks-bitbucket" />
       <P>
@@ -2933,8 +2948,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         ["Ordinary deploy-hook call during a deployment", "One per project at a time", "409 “A deployment is already running for this project.”", "server/hooks.ts"],
         ["Deploy-hook request body", "4 KB", "413 “That request is too large.”", "app/api/hooks/deploy/[token]/route.ts"],
         ["Push webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/push/[token]/route.ts"],
-        ["Bitbucket webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/bitbucket/[projectId]/route.ts"],
-        ["Branches deployed by one Bitbucket push", "20", "The production branch is kept first; the rest are skipped.", "server/providers/bitbucket-webhook.ts"],
+        ["Project webhook body", "1 MiB", "413 “That request is too large.”", "app/api/hooks/[provider]/[projectId]/route.ts"],
+        ["Branches deployed by one Bitbucket push", "20", "The production branch is kept first; the rest are skipped.", "server/providers/project-webhook.ts"],
         ["Branch name", "Same rules as a project branch", "400 with the reason.", "server/hooks.ts"],
       ])}
       {wrong("hooks", [

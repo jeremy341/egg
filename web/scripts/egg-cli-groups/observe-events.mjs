@@ -97,10 +97,19 @@ function getItems(page) {
 function combinePages(pages) {
   if (pages.length <= 1) return pages[0];
   const first = pages[0];
-  const key = isRecord(first) ? Object.keys(first).find((name) => Array.isArray(first[name])) : undefined;
-  if (!key) return { pages };
-  const last = pages[pages.length - 1];
-  return { ...first, [key]: pages.flatMap((page) => (isRecord(page) && Array.isArray(page[key]) ? page[key] : [])), nextCursor: getNextCursor(last) ?? null };
+  // The audit log sends one page under two names, so every list is joined, not only the first.
+  const keys = isRecord(first) ? Object.keys(first).filter((name) => Array.isArray(first[name])) : [];
+  if (keys.length === 0) return { pages };
+  const joined = keys.map((key) => [key, pages.flatMap((page) => (isRecord(page) && Array.isArray(page[key]) ? page[key] : []))]);
+  return { ...first, ...Object.fromEntries(joined), nextCursor: getNextCursor(pages[pages.length - 1]) ?? null };
+}
+
+function filterAudit(data, { deployment, action }) {
+  if (!isRecord(data) || (!deployment && !action)) return data;
+  const wanted = (item) =>
+    (!action || item?.action === action) &&
+    (!deployment || item?.targetId === deployment || Object.values(item?.meta ?? {}).includes(deployment));
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, Array.isArray(value) ? value.filter(wanted) : value]));
 }
 
 async function readPages(load, initialCursor, fetchAll) {
@@ -267,23 +276,36 @@ export const runners = {
 
   async eventsTail(nest, _args, flags, out, deps, _fail, kit) {
     const types = splitValues(flags.types).map((kind) => kind.toLowerCase());
+    // --since-id is a change feed cursor, "<epoch ms>.<row id>": only entries after that moment are shown.
+    const since = /^(\d{1,15})\.\d{1,12}$/.exec(flags.sinceId ?? "");
+    if (flags.sinceId !== undefined && !since) {
+      throw new kit.UsageError("--since-id needs a change feed cursor, such as the nextCursor of egg api GET /projects/<id>/changes.");
+    }
+    const sinceMs = since ? Number(since[1]) : -Infinity;
     const { projects } = await nest.listProjects();
     if (projects.length === 0) {
       return kit.printData({ events: [] }, flags, deps, out, () => "No projects have change feeds.\n");
     }
-    const cursors = new Map(projects.map((project) => [project.id, flags.sinceId]));
     const seen = new Set();
-    for (;;) {
+    for (let first = true; ; first = false) {
       for (const project of projects) {
-        const page = await nest.getChanges(project.id, { limit: 100, ...(cursors.get(project.id) ? { cursor: cursors.get(project.id) } : {}) });
-        for (const item of page.items ?? []) {
-          const eventKey = JSON.stringify([project.id, item.time, item.kind, item.summary, item.deploymentId]);
-          if (seen.has(eventKey) || (types.length > 0 && !types.includes(String(item.kind).toLowerCase()))) continue;
-          seen.add(eventKey);
+        const keyOf = (item) => JSON.stringify([project.id, item.time, item.kind, item.summary, item.deploymentId]);
+        // Newest first. Older pages are read only while a whole page is new: a burst, or a --since-id replay.
+        const fresh = [];
+        let cursor;
+        do {
+          const page = await nest.getChanges(project.id, { limit: 100, ...(cursor ? { cursor } : {}) });
+          const items = page.items ?? [];
+          const unseen = items.filter((item) => !(Date.parse(item.time) <= sinceMs) && !seen.has(keyOf(item)));
+          fresh.push(...unseen);
+          cursor = unseen.length === items.length && (since || !first) ? page.nextCursor : null;
+        } while (cursor);
+        for (const item of fresh.reverse()) {
+          seen.add(keyOf(item));
+          if (types.length > 0 && !types.includes(String(item.kind).toLowerCase())) continue;
           const safe = kit.redactSecrets({ project: project.slug, ...item }, flags.showSecrets);
           out(flags.json ? kit.json(safe) : `${kit.clean(`${safe.time} ${safe.kind} ${safe.summary}`)}\n`);
         }
-        if (page.nextCursor) cursors.set(project.id, page.nextCursor);
       }
       await deps.sleep(deps.pollMs ?? 1000);
     }
@@ -291,12 +313,10 @@ export const runners = {
 
   async auditList(nest, _args, flags, out, deps, _fail, kit) {
     const limit = positiveInteger(flags.limit, "limit", 50, undefined, kit);
-    const query = {
-      ...(flags.deployment ? { deployment: flags.deployment } : {}),
-      ...(flags.action ? { action: flags.action } : {}),
-      limit,
-    };
-    const data = await readPages((cursor) => nest.getAuditLog({ ...query, ...(cursor ? { cursor } : {}) }), flags.cursor, Boolean(flags.all));
-    return kit.printData(data, flags, deps, out, (visible) => auditTable(visible, kit));
+    const data = await readPages((cursor) => nest.getAuditLog({ limit, ...(cursor ? { cursor } : {}) }), flags.cursor, Boolean(flags.all));
+    const note = (flags.deployment || flags.action) && getNextCursor(data)
+      ? "Only the entries read so far were filtered; pass --all to search the rest.\n"
+      : "";
+    return kit.printData(filterAudit(data, flags), flags, deps, out, (visible) => auditTable(visible, kit) + note);
   },
 };

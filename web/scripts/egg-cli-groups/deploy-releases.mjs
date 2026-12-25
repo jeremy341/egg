@@ -15,8 +15,7 @@ export const commands = [
   {
     name: "deploy image set",
     args: ["id", "image"],
-    options: ["wait", "timeout"],
-    description: "Set the image used by an image-based deployment.",
+    description: "Save the image reference of an image-based project. Egg cannot deploy it yet.",
     runner: "deployImageSet",
   },
   {
@@ -52,14 +51,9 @@ export const runners = {
   },
 
   async deployImageSet(nest, [id, image], flags, out, deps, _fail, kit) {
-    const result = await nest.updateDeploymentImage(id, { image });
-    if (flags.wait) {
-      const deployment = await waitForDeployment(nest, result.deployment, flags, deps, kit);
-      return kit.printData({ deployment }, flags, deps, out, (visible) =>
-        `Image update for ${visible.deployment.id} completed in state ${visible.deployment.state}.\n`);
-    }
-    return kit.printData(result, flags, deps, out, (visible) =>
-      `Updated image for deployment ${visible.deployment.id}.\n`);
+    const data = await nest.updateDeploymentImage(id, { imageRef: image });
+    return kit.printData(data, flags, deps, out, (visible) =>
+      `Saved the image for ${kit.clean(visible.project.slug)}. Egg cannot deploy prebuilt images yet, so nothing was queued.\n`);
   },
 
   async deployHistory(nest, [id], flags, out, deps, _fail, kit) {

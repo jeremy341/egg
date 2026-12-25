@@ -91,7 +91,7 @@ export const runners = {
     if (!project) throw new kit.Failure(`No project with the slug or id "${slug}".`);
     if (flags.confirm !== project.name) throw new kit.UsageError(`Pass --confirm with the exact project name: ${project.name}`);
 
-    const data = await nest.deleteProject(project.id, { removeFromServer: true });
+    const data = await nest.deleteProject(project.id, flags.confirm, { removeFromServer: true });
     return kit.printData(data, flags, deps, out, () => `Deleted project ${project.slug} and its server resources.\n`);
   },
 };

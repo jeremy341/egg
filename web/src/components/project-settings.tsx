@@ -6,7 +6,7 @@ import Link from "next/link";
 import { CaretRightIcon, PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
 import { Swap } from "@/components/motion/swap";
-import { BitbucketWebhookCard } from "@/components/bitbucket-webhook-card";
+import { PushWebhookCard } from "@/components/push-webhook-card";
 import { GitConnectionCard, hasGitConnection } from "@/components/git-connection-card";
 import { GithubBuildCard } from "@/components/github-build-card";
 import { HomepageFeedCard } from "@/components/homepage-feed-card";
@@ -206,7 +206,7 @@ export function ProjectSettings({
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const githubPush = project.repoUrl.startsWith("https://github.com/") && project.repo !== null;
-  const pushDeploys = githubPush || project.bitbucketWebhook?.configured === true;
+  const pushDeploys = githubPush || project.pushWebhook?.configured === true;
   // The webhook card switches push deploys on and off, so a later save must not undo it.
   const [savedAutoDeploy, setSavedAutoDeploy] = useState(project.autoDeploy);
   if (savedAutoDeploy !== project.autoDeploy) {
@@ -447,7 +447,7 @@ export function ProjectSettings({
                 />
                 Deploy automatically on push
               </label>
-              {!pushDeploys && <p className="text-label text-muted-foreground sm:col-span-2">{project.bitbucketWebhook ? "Set up the Bitbucket push webhook below to deploy automatically." : "Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook."}</p>}
+              {!pushDeploys && <p className="text-label text-muted-foreground sm:col-span-2">{project.pushWebhook ? "Set up the push webhook below to deploy automatically." : "Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook."}</p>}
 
               <SettingsGroup
                 title="Build and run settings"
@@ -585,7 +585,7 @@ export function ProjectSettings({
 
           <GithubBuildCard project={project} />
           {hasGitConnection(project) ? <GitConnectionCard project={project} /> : null}
-          {project.bitbucketWebhook && project.deploymentMode !== "image" ? <BitbucketWebhookCard project={project} /> : null}
+          {project.pushWebhook && project.deploymentMode !== "image" && project.repo ? <PushWebhookCard project={project} /> : null}
           </Section>
 
           <Section id="section-env" title="Environment">

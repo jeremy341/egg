@@ -978,7 +978,7 @@ const COMMAND_RUNNERS = {
     if (flags.confirm !== found.slug) {
       throw new UsageError(`Deleting a project is permanent. Type its slug to confirm: egg projects delete ${found.slug} --confirm ${found.slug}`);
     }
-    const data = await nest.deleteProject(found.id, { removeFromServer: Boolean(flags.removeFromServer) });
+    const data = await nest.deleteProject(found.id, found.name, { removeFromServer: Boolean(flags.removeFromServer) });
     if (flags.json) return out(json(data));
     out(
       [
@@ -1434,13 +1434,15 @@ const COMMAND_RUNNERS = {
   },
 
   async "hook rotate"(nest, [slug], flags, out) {
-    const data = await nest.rotateDeployHook(await projectId(nest, slug));
+    const found = await findProject(nest, slug);
+    const data = await nest.rotateDeployHook(found.id, found.name);
     if (flags.json) return out(json(data));
     out(`New deploy hook for ${clean(slug)} (shown only now):\n${clean(data.hook.url)}\n`);
   },
 
   async "hook revoke"(nest, [slug], flags, out) {
-    const data = await nest.revokeDeployHook(await projectId(nest, slug));
+    const found = await findProject(nest, slug);
+    const data = await nest.revokeDeployHook(found.id, found.name);
     if (flags.json) return out(json(data));
     out(`Revoked the deploy hook for ${clean(slug)}.\n`);
   },
@@ -1874,7 +1876,7 @@ const COMMAND_RUNNERS = {
     if (flags.confirm !== project.slug) {
       throw new UsageError(`Deleting a service is permanent. Type its slug to confirm: egg services delete ${project.slug} --confirm ${project.slug}`);
     }
-    const data = await nest.deleteProject(project.id, { removeFromServer: Boolean(flags.removeFromServer) });
+    const data = await nest.deleteProject(project.id, project.name, { removeFromServer: Boolean(flags.removeFromServer) });
     if (flags.json) return out(json(data));
     out([
       `Deleted service ${clean(project.slug)}. Its deployments, logs, environment variables and settings are gone.`,

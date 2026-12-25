@@ -25,14 +25,16 @@ export const commands = [
   {
     name: "github contents",
     args: ["owner/repo", "path"],
-    options: ["branch"],
+    options: ["installation", "branch"],
+    required: ["installation"],
     description: "List files and directories at a repository path.",
     runner: "githubContents",
   },
   {
     name: "github dockerfile-info",
     args: ["owner/repo", "dockerfile-path"],
-    options: ["branch"],
+    options: ["installation", "branch"],
+    required: ["installation"],
     description: "Summarize build metadata from a repository Dockerfile.",
     runner: "githubDockerfileInfo",
   },
@@ -114,6 +116,11 @@ function dockerfileMetadata(text, repo, path, branch) {
   };
 }
 
+function readContents(nest, repo, path, flags, kit) {
+  const installation = positiveIntegerFlag(flags.installation, "installation", kit);
+  return nest.getRepoContents({ installation, repo, path, ref: flags.branch });
+}
+
 export const runners = {
   async githubStatus(nest, _args, flags, out, deps, _fail, kit) {
     const data = await nest.getGithubStatus();
@@ -131,12 +138,12 @@ export const runners = {
   },
 
   async githubContents(nest, [repo, path], flags, out, deps, _fail, kit) {
-    const data = await nest.getRepoContents({ repo, path, branch: flags.branch });
+    const data = await readContents(nest, repo, path, flags, kit);
     return kit.printData(data, flags, deps, out, kit.json);
   },
 
   async githubDockerfileInfo(nest, [repo, path], flags, out, deps, _fail, kit) {
-    const response = await nest.getRepoContents({ repo, path, branch: flags.branch });
+    const response = await readContents(nest, repo, path, flags, kit);
     const content = dockerfileText(response);
     if (content === null) throw new kit.Failure("The GitHub contents response did not include Dockerfile text.");
 

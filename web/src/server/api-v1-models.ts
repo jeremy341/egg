@@ -26,7 +26,7 @@ const iso = z.string().describe("ISO 8601 time, UTC.");
  */
 const LIST_CURSOR_PREFIX = "v1:";
 
-/** Name the last row of a page by its identity, never by its offset. */
+/** Name a place in a list by the identity of its rows, never by an offset. */
 export function encodeListCursor(key: string): string {
   return LIST_CURSOR_PREFIX + Buffer.from(key, "utf8").toString("base64url");
 }
@@ -35,9 +35,9 @@ export function encodeListCursor(key: string): string {
 export function decodeListCursor(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw.startsWith(LIST_CURSOR_PREFIX)) return null;
   const encoded = raw.slice(LIST_CURSOR_PREFIX.length);
-  if (!encoded || encoded.length > 300 || !/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
+  if (!encoded || encoded.length > 600 || !/^[A-Za-z0-9_-]+$/.test(encoded)) return null;
   const key = Buffer.from(encoded, "base64url").toString("utf8");
-  if (!key || key.length > 200 || encodeListCursor(key) !== raw) return null;
+  if (!key || key.length > 400 || encodeListCursor(key) !== raw) return null;
   return key;
 }
 
@@ -46,9 +46,10 @@ export type ListPage<T> = { items: T[]; total: number; nextCursor: string | null
 
 /**
  * One page of rows that are already in a stable order. The cursor names the
- * last row of the previous page by its identity, so inserting or removing rows
- * before it cannot shift what comes next: no row is repeated or skipped.
- * `keyOf` must be unique within the list.
+ * last row of the previous page and the row after it by their identity, so
+ * inserting or removing rows cannot shift what comes next: no row is repeated or
+ * skipped, even when the last row shown is the one removed.
+ * `keyOf` must be unique within the list and hold no line break.
  */
 export function paginateList<T>(
   rows: T[],
@@ -59,16 +60,17 @@ export function paginateList<T>(
   if (options.cursor && key === null) throw new HttpError(400, "That cursor is not valid.", "bad_cursor");
   let start = 0;
   if (key !== null) {
-    const at = rows.findIndex((row) => keyOf(row) === key);
-    if (at < 0) throw new HttpError(400, "That cursor is not valid.", "bad_cursor");
-    start = at + 1;
+    const [last, next] = key.split("\n");
+    const at = rows.findIndex((row) => keyOf(row) === last);
+    start = at >= 0 ? at + 1 : rows.findIndex((row) => keyOf(row) === next);
+    if (start < 0) throw new HttpError(400, "That cursor is not valid.", "bad_cursor");
   }
-  const items = rows.slice(start, start + options.limit);
-  const last = items[items.length - 1];
+  const end = start + options.limit;
+  const items = rows.slice(start, end);
   return {
     items,
     total: rows.length,
-    nextCursor: start + options.limit < rows.length && last ? encodeListCursor(keyOf(last)) : null,
+    nextCursor: end < rows.length ? encodeListCursor(`${keyOf(rows[end - 1])}\n${keyOf(rows[end])}`) : null,
   };
 }
 

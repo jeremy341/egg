@@ -251,10 +251,11 @@ export const WORKLOAD_KINDS = ["web", "worker"] as const;
 export const DEPLOYMENT_MODES = ["native", "dockerfile", "compose", "image"] as const;
 
 /**
- * How a new release replaces the running one. "rolling" (the default) starts the new copy before the
- * old one stops; "recreate" stops first; "blue_green" brings the new copy up beside the old one and
- * switches once it is healthy. An app whose containers mount a volume must use "recreate", because
- * two copies must never share a volume at once.
+ * How a new release should replace the running one. "rolling" (the default) is to start the new copy
+ * before the old one stops; "recreate" to stop first; "blue_green" to bring the new copy up beside the
+ * old one and switch once it is healthy. Deploys do not read this yet, so all three behave the same.
+ * An app whose containers mount a volume must use "recreate", because two copies must never share a
+ * volume at once.
  */
 export const DEPLOY_STRATEGIES = ["rolling", "recreate", "blue_green"] as const;
 export type DeployStrategy = (typeof DEPLOY_STRATEGIES)[number];

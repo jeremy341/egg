@@ -12,7 +12,7 @@ import { parseWatchPaths } from "@/server/github/watch-paths";
 import { notifySummary } from "@/server/notify";
 import { getReadableProject } from "@/server/projects";
 import { projectReadableBy } from "@/server/project-roles";
-import { bitbucketWebhookUrl } from "@/server/providers/bitbucket-webhook";
+import { projectPushWebhook } from "@/server/providers/project-webhook";
 import { RIGHT_SIZE_WINDOW_DAYS, suggestRightSize, type RightSize } from "@/server/right-size";
 import { parseStoredCheck } from "@/server/deploy-regression";
 import { statusUrl } from "@/server/status-page";
@@ -73,8 +73,8 @@ export type ProjectView = {
   /** True when a deploy hook exists. The URL is only ever shown when it is created. */
   hookActive: boolean;
   hookCreatedAt: string | null;
-  /** Only on projects that deploy from Bitbucket: the push webhook's address, and whether its secret is set. */
-  bitbucketWebhook?: { url: string; configured: boolean };
+  /** Only on projects whose Git host has a push webhook: its address, and whether its secret is set. */
+  pushWebhook?: ReturnType<typeof projectPushWebhook>;
   notify: { kind: "discord" | "slack"; on: "all" | "failures" } | null;
   serverId: string;
   nestUsername: string;
@@ -239,7 +239,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       buildLocation: p.buildLocation,
       hookActive: Boolean(p.hookHash),
       hookCreatedAt: p.hookCreatedAt ? p.hookCreatedAt.toISOString() : null,
-      ...(p.sourceProvider === "bitbucket" ? { bitbucketWebhook: { url: bitbucketWebhookUrl(p.id), configured: Boolean(p.providerWebhookSecretEnc) } } : {}),
+      pushWebhook: projectPushWebhook(p),
       notify: notifySummary(p),
       serverId: p.serverId,
       nestUsername: nest,

@@ -133,6 +133,8 @@ export function normalizePushPayload(headers: Headers, rawPayload: unknown): Pus
   const commitResult = normalizeCommits(payload.commits);
   if (!commitResult.valid) return { handled: false, note: "invalid push payload" };
   const rawCommits = Array.isArray(payload.commits) ? payload.commits : [];
+  // GitLab, Gitea and Forgejo list only some commits of a large push, so its changed paths are unknown.
+  const cutShort = Number(payload.total_commits_count ?? payload.total_commits) > rawCommits.length;
   const headCommit = recordOf(payload.head_commit) ?? recordOf(rawCommits[rawCommits.length - 1]);
   const message = boundedString(headCommit?.message, MAX_MESSAGE_CHARS);
   const author = authorFrom(payload, headCommit);
@@ -147,7 +149,7 @@ export function normalizePushPayload(headers: Headers, rawPayload: unknown): Pus
       deleted: payload.deleted === true,
       commitMessage: message.value?.split(/\r?\n/, 1)[0]?.slice(0, 300) ?? null,
       author: author.author,
-      commits: commitResult.commits,
+      commits: cutShort ? undefined : commitResult.commits,
     },
   };
 }

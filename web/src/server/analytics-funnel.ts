@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { getFeatures, type FunnelStep } from "@/server/analytics-config";
-import { sinceDay } from "@/server/analytics-events";
+import { lastDays } from "@/server/analytics-events";
 import { getDb, schema } from "@/server/db";
 import { getReadableProject } from "@/server/projects";
 import { MIN_SAMPLE } from "@/server/stats";
@@ -16,9 +16,6 @@ import { MIN_SAMPLE } from "@/server/stats";
  */
 
 export type FunnelEvent = { visitor: string; kind: FunnelStep["kind"]; value: string; at: number };
-
-/** Raw rows loaded per query, the bound `analytics-flow.ts` uses for its own load. */
-const MAX_ROW_LOAD = 50_000;
 
 /**
  * Visitors who reached each step. Each visitor's events are walked in time
@@ -111,46 +108,48 @@ export async function funnelSummary(userId: string, projectId: string, days = 30
   if (!funnel) return summariseFunnel([], [], days);
 
   const db = await getDb();
-  const from = sinceDay(days, now);
-  const events: FunnelEvent[] = [];
-
   const paths = [...new Set(steps.filter((s) => s.kind === "page").map((s) => s.value))];
-  if (paths.length) {
-    const rows = await db
-      .select({ visitor: schema.pageviews.visitor, path: schema.pageviews.path, at: schema.pageviews.at })
-      .from(schema.pageviews)
-      .where(
-        and(
-          eq(schema.pageviews.projectId, project.id),
-          gte(schema.pageviews.at, new Date(`${from}T00:00:00Z`)),
-          inArray(schema.pageviews.path, paths)
-        )
-      )
-      .orderBy(desc(schema.pageviews.at))
-      .limit(MAX_ROW_LOAD);
-    for (const r of rows) events.push({ visitor: r.visitor, kind: "page", value: r.path, at: r.at.getTime() });
-  }
-
   const names = [...new Set(steps.filter((s) => s.kind === "track").map((s) => s.value))];
-  if (names.length) {
-    const rows = await db
-      .select({ visitor: schema.analyticsEvents.visitor, label: schema.analyticsEvents.label, at: schema.analyticsEvents.at })
-      .from(schema.analyticsEvents)
-      .where(
-        and(
-          eq(schema.analyticsEvents.projectId, project.id),
-          eq(schema.analyticsEvents.kind, "goal"),
-          gte(schema.analyticsEvents.day, from),
-          inArray(schema.analyticsEvents.label, names),
-          sql`${schema.analyticsEvents.visitor} is not null`
-        )
-      )
-      .orderBy(desc(schema.analyticsEvents.at))
-      .limit(MAX_ROW_LOAD);
-    for (const r of rows) {
-      if (r.visitor && r.label && r.at) events.push({ visitor: r.visitor, kind: "track", value: r.label, at: r.at.getTime() });
+  const reached = steps.map(() => 0);
+
+  // A visitor hash lasts one UTC day, so each day can be counted on its own. That
+  // keeps only one day's rows in memory, without cutting any of the window off.
+  for (const day of lastDays(days, now)) {
+    const events: FunnelEvent[] = [];
+    if (paths.length) {
+      const start = new Date(`${day}T00:00:00Z`);
+      const rows = await db
+        .select({ visitor: schema.pageviews.visitor, path: schema.pageviews.path, at: schema.pageviews.at })
+        .from(schema.pageviews)
+        .where(
+          and(
+            eq(schema.pageviews.projectId, project.id),
+            gte(schema.pageviews.at, start),
+            lt(schema.pageviews.at, new Date(start.getTime() + 86_400_000)),
+            inArray(schema.pageviews.path, paths)
+          )
+        );
+      for (const r of rows) events.push({ visitor: r.visitor, kind: "page", value: r.path, at: r.at.getTime() });
     }
+    if (names.length) {
+      const rows = await db
+        .select({ visitor: schema.analyticsEvents.visitor, label: schema.analyticsEvents.label, at: schema.analyticsEvents.at })
+        .from(schema.analyticsEvents)
+        .where(
+          and(
+            eq(schema.analyticsEvents.projectId, project.id),
+            eq(schema.analyticsEvents.kind, "goal"),
+            eq(schema.analyticsEvents.day, day),
+            inArray(schema.analyticsEvents.label, names),
+            sql`${schema.analyticsEvents.visitor} is not null`
+          )
+        );
+      for (const r of rows) {
+        if (r.visitor && r.label && r.at) events.push({ visitor: r.visitor, kind: "track", value: r.label, at: r.at.getTime() });
+      }
+    }
+    countFunnel(steps, events).forEach((visitors, i) => { reached[i] += visitors; });
   }
 
-  return summariseFunnel(steps, countFunnel(steps, events), days);
+  return summariseFunnel(steps, reached, days);
 }

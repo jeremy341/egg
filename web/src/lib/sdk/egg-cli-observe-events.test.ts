@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_observe_test_token123";
 const URL_BASE = "https://egg.example.com";
@@ -107,29 +108,50 @@ describe("observe-events CLI commands", () => {
     expect(JSON.parse(r.out).items[0].id).toBe(1);
   });
 
-  it("starts an organization event tail from the supplied cursor", async () => {
-    const r = await egg(["events", "tail", "--types", "deployments", "--since-id", "cursor-a"], {
+  // A change feed's nextCursor points to older entries, so a tail that keeps it walks into the past.
+  it("tails the newest entries, replaying only what is newer than --since-id", async () => {
+    const at = (second: number) => ({ time: new Date(second * 1000).toISOString(), kind: "deployments", actor: "sam", summary: `event ${second}` });
+    const answers = [
+      { items: [at(3), at(2), at(1)], nextCursor: "1000.1" },
+      // More new entries than one page holds: the tail reads on until it meets one it has shown.
+      { items: [at(6), at(5)], nextCursor: "5000.5" },
+      { items: [at(4), at(3)], nextCursor: "3000.3" },
+    ];
+    const r = await egg(["events", "tail", "--types", "deployments", "--since-id", "1000.1"], {
       "GET /api/v1/projects": reply(200, { projects: [{ id: "p_1", slug: "app" }] }),
-      "GET /api/v1/projects/p_1/changes": reply(503, { error: { code: "unavailable", message: "temporary" } }),
+      "GET /api/v1/projects/p_1/changes": () => {
+        const next = answers.shift();
+        return next ? reply(200, next) : reply(503, { error: { code: "unavailable", message: "temporary" } });
+      },
     });
     expect(r.code).toBe(7);
-    expect(r.calls.map((call) => call.path)).toEqual(["/api/v1/projects", "/api/v1/projects/p_1/changes"]);
-    expect(new URLSearchParams(r.calls[1].search).get("cursor")).toBe("cursor-a");
+    expect(r.out.match(/event \d/g)).toEqual(["event 2", "event 3", "event 4", "event 5", "event 6"]);
+    expect(r.calls.slice(1).map((call) => new URLSearchParams(call.search).get("cursor"))).toEqual([null, null, "5000.5", null]);
+
+    const unknown = await egg(["events", "tail", "--since-id", "evt_1"]);
+    expect(unknown.code).toBe(2);
   });
 
-  it("filters audit events and reads successive pages with --all", async () => {
-    const r = await egg(["audit", "list", "--deployment", "dep_1", "--action", "deploy", "--limit", "2", "--all", "--json"], {
-      "GET /api/v1/audit-log": ({ url }) =>
-        url.searchParams.get("cursor") === "next"
-          ? reply(200, { items: [{ id: "a2", action: "deploy", actor: "sam" }], nextCursor: null })
-          : reply(200, { items: [{ id: "a1", action: "deploy", actor: "sam" }], nextCursor: "next" }),
-    });
+  // The audit endpoint takes neither filter, so the CLI applies them to the pages it reads.
+  it("filters audit entries itself, across every page with --all", async () => {
+    const entry = (id: number, action: string, targetId: string) => ({ id, action, targetId, meta: {}, at: "2026-01-02T03:04:05.000Z" });
+    const page = (entries: ReturnType<typeof entry>[], nextCursor: string | null) => reply(200, { entries, items: entries, nextCursor, total: 4 });
+    const table = {
+      "GET /api/v1/audit-log": ({ url }: { url: URL }) =>
+        url.searchParams.get("cursor") === "1000.2"
+          ? page([entry(3, "deploy.trigger", "dep_1"), entry(4, "deploy.trigger", "dep_2")], null)
+          : page([entry(1, "deploy.trigger", "dep_1"), entry(2, "env.set", "dep_1")], "1000.2"),
+    };
+    const filters = ["--deployment", "dep_1", "--action", "deploy.trigger"];
+    const r = await egg(["audit", "list", ...filters, "--limit", "2", "--all", "--json"], table);
     expect(r.code).toBe(0);
-    expect(r.calls).toHaveLength(2);
-    expect(new URLSearchParams(r.calls[0].search).get("deployment")).toBe("dep_1");
-    expect(new URLSearchParams(r.calls[0].search).get("action")).toBe("deploy");
-    expect(new URLSearchParams(r.calls[1].search).get("cursor")).toBe("next");
-    expect(JSON.parse(r.out).items.map((item: { id: string }) => item.id)).toEqual(["a1", "a2"]);
+    expect(r.calls.map((call) => refusal(call))).toEqual([null, null]);
+    const printed = JSON.parse(r.out) as Record<"items" | "entries", { id: number }[]>;
+    expect(printed.items.map((item) => item.id)).toEqual([1, 3]);
+    expect(printed.entries.map((item) => item.id)).toEqual([1, 3]);
+
+    const onePage = await egg(["audit", "list", ...filters], table);
+    expect(onePage.out).toContain("--all");
   });
 
   it("rejects a log tail outside the documented limit as a usage error", async () => {

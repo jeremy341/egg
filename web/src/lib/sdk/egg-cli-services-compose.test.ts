@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_services_compose_test_token";
 const ENV = { EGG_TOKEN: TOKEN, EGG_URL: "https://egg.example.com" };
@@ -96,7 +97,8 @@ describe("Egg Compose CLI", () => {
     expect(deleted.code).toBe(0);
     expect(deleted.calls).toMatchObject([
       { method: "GET", path: "/api/v1/compose-stacks/stk_1" },
-      { method: "DELETE", path: "/api/v1/projects/stk_1", search: "?removeFromServer=true" },
+      { method: "DELETE", path: "/api/v1/projects/stk_1", search: "?removeFromServer=true", body: { confirmName: "Store" } },
     ]);
+    expect(refusal(deleted.calls[1])).toBeNull();
   });
 });

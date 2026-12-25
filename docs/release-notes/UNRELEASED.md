@@ -7,6 +7,7 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 ## Headlines
 
 - **Bitbucket Cloud as a Git source**, with its own signed push webhook for deploy on push. Tested against a mocked Bitbucket API only.
+- **Deploy on push for GitLab, Forgejo and Codeberg.** These projects have the same kind of per-project webhook as Bitbucket. Before, their automatic deploy switch could not be turned on. Tested against sample payloads only.
 - **Private Git submodules.** A deploy now fetches submodules on the repository's own host with the project's credential. A project with a connection fails to deploy when such a submodule cannot be read; before, its folder was left empty.
 - **Self-hosting without Hack Club.** Sign-in can use OIDC or a local password. A first-admin claim and host-neutral labels support installs that do not use Hack Club accounts.
 - **Email-code and one-time login links** for sign-in, with guessing limits on email codes.

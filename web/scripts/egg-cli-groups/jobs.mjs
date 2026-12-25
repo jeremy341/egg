@@ -199,7 +199,7 @@ export const runners = {
   async jobDelete(nest, [slug, jobId], flags, out, deps, _fail, kit) {
     const projectId = await resolveProjectId(nest, slug, kit);
     await confirmJobName(nest, projectId, jobId, flags.confirm, kit);
-    const data = await nest.deleteJob(projectId, jobId);
+    const data = await nest.deleteJob(projectId, jobId, flags.confirm);
     return printData(kit, data, flags, deps, out, () => `Deleted scheduled job ${jobId}.\n`);
   },
 
@@ -216,7 +216,7 @@ export const runners = {
     rejectUnsupported(flags, ["allow-concurrent", "wait", "timeout"], kit);
     const projectId = await resolveProjectId(nest, slug, kit);
     await confirmJobName(nest, projectId, jobId, flags.confirm, kit);
-    const data = await nest.runJob(projectId, jobId);
+    const data = await nest.runJob(projectId, jobId, flags.confirm);
     return printData(kit, data, flags, deps, out, (visible) =>
       visible.started ? `Started scheduled job ${jobId}.\n` : `Scheduled job ${jobId} was not started.\n`);
   },

@@ -166,15 +166,15 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
           ],
           [
             <C key="k151">PATCH /api/v1/deployments/{"{deploymentId}"}/image</C>,
-            "The image reference for an image-mode project. Set it, or clear it.",
+            "The image reference for an image-mode project. Set it, or clear it. Egg cannot deploy prebuilt images yet.",
           ],
           [
             <C key="k155">PATCH /api/v1/deployments/{"{deploymentId}"}/pull-policy</C>,
-            "When Docker pulls the image. Applies only to image-mode projects.",
+            "When Docker should pull an image-mode project's image. Saved only: Egg cannot deploy prebuilt images yet.",
           ],
           [
             <C key="k159">PATCH /api/v1/deployments/{"{deploymentId}"}/strategy</C>,
-            "The deployment strategy. Compose projects with persistent volumes may need a recreate.",
+            "The deployment strategy. Saved only: every strategy deploys the same way for now. Compose projects with persistent volumes must use recreate.",
           ],
         ]}
       />

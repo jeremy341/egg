@@ -177,6 +177,7 @@ export const DOCS_NAV: DocsGroup[] = [
         subsections: [
           { id: "hooks-deploy-url", title: "The deploy hook URL" },
           { id: "hooks-push-webhooks", title: "Push webhooks from other Git hosts" },
+          { id: "hooks-signed", title: "GitLab, Forgejo and Codeberg push webhooks" },
           { id: "hooks-bitbucket", title: "Bitbucket push webhooks" },
           { id: "hooks-reference", title: "Limits, errors and example" },
         ],

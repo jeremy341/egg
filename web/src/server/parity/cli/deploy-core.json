@@ -81,7 +81,7 @@
     "egg": "deploy delete",
     "endpoint": "delete_deployment",
     "orchardTool": "delete_deployment",
-    "reason": "Egg exposes the deployment's project slug but not a separate deployment name, so exact-name confirmation is limited to the project slug.",
+    "reason": "Egg has no separate deployment resource: this deletes the deployment's project, confirmed by the project name, and leaves the app running on the server.",
     "spec": {
       "summary": "Permanently remove a deployment and its associated runtime resources.",
       "args": ["id"],

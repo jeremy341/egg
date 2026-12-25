@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_deploy_config_test_token";
 const URL_BASE = "https://egg.example.com";
@@ -120,15 +121,21 @@ describe("deploy-config CLI commands", () => {
       "DELETE /api/v1/projects/dep_1/env/TOKEN": reply(200, { deleted: [{ key: "TOKEN", target: "all" }] }),
     });
     expect(removed.code).toBe(0);
-    expect(removed.calls).toMatchObject([{ method: "DELETE", path: "/api/v1/projects/dep_1/env/TOKEN" }]);
+    expect(removed.calls).toMatchObject([{ method: "DELETE", path: "/api/v1/projects/dep_1/env/TOKEN", body: { confirmName: "TOKEN" } }]);
+    expect(refusal(removed.calls[0])).toBeNull();
   });
 
-  it("sets deployment resource requests using the supplied values", async () => {
+  it("sends CPU millicores and memory as the percent and MB limits the API takes", async () => {
     const r = await egg(["deploy", "resources", "set", "dep_1", "--cpu", "500", "--memory", "1Gi"], {
-      "PATCH /api/v1/deployments/dep_1/resources": reply(200, { cpu: 500, memory: 1_073_741_824 }),
+      "PATCH /api/v1/deployments/dep_1/resources": reply(200, { action: "scale", deploymentId: "dep_1", output: "" }),
     });
     expect(r.code).toBe(0);
-    expect(r.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/resources", body: { cpu: 500, memory: 1_073_741_824 } }]);
+    expect(r.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/resources", body: { cpuPercent: 50, memoryMb: 1024 } }]);
+    expect(refusal(r.calls[0])).toBeNull();
+
+    const odd = await egg(["deploy", "resources", "set", "dep_1", "--cpu", "5"]);
+    expect(odd.code).toBe(2);
+    expect(odd.calls).toHaveLength(0);
   });
 
   it("shows configured deployment volume mounts", async () => {
@@ -154,53 +161,33 @@ describe("deploy-config CLI commands", () => {
     expect(wrong.code).toBe(2);
     expect(wrong.calls).toHaveLength(2);
 
-    const replaced = await egg(["deploy", "volumes", "set", "dep_1", "--volume", "/data=1Gi", "--confirm-deployment", "My app"], {
+    const refused = await egg(["deploy", "volumes", "set", "dep_1", "--volume", "/data=1Gi", "--confirm-deployment", "My app"], {
       "GET /api/v1/deployments/dep_1": reply(200, { deployment: { id: "dep_1", projectId: "p_1" } }),
       "GET /api/v1/projects/p_1": reply(200, { project: { id: "p_1", name: "My app" } }),
-      "PATCH /api/v1/deployments/dep_1/volumes": reply(200, { volumes: [{ mountPath: "/data", size: "1Gi" }] }),
+      "PATCH /api/v1/deployments/dep_1/volumes": reply(501, { error: { code: "not_supported", message: "Volume mounts must be changed in the project's Compose file." } }),
     });
-    expect(replaced.code).toBe(0);
-    expect(replaced.calls).toMatchObject([
-      { method: "GET", path: "/api/v1/deployments/dep_1" },
-      { method: "GET", path: "/api/v1/projects/p_1" },
-      { method: "PATCH", path: "/api/v1/deployments/dep_1/volumes", body: { volumes: [{ mountPath: "/data", size: "1Gi" }] } },
-    ]);
-  });
-
-  it("removes every volume when replacing the list with no volume flags", async () => {
-    const r = await egg(["deploy", "volumes", "set", "dep_1", "--confirm-deployment", "My app"], {
-      "GET /api/v1/deployments/dep_1": reply(200, { deployment: { id: "dep_1", projectId: "p_1" } }),
-      "GET /api/v1/projects/p_1": reply(200, { project: { id: "p_1", name: "My app" } }),
-      "PATCH /api/v1/deployments/dep_1/volumes": reply(200, { volumes: [] }),
-    });
-    expect(r.code).toBe(0);
-    expect(r.calls[r.calls.length - 1]).toMatchObject({
-      method: "PATCH",
-      path: "/api/v1/deployments/dep_1/volumes",
-      body: { volumes: [] },
-    });
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain("Compose file");
+    expect(refused.calls[2]).toMatchObject({ method: "PATCH", path: "/api/v1/deployments/dep_1/volumes", body: { volumes: ["/data=1Gi"] } });
+    expect(refusal(refused.calls[2])).toBeNull();
   });
 
   it("maps deployment option flags to resource, strategy, health and build requests", async () => {
-    const root = await egg(["deploy", "build-root", "set", "dep_1", "on", "--depot", "--persistent-cache"], {
-      "PATCH /api/v1/deployments/dep_1/build-config": reply(200, { mode: "on", depot: true, persistentCache: true }),
-    });
-    expect(root.code).toBe(0);
-    expect(root.calls).toMatchObject([
-      { method: "PATCH", path: "/api/v1/deployments/dep_1/build-config", body: { mode: "on", depot: true, persistentCache: true } },
-    ]);
-
-    const strategy = await egg(["deploy", "strategy", "set", "dep_1", "--type", "rolling"], {
-      "PATCH /api/v1/deployments/dep_1/strategy": reply(200, { type: "rolling" }),
+    const strategy = await egg(["deploy", "strategy", "set", "dep_1", "--type", "blue-green"], {
+      "PATCH /api/v1/deployments/dep_1/strategy": reply(200, { project: {} }),
     });
     expect(strategy.code).toBe(0);
-    expect(strategy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/strategy", body: { type: "rolling" } }]);
+    expect(strategy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/strategy", body: { deployStrategy: "blue_green" } }]);
+    expect(refusal(strategy.calls[0])).toBeNull();
 
-    const pullPolicy = await egg(["deploy", "pull-policy", "set", "dep_1", "--policy", "always"], {
-      "PATCH /api/v1/deployments/dep_1/pull-policy": reply(200, { policy: "always" }),
-    });
-    expect(pullPolicy.code).toBe(0);
-    expect(pullPolicy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/pull-policy", body: { policy: "always" } }]);
+    for (const [policy, sent] of [["cached", "cached"], ["if-not-present", "auto"]]) {
+      const pullPolicy = await egg(["deploy", "pull-policy", "set", "dep_1", "--policy", policy], {
+        "PATCH /api/v1/deployments/dep_1/pull-policy": reply(200, { project: {} }),
+      });
+      expect(pullPolicy.code).toBe(0);
+      expect(pullPolicy.calls).toMatchObject([{ method: "PATCH", path: "/api/v1/deployments/dep_1/pull-policy", body: { pullPolicy: sent } }]);
+      expect(refusal(pullPolicy.calls[0])).toBeNull();
+    }
 
     const health = await egg(["deploy", "health-check", "set", "dep_1", "--path", "/health"], {
       "PATCH /api/v1/deployments/dep_1/health-check": reply(200, { project: {} }),

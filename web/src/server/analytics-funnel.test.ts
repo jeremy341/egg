@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { countFunnel, funnelSummary, summariseFunnel, type FunnelEvent } from "@/server/analytics-funnel";
 import { enableAnalytics, recordPageview } from "@/server/analytics";
@@ -183,6 +184,22 @@ describe("funnel collection and summary", () => {
     expect(s.steps.map((x) => x.visitors)).toEqual([4, 2, 1]);
     expect(s.enough).toBe(false);
     expect(s.steps.map((x) => x.dropPercent)).toEqual([null, null, null]);
+  });
+
+  it("still counts the oldest day when the window holds more than 50,000 rows", async () => {
+    const db = await getDb();
+    const first = new Date("2026-11-01T10:00:00Z").getTime();
+    await db.insert(schema.pageviews).values([
+      { projectId, visitor: "early", path: "/pricing", at: new Date(first) },
+      { projectId, visitor: "early", path: "/welcome", at: new Date(first + 2000) },
+    ]);
+    await db.insert(schema.analyticsEvents).values({ projectId, visitor: "early", kind: "goal", label: "signup", day: "2026-11-01", at: new Date(first + 1000) });
+    await db.run(sql`with recursive n(i) as (select 1 union all select i + 1 from n where i < 50000)
+      insert into pageviews (project_id, at, path, visitor) select ${projectId}, ${Date.parse("2026-11-05T00:00:00Z")} + i, '/pricing', 'busy' from n`);
+
+    const s = await funnelSummary(userId, projectId, 30, new Date("2026-11-06T09:00:00Z"));
+    // The four from before, plus "early" at every step and "busy" at the first.
+    expect(s.steps.map((x) => x.visitors)).toEqual([6, 3, 2]);
   });
 
   it("does not show a funnel to another user", async () => {

@@ -257,7 +257,7 @@ export const DEPLOYMENT_CRUD_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Update the deployment image",
-    description: `Set or clear the image reference for an image-mode project. ${NOT_FOUND_NOTE}`,
+    description: `Set or clear the image reference for an image-mode project. Egg cannot deploy prebuilt images yet, so this only saves it. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId },
     body: { imageRef: create.imageRef },
     response: projectResponse,
@@ -272,7 +272,7 @@ export const DEPLOYMENT_CRUD_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Update the deployment image pull policy",
-    description: `Choose when Docker pulls the configured image. This setting applies only to image-mode projects. ${NOT_FOUND_NOTE}`,
+    description: `Save when Docker should pull an image-mode project's image. Egg cannot deploy prebuilt images yet, so the setting has no effect. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId },
     body: pullPolicyBody,
     response: projectResponse,
@@ -282,7 +282,7 @@ export const DEPLOYMENT_CRUD_ENDPOINTS: Endpoint[] = [
         throw new HttpError(400, "pullPolicy and policy must match when both are supplied.", "validation");
       }
       const value = pullPolicy ?? policy;
-      if (value === undefined) throw new HttpError(400, "Set pullPolicy to auto, always or if-not-present.", "validation");
+      if (value === undefined) throw new HttpError(400, "Set pullPolicy to auto, always or cached.", "validation");
       return updateDeploymentProject(p, id, { pullPolicy: value }, "project.update");
     },
   }),
@@ -294,7 +294,7 @@ export const DEPLOYMENT_CRUD_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Update the deployment strategy",
-    description: `Set the supported project deployment strategy. Compose projects with persistent volumes may require recreate. ${NOT_FOUND_NOTE}`,
+    description: `Save a deployment strategy. Deploys do not read it yet: rolling and blue_green are not built, and every strategy deploys the same way. Compose projects with persistent volumes must use recreate. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId },
     body: { deployStrategy: create.deployStrategy },
     response: projectResponse,

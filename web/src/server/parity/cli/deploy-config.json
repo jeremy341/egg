@@ -209,11 +209,11 @@
   {
     "orchard": "deploy build-root set",
     "source": "deploy_config.go",
-    "status": "partial",
-    "egg": "deploy build-root set",
+    "status": "missing",
+    "egg": null,
     "endpoint": "update_deployment_build_config",
     "orchardTool": "update_deployment_build_config",
-    "reason": "The SDK can set an application subdirectory but cannot switch the Docker build context to the repository root or configure these build accelerators.",
+    "reason": "Egg has no build-root mode or build accelerators; deploy build-config set --root chooses the application folder.",
     "spec": {
       "summary": "Choose whether a GitHub deployment builds from the repository root or the Dockerfile directory, with optional build-service settings.",
       "args": [

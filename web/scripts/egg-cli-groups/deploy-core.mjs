@@ -9,7 +9,7 @@ export const commands = [
     args: ["deployment-id"],
     required: ["confirm-name"],
     options: ["confirm-name"],
-    description: "Delete a deployment after confirming its exact project slug.",
+    description: "Delete a deployment after confirming its exact project name.",
     runner: "deployDelete",
   },
   {
@@ -54,12 +54,12 @@ const releaseCollection = (data) => {
 export const runners = {
   async deployDelete(nest, [deploymentId], flags, out, deps, _fail, kit) {
     const { deployment } = await nest.getDeployment(deploymentId);
-    const confirmationName = deployment.projectSlug;
-    if (flags.confirmName !== confirmationName) {
-      throw new kit.UsageError(`Pass --confirm-name with the deployment's exact project slug: ${confirmationName}`);
+    const { project } = await nest.getProject(deployment.projectId);
+    if (flags.confirmName !== project.name) {
+      throw new kit.UsageError(`Pass --confirm-name with the deployment's exact project name: ${kit.clean(project.name)}`);
     }
 
-    const data = await nest.deleteDeployment(deploymentId);
+    const data = await nest.deleteDeployment(deploymentId, project.name);
     if (data?.deleted === false) throw new kit.Failure(`Could not delete deployment ${deploymentId}.`);
     return kit.printData(data, flags, deps, out, () => `Deleted deployment ${kit.clean(deploymentId)}.\n`);
   },

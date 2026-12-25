@@ -72,8 +72,8 @@ export async function probeTargetCapabilities(session: Pick<NestSession, "script
     reason = problems.length > 0 ? problems.join("; ") : "Docker deployment is not verified on this target.";
   }
   return {
-    // An image app pulls with the same Docker engine, so it is available wherever Docker is.
-    deploymentModes: { native, dockerfile, compose, image: dockerfile },
+    // No target can run an image app yet: queueing its deploy is refused.
+    deploymentModes: { native, dockerfile, compose, image: false },
     docker: { available: dockerfile, composeAvailable: compose, reason },
     runtimes: [...RUNTIMES],
   };

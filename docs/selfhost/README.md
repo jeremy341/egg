@@ -440,11 +440,11 @@ GitHub does not resend a failed delivery by itself. After Egg is back, use the A
 
 ## Push deploys from other Git hosts
 
-In each repository host, add a push webhook pointed at `<APP_URL>/api/hooks/push/<token>`. Use the project's existing deploy-hook token (`ndh_...`); you do not need another credential. Set `<APP_URL>` to Egg's public HTTPS address so the host can reach it.
+This is for projects imported from GitLab, Forgejo (or Gitea) and Codeberg. In the project's **Settings**, find the **Push Webhook** card for the host and press **Set up push deploys**. It shows a URL, `<APP_URL>/api/hooks/<gitlab|forgejo|codeberg>/<project id>`, and a secret that is shown once. Add a push webhook with both in the repository host. GitLab takes the secret as its secret token. Forgejo and Codeberg sign each delivery with it; keep the content type as JSON. Set `<APP_URL>` to Egg's public HTTPS address so the host can reach it.
 
-GitLab sends `X-Gitlab-Event: Push Hook` (Egg also accepts `push`). Gitea and Codeberg send `X-Gitea-Event: push`. Forgejo sends `X-Forgejo-Event: push`. A GitLab body must include `object_kind: "push"`. For a generic host, omit those provider headers and send JSON with `ref` and `after`; `commits`, `head_commit`, `pusher`, and `deleted` are optional. A push-webhook deployment of a generic project pins the pushed commit, so the built source is exactly what the webhook reported.
+Setting it up turns auto-deploy on. A push to the production branch deploys production; another branch creates a preview. Include and exclude watch paths still apply. If the host lists no changed paths, or only some commits of a large push, Egg deploys anyway.
 
-Turn on auto-deploy in Egg. A push to the production branch deploys production; another branch creates a preview. Include and exclude watch paths still apply. If the host sends no changed-path list, Egg deploys anyway.
+A project added by a public Git address has no push deploys yet. Deploy it with the **Deploy** button, or call its deploy hook from your CI.
 
 ## Bitbucket Cloud
 
@@ -909,7 +909,7 @@ Caddy (`deploy/Caddyfile`) refuses an oversized body before the app sees it, and
 | `/api/webhooks/github` | 5 MiB |
 | `/api/security-reports` | 5 MiB |
 
-Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, `/api/hooks/bitbucket/<project id>`, and `/api/security-reports`.
+Stock Caddy cannot limit request rates. Use your firewall or provider to rate-limit `/api/webhooks/github`, `/api/hooks/push/<token>`, `/api/hooks/<host>/<project id>`, and `/api/security-reports`.
 
 ### Variables and static sites: rotate old values
 

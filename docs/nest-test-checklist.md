@@ -84,6 +84,7 @@ These landed after the first version of this list and have only been tested agai
 - [ ] Scheduled jobs: add a job with two steps and a time zone. Run it now and read the output. Pause it, then resume it. Confirm the systemd timer exists and the app is not slowed while it runs.
 - [ ] Push webhooks from a non-GitHub host (GitLab, Gitea or Forgejo): send a push to the project's webhook and confirm it deploys that commit.
 - [ ] Bitbucket Cloud: connect with an API token and with a repository access token, import a private repository, set up the push webhook in Bitbucket, push, and confirm that commit deploys and gets a build status.
+- [ ] GitLab, Forgejo and Codeberg: in Settings set up the push webhook, add it in the host, push, and confirm that commit deploys.
 - [ ] Private submodules: deploy a repository with a private submodule on the same host, from GitHub, GitLab and Bitbucket. Confirm the files are in the release and the build log shows no token.
 - [ ] Deployment metrics: after a deploy, the rollout shows its stages and the release is marked on the CPU and memory samples.
 - [ ] CLI: `pnpm egg` signs in through the browser (OAuth), lists projects, and runs a deploy.

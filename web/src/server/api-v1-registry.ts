@@ -109,7 +109,7 @@ export const REGISTRY_ENDPOINTS: Endpoint[] = [
     tag: "Environment",
     summary: "Set a registry login",
     description:
-      "Create a login for a private image registry, or replace the username and password of your existing login for that host. The host must be a registry host without a scheme or path. The password is write-only: it is sealed at rest and is never returned by any endpoint, so keep a copy before changing it. A login is used by your image apps whose images are on the same host.",
+      "Create a login for a private image registry, or replace the username and password of your existing login for that host. The host must be a registry host without a scheme or path. The password is write-only: it is sealed at rest and is never returned by any endpoint, so keep a copy before changing it. These logins are for image apps, which Egg cannot deploy yet, so no deploy uses them. Compose projects keep their own registry credentials.",
     body: {
       host: registryCreateInput.shape.host.describe("The registry host only, for example ghcr.io or registry.example.com:5000. No scheme or path."),
       username: registryCreateInput.shape.username.describe("The registry username. Write-only; never returned."),

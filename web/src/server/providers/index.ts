@@ -71,7 +71,7 @@ export function verifyWebhook(kind: ProviderKind, body: string | Buffer, headers
 export type PushEvent = { deliveryId: string; repository: string; branch: string; commit: string };
 /** Only call after signature verification; event delivery IDs must be deduplicated persistently. */
 export function normalizePush(kind: ProviderKind, headers: Headers, body: string | Buffer): PushEvent | null {
-  // One Bitbucket delivery can move several branches: see `bitbucket-webhook.ts`.
+  // One Bitbucket delivery can move several branches: see `project-webhook.ts`.
   if (kind === "git" || kind === "bitbucket") return null;
   const github = kind === "github"; const gitlab = kind === "gitlab";
   const event = header(headers, github ? "x-github-event" : gitlab ? "x-gitlab-event" : "x-forgejo-event") ?? (!github && !gitlab ? header(headers, "x-gitea-event") : undefined);

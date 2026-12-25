@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FetchInit, FetchLike, FetchResponse } from "./egg";
 import { run } from "../../../scripts/egg-cli.mjs";
+import { refusal } from "@/server/test/v1-refusal";
 
 const TOKEN = "egg_deploy_core_test_token";
 const URL_BASE = "https://egg.example.com";
@@ -79,20 +80,20 @@ describe("deploy-core CLI commands", () => {
     expect(rejected.calls).toHaveLength(0);
   });
 
-  it("deletes only when confirmation exactly matches the deployment's project slug", async () => {
-    const wrong = await egg(["deploy", "delete", "dep_1", "--confirm-name", "wrong"], DEPLOYMENT_ROUTE);
-    expect(wrong.code).toBe(2);
-    expect(wrong.calls.map((call) => call.method)).toEqual(["GET"]);
+  it("deletes only when confirmation exactly matches the project's name, and sends it", async () => {
+    const PROJECT_ROUTE = { "GET /api/v1/projects/project_1": reply(200, { project: { id: "project_1", name: "My app" } }) };
+    const slug = await egg(["deploy", "delete", "dep_1", "--confirm-name", "my-app"], { ...DEPLOYMENT_ROUTE, ...PROJECT_ROUTE });
+    expect(slug.code).toBe(2);
+    expect(slug.calls.map((call) => call.method)).toEqual(["GET", "GET"]);
 
-    const deleted = await egg(["deploy", "delete", "dep_1", "--confirm-name", "my-app"], {
+    const deleted = await egg(["deploy", "delete", "dep_1", "--confirm-name", "My app"], {
       ...DEPLOYMENT_ROUTE,
-      "DELETE /api/v1/deployments/dep_1": reply(200, { deleted: true, deploymentId: "dep_1" }),
+      ...PROJECT_ROUTE,
+      "DELETE /api/v1/deployments/dep_1": reply(200, { deleted: true, projectId: "project_1", removedFromServer: false }),
     });
     expect(deleted.code).toBe(0);
-    expect(deleted.calls.map((call) => `${call.method} ${call.path}`)).toEqual([
-      "GET /api/v1/deployments/dep_1",
-      "DELETE /api/v1/deployments/dep_1",
-    ]);
+    expect(deleted.calls[2]).toMatchObject({ method: "DELETE", path: "/api/v1/deployments/dep_1", body: { confirmName: "My app" } });
+    expect(refusal(deleted.calls[2])).toBeNull();
   });
 
   it("lists project containers for the selected deployment", async () => {

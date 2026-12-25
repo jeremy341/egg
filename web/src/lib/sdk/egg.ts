@@ -1200,12 +1200,13 @@ export class Egg {
     return this.request("GET", `/projects/${seg(projectId)}/adoption/${seg(planId)}`);
   }
 
-  /** Delete a project. With `removeFromServer` also stop its service and delete its releases. Needs `projects:write`. */
+  /** Delete a project. With `removeFromServer` also stop its service and delete its releases. `confirmName` must be the project name exactly. Needs `projects:write`. */
   deleteProject(
     projectId: string,
+    confirmName: string,
     options: { removeFromServer?: boolean } = {}
   ): Promise<{ deleted: boolean; projectId: string; removedFromServer: boolean }> {
-    return this.request("DELETE", `/projects/${seg(projectId)}`, { removeFromServer: options.removeFromServer ? true : undefined });
+    return this.request("DELETE", `/projects/${seg(projectId)}`, { removeFromServer: options.removeFromServer ? true : undefined }, { confirmName });
   }
 
   /** Whether the public status page is published, and its address. Needs `projects:read`. */
@@ -1542,14 +1543,14 @@ export class Egg {
     return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
   }
 
-  /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. Needs `deployments:write`. */
-  rotateDeployHook(projectId: string): Promise<{ hook: { url: string; createdAt: string } }> {
-    return this.request("POST", `/projects/${seg(projectId)}/hook/rotate`);
+  /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. `confirmName` must be the project name exactly. Needs `deployments:write`. */
+  rotateDeployHook(projectId: string, confirmName: string): Promise<{ hook: { url: string; createdAt: string } }> {
+    return this.request("POST", `/projects/${seg(projectId)}/hook/rotate`, {}, { confirmName });
   }
 
-  /** Needs `deployments:write`. */
-  revokeDeployHook(projectId: string): Promise<{ revoked: boolean; projectId: string }> {
-    return this.request("DELETE", `/projects/${seg(projectId)}/hook`);
+  /** `confirmName` must be the project name exactly. Needs `deployments:write`. */
+  revokeDeployHook(projectId: string, confirmName: string): Promise<{ revoked: boolean; projectId: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/hook`, {}, { confirmName });
   }
 
   // -------------------------------------------------------------------- github
@@ -1749,7 +1750,8 @@ export class Egg {
 
   /** Remove a variable, for one target or (default) all of them. Needs `env:write`. */
   deleteEnvVar(projectId: string, key: string, options: { target?: EnvTarget } = {}): Promise<{ deleted: EnvName[] }> {
-    return this.request("DELETE", `/projects/${seg(projectId)}/env/${seg(key)}`, { target: options.target });
+    // The API confirms by the variable's name, which the caller has already given.
+    return this.request("DELETE", `/projects/${seg(projectId)}/env/${seg(key)}`, { target: options.target }, { confirmName: key });
   }
 
   /**
@@ -2026,14 +2028,15 @@ export class Egg {
 
   // -------------------------------------------------------------- agent API
 
-  find(q: string): Promise<unknown> {
-    return this.request("GET", "/find", { q });
+  find(query: string): Promise<unknown> {
+    return this.request("GET", "/find", { query });
   }
   searchLogs(projectId: string, q: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/logs/search`, { q });
   }
-  getLogContext(projectId: string, line: number): Promise<unknown> {
-    return this.request("GET", `/projects/${seg(projectId)}/logs/context`, { line });
+  /** `at` is the moment to read around: Unix milliseconds or an ISO timestamp with a time zone. */
+  getLogContext(projectId: string, at: number | string): Promise<unknown> {
+    return this.request("GET", `/projects/${seg(projectId)}/logs/context`, { at });
   }
   listDeploymentErrors(projectId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/errors`);
@@ -2084,8 +2087,8 @@ export class Egg {
   getJob(projectId: string, jobId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`);
   }
-  runJob(projectId: string, jobId: string): Promise<unknown> {
-    return this.request("POST", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/run`, {}, {});
+  runJob(projectId: string, jobId: string, confirmName: string): Promise<unknown> {
+    return this.request("POST", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/run`, {}, { confirmName });
   }
   listJobRuns(projectId: string, jobId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs`);
@@ -2093,8 +2096,8 @@ export class Egg {
   getJobRunLogs(projectId: string, jobId: string, runId: string): Promise<unknown> {
     return this.request("GET", `/projects/${seg(projectId)}/jobs/${seg(jobId)}/runs/${seg(runId)}/logs`);
   }
-  deleteJob(projectId: string, jobId: string): Promise<unknown> {
-    return this.request("DELETE", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`, {}, {});
+  deleteJob(projectId: string, jobId: string, confirmName: string): Promise<unknown> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/jobs/${seg(jobId)}`, {}, { confirmName });
   }
   listNotificationChannels(): Promise<unknown> {
     return this.request("GET", "/notification-channels");
@@ -2145,7 +2148,9 @@ export class Egg {
   getRepoDockerfiles(repo: string, options: { installation: number; ref?: string }): Promise<unknown> {
     return this.request("GET", "/github/dockerfiles", { installation: options.installation, repo, ref: options.ref });
   }
-  detectRepoConfig(): Promise<unknown> { return this.request("GET", "/github/config"); }
+  detectRepoConfig(repo: string, options: { installation: number; ref?: string }): Promise<unknown> {
+    return this.request("GET", "/github/config", { installation: options.installation, repo, ref: options.ref });
+  }
   listGithubDeployTargets(): Promise<unknown> { return this.request("GET", "/github/deploy-targets"); }
   getNotificationChannel(channelId: string): Promise<unknown> { return this.request("GET", `/notification-channels/${seg(channelId)}`); }
   updateNotificationChannel(channelId: string, input: unknown): Promise<unknown> {
@@ -2179,7 +2184,7 @@ export class Egg {
 
   // ------------------------------------------------- third parity pass
   createDeployment(input: unknown): Promise<unknown> { return this.request("POST", "/deployments", {}, input); }
-  deleteDeployment(deploymentId: string): Promise<unknown> { return this.request("DELETE", `/deployments/${seg(deploymentId)}`); }
+  deleteDeployment(deploymentId: string, confirmName: string): Promise<unknown> { return this.request("DELETE", `/deployments/${seg(deploymentId)}`, {}, { confirmName }); }
   renameDeployment(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/name`, {}, input); }
   retryDeploymentApply(deploymentId: string): Promise<unknown> { return this.request("POST", `/deployments/${seg(deploymentId)}/retry-apply`, {}, {}); }
   updateDeploymentBuildConfig(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/build-config`, {}, input); }

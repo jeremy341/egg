@@ -132,7 +132,8 @@ export const ENV_ENDPOINTS: Endpoint[] = [
     pathParams: { projectId },
     query: {
       limit: z.coerce.number().int().min(1).max(100).default(100).describe("How many entries in a page, 1 to 100. Default 100."),
-      cursor: z.string().max(200).optional().describe("The nextCursor of the previous page. Omit for the first page."),
+      // Room for two entry names of the longest kind, which is what a cursor holds.
+      cursor: z.string().max(600).optional().describe("The nextCursor of the previous page. Omit for the first page."),
     },
     response: z.object({
       env: z.array(envEntrySchema).describe("All the names and targets, unchanged for callers from before pagination."),

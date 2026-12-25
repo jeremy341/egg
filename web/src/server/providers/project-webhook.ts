@@ -7,12 +7,14 @@ import { HttpError, notFound } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
 import { getProjectForUser } from "@/server/projects";
 import { verifyWebhook } from "@/server/providers";
-import { queuePush, type NormalizedPush, type PushWebhookResult } from "@/server/providers/push-webhook";
+import { CONNECTABLE_PROVIDERS } from "@/server/providers/connections";
+import { normalizePushPayload, queuePush, type NormalizedPush, type PushWebhookResult } from "@/server/providers/push-webhook";
 
 /**
- * Bitbucket Cloud push webhooks. Each project has its own URL and secret: the URL names the
- * project, and the signature over the exact body proves who sent it. A delivery carries no list
- * of changed files, so watch paths cannot skip these pushes.
+ * Push webhooks for GitLab, Forgejo, Codeberg and Bitbucket Cloud. Each project has its own URL
+ * and secret: the URL names the project, and the secret proves who sent it. GitLab sends the
+ * secret back in a header; the others sign the exact body with it. A Bitbucket delivery carries
+ * no list of changed files, so watch paths cannot skip those pushes.
  */
 
 const MAX_BRANCHES = 20;
@@ -24,8 +26,15 @@ type Push = Pick<NormalizedPush, "branch" | "sha" | "commitMessage" | "author" |
 
 const secretContext = (projectId: string) => `provider-webhook:${projectId}`;
 
-export function bitbucketWebhookUrl(projectId: string): string {
-  return `${config().APP_URL.replace(/\/$/, "")}/api/hooks/bitbucket/${projectId}`;
+/** The push webhook of a project whose host has one: its address, and whether its secret is set. */
+export function projectPushWebhook(project: { id: string; sourceProvider: string; providerWebhookSecretEnc: string | null }) {
+  const provider = CONNECTABLE_PROVIDERS.find((p) => p === project.sourceProvider);
+  if (!provider) return undefined;
+  return {
+    provider,
+    url: `${config().APP_URL.replace(/\/$/, "")}/api/hooks/${provider}/${project.id}`,
+    configured: Boolean(project.providerWebhookSecretEnc),
+  };
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -60,19 +69,20 @@ export function bitbucketPushes(payload: unknown): Push[] {
   return [...pushes.values()];
 }
 
-export async function handleBitbucketWebhook(projectId: string, headers: Headers, rawBody: string): Promise<PushWebhookResult> {
+export async function handleProjectWebhook(provider: string, projectId: string, headers: Headers, rawBody: string): Promise<PushWebhookResult> {
   if ((await maintenanceState()).active) throw maintenanceError();
   const db = await getDb();
   const project = projectId.length <= 64
     ? await db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get()
     : undefined;
-  if (!project || project.sourceProvider !== "bitbucket" || !project.providerWebhookSecretEnc) throw notFound("Unknown hook");
+  const webhook = project && projectPushWebhook(project);
+  if (!project?.providerWebhookSecretEnc || !webhook || webhook.provider !== provider) throw notFound("Unknown hook");
 
   const secret = open(project.providerWebhookSecretEnc, secretContext(project.id));
-  if (!verifyWebhook("bitbucket", rawBody, Object.fromEntries(headers), secret)) {
+  if (!verifyWebhook(webhook.provider, rawBody, Object.fromEntries(headers), secret)) {
     throw new HttpError(401, "Invalid webhook signature.", "bad_signature");
   }
-  if (headers.get("x-event-key") !== "repo:push") return { handled: false, deployments: [], note: "ignored non-push event" };
+  if (provider === "bitbucket" && headers.get("x-event-key") !== "repo:push") return { handled: false, deployments: [], note: "ignored non-push event" };
 
   let payload: unknown;
   try {
@@ -80,17 +90,27 @@ export async function handleBitbucketWebhook(projectId: string, headers: Headers
   } catch {
     throw new HttpError(400, "Request body must be JSON", "bad_json");
   }
-  const repository = record(record(payload).repository).full_name;
+  let updates: Push[];
+  if (provider === "bitbucket") {
+    updates = bitbucketPushes(payload);
+  } else {
+    const normalized = normalizePushPayload(headers, payload);
+    if (!normalized.handled) return { handled: false, deployments: [], note: normalized.note };
+    updates = [normalized.push];
+  }
+  const repository = provider === "gitlab"
+    ? record(record(payload).project).path_with_namespace
+    : record(record(payload).repository).full_name;
   if (typeof repository !== "string" || repository.toLowerCase() !== project.repoFullName?.toLowerCase()) {
     return { handled: false, deployments: [], note: "push is for a different repository" };
   }
   // The production branch goes first, so a push of many branches never drops it.
-  const pushes = bitbucketPushes(payload)
+  const pushes = updates
     .sort((a, b) => Number(b.branch === project.productionBranch) - Number(a.branch === project.productionBranch))
     .slice(0, MAX_BRANCHES);
   if (!pushes.length) return { handled: false, deployments: [], note: "no branch was updated" };
 
-  const eventHash = sha256Hex(`bitbucket:${project.id}:${rawBody}`);
+  const eventHash = sha256Hex(`${provider}:${project.id}:${rawBody}`);
   if (!(await claimDelivery(eventHash))) return { handled: false, deployments: [], note: "duplicate delivery" };
 
   const deployments: string[] = [];
@@ -116,18 +136,18 @@ export async function handleBitbucketWebhook(projectId: string, headers: Headers
   return { handled: true, deployments, ...(notes.size ? { note: [...notes].join("; ") } : {}) };
 }
 
-/** The signed-in owner's project, if it deploys from a Bitbucket repository. */
-async function bitbucketProject(userId: string, projectId: string) {
+/** The signed-in owner's project, if it deploys from a repository whose host has a push webhook. */
+async function webhookProject(userId: string, projectId: string) {
   const project = await getProjectForUser(userId, projectId);
-  if (project.sourceProvider !== "bitbucket" || project.deploymentMode === "image" || !project.repoFullName) {
-    throw new HttpError(400, "This webhook is for projects that deploy from Bitbucket.", "validation");
+  if (!projectPushWebhook(project) || project.deploymentMode === "image" || !project.repoFullName) {
+    throw new HttpError(400, "This webhook is for projects that deploy from GitLab, Forgejo, Codeberg or Bitbucket.", "validation");
   }
   return project;
 }
 
-/** Make or replace the secret. It is returned once, to be pasted into Bitbucket. */
-export async function createBitbucketWebhook(userId: string, projectId: string) {
-  const project = await bitbucketProject(userId, projectId);
+/** Make or replace the secret. It is returned once, to be pasted into the repository host. */
+export async function createProjectWebhook(userId: string, projectId: string) {
+  const project = await webhookProject(userId, projectId);
   const secret = randomToken(32);
   const db = await getDb();
   // The secret and its audit line land together or not at all.
@@ -143,11 +163,11 @@ export async function createBitbucketWebhook(userId: string, projectId: string) 
       .where(eq(schema.projects.id, project.id));
     await tx.insert(schema.auditLog).values({ userId, action: "push_webhook.create", target: project.id, at: new Date() });
   });
-  return { url: bitbucketWebhookUrl(project.id), secret };
+  return { url: projectPushWebhook(project)!.url, secret };
 }
 
-export async function removeBitbucketWebhook(userId: string, projectId: string) {
-  const project = await bitbucketProject(userId, projectId);
+export async function removeProjectWebhook(userId: string, projectId: string) {
+  const project = await webhookProject(userId, projectId);
   const db = await getDb();
   await db.transaction(async (tx) => {
     await tx
