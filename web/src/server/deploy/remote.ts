@@ -277,7 +277,10 @@ export function stopUnit(unit: string, container?: string) {
   return (
     HEAD +
     `systemctl stop ${shellQuote(unit)}\n` +
-    (container ? `docker stop ${shellQuote(container)} >/dev/null 2>&1 || true\n` : "") +
+    // An interrupted switch can leave the app running under the set-aside name.
+    (container
+      ? [container, setAsideName(container)].map((name) => `docker stop ${shellQuote(name)} >/dev/null 2>&1 || true\n`).join("")
+      : "") +
     `systemctl disable ${shellQuote(unit)} >/dev/null 2>&1 || true\n` +
     `systemctl reset-failed ${shellQuote(unit)} >/dev/null 2>&1 || true\n` +
     `echo ${shellQuote(`Stopped ${unit}`)}\n`
@@ -429,7 +432,7 @@ export function removePreview(args: {
     // Docker is only touched when the project itself deploys through it.
     (args.docker
       ? `if command -v docker >/dev/null 2>&1; then\n` +
-        `  docker rm -f -- ${shellQuote(container)} >/dev/null 2>&1 || true\n` +
+        `  docker rm -f -- ${shellQuote(container)} ${shellQuote(setAsideName(container))} >/dev/null 2>&1 || true\n` +
         `  docker rmi -- ${shellQuote(dockerImageTag(args.slug, args.releaseId, true, args.scope))} >/dev/null 2>&1 || true\n` +
         `fi\n`
       : ``) +
@@ -598,6 +601,9 @@ export function dockerContainerName(slug: string, preview?: { releaseId: string 
   return name;
 }
 
+/** Where a switch parks the old container. A slug cannot contain a dot, so no project's container has this name. */
+export const setAsideName = (container: string) => `${container}.previous`;
+
 /** Every release builds its own image, so a rollback re-runs the old one and pruning removes the rest. */
 export function dockerImageTag(slug: string, releaseId: string, preview = false, scope?: string) {
   const tag = `${preview ? "pv-" : ""}${releaseId.slice(0, 8)}`;
@@ -700,7 +706,7 @@ export function dockerUpdateLimitsCommand(a: {
   return ["docker", "update", "--restart=no", ...limits, a.container].join(" ");
 }
 
-/** Create the replacement container before removing the old one, so failed activation preserves the live app. */
+/** Swap in a new container, keeping the old one under another name until the new one holds the live name. */
 export function dockerActivationScript(a: {
   unit: string;
   container: string;
@@ -720,6 +726,10 @@ export function dockerActivationScript(a: {
   const candidateArg = `${shellQuote("--name")} ${shellQuote(a.candidate)}`;
   if (!a.create.includes(nameArg)) throw new Error("The create command does not stage a container name.");
   const createCandidate = a.create.replace(nameArg, candidateArg);
+  const live = shellQuote(a.container);
+  const next = shellQuote(a.candidate);
+  const old = shellQuote(setAsideName(a.container));
+  const exists = (name: string) => `docker container inspect ${name} >/dev/null 2>&1`;
   const point = (link: string, target: string) =>
     `ln -sfn ${shellQuote(target)} ${shellQuote(`${link}.new`)}\nmv -Tf ${shellQuote(`${link}.new`)} ${shellQuote(link)}\n`;
   const r = a.release;
@@ -730,8 +740,12 @@ export function dockerActivationScript(a: {
   return (
     HEAD +
     `command -v docker >/dev/null 2>&1 || { echo "Docker is not available on this container." >&2; exit 1; }\n` +
+    // A switch interrupted between its two renames leaves the app only under the set-aside name.
+    `if ! ${exists(live)} && ${exists(old)}; then\n` +
+    `  docker rename ${old} ${live} >/dev/null 2>&1 || { echo "The container set aside by an interrupted switch could not be restored." >&2; exit 1; }\n` +
+    `fi\n` +
     // A switch that was interrupted can leave the candidate behind, and its name would block every later one.
-    `docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
+    `docker rm -f -- ${next} >/dev/null 2>&1 || true\n` +
     `if ! ${createCandidate} >/dev/null 2>&1; then\n` +
     `  echo "The image of this release could not create its container." >&2; exit 1;\n` +
     `fi\n` +
@@ -740,10 +754,31 @@ export function dockerActivationScript(a: {
       `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
       `  echo ${shellQuote(`The app could not join the database network ${n}, so the old container was kept. Start the database, or unlink it, and deploy again.`)} >&2; exit 1;\n` +
       `fi\n`).join("") +
-    `docker rm -f -- ${shellQuote(a.container)} >/dev/null 2>&1 || true\n` +
-    `if ! docker rename ${shellQuote(a.candidate)} ${shellQuote(a.container)} >/dev/null 2>&1; then\n` +
-    `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
-    `  echo "The new container could not be swapped in, so the old one was kept." >&2; exit 1;\n` +
+    // The old container keeps running while it is set aside, so a failed swap needs no restart.
+    // Remembered here, not asked again: a daemon that stops answering must not look like "nothing to restore".
+    `set_aside=\n` +
+    `if ${exists(live)}; then\n` +
+    `  docker rm -f -- ${old} >/dev/null 2>&1 || true\n` +
+    `  if ! docker rename ${live} ${old} >/dev/null 2>&1; then\n` +
+    `    docker rm -f -- ${next} >/dev/null 2>&1 || true\n` +
+    `    echo ${shellQuote(`The old container could not be set aside, so nothing was switched. If ${setAsideName(a.container)} is left over, remove it.`)} >&2; exit 1;\n` +
+    `  fi\n` +
+    `  set_aside=1\n` +
+    `fi\n` +
+    `if ! docker rename ${next} ${live} >/dev/null 2>&1; then\n` +
+    `  if [ -n "$set_aside" ] && ! docker rename ${old} ${live} >/dev/null 2>&1; then\n` +
+    `    echo "The new container could not be swapped in. The old one is still set aside; deploy again to restore it." >&2; exit 1;\n` +
+    `  fi\n` +
+    `  docker rm -f -- ${next} >/dev/null 2>&1 || true\n` +
+    `  echo "The new container could not be swapped in, so nothing was switched." >&2; exit 1;\n` +
+    `fi\n` +
+    // The old one must give up its port before the new one starts.
+    `if [ -n "$set_aside" ] && ! docker rm -f -- ${old} >/dev/null 2>&1 && ! docker stop -- ${old} >/dev/null 2>&1; then\n` +
+    `  if docker rename ${live} ${next} >/dev/null 2>&1 && docker rename ${old} ${live} >/dev/null 2>&1; then\n` +
+    `    docker rm -f -- ${next} >/dev/null 2>&1 || true\n` +
+    `    echo "The old container could not be stopped, so nothing was switched." >&2; exit 1;\n` +
+    `  fi\n` +
+    `  echo "The old container could not be stopped, and the switch could not be undone. Check the containers before deploying again." >&2; exit 1;\n` +
     `fi\n` +
     markCurrent +
     `systemctl restart ${shellQuote(a.unit)} || { echo "The service did not restart." >&2; exit 1; }\n` +
@@ -798,7 +833,7 @@ export function dockerDiscardRelease(a: { container: string; candidate: string; 
   const images = a.candidateImage ? [a.candidateImage] : [];
   return (
     `command -v docker >/dev/null 2>&1 || exit 0\n` +
-    `docker rm -f -- ${shellQuote(a.candidate)} ${shellQuote(a.container)} >/dev/null 2>&1 || true\n` +
+    `docker rm -f -- ${shellQuote(a.candidate)} ${shellQuote(a.container)} ${shellQuote(setAsideName(a.container))} >/dev/null 2>&1 || true\n` +
     images.map((i) => `docker rmi -- ${shellQuote(i)} >/dev/null 2>&1 || true\n`).join("")
   );
 }
@@ -814,7 +849,7 @@ export function dockerTeardownLines(slug: string, scope?: string) {
   return (
     `if command -v docker >/dev/null 2>&1; then\n` +
     `  for c in $(docker ps -aq --filter ${composeFilter} 2>/dev/null); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
-    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}(-pv-[0-9a-f]{8})?$`)} || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
+    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}(-pv-[0-9a-f]{8})?(\\.previous)?$`)} || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
     `  for i in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}:`)} || true); do docker rmi -- "$i" >/dev/null 2>&1 || true; done\n` +
     `  docker network rm -- ${shellQuote(`${name}_default`)} >/dev/null 2>&1 || true\n` +
     `  echo "EGG_CLEANUP_WARNING: Docker volumes of this project were preserved. Remove them manually only after making a backup."\n` +
