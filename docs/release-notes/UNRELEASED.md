@@ -11,6 +11,8 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 - **Invite-only signup mode** for instances that should not accept new accounts by default.
 - **Host admin recovery CLI** for an operator who has lost admin access.
 - **Scheduled database backups**, a remote backup script, and a safe restore path; instance health reports whether automatic backups are on and recent.
+- **Backups page** under Administration: see recent backups, make one now, and run the restore check on a backup. The check works on a temporary copy; restoring is still done on the server with Egg stopped.
+- **Guided import of a running app.** From Container contents or New Project, Egg finds a systemd service that runs the project's GitHub repository, builds a test copy beside it, checks both, and switches after one confirmation. Refusals now say which requirement is not met.
 - **Instance health report** and a database-backed health endpoint.
 - **Prometheus metrics endpoint** for self-hosted monitoring.
 - **Session management**: list and revoke sessions, browser session policy, and an admin audit export.
@@ -42,6 +44,6 @@ None found in this range. Checked by:
 ## Known limits (not fixed in this release)
 
 - Real-container validation is pending: [docs/planning/09-real-container-verification.md](../planning/09-real-container-verification.md).
-- Guided UI for importing a running app and the restore check have no dashboard screens yet ([roadmap status](../planning/08-roadmap-status.md)).
+- The guided import covers only what its server supports: a systemd web app from a clean GitHub checkout, without an environment file. PM2, Docker, background workers and Python apps are refused, and it has not been run against a real container.
 - Less SSH authority (a restricted deploy user) is not started.
 - Attack-attempt findings, SSO/SCIM and a Terraform provider are not built ([feature checklist](../design/orchard-feature-checklist.md)).

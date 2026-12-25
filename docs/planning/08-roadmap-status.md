@@ -4,6 +4,15 @@ Written 2026-11-13, after a read-only review of the working tree proposed a road
 
 Priority levels as the review used them: **P0** protect running apps and data, **P1** needed for a dependable first release, **P2** valuable after that, **P3** later or optional.
 
+## Update 2026-12-24
+
+The two rows "Guided UI for importing a running app" and "Backup restore check" in the table below are done.
+
+- **Import.** `/container/[serverId]/import` (`web/src/components/import-app.tsx`, reads in `web/src/server/import-setup.ts`). An earlier import form in the container contents page could never appear, because the inventory only lists services named `egg-*`; it was removed. New Project can now create the project without deploying when the running app is the only thing in the way, which the import needs.
+- **Restore check.** `/admin/backups` (`web/src/components/admin-backups.tsx`, `web/src/server/backup-check.ts`) runs `web/scripts/verify-backup.mjs` on a temporary copy. Restoring is still `deploy/restore.sh`, with Egg stopped.
+
+Neither was run against a real Nest container or a production backup.
+
 ## Update 2026-12-14
 
 Rechecked against `main` at `4798861d` (the merge of PR #11). The sections below keep their original dates; this section is the current picture.

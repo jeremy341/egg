@@ -108,6 +108,7 @@ export const LABELS: Record<string, string> = {
   "host.revoke_sessions": "Revoked sessions from the host",
   "backup.run": "Created a database backup",
   "backup.failed": "Database backup failed",
+  "backup.check": "Checked that a database backup can be restored",
   "host.login_link": "Created a sign-in link from the host",
   "account.register": "Created an account",
   "account.session_trimmed": "Removed older sign-in sessions to meet the per-account limit",

@@ -218,7 +218,7 @@ export function backupCheck(status: { enabled: boolean; intervalHours: number | 
     return result("backups", "Automatic backups", "warn", "BACKUP_SCHEDULE_HOURS is not set, so the app makes no backups itself.", "Set BACKUP_SCHEDULE_HOURS, or run deploy/backup.sh from cron.");
   }
   if (status.ageHours === null) {
-    return result("backups", "Automatic backups", "warn", "Backups are on but none has finished yet.", "Run one from the admin backups API, and check the log if it fails.");
+    return result("backups", "Automatic backups", "warn", "Backups are on but none has finished yet.", "Run one under Administration, Backups, and check the log if it fails.");
   }
   if (status.overdue) {
     return result("backups", "Automatic backups", "fail", `The last good backup is ${Math.round(status.ageHours)} hours old; one is due every ${status.intervalHours} hours.`, "Check the backup runs and the server log, and that the worker is running.");

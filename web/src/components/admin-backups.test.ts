@@ -1,0 +1,82 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { checkTitle, runState, sizeText } from "@/lib/backup-view";
+
+vi.mock("@/components/api", () => ({ api: vi.fn() }));
+
+import { BackupsView, CheckResult, type BackupsData } from "@/components/admin-backups";
+
+const now = Date.parse("2026-12-20T12:00:00.000Z");
+const saved: BackupsData["runs"][number] = {
+  id: "r1",
+  startedAt: "2026-12-20T10:00:00.000Z",
+  finishedAt: "2026-12-20T10:00:05.000Z",
+  ok: true,
+  remoteOk: true,
+  file: "egg-20261220-100000.db.gz",
+  bytes: 2 * 1024 * 1024,
+  error: null,
+  available: true,
+  lastCheck: null,
+};
+const status = { enabled: true, intervalHours: 24, lastOkAt: saved.finishedAt, lastFailureAt: null, overdue: false };
+
+const view = (data: BackupsData) =>
+  renderToStaticMarkup(createElement(BackupsView, { data, now, running: false, onRun() {}, onCheck() {} }));
+
+describe("runState", () => {
+  it("tells saved, removed, failed, running and cut-off runs apart", () => {
+    expect(runState(saved, now)).toBe("saved");
+    expect(runState({ ...saved, available: false }, now)).toBe("removed");
+    expect(runState({ ...saved, ok: false }, now)).toBe("failed");
+    expect(runState({ ...saved, finishedAt: null, startedAt: "2026-12-20T11:59:00.000Z" }, now)).toBe("running");
+    expect(runState({ ...saved, finishedAt: null }, now)).toBe("failed");
+  });
+});
+
+describe("backup words", () => {
+  it("states a failure as a failure, and passes unknown names through", () => {
+    expect(checkTitle({ status: "pass", name: "sealed value" })).toMatch(/unlocks/);
+    expect(checkTitle({ status: "fail", name: "sealed value" })).toMatch(/does not unlock/);
+    expect(checkTitle({ status: "fail", name: "new test" })).toBe("new test");
+    expect(sizeText(900)).toBe("900 B");
+    expect(sizeText(saved.bytes)).toBe("2.0 MB");
+  });
+});
+
+describe("BackupsView", () => {
+  it("offers a check only for a file that is still there", () => {
+    expect(view({ status, runs: [saved] })).toContain("Check backup");
+    const gone = view({ status, runs: [{ ...saved, available: false }] });
+    expect(gone).not.toContain("Check backup");
+    expect(gone).toContain("File removed");
+  });
+
+  it("explains automatic backups only while they are off, and warns when one is overdue", () => {
+    expect(view({ status, runs: [saved] })).not.toContain("BACKUP_SCHEDULE_HOURS");
+    const off = view({ status: { ...status, enabled: false, intervalHours: null }, runs: [] });
+    expect(off).toContain("BACKUP_SCHEDULE_HOURS=24");
+    expect(off).toContain("No backups yet");
+    expect(view({ status: { ...status, overdue: true }, runs: [saved] })).toContain("A backup is overdue");
+  });
+
+  it("never offers a restore button, only the command to run with Egg stopped", () => {
+    const html = view({ status, runs: [saved] });
+    expect(html).toContain("deploy/restore.sh");
+    expect(html).not.toMatch(/<button[^>]*>[^<]*Restore/);
+  });
+});
+
+describe("CheckResult", () => {
+  it("does not call a failed check a success", () => {
+    const html = renderToStaticMarkup(
+      createElement(CheckResult, {
+        check: { ok: false, checkedAt: saved.startedAt, lines: [{ status: "fail", name: "integrity_check", detail: "2 problem line(s)" }] },
+      })
+    );
+    expect(html).toContain("Do not rely on this backup");
+    expect(html).toContain("The database reports damage.");
+    expect(html).not.toContain("can be restored");
+  });
+});

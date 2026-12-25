@@ -27,6 +27,7 @@ import { ProviderConnections } from "@/components/provider-connections";
 import { SOURCE_PROVIDERS, providerLabel, repositoryUrl, type SourceProvider } from "@/components/repository-source";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import type { Conflict } from "@/server/adoption";
+import { onlyRunningAppInTheWay } from "@/lib/import-guide";
 import type { BuildLocation } from "@/server/db/schema";
 import type { RepoDetection } from "@/server/repo-detect";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -358,6 +359,15 @@ export function Configure({
   const portBlocks = (workloadKind === "web" || port.trim() !== "") && !portOk;
   const startMissing = deploymentMode === "native" && NEEDS_START.includes(runtime) && !startCommand.trim() && !detecting;
   const unknownProject = detection !== null && detection.runtime === null && !edits.runtime;
+  // The app being moved into Egg is itself what blocks the deploy. The project can then be saved without one,
+  // and the guided import takes over. The kinds listed here are the ones that import supports.
+  const canImport =
+    onlyRunningAppInTheWay(blocking) &&
+    source.sourceProvider === "github" &&
+    workloadKind === "web" &&
+    deploymentMode === "native" &&
+    runtime !== "python" &&
+    !buildsOnGithub;
   const portInTheWay = blocking.some((c) => c.kind === "port" || c.kind === "process");
 
   /** Why the button is off, said next to it, so the reason is never only inside a closed section. */
@@ -409,7 +419,8 @@ export function Configure({
     .filter(Boolean)
     .join(" · ");
 
-  async function submit() {
+  /** Create the project, then deploy it, or hand it to the guided import when `importInstead` is set. */
+  async function submit(importInstead = false) {
     setError(null);
     setBusy(true);
     try {
@@ -435,9 +446,9 @@ export function Configure({
             buildCommand: buildCommand.trim() || null,
             outputDir: runtime === "static" ? outputDir.trim() || null : null,
             listenPort: workloadKind === "worker" ? (port.trim() === "" ? null : Number(port)) : Number(port),
-            autoDeploy: source.sourceProvider === "github" && source.installationId !== null && !adopted,
+            autoDeploy: source.sourceProvider === "github" && source.installationId !== null && !adopted && !importInstead,
             // The server turns automatic deploys off for an adopted project.
-            adopted,
+            adopted: adopted || importInstead,
             ...(canChooseBuild ? { buildLocation } : {}),
           },
         });
@@ -457,6 +468,10 @@ export function Configure({
             }`
           );
         }
+      }
+      if (importInstead) {
+        router.push(`/container/${serverId}/import?project=${encodeURIComponent(project.slug)}`);
+        return;
       }
       if (buildsOnGithub) {
         // A GitHub Actions build waits for a release that only the workflow can send, and the workflow is not
@@ -751,6 +766,24 @@ export function Configure({
               change {blocking.length === 1 ? "it" : "them"} for you. Fix {blocking.length === 1 ? "it" : "them"}{" "}
               on your container, or change the project name, server or port (under Advanced).
             </p>
+            {canImport ? (
+              <div className="mt-3">
+                <p>
+                  Is this the app you want to move into Egg? Create the project without deploying, and Egg guides you
+                  through the move. Your app keeps running until the last step.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-2 whitespace-normal max-sm:h-auto max-sm:min-h-10 max-sm:py-2"
+                  onClick={() => void submit(true)}
+                  loading={busy}
+                  disabled={!serverId || whyDisabled !== null}
+                >
+                  Create and import the running app
+                </Button>
+              </div>
+            ) : null}
             <p className="mt-1.5">
               <Link href="/container" target="_blank" rel="noopener" className="touch-target link inline-flex min-h-10 items-center">
                 Open container status<span className="sr-only"> (opens in a new tab)</span>

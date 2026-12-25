@@ -30,9 +30,12 @@ async function AdminContent() {
       <AdminInstanceHealth />
       <RecoveryCard />
       <div className="flex justify-end">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link href="/admin/grafts" className={buttonVariants({ variant: "outline", size: "sm" })}>
             Apps
+          </Link>
+          <Link href="/admin/backups" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            Backups
           </Link>
           <Link href="/admin/users" className={buttonVariants({ variant: "outline", size: "sm" })}>
             Accounts and bans

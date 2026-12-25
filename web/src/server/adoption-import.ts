@@ -69,9 +69,34 @@ function parseProbe(value: string): Probe {
   if (!p.home.startsWith("/") || !p.work.startsWith(`${p.home}/`) || !/^[0-9a-f]{40,64}$/.test(p.sha) || !/^[0-9a-f]{64}$/.test(p.unitHash) || !/^[1-9][0-9]*$/.test(p.pid) || !p.group.startsWith("/")) throw fail("Could not verify the service metadata; only a clean systemd Git checkout is supported.");
   return p;
 }
+/**
+ * What the probe refused, by its exit code, in words the owner can act on. Codes match the `exit` lines
+ * in probeScript. Nothing here repeats remote text, so no value from the container can leak into a message.
+ */
+export function probeProblem(code: number | null, unit: string, port: number): string {
+  const untouched = "Nothing was changed.";
+  switch (code) {
+    case 31: return `${unit} is not running, or there is no service with that name. Start it on your container and check again. ${untouched}`;
+    case 32: return `Egg could not read the service file of ${unit}, or it is a link. Only a normal service file is supported. ${untouched}`;
+    case 33: return `${unit} has no working folder Egg can use. Set WorkingDirectory to the full path of the app's folder, not a link. ${untouched}`;
+    case 34: return `${unit} runs from a folder outside your home folder. Only apps inside your home folder can be imported. ${untouched}`;
+    case 35: return `The folder of ${unit} has characters in its name that Egg does not support. ${untouched}`;
+    case 36: return `${unit} does not run from the top folder of a Git checkout. ${untouched}`;
+    case 37: return `${unit} loads its settings from an environment file, which the import does not support. Add the values to the project in Egg, stop the service yourself and deploy normally instead. ${untouched}`;
+    case 38: return `The app's folder has changes that are not committed, or files Git does not know. Commit, ignore or move them, then check again. ${untouched}`;
+    case 39: return `The app's folder is a checkout of a different GitHub repository than this project. ${untouched}`;
+    case 40:
+    case 41: return `Egg could not tell which process belongs to ${unit}. ${untouched}`;
+    case 42: return `Nothing is listening on port ${port}, the port of this project. Set the project's port to the one your app uses, then check again. ${untouched}`;
+    case 43: return `The container did not say which program is listening on port ${port}, so Egg cannot be sure it is ${unit}. ${untouched}`;
+    case 44: return `Port ${port} is used by a different program than ${unit}. Set the project's port to the one your app uses, then check again. ${untouched}`;
+    case 45: return `${unit} has an unusual start-at-boot setting. It must be enabled or disabled. ${untouched}`;
+    default: return "Could not verify a clean systemd Git checkout and its listening port. PM2, Docker, environment files and non-Git apps are not supported.";
+  }
+}
 async function inspect(session: NestSession, unit: string, repo: string, port: number): Promise<Probe> {
   const res = await session.script(probeScript(unit, repo, port), { timeoutMs: 60_000, maxOutputBytes: 32_000 });
-  if (res.code !== 0) throw fail("Could not verify a clean systemd Git checkout and its listening port. PM2, Docker, environment files and non-Git apps are not supported.");
+  if (res.code !== 0) throw fail(probeProblem(res.code, unit, port));
   return parseProbe(res.stdout);
 }
 function servicePortScript(unit: string, port: number): string {

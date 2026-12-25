@@ -64,14 +64,13 @@ function render(overrides: Partial<Parameters<typeof ContainerContentsClient>[0]
     serverLabel: "nest.example",
     inventory,
     inventoryError: null,
-    importCandidates: [],
     isAdmin: false,
     ...overrides,
   }));
 }
 
 describe("ContainerContentsClient", () => {
-  it("renders the three inventory classifications and keeps unsupported imports read-only", () => {
+  it("renders the three inventory classifications and links to the guided import", () => {
     const html = render();
 
     expect(html).toContain("Managed by Egg");
@@ -80,8 +79,7 @@ describe("ContainerContentsClient", () => {
     expect(html).toContain("custom.service");
     expect(html).toContain("Known to Egg but missing");
     expect(html).toContain("Missing app");
-    expect(html).toContain("No eligible Egg preview is available for import");
-    expect(html).not.toContain("Prepare import");
+    expect(html).toContain('href="/container/server-1/import"');
   });
 
   it("surfaces the inventory loader's error message", () => {

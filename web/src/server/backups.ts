@@ -14,7 +14,8 @@ import { withMaintenanceLease } from "@/server/maintenance-leases";
 const HOUR_MS = 60 * 60 * 1000;
 const RUN_LOCK = "database-backup-run";
 const HISTORY_LIMIT = 100;
-const BACKUP_NAME = /^egg-\d{8}-\d{6}\.db\.gz$/;
+/** The only file names Egg writes and prunes; anything else in the folder is not ours. */
+export const BACKUP_NAME = /^egg-\d{8}-\d{6}\.db\.gz$/;
 const QUOTATION_MARKS = /[\p{Quotation_Mark}`]/u;
 const UNSUPPORTED_CHMOD_CODES = new Set(["ENOSYS", "ENOTSUP", "EOPNOTSUPP"]);
 
@@ -123,8 +124,7 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
 
   try {
     const settings = config();
-    const databasePath = localDatabasePath(settings.DATABASE_URL);
-    const backupDir = path.resolve(settings.BACKUP_DIR ?? path.join(path.dirname(databasePath), "backups"));
+    const backupDir = backupDirectory();
     assertSqlitePath(backupDir);
     await withLockRetry(() => db.update(schema.backupRuns).set({ file }).where(eq(schema.backupRuns.id, id)));
     await mkdir(backupDir, { recursive: true, mode: 0o700 });
@@ -190,6 +190,13 @@ async function performBackup(actorId: string | null): Promise<BackupRun> {
 
 function failedResult(id: string, startedAt: Date, message: string): BackupRun {
   return { id, startedAt, finishedAt: new Date(), ok: false, remoteOk: false, file: null, bytes: 0, error: message };
+}
+
+/** Where backups are written: BACKUP_DIR, or a `backups` folder beside a local SQLite database. */
+export function backupDirectory(): string {
+  const settings = config();
+  const databasePath = localDatabasePath(settings.DATABASE_URL);
+  return path.resolve(settings.BACKUP_DIR ?? path.join(path.dirname(databasePath), "backups"));
 }
 
 function localDatabasePath(url: string): string {

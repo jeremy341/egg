@@ -1045,8 +1045,9 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           The project is created with automatic deploys off, and the form says “The first deploy is manual, and
           automatic deploys start only after you confirm that first deploy works.” Nothing turns them on for you:
           tick <B>Deploy automatically on push</B> in Settings when the first manual deploy works. This option does
-          not import, take over or stop the copy that is already running, and Egg does not import a running service
-          yet. The container check still runs, and if your old process holds the port you stop it yourself first.
+          not import, take over or stop the copy that is already running. The container check still runs, and if your
+          old process holds the port you stop it yourself first. To move that copy into Egg instead, press{" "}
+          <B>Create and import the running app</B>, which appears when the running app is the only thing in the way.
         </li>
         <li>
           <B>The container check.</B> Once the name, server and port are valid, the form waits 600 milliseconds and
