@@ -11,6 +11,7 @@ import {
   startWorker,
   type Job,
 } from "@/server/jobs";
+import { clearNotifications, setNotifications } from "@/server/notify";
 import { cancelDeployment, createProject, deployBranch, type ProjectRow } from "@/server/projects";
 import { connectToServer, createServer, getServerForUser } from "@/server/servers";
 import { fakeBuilder, freePort, containerReadyFacts, installFakeContainerBuild, installFakeSystemd, nodeApp } from "@/server/test/fake-nest";
@@ -104,6 +105,28 @@ describe("queue", () => {
     expect(row?.state).toBe("error");
     expect(row?.error).toBe("Egg hit an internal error while running this deployment. Deploy again.");
     expect(row?.finishedAt).toBeInstanceOf(Date);
+  });
+
+  it("announces a failure Egg hit itself like any other", async () => {
+    const url = "https://discord.com/api/webhooks/123456789012345678/abc_DEF-123";
+    await setNotifications(userId, a.id, { url, on: "failures" });
+    await queueDeploy(a.id);
+    const sent = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status: 204 }));
+    const job = (await claimNextJob("w1"))!;
+    const spy = vi.spyOn(ctx.db, "select").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    try {
+      await runClaimedJob(job, {} as PipelineDeps);
+    } finally {
+      spy.mockRestore();
+    }
+    try {
+      await vi.waitFor(() => expect(sent.mock.calls.map(([, init]) => String(init?.body))).toEqual([expect.stringContaining("internal error")]));
+    } finally {
+      sent.mockRestore();
+      await clearNotifications(userId, a.id);
+    }
   });
 
   it("does not run a canceled deployment", async () => {

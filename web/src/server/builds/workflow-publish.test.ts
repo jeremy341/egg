@@ -231,7 +231,7 @@ beforeAll(async () => {
     userId: user.id,
     accountLogin: "sam",
     accountType: "User",
-    createdAt: new Date(),
+    ownAccount: true, createdAt: new Date(),
   });
 });
 afterAll(async () => {

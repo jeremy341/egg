@@ -126,12 +126,13 @@ export async function addDomain(userId: string, raw: unknown) {
     await withLockRetry(() => db.transaction(async (tx) => {
       const existing = await tx.select().from(schema.domains).where(eq(schema.domains.domain, domain)).get();
       if (existing) {
-        // A pending claim nobody ever verified must not reserve the name forever. The clock
+        // A pending claim nobody ever verified must not reserve the name forever; a verified one that is
+        // pending again, after a port change, stays its owner's. The clock
         // starts at creation and cannot be pushed forward by re-pointing or pressing Check:
         // `updatedAt` is intentionally ignored here. Valid, invalid and fresh pending rows
         // keep the normal 409. The owner may reclaim their own stale row too — that is how a
         // forgotten claim gets a fresh port/project without asking an administrator.
-        const stale = existing.status === "pending" && existing.createdAt < staleBefore;
+        const stale = existing.status === "pending" && !existing.verifiedAt && existing.createdAt < staleBefore;
         if (!stale) throw new HttpError(409, `${domain} is already added.`, "conflict");
         await tx.delete(schema.domains).where(eq(schema.domains.id, existing.id));
       }
@@ -143,6 +144,7 @@ export async function addDomain(userId: string, raw: unknown) {
         domain,
         port: input.port,
         status: verifiedBy === "dns" ? "pending" : "valid",
+        verifiedAt: verifiedBy === "dns" ? null : new Date(),
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -364,7 +366,7 @@ export async function verifyDomain(
         lastCheckedAt: new Date(),
         // Only a successful verification counts as an owner action. A missing or failed
         // lookup records when we looked, but must not refresh the stale-claim clock.
-        ...(result.state === "ok" ? { updatedAt: new Date() } : {}),
+        ...(result.state === "ok" ? { updatedAt: new Date(), verifiedAt: row.verifiedAt ?? new Date() } : {}),
       })
       .where(eq(schema.domains.id, row.id));
   }

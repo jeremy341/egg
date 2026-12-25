@@ -23,9 +23,9 @@ beforeAll(async () => {
   me = await upsertUser({ id: "repos-owner", name: "Sam", email: null, slackId: null });
   other = await upsertUser({ id: "repos-other", name: "Kim", email: null, slackId: null });
   await ctx.db.insert(schema.githubInstallations).values([
-    { id: 1701, userId: me.id, accountLogin: "Acme", accountType: "Organization", createdAt: new Date() },
-    { id: 1702, userId: me.id, accountLogin: "Sam", accountType: "User", createdAt: new Date() },
-    { id: 2701, userId: other.id, accountLogin: "Other", accountType: "Organization", createdAt: new Date() },
+    { id: 1701, userId: me.id, accountLogin: "Acme", accountType: "Organization", ownAccount: true, createdAt: new Date() },
+    { id: 1702, userId: me.id, accountLogin: "Sam", accountType: "User", ownAccount: true, createdAt: new Date() },
+    { id: 2701, userId: other.id, accountLogin: "Other", accountType: "Organization", ownAccount: true, createdAt: new Date() },
   ]);
 });
 afterAll(async () => ctx.cleanup());

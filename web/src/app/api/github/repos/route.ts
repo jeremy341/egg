@@ -1,3 +1,4 @@
+import { accessibleRepos } from "@/server/github/access";
 import {
   assertInstallationOwned,
   GithubError,
@@ -12,8 +13,8 @@ export const GET = handle(async (req) => {
     throw new HttpError(400, "installation is required", "validation");
   }
   try {
-    await assertInstallationOwned(user.id, id);
-    return ok({ repos: await listInstallationRepos(id) });
+    const link = await assertInstallationOwned(user.id, id);
+    return ok({ repos: await accessibleRepos(link, await listInstallationRepos(id)) });
   } catch (err) {
     if (err instanceof GithubError) {
       throw new HttpError(err.status === 403 ? 403 : 502, err.message, "github");

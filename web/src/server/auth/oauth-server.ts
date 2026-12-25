@@ -1,18 +1,19 @@
 import { createHash } from "node:crypto";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, lt, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import {
   SCOPES,
+  apiScopesForMcpScopes,
   createApiToken,
   revokeApiToken,
   type Scope,
 } from "@/server/api-tokens";
 import { config, isLoopbackHost } from "@/server/config";
 import { newId, randomToken, safeEqual, sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
-import { OAUTH_SCOPES } from "@/server/oauth";
+import { OAUTH_SCOPES, type McpScope } from "@/server/oauth";
 
 /** Public OAuth for API-token clients: PKCE S256 and browser consent mint ordinary tokens governed by the existing API caps and scope checks. */
 
@@ -23,6 +24,7 @@ export const ACCESS_TOKEN_DAYS = 7;
 /** RFC 7591 registration caps. Soft, instance-wide; a self-hosted Egg needs few clients. */
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENTS = 500;
+const CLIENT_GRACE_MS = 15 * 60 * 1000;
 /** What a client gets when it asks for no scope at all. */
 const DEFAULT_REQUESTED_SCOPES: readonly Scope[] = ["projects:read"];
 /** SHA-256 of a 32-byte verifier, base64url: 43 characters, no padding. */
@@ -77,20 +79,38 @@ export type RegisteredClient = {
 export async function registerClient(raw: unknown, now = new Date()): Promise<RegisteredClient> {
   const input = registrationInput.parse(raw);
   const db = await getDb();
-  const existing = await db
-    .select({ id: schema.publicOAuthClients.id })
-    .from(schema.publicOAuthClients)
-    .limit(MAX_CLIENTS);
-  if (existing.length >= MAX_CLIENTS) {
-    throw new HttpError(400, "This Egg already has its full number of OAuth clients registered.", "limit");
-  }
   const row = {
     id: newId(),
     name: input.client_name,
     redirectUris: JSON.stringify(input.redirect_uris),
     createdAt: now,
   };
-  await db.insert(schema.publicOAuthClients).values(row);
+  await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      const held = (await tx.select({ n: count() }).from(schema.publicOAuthClients).get())?.n ?? 0;
+      const excess = held - MAX_CLIENTS + 1;
+      if (excess > 0) {
+        // Anyone can register, so make room: drop the oldest clients nobody approved or is being asked about.
+        const waiting = tx.select({ id: schema.oauthCodes.clientId }).from(schema.oauthCodes).where(gt(schema.oauthCodes.expiresAt, now));
+        const unused = await tx
+          .select({ id: schema.publicOAuthClients.id })
+          .from(schema.publicOAuthClients)
+          .where(and(
+            isNull(schema.publicOAuthClients.grantedAt),
+            notInArray(schema.publicOAuthClients.id, waiting),
+            // Its user may still be signing in: a burst of registrations must not push it out meanwhile.
+            lt(schema.publicOAuthClients.createdAt, new Date(now.getTime() - CLIENT_GRACE_MS))
+          ))
+          .orderBy(asc(schema.publicOAuthClients.createdAt))
+          .limit(excess);
+        if (unused.length < excess) {
+          throw new HttpError(400, "This Egg already has its full number of OAuth clients registered.", "limit");
+        }
+        await tx.delete(schema.publicOAuthClients).where(inArray(schema.publicOAuthClients.id, unused.map((c) => c.id)));
+      }
+      await tx.insert(schema.publicOAuthClients).values(row);
+    })
+  );
   return {
     client_id: row.id,
     client_name: row.name,
@@ -136,8 +156,11 @@ function parseScopes(raw: string): Scope[] {
 /** The scopes a client asked for, or the default when it asked for none. */
 function requestedScopes(raw: string): { ok: true; scopes: Scope[] } | { ok: false } {
   const asked = [...new Set(raw.trim().split(/\s+/).filter(Boolean))];
-  if (asked.some((s) => !(SCOPES as readonly string[]).includes(s))) return { ok: false };
-  return { ok: true, scopes: asked.length > 0 ? (asked as Scope[]) : [...DEFAULT_REQUESTED_SCOPES] };
+  const isMcp = (s: string): s is McpScope => (OAUTH_SCOPES as readonly string[]).includes(s);
+  if (asked.some((s) => !isMcp(s) && !(SCOPES as readonly string[]).includes(s))) return { ok: false };
+  // The advertised mcp:* scopes stand for API permissions, which the consent screen lists one by one.
+  const scopes = [...new Set([...asked.filter((s) => !isMcp(s)), ...apiScopesForMcpScopes(asked.filter(isMcp))])] as Scope[];
+  return { ok: true, scopes: scopes.length > 0 ? scopes : [...DEFAULT_REQUESTED_SCOPES] };
 }
 
 // -------------------------------------------------------------------- authorize
@@ -331,6 +354,7 @@ export async function decideAuthorization(
     .returning({ id: schema.oauthCodes.id });
   if (issued.length === 0) return { kind: "gone" };
 
+  await db.update(schema.publicOAuthClients).set({ grantedAt: now }).where(eq(schema.publicOAuthClients.id, row.clientId));
   await audit(userId, "oauth.grant", row.clientId, { client: clientName, scopes: picked.join(", ") });
   to.searchParams.set("code", row.id);
   return { kind: "granted", to };
@@ -412,6 +436,13 @@ export async function exchangeCode(form: URLSearchParams, now = new Date()): Pro
     { name: tokenName(client.name), scopes, expiresInDays: ACCESS_TOKEN_DAYS },
     now
   );
+  // A password reset removes this code and every token in one transaction. One that ran between spending
+  // the code and issuing the token could not see the token, so it is withdrawn here.
+  const stillHeld = await db.select({ id: schema.oauthCodes.id }).from(schema.oauthCodes).where(eq(schema.oauthCodes.id, code)).get();
+  if (!stillHeld) {
+    await db.update(schema.apiTokens).set({ revokedAt: now }).where(eq(schema.apiTokens.id, token.id));
+    throw new OAuthTokenError("invalid_grant", "That authorization code is not valid.");
+  }
   return {
     accessToken: secret,
     tokenType: "Bearer",

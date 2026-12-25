@@ -96,7 +96,7 @@ export async function apiDeleteNotificationDestination(p: Principal, destination
 }
 
 export async function apiTestNotificationDestination(p: Principal, destinationId: string) {
-  requireScope(p, "notifications:read");
+  requireScope(p, "notifications:write");
   const delivery = await tagAudit(p, "destination.test", () => sendTestDestination(p.userId, destinationId));
   return { delivery };
 }
@@ -106,7 +106,7 @@ export async function apiReplayNotificationDestination(
   destinationId: string,
   options: { limit?: number; since?: string }
 ): Promise<DestinationReplaySummary> {
-  requireScope(p, "notifications:read");
+  requireScope(p, "notifications:write");
   return tagAudit(p, "destination.replay", () => replayDestinationEvents(p.userId, destinationId, options));
 }
 
@@ -225,7 +225,7 @@ export const NOTIFICATION_DESTINATION_ENDPOINTS: Endpoint[] = [
     id: "test_notification_destination",
     method: "POST",
     path: "/notification-destinations/{destinationId}/test",
-    scope: "notifications:read",
+    scope: "notifications:write",
     bucket: "write",
     tag: "Notifications",
     summary: "Send a test message to a destination",
@@ -239,7 +239,7 @@ export const NOTIFICATION_DESTINATION_ENDPOINTS: Endpoint[] = [
     id: "replay_destination_events",
     method: "POST",
     path: "/notification-destinations/{destinationId}/replay",
-    scope: "notifications:read",
+    scope: "notifications:write",
     bucket: "write",
     tag: "Notifications",
     summary: "Replay recent failed deliveries to a destination",

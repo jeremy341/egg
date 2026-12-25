@@ -144,7 +144,9 @@ export function DeploymentsView({
   const [fetching, setFetching] = useState<"first" | "more" | null>(null);
   const [pageError, setPageError] = useState<{ message: string; during: "first" | "more" } | null>(null);
   const requestId = useRef(0);
+  // `applied` belongs to the rows on screen, `requested` to the newest request, which may still be running.
   const applied = useRef<ServerFilter>(serverFilterOf(DEFAULT_QUERY));
+  const requested = useRef<ServerFilter>(serverFilterOf(DEFAULT_QUERY));
   const queryRef = useRef(query);
   useEffect(() => {
     queryRef.current = query;
@@ -167,6 +169,7 @@ export function DeploymentsView({
     async (q: DeploymentQuery) => {
       const mine = ++requestId.current;
       const filter = serverFilterOf(q);
+      requested.current = filter;
       setFetching("first");
       setPageError(null);
       try {
@@ -214,7 +217,7 @@ export function DeploymentsView({
   useEffect(() => {
     if (!serverMode) return;
     const t = setTimeout(() => {
-      if (queryRef.current.search.trim() !== applied.current.q) void loadFirst(queryRef.current);
+      if (queryRef.current.search.trim() !== requested.current.q) void loadFirst(queryRef.current);
     }, 350);
     return () => clearTimeout(t);
   }, [serverMode, query.search, loadFirst]);

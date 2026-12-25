@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import { sha256Hex } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -40,6 +40,12 @@ const MAX_MESSAGE_CHARS = 10_000;
 const MAX_AUTHOR_CHARS = 2_000;
 const MAX_PATH_CHARS = 2_048;
 const MAX_COMMITS = 5_000;
+
+// What each host repeats when it sends one delivery again.
+const DELIVERY_ID_HEADERS = ["idempotency-key", "x-gitlab-event-uuid", "x-forgejo-delivery", "x-gitea-delivery", "x-gogs-delivery", "x-request-uuid"];
+/** With no delivery id, the same body again this soon is taken to be a retry. */
+const RETRY_WINDOW_MS = 5 * 60_000;
+const CLAIM_KEEP_MS = 30 * 24 * 60 * 60_000;
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -154,6 +160,21 @@ export function normalizePushPayload(headers: Headers, rawPayload: unknown): Pus
   };
 }
 
+/**
+ * Claim one push delivery, or return null for a repeat. Pushing the same commit to a branch again (A, B, A)
+ * can send the very same body, so the body alone must not mark a repeat for ever.
+ */
+export async function claimPush(scope: string, headers: Headers, rawBody: string, now = new Date()): Promise<string | null> {
+  const id = DELIVERY_ID_HEADERS.map((name) => headers.get(name)).find(Boolean) ?? "";
+  const key = `push:${sha256Hex(`${scope}:${id}:${rawBody}`)}`;
+  const db = await getDb();
+  const claims = schema.githubWebhookEvents;
+  // "push;" is the first string after every "push:" key, so GitHub's permanent claims are left alone.
+  await db.delete(claims).where(and(gte(claims.eventHash, "push:"), lt(claims.eventHash, "push;"), lt(claims.receivedAt, new Date(now.getTime() - CLAIM_KEEP_MS))));
+  if (!id) await db.delete(claims).where(and(eq(claims.eventHash, key), lt(claims.receivedAt, new Date(now.getTime() - RETRY_WINDOW_MS))));
+  return (await claimDelivery(key, now)) ? key : null;
+}
+
 export async function handlePushWebhook(
   token: string,
   headers: Headers,
@@ -171,8 +192,8 @@ export async function handlePushWebhook(
   if (!normalized.handled) return { handled: false, deployments: [], note: normalized.note };
 
   const push = normalized.push;
-  const eventHash = sha256Hex(`push:${token}:${push.provider}:${rawBody}`);
-  if (!(await claimDelivery(eventHash))) return { handled: false, deployments: [], note: "duplicate delivery" };
+  const eventHash = await claimPush(`${token}:${push.provider}`, headers, rawBody);
+  if (!eventHash) return { handled: false, deployments: [], note: "duplicate delivery" };
 
   try {
     const { deployment, note } = await queuePush(project, push);

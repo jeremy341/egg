@@ -7,6 +7,7 @@ import {
   CheckCircleIcon,
   XCircleIcon,
 } from "@phosphor-icons/react";
+import { followBuildLog } from "@/components/build-log-stream";
 import { useDisplay } from "@/components/display-store";
 import { Input } from "@/components/ui/input";
 import { PixelLoader } from "@/components/ui/pixel-loader";
@@ -86,22 +87,14 @@ export function BuildLogs({
 
   useEffect(() => {
     if (!active) return;
-    const es = new EventSource(`/api/deployments/${deploymentId}/stream?after=${lastId.current}`);
-    es.addEventListener("log", (e) => {
-      const line = JSON.parse((e as MessageEvent).data) as LogLine;
-      lastId.current = Math.max(lastId.current, line.id);
-      setLines((prev) => (prev.some((p) => p.id === line.id) ? prev : [...prev, line]));
-    });
-    es.addEventListener("state", () => {
-      es.close();
-      router.refresh();
-    });
-    es.onerror = () => {
-      // The stream ends when the deployment does; refresh to show the result.
-      es.close();
-      router.refresh();
-    };
-    return () => es.close();
+    return followBuildLog(
+      () => new EventSource(`/api/deployments/${deploymentId}/stream?after=${lastId.current}`),
+      (line) => {
+        lastId.current = Math.max(lastId.current, line.id);
+        setLines((prev) => (prev.some((p) => p.id === line.id) ? prev : [...prev, line]));
+      },
+      () => router.refresh()
+    );
   }, [active, deploymentId, router]);
 
   // Keep the status badge above the log fresh while a deployment runs.

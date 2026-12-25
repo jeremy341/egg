@@ -8,10 +8,10 @@ export const GET = handle(async (req, ctx: { params: Promise<{ provider: string 
   if (!kind.success || !connectionId || connectionId.length > 64) throw new HttpError(400, "Invalid provider connection.", "validation");
   const client = await providerClientForUser(user.id, connectionId, kind.data);
   const repositories = [];
+  let page: number | null = 1;
   try {
-    let page: number | null = 1;
     for (let count = 0; page !== null && count < 20; count++) { const result: Awaited<ReturnType<typeof client.listRepositories>> = await client.listRepositories(page); repositories.push(...result.repositories); page = result.nextPage; }
-    if (page !== null) throw new Error("Repository list exceeds limit");
   } catch { throw new HttpError(502, "Could not list repositories. Check the provider connection.", "provider_unavailable"); }
-  return ok({ repositories });
+  // Past the page limit the list is cut short rather than lost.
+  return ok({ repositories, truncated: page !== null });
 });

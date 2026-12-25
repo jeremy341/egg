@@ -688,6 +688,42 @@ describe("expanded CLI contract", () => {
     expect(`${r.out}${r.err}`).not.toContain(value);
   });
 
+  it("keeps JSON output intact when a value also appears elsewhere in it", async () => {
+    const answer = { env: { key: "FLAG", target: "all" }, ok: true, count: 1 };
+    const routesFor = {
+      ...PROJECTS,
+      "PUT /api/v1/projects/p_1/env/FLAG": reply(200, answer),
+      "GET /api/v1/env-sets": reply(200, { envSets: [{ id: "set_1", name: "Shared", isDefault: false, env: [] }] }),
+      "PUT /api/v1/env-sets/set_1/env/FLAG": reply(200, answer),
+    };
+    for (const value of ["true", "1", "a"]) {
+      for (const argv of [["env", "set", "my-app", "FLAG", value], ["env", "sets", "set", "Shared", "FLAG", value]]) {
+        const r = await egg([...argv, "--json"], routesFor);
+        expect(r.code, r.err).toBe(0);
+        expect(JSON.parse(r.out)).toEqual(answer);
+      }
+    }
+  });
+
+  it("hides a value the server repeats in an error", async () => {
+    const value = "hunter2-value";
+    const refused = reply(400, { error: { code: "invalid_input", message: `Value ${value} is not allowed.` } });
+    const routesFor = {
+      ...PROJECTS,
+      "PUT /api/v1/projects/p_1/env/FLAG": refused,
+      "GET /api/v1/env-sets": reply(200, { envSets: [{ id: "set_1", name: "Shared", isDefault: false, env: [] }] }),
+      "PUT /api/v1/env-sets/set_1/env/FLAG": refused,
+    };
+    for (const argv of [["env", "set", "my-app", "FLAG", value], ["env", "sets", "set", "Shared", "FLAG", value]]) {
+      for (const extra of [[], ["--json"]]) {
+        const r = await egg([...argv, ...extra], routesFor);
+        expect(r.code).toBe(1);
+        expect(r.err).not.toContain(value);
+        expect(r.err).toContain("[hidden]");
+      }
+    }
+  });
+
   it("waits for a created deployment and returns the completed deployment", async () => {
     const queued = deployment({ id: "dep_2", state: "queued" });
     const ready = deployment({ id: "dep_2", state: "ready" });

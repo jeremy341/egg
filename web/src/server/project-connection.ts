@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { assertAccountCanWrite } from "@/server/account-standing";
 import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { getDb, schema, withLockRetry } from "@/server/db";
+import { assertRepoAccess } from "@/server/github/access";
 import { assertInstallationOwned, GithubError, userInstallations, verifyGithubRepositoryBranch } from "@/server/github/app";
 import { HttpError, notFound } from "@/server/http";
 import { getProjectAtLevel, type ProjectRow } from "@/server/projects";
@@ -96,6 +97,12 @@ async function verifyChoice(
     } catch (error) {
       // The same answer for a missing installation and for somebody else's.
       if (error instanceof GithubError) throw notFound("Connection not found");
+      throw error;
+    }
+    try {
+      await assertRepoAccess(userId, id, repo);
+    } catch (error) {
+      if (error instanceof GithubError) throw new HttpError(error.status === 403 ? 400 : 502, error.message, error.status === 403 ? "validation" : "github");
       throw error;
     }
     let found: { fullName: string };

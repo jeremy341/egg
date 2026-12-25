@@ -269,8 +269,8 @@ export type ToolOutcome = {
   isError: boolean;
   /** The response object, for read-only tools that declared an outputSchema. */
   structuredContent?: Record<string, unknown>;
-  /** A server-side failure: not an answer, so an Idempotency-Key does not keep it. */
-  internal?: true;
+  /** A server failure or rate limit: not an answer, so an Idempotency-Key does not keep it. */
+  retryable?: true;
 };
 
 /** The response parsed through its own schema, so it has the shape the outputSchema advertises. */
@@ -320,12 +320,12 @@ export async function runEndpoint(p: Principal, ep: Endpoint, args: unknown): Pr
       return {
         payload: `${err.code}: ${err.message}`,
         isError: true,
-        ...(err.status >= 500 ? { internal: true } : {}),
+        ...(err.status >= 500 || err.status === 429 ? { retryable: true } : {}),
       };
     }
     // Control-flow errors from Next.js and anything unexpected: say nothing about internals.
     console.error("MCP tool failed", ep.id, err instanceof Error ? err.name : "unknown");
-    return { payload: "internal: Something went wrong on our side.", isError: true, internal: true };
+    return { payload: "internal: Something went wrong on our side.", isError: true, retryable: true };
   }
 }
 
@@ -366,7 +366,7 @@ async function runWriteOnce(p: Principal, ep: Endpoint, key: string, fields: unk
     run: async () => {
       const outcome = await runEndpoint(p, ep, fields);
       return new Response(JSON.stringify(outcome), {
-        status: outcome.internal ? 500 : 200,
+        status: outcome.retryable ? 500 : 200,
         headers: { "content-type": "application/json" },
       });
     },

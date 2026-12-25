@@ -1,10 +1,11 @@
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, isNull, like } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { newId } from "@/server/crypto";
 import { getDb, schema, type Db } from "@/server/db";
 import { ALERT_RULE_METRICS, type AlertRuleMetric, type AlertRuleStatus } from "@/server/db/schema";
 import { HttpError } from "@/server/http";
+import { ruleAlertPrefix } from "@/server/notify";
 import { assertOwned } from "@/server/projects";
 
 /**
@@ -227,6 +228,7 @@ export async function setRulePaused(userId: string, projectId: string, ruleId: s
   await assertOwned(userId, projectId);
   const db = await getDb();
   await ownedRule(db, projectId, ruleId);
+  if (paused) await closeRuleHistory(db, projectId, ruleId, now);
   await db
     .update(schema.alertRules)
     .set(
@@ -242,7 +244,20 @@ export async function deleteRule(userId: string, projectId: string, ruleId: stri
   await assertOwned(userId, projectId);
   const db = await getDb();
   await ownedRule(db, projectId, ruleId);
+  await closeRuleHistory(db, projectId, ruleId, new Date());
   await db.delete(schema.alertRules).where(eq(schema.alertRules.id, ruleId));
+}
+
+/** A rule that is paused or removed is no longer happening. */
+async function closeRuleHistory(db: Db, projectId: string, ruleId: string, at: Date) {
+  await db
+    .update(schema.alertEvents)
+    .set({ resolvedAt: at })
+    .where(and(
+      eq(schema.alertEvents.projectId, projectId),
+      like(schema.alertEvents.id, `${ruleAlertPrefix(ruleId)}%`),
+      isNull(schema.alertEvents.resolvedAt)
+    ));
 }
 
 /**

@@ -71,6 +71,8 @@ export const publicOAuthClients = sqliteTable("public_oauth_clients", {
   /** JSON array of the absolute redirect URIs this client may use. */
   redirectUris: text("redirect_uris").notNull(),
   createdAt: ts("created_at").notNull(),
+  /** Last time someone approved this client. Clients never approved make room when the table is full. */
+  grantedAt: ts("granted_at"),
 });
 
 /**
@@ -225,14 +227,18 @@ export const servers = sqliteTable(
 
 export const githubInstallations = sqliteTable("github_installations", {
   /** GitHub's installation id. */
-  id: integer("id").primaryKey(),
+  id: integer("id").notNull(),
   userId: text("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   accountLogin: text("account_login").notNull(),
   accountType: text("account_type").notNull(),
+  /** The GitHub account that made this link; null on links made before Egg recorded it. */
+  githubUserId: integer("github_user_id"),
+  githubLogin: text("github_login"),
+  ownAccount: integer("own_account", { mode: "boolean" }).notNull().default(false),
   createdAt: ts("created_at").notNull(),
-});
+}, (t) => [primaryKey({ columns: [t.id, t.userId] })]);
 
 export const providerConnections = sqliteTable("provider_connections", {
   id: text("id").primaryKey(),
@@ -707,6 +713,8 @@ export const deployments = sqliteTable(
     listenPort: integer("listen_port"),
     /** Directory name under the project's releases folder on the server. */
     releaseId: text("release_id").notNull(),
+    /** The main Compose service the release was built with. Empty: not Compose. Null: built before this was recorded. */
+    composeService: text("compose_service"),
     /** True for the release currently serving the production port. */
     isCurrent: integer("is_current", { mode: "boolean" })
       .notNull()
@@ -812,6 +820,8 @@ export const domains = sqliteTable(
     status: text("status", { enum: ["pending", "valid", "invalid"] })
       .notNull()
       .default("pending"),
+    /** When ownership was first proven. A verified claim never expires, whatever its status now. */
+    verifiedAt: ts("verified_at"),
     lastCheckedAt: ts("last_checked_at"),
     createdAt: ts("created_at").notNull(),
     /** The last owner action on this domain (added, re-pointed, re-verified). The reclaim
@@ -1315,7 +1325,7 @@ export const projectTrash = sqliteTable(
   (t) => [index("project_trash_user_idx").on(t.userId), index("project_trash_purge_idx").on(t.purgeAt)]
 );
 
-export const ALERT_TYPES = ["down", "disk", "memory", "cpu", "deploy", "job"] as const;
+export const ALERT_TYPES = ["down", "disk", "memory", "cpu", "deploy", "job", "rule"] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
 /**

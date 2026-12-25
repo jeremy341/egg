@@ -68,15 +68,15 @@ export async function issueEmailCode(rawEmail: string, now = Date.now()): Promis
   if (!EMAIL_RE.test(email)) return;
   const code = generateEmailCode();
   const db = await getDb();
-  const recent = await db
-    .select({ n: count() })
-    .from(schema.emailLoginCodes)
-    .where(and(eq(schema.emailLoginCodes.email, email), gt(schema.emailLoginCodes.createdAt, new Date(now - HOUR_MS))))
-    .get();
-  // Over the hourly cap: do nothing, and the caller still answers exactly as it does for any other request.
-  if ((recent?.n ?? 0) >= EMAIL_CODE_MAX_PER_HOUR) return;
-  await withLockRetry(() =>
+  const issued = await withLockRetry(() =>
     db.transaction(async (tx) => {
+      // Counted inside the write transaction, so parallel requests cannot all pass the cap.
+      const recent = await tx
+        .select({ n: count() })
+        .from(schema.emailLoginCodes)
+        .where(and(eq(schema.emailLoginCodes.email, email), gt(schema.emailLoginCodes.createdAt, new Date(now - HOUR_MS))))
+        .get();
+      if ((recent?.n ?? 0) >= EMAIL_CODE_MAX_PER_HOUR) return false;
       await tx
         .update(schema.emailLoginCodes)
         .set({ usedAt: new Date(now) })
@@ -92,9 +92,11 @@ export async function issueEmailCode(rawEmail: string, now = Date.now()): Promis
         attempts: 0,
         createdAt: new Date(now),
       });
+      return true;
     })
   );
-  await deliverCode(email, code);
+  // Over the hourly cap: send nothing, and the caller still answers exactly as for any other request.
+  if (issued) await deliverCode(email, code);
 }
 
 /** Every failure returns false to avoid revealing address state; the fifth wrong guess burns the code. */

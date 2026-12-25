@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { deleteAccount } from "@/server/account";
+import { requestAccountCleanup } from "@/server/cleanup";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { createOrganization } from "@/server/organizations";
@@ -101,7 +102,7 @@ describe("account deletion cleanup", () => {
       id: "delete-passkey-challenge", purpose: "reauth", challenge: "challenge", userId: user.id,
       sessionHash: "delete-session-hash", expiresAt: new Date(now.getTime() + 60_000),
     });
-    await ctx.db.insert(schema.githubInstallations).values({ id: 72501, userId: user.id, accountLogin: "owner", accountType: "User", createdAt: now });
+    await ctx.db.insert(schema.githubInstallations).values({ id: 72501, userId: user.id, accountLogin: "owner", accountType: "User", ownAccount: true, createdAt: now });
     await ctx.db.insert(schema.projectMembers).values({ projectId: "delete-project-other", userId: user.id, role: "member", createdAt: now });
     await ctx.db.insert(schema.sharedEnvSets).values({ id: "delete-env-set", userId: user.id, name: "Shared", createdAt: now, updatedAt: now });
     await ctx.db.insert(schema.sharedEnvVars).values({ id: "delete-env-var", setId: "delete-env-set", key: "SHARED_NAME", valueEnc: "value", createdAt: now });
@@ -225,5 +226,75 @@ describe("account deletion cleanup", () => {
 
     expect(await ctx.db.select().from(schema.organizations).where(eq(schema.organizations.id, orgId))).toHaveLength(0);
     expect(await ctx.db.select().from(schema.users).where(eq(schema.users.id, user.id))).toHaveLength(0);
+  });
+});
+
+describe("organizations of a deleted owner", () => {
+  const now = new Date("2026-12-01T00:00:00Z");
+
+  async function person(id: string) {
+    return (await upsertUser({ id, name: id, email: null, slackId: null })).id;
+  }
+
+  async function appIn(orgId: string, userId: string, id: string) {
+    await ctx.db.insert(schema.servers).values({
+      id: `server-${id}`, userId, nestUsername: id, host: `${id}.nest.test`, publicKey: "key",
+      privateKeyEnc: "sealed", keyFingerprint: "fp", createdAt: now,
+    });
+    await ctx.db.insert(schema.projects).values({
+      id, userId, serverId: `server-${id}`, slug: id, name: id, repoUrl: "https://github.com/a/b",
+      runtime: "node", port: 3000, orgId, createdAt: now, updatedAt: now,
+    });
+  }
+
+  const ownerOfOrg = async (orgId: string) =>
+    (await ctx.db.select().from(schema.organizations).where(eq(schema.organizations.id, orgId)).get())?.ownerId;
+
+  it("deletes a sole member together with an organization that holds projects", async () => {
+    const owner = await person("solo-owner");
+    const former = await person("solo-former");
+    const { id: orgId } = await createOrganization(owner, "Solo team");
+    await appIn(orgId, owner, "solo-own-app");
+    // An app whose owner is no longer a member must survive, detached.
+    await appIn(orgId, former, "solo-former-app");
+
+    await deleteAccount(owner, "solo-owner", "solo-owner");
+
+    expect(await ownerOfOrg(orgId)).toBeUndefined();
+    const projects = await ctx.db.select().from(schema.projects);
+    expect(projects.find((p) => p.id === "solo-own-app")).toBeUndefined();
+    expect(projects.find((p) => p.id === "solo-former-app")).toMatchObject({ orgId: null });
+  });
+
+  it("hands the organization to an admin before a member, and never to a guest", async () => {
+    const owner = await person("rank-owner");
+    const guest = await person("rank-guest");
+    const member = await person("rank-member");
+    const admin = await person("rank-admin");
+    const { id: orgId } = await createOrganization(owner, "Ranked");
+    await ctx.db.insert(schema.orgMembers).values([
+      { orgId, userId: guest, role: "guest", createdAt: new Date(now.getTime() + 1) },
+      { orgId, userId: member, role: "member", createdAt: new Date(now.getTime() + 2) },
+      { orgId, userId: admin, role: "admin", createdAt: new Date(now.getTime() + 3) },
+    ]);
+
+    await deleteAccount(owner, "rank-owner", "rank-owner");
+
+    expect(await ownerOfOrg(orgId)).toBe(admin);
+  });
+
+  it("refuses to delete the account while only guests would be left", async () => {
+    const owner = await person("guest-owner");
+    const guest = await person("guest-only");
+    const { id: orgId } = await createOrganization(owner, "Guest house");
+    await ctx.db.insert(schema.orgMembers).values({ orgId, userId: guest, role: "guest", createdAt: now });
+
+    await expect(deleteAccount(owner, "guest-owner", "guest-owner")).rejects.toMatchObject({
+      status: 409, message: expect.stringContaining("Guest house"),
+    });
+    // Cleanup must be refused too, before it removes anything from a server.
+    await expect(requestAccountCleanup(owner, "guest-owner", "guest-owner")).rejects.toMatchObject({ status: 409 });
+    expect(await ownerOfOrg(orgId)).toBe(owner);
+    expect(await ctx.db.select().from(schema.users).where(eq(schema.users.id, owner)).get()).toBeTruthy();
   });
 });

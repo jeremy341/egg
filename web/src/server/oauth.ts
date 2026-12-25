@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { newId, randomToken, safeEqual, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
@@ -262,32 +262,77 @@ export async function registerClient(raw: RegisterClientInput, now = new Date())
   return { ...summarizeClient(row), clientSecret };
 }
 
-export async function listUserClients(userId: string): Promise<ClientSummary[]> {
+export async function listUserClients(userId: string, now = new Date()): Promise<ClientSummary[]> {
   const db = await getDb();
+  // Apps this user can still be acted for by, whoever registered the client.
+  const live = [
+    ...(await db
+      .select({ clientId: schema.oauthTokens.clientId, scopes: schema.oauthTokens.scopes })
+      .from(schema.oauthTokens)
+      .where(and(eq(schema.oauthTokens.userId, userId), gt(schema.oauthTokens.expiresAt, now)))),
+    ...(await db
+      .select({ clientId: schema.oauthRefreshTokens.clientId, scopes: schema.oauthRefreshTokens.scopes })
+      .from(schema.oauthRefreshTokens)
+      .where(
+        and(
+          eq(schema.oauthRefreshTokens.userId, userId),
+          isNull(schema.oauthRefreshTokens.usedAt),
+          gt(schema.oauthRefreshTokens.expiresAt, now)
+        )
+      )),
+    ...(await db
+      .select({ clientId: schema.oauthGrants.clientId, scopes: schema.oauthGrants.scopes })
+      .from(schema.oauthGrants)
+      .where(and(eq(schema.oauthGrants.userId, userId), isNull(schema.oauthGrants.usedAt), gt(schema.oauthGrants.expiresAt, now)))),
+  ];
   const rows = await db
     .select()
     .from(schema.oauthClients)
-    .where(eq(schema.oauthClients.userId, userId))
+    .where(
+      or(
+        eq(schema.oauthClients.userId, userId),
+        inArray(schema.oauthClients.clientId, [...new Set(live.map((row) => row.clientId))])
+      )
+    )
     .orderBy(desc(schema.oauthClients.createdAt));
-  return rows.map(summarizeClient);
+  return rows.map((row) => {
+    if (row.userId === userId) return summarizeClient(row);
+    // Someone else's client: show what this user granted, not all it may ask for.
+    const granted = live.filter((g) => g.clientId === row.clientId).flatMap((g) => parseScopes(g.scopes));
+    return { ...summarizeClient(row), scopes: [...new Set(granted)] };
+  });
 }
 
-/** Remove one of the user's clients and every grant/token issued to it. */
+/**
+ * For the client's owner, remove the client and every grant and token issued to it.
+ * For anyone else, remove only their own grants and tokens. False when there is nothing of theirs.
+ */
 export async function revokeClient(userId: string, id: string): Promise<boolean> {
   const db = await getDb();
-  const owned = await db
-    .select({ clientId: schema.oauthClients.clientId })
-    .from(schema.oauthClients)
-    .where(and(eq(schema.oauthClients.id, id), eq(schema.oauthClients.userId, userId)))
-    .get();
-  if (!owned) return false;
-  // Grants and tokens reference the public client id, not the row id, and the
-  // tables have no FK to clients, so remove them before the client itself.
-  await db.delete(schema.oauthGrants).where(eq(schema.oauthGrants.clientId, owned.clientId));
-  await db.delete(schema.oauthTokens).where(eq(schema.oauthTokens.clientId, owned.clientId));
-  await db.delete(schema.oauthRefreshTokens).where(eq(schema.oauthRefreshTokens.clientId, owned.clientId));
-  await db.delete(schema.oauthClients).where(eq(schema.oauthClients.id, id));
-  return true;
+  return withLockRetry(() =>
+    db.transaction(async (tx) => {
+      const client = await tx
+        .select({ clientId: schema.oauthClients.clientId, userId: schema.oauthClients.userId })
+        .from(schema.oauthClients)
+        .where(eq(schema.oauthClients.id, id))
+        .get();
+      if (!client) return false;
+      const owner = client.userId === userId;
+      // Grants and tokens reference the public client id, not the row id, and the
+      // tables have no FK to clients, so remove them before the client itself.
+      let removed = 0;
+      for (const table of [schema.oauthGrants, schema.oauthTokens, schema.oauthRefreshTokens]) {
+        const gone = await tx
+          .delete(table)
+          .where(and(eq(table.clientId, client.clientId), owner ? undefined : eq(table.userId, userId)))
+          .returning({ id: table.id });
+        removed += gone.length;
+      }
+      if (!owner) return removed > 0;
+      await tx.delete(schema.oauthClients).where(eq(schema.oauthClients.id, id));
+      return true;
+    })
+  );
 }
 
 // ---------------------------------------------------------------------------

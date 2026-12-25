@@ -28,7 +28,7 @@ export const runners = {
   async orgsList(nest, _args, flags, out, deps, _fail, kit) {
     const data = await nest.listOrganizations();
     return printSafe(data, flags, deps, out, (visible) => {
-      const organizations = Array.isArray(visible?.organizations) ? visible.organizations : [];
+      const organizations = organizationRows(visible);
       return organizations.length === 0
         ? "No organizations available.\n"
         : kit.table(

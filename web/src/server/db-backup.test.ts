@@ -86,6 +86,22 @@ describe("database backups", () => {
     expect(err.message).not.toContain(fake.env().BACKUP_S3_ACCESS_KEY_ID);
   });
 
+  it("gives up on a database that never answers, and stops pg_dump", async () => {
+    const kill = vi.fn();
+    let pgEnv = envWith();
+    const hangs: BackupDependencies["spawn"] = (_command, _args, options) => {
+      pgEnv = options.env;
+      return Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill }) as never;
+    };
+    const run = runDatabaseBackup(
+      { projectId: "p", databaseUrl: "postgres://user:secret@db/app", env: envWith(fake.env()) },
+      { ...deps(hangs), dumpTimeoutMs: 50 },
+    );
+    await expect(run).rejects.toThrow(/did not finish/);
+    expect(kill).toHaveBeenCalledWith("SIGKILL");
+    expect(pgEnv.PGCONNECT_TIMEOUT).toBe("30");
+  }, 5_000);
+
   it("rejects non-Postgres URLs before spawning a process", async () => {
     const spawn = vi.fn();
     await expect(runDatabaseBackup({ projectId: "p", databaseUrl: "mysql://db/app", env: envWith(fake.env()) }, deps(spawn as never))).rejects.toThrow(/PostgreSQL/);

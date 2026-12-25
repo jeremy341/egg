@@ -9,6 +9,7 @@ import {
   listInstallationRepos,
   userInstallations,
 } from "@/server/github/app";
+import { accessibleRepos, assertRepoAccess, isVerifiedLink, RECONNECT_GITHUB } from "@/server/github/access";
 import { HttpError, notFound } from "@/server/http";
 import { projectViews, serverViews } from "@/server/queries";
 
@@ -152,11 +153,17 @@ function githubFailure(error: unknown, what: string): never {
   throw new HttpError(502, `Could not ${what} from GitHub.`, "github");
 }
 
-/** A 404 hides both an unknown installation and someone else's installation. */
-async function ownedInstallation(userId: string, installationId: number) {
+/** A 404 hides both an unknown installation and someone else's installation. The repository must be one the user can read. */
+async function ownedRepo(userId: string, installationId: number, repo: string, fetchImpl?: FetchLike) {
   const installations = await userInstallations(userId);
   if (!installations.some((installation) => installation.id === installationId)) {
     throw notFound("GitHub installation not found");
+  }
+  try {
+    await assertRepoAccess(userId, installationId, repo, "read", fetchImpl);
+  } catch (error) {
+    if (error instanceof GithubError && error.status === 403) throw new HttpError(403, error.message, "github");
+    githubFailure(error, "check your repository access");
   }
 }
 
@@ -254,10 +261,13 @@ export async function listGithubRepos(p: Principal, installationId?: number) {
   if (installationId !== undefined && selected.length === 0) {
     throw notFound("GitHub installation not found");
   }
+  // A link made before Egg recorded the GitHub account opens nothing until it is made again.
+  const verified = selected.filter(isVerifiedLink);
+  if (selected.length > 0 && verified.length === 0) throw new HttpError(403, RECONNECT_GITHUB, "github");
   try {
     const pages = await Promise.all(
-      selected.map(async (installation) => {
-        const repositories = await listInstallationRepos(installation.id);
+      verified.map(async (installation) => {
+        const repositories = await accessibleRepos(installation, await listInstallationRepos(installation.id));
         return repositories.map((repo) => ({
           id: repo.id,
           installationId: installation.id,
@@ -336,7 +346,7 @@ export async function listRepoBranches(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedInstallation(p.userId, installationId);
+  await ownedRepo(p.userId, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const data = await githubJson<{ name: string; commit: { sha: string }; protected: boolean }[]>(
     installationId,
@@ -363,7 +373,7 @@ export async function readRepoContents(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedInstallation(p.userId, installationId);
+  await ownedRepo(p.userId, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const suffix = path ? `/${encodePath(path)}` : "";
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
@@ -413,7 +423,7 @@ export async function findRepoDockerfiles(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedInstallation(p.userId, installationId);
+  await ownedRepo(p.userId, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const branch = await defaultBranch(installationId, owner, name, ref, fetchImpl);
   const tree = await githubJson<{ tree: { path: string; type: string }[]; truncated: boolean }>(
@@ -504,7 +514,7 @@ export async function detectRepositoryConfig(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedInstallation(p.userId, installationId);
+  await ownedRepo(p.userId, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const branch = await defaultBranch(installationId, owner, name, ref, fetchImpl);
   const root = await githubJson<ContentItem | ContentItem[]>(

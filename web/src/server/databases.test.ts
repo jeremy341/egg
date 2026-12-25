@@ -190,6 +190,22 @@ describe("the connection variable", () => {
     expect(started).toMatchObject({ state: "running", stoppedAt: null, lastError: null });
   });
 
+  it("sets the backup timer when a database that failed its first setup is started", async () => {
+    await createDatabase(userId, { serverId, engine: "postgres", name: "late-start" }, fake(() => ({ code: 1 })).deps).catch(() => {});
+    const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "late-start"));
+    const { deps, scripts } = fake();
+    expect(await startDatabase(userId, row.id, deps)).toMatchObject({ state: "running", backupHour: 3 });
+    expect(scripts.some((s) => s.includes("systemctl enable --now"))).toBe(true);
+  });
+
+  it("says the database runs when only its backup timer could not be set", async () => {
+    await createDatabase(userId, { serverId, engine: "postgres", name: "no-timer" }, fake(() => ({ code: 1 })).deps).catch(() => {});
+    const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "no-timer"));
+    const { deps } = fake((s) => (s.includes("systemctl enable --now") ? { code: 1, stderr: "timer refused" } : { code: 0 }));
+    expect(await status(startDatabase(userId, row.id, deps))).toBe(502);
+    expect(await getDatabase(userId, row.id)).toMatchObject({ state: "running", lastError: expect.stringContaining("timer refused") });
+  });
+
   it("moves to another app when relinked, and stops when unlinked", async () => {
     const first = await imageApp("First");
     const second = await imageApp("Second");
@@ -250,6 +266,21 @@ describe("restore and delete", () => {
     const view = await createDatabase(userId, { serverId, engine: "postgres", projectId: app.id }, fake().deps);
     await ctx.db.delete(schema.projects).where(eq(schema.projects.id, app.id));
     expect(await getDatabase(userId, view.id)).toMatchObject({ projectId: null, state: "running" });
+  });
+});
+
+describe("a database on a disconnected server", () => {
+  it("can be forgotten without the server, but its data cannot be deleted from here", async () => {
+    const made = await createDatabase(userId, { serverId, name: "orphan", engine: "postgres" }, fake().deps);
+    await ctx.db.update(schema.servers).set({ status: "disconnected" }).where(eq(schema.servers.id, serverId));
+    const unreachable = { ...fake().deps, withSession: async () => { throw new Error("no server"); } };
+    try {
+      await expect(deleteDatabase(userId, made.id, { confirmName: "orphan", deleteData: true }, unreachable)).rejects.toMatchObject({ status: 409 });
+      await expect(deleteDatabase(userId, made.id, { confirmName: "orphan" }, unreachable)).resolves.toMatchObject({ deleted: true, dataDeleted: false });
+      await expect(getDatabase(userId, made.id)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await ctx.db.update(schema.servers).set({ status: "connected" }).where(eq(schema.servers.id, serverId));
+    }
   });
 });
 

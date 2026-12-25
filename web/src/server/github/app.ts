@@ -233,14 +233,24 @@ export function githubAuthorizeUrl(): { url: string; state: string } {
   return { url: url.toString(), state };
 }
 
+export type LinkableInstallation = {
+  id: number;
+  login: string;
+  type: string;
+  githubUserId: number;
+  githubLogin: string;
+  /** The App is installed on the user's own GitHub account, not an organization or someone else's. */
+  ownAccount: boolean;
+};
+
 /**
  * Exchange the OAuth code for a user token, then list the installations that
- * user can access. The user token is used once and never stored.
+ * user can access, and who they are. The user token is used once and never stored.
  */
 export async function installationsForCode(
   code: string,
   fetchImpl: FetchLike = fetch
-): Promise<{ id: number; login: string; type: string }[]> {
+): Promise<LinkableInstallation[]> {
   const c = config();
   if (!c.GITHUB_APP_CLIENT_ID || !c.GITHUB_APP_CLIENT_SECRET) {
     throw new GithubError("The GitHub App is not configured.");
@@ -259,48 +269,46 @@ export async function installationsForCode(
   if (!tokenRes.ok || !token.access_token) {
     throw new GithubError(`GitHub did not accept the authorization (${token.error ?? tokenRes.status}).`);
   }
+  const who = await fetchImpl(`${API}/user`, { headers: headers(token.access_token) });
+  if (!who.ok) throw new GithubError(`Could not read your GitHub account (${who.status}).`, who.status);
+  const me = (await who.json()) as { id?: number; login?: string };
+  const { id: githubUserId, login: githubLogin } = me;
+  if (!githubUserId || !githubLogin) throw new GithubError("GitHub did not say which account authorized Egg.");
   const res = await fetchImpl(`${API}/user/installations?per_page=100`, {
     headers: headers(token.access_token),
   });
   if (!res.ok) throw new GithubError(`Could not read your installations (${res.status}).`, res.status);
   const body = (await res.json()) as {
-    installations: { id: number; account: { login: string; type: string } | null; app_id: number }[];
+    installations: { id: number; account: { id?: number; login: string; type: string } | null; app_id: number }[];
   };
   const appId = Number(c.GITHUB_APP_ID);
   return body.installations
     .filter((i) => !appId || i.app_id === appId)
-    .map((i) => ({ id: i.id, login: i.account?.login ?? "unknown", type: i.account?.type ?? "User" }));
+    .map((i) => ({
+      id: i.id,
+      login: i.account?.login ?? "unknown",
+      type: i.account?.type ?? "User",
+      githubUserId,
+      githubLogin,
+      ownAccount: i.account?.type === "User" && i.account.id === githubUserId,
+    }));
 }
 
-export async function saveInstallations(
-  userId: string,
-  installs: { id: number; login: string; type: string }[]
-) {
+export async function saveInstallations(userId: string, installs: LinkableInstallation[]) {
   const db = await getDb();
+  // Each user has their own link: what it opens depends on their GitHub account, not on who linked first.
   for (const i of installs) {
-    const existing = await db
-      .select()
-      .from(schema.githubInstallations)
-      .where(eq(schema.githubInstallations.id, i.id))
-      .get();
-    if (existing && existing.userId !== userId) {
-      // An installation belongs to one Egg user: the first to link it.
-      continue;
-    }
-    if (existing) {
-      await db
-        .update(schema.githubInstallations)
-        .set({ accountLogin: i.login, accountType: i.type })
-        .where(eq(schema.githubInstallations.id, i.id));
-    } else {
-      await db.insert(schema.githubInstallations).values({
-        id: i.id,
-        userId,
-        accountLogin: i.login,
-        accountType: i.type,
-        createdAt: new Date(),
-      });
-    }
+    const link = {
+      accountLogin: i.login,
+      accountType: i.type,
+      githubUserId: i.githubUserId,
+      githubLogin: i.githubLogin,
+      ownAccount: i.ownAccount,
+    };
+    await db
+      .insert(schema.githubInstallations)
+      .values({ id: i.id, userId, ...link, createdAt: new Date() })
+      .onConflictDoUpdate({ target: [schema.githubInstallations.id, schema.githubInstallations.userId], set: link });
   }
 }
 

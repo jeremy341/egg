@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { audit } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
 import { APP_STOPPED_CODE, APP_STOPPED_MESSAGE } from "@/lib/app-stopped";
 import { HttpError } from "@/server/http";
@@ -56,10 +57,26 @@ async function setStoppedAt(projectId: string, stoppedAt: Date | null) {
       updatedAt: now,
     })
     .where(eq(schema.projects.id, projectId))
-    .returning({ statusKey: schema.projects.statusKey })
+    .returning({ statusKey: schema.projects.statusKey, userId: schema.projects.userId })
     .get();
-  if (stoppedAt) await closeAlertsQuietly(projectId, now);
+  if (stoppedAt) {
+    await closeAlertsQuietly(projectId, now);
+    await endOutage(projectId, row?.userId ?? null);
+  }
   await invalidateStatusPage(row?.statusKey ?? null);
+}
+
+/** An outage that was open ends here. Without this it reopens on the public status page at the next Start. */
+async function endOutage(projectId: string, userId: string | null) {
+  const db = await getDb();
+  const last = await db
+    .select({ action: schema.auditLog.action })
+    .from(schema.auditLog)
+    .where(and(eq(schema.auditLog.target, projectId), inArray(schema.auditLog.action, ["monitor.down", "monitor.up", "monitor.stopped"])))
+    .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
+    .limit(1)
+    .get();
+  if (last?.action === "monitor.down") await audit(userId, "monitor.stopped", projectId);
 }
 
 /**
@@ -74,12 +91,12 @@ async function closeAlertsQuietly(projectId: string, at: Date) {
     .where(and(
       eq(schema.alertEvents.projectId, projectId),
       // Deploy results are single events that never resolve.
-      inArray(schema.alertEvents.type, ["down", "disk", "memory", "cpu"]),
+      inArray(schema.alertEvents.type, ["down", "disk", "memory", "cpu", "rule"]),
       isNull(schema.alertEvents.resolvedAt),
     ));
   await db
     .update(schema.alertRules)
-    .set({ breachStartedAt: null, recoveredAt: null, firedAt: null })
+    .set({ breachStartedAt: null, recoveredAt: null, firedAt: null, status: "ok", breachSince: null, recoverSince: null })
     .where(eq(schema.alertRules.projectId, projectId));
 }
 

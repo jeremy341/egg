@@ -1,7 +1,6 @@
 import { and, asc, eq, gt, lte } from "drizzle-orm";
-import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
-import { isMuted, notifyDestinations } from "@/server/notify";
+import { announceJobFailure, isMuted } from "@/server/notify";
 
 export const JOB_FAILURE_ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 
@@ -90,16 +89,7 @@ export async function evaluateJobFailureAlerts(
       .returning({ id: schema.alertEvents.id });
     if (!inserted.length || muted) continue;
 
-    await notifyDestinations(
-      { id: project.id, slug: project.slug },
-      "alerts",
-      "alert.job",
-      {
-        title: `${project.name}: scheduled job failed`,
-        detail: message,
-        link: `${config().APP_URL.replace(/\/$/, "")}/projects/${project.slug}`,
-      }
-    );
+    await announceJobFailure(project, eventId, message);
   }
 
   cursor.after = new Date(now);

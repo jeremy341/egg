@@ -1,6 +1,8 @@
 import { authed, handle, HttpError, ok } from "@/server/http";
-import { assertInstallationOwned, installationToken, headers as githubHeaders } from "@/server/github/app";
+import { assertRepoAccess } from "@/server/github/access";
+import { installationToken, headers as githubHeaders } from "@/server/github/app";
 import { getProjectForUser } from "@/server/projects";
+import { ProviderStatusError } from "@/server/providers/api";
 import { CONNECTABLE_PROVIDERS, providerClientForUser, publicProviderClient, repositoryNameFromUrl } from "@/server/providers/connections";
 import { parseScore, previewScore } from "@/server/score";
 
@@ -16,7 +18,7 @@ export const GET = handle<Ctx>(async (_req, { params }) => {
   try {
     if (project.sourceProvider === "github") {
       const repo = project.repoFullName ?? repositoryNameFromUrl(project.repoUrl);
-      if (project.installationId) await assertInstallationOwned(user.id, project.installationId);
+      if (project.installationId) await assertRepoAccess(user.id, project.installationId, repo);
       const token = project.installationId ? await installationToken(project.installationId) : "";
       const requestHeaders = githubHeaders(token, { accept: "application/vnd.github.raw+json" });
       if (!token) delete (requestHeaders as Partial<typeof requestHeaders>).authorization;
@@ -30,7 +32,12 @@ export const GET = handle<Ctx>(async (_req, { params }) => {
         ? await providerClientForUser(user.id, project.providerConnectionId, provider)
         : publicProviderClient(provider, project.repoUrl);
       try { source = await client.readFile(project.repoFullName ?? repositoryNameFromUrl(project.repoUrl), project.productionBranch, path); }
-      catch { throw new HttpError(404, "score.yaml was not found or could not be read from the repository branch.", "not_found"); }
+      catch (error) {
+        const status = error instanceof ProviderStatusError ? error.status : null;
+        if (status === 404) throw new HttpError(404, "score.yaml was not found in the repository branch.", "not_found");
+        if (status === 401 || status === 403) throw new HttpError(502, "The repository provider refused access. Check the provider connection.", "upstream");
+        throw error;
+      }
     } else {
       throw new HttpError(400, "Score files are not available for this repository provider.", "validation");
     }

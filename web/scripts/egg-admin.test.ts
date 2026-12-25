@@ -9,6 +9,9 @@ import { schema } from "@/server/db";
 import { newId, sha256Hex } from "@/server/crypto";
 import { redeemLoginLink } from "@/server/login-links";
 import { useFreshDb } from "@/server/test/db";
+import { plantGrant } from "@/server/test/oauth-grant";
+import { createApiToken, principalFor } from "@/server/api-tokens";
+import { principalForOAuthToken } from "@/server/oauth";
 
 const SCRIPT = path.resolve("scripts/egg-admin.mjs");
 const SECRET_PASSWORD = "p".repeat(LOCAL_PASSWORD_MIN_CHARS);
@@ -143,6 +146,18 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     expect(auditRows).toEqual(expect.arrayContaining([
       expect.objectContaining({ userId: "host-cli", action: "host.set_password", target: account.id }),
     ]));
+  });
+
+  it("ends API tokens and app grants when it sets a password", async () => {
+    const account = await user({ signInId: "pw:api-access", email: "api-access@example.test" });
+    const token = await createApiToken(account.id, { name: "Planted", scopes: ["env:write"] });
+    const grant = await plantGrant(account.id);
+
+    const result = run(["set-password", account.id], { EGG_NEW_PASSWORD: SECRET_PASSWORD });
+    expect(result.status, result.out).toBe(0);
+    expect(await principalFor(token.secret)).toBeNull();
+    expect(await principalForOAuthToken(grant.access_token)).toBeNull();
+    await expect(grant.refresh()).rejects.toMatchObject({ code: "invalid_grant" });
   });
 
   it("updates the null-user local owner credential and enforces the app's password limits", async () => {

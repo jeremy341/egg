@@ -144,3 +144,23 @@ export function typedConfirmFor(serverName: string): TypedConfirm {
     matches: (typed) => expected.length > 0 && typed.trim() === expected,
   };
 }
+
+type ResumeStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+const RESUME_MAX_MS = 10 * 60_000;
+const resumeKey = (serverId: string, key: PermissionKey) => `egg:permission-resume:${serverId}:${key}`;
+
+/**
+ * Note in this tab that a switch was asked for, before leaving to sign in again. The address that comes
+ * back names the switch, but anyone can write such an address, so it only counts together with this note.
+ */
+export function rememberPermissionRequest(store: ResumeStore, serverId: string, key: PermissionKey, now = Date.now()): void {
+  store.setItem(resumeKey(serverId, key), String(now));
+}
+
+/** True once, and only shortly after the switch was asked for in this tab. */
+export function takePermissionRequest(store: ResumeStore, serverId: string, key: PermissionKey, now = Date.now()): boolean {
+  const asked = Number(store.getItem(resumeKey(serverId, key)));
+  store.removeItem(resumeKey(serverId, key));
+  return asked > 0 && now - asked < RESUME_MAX_MS;
+}

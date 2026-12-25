@@ -95,6 +95,8 @@ export function NewImageApp({ servers, onBack }: { servers: Server[]; onBack: ()
   const portOk = validPort(containerPort) && (serverPort.trim() === "" || validPort(serverPort));
   const loginReady = loginId !== NEW_LOGIN || (username.trim() !== "" && token !== "");
   const ready = Boolean(parsed?.ok) && nameOk && portOk && loginReady && checked?.ok === true;
+  // A retry only deploys, so what the app was created with stops taking edits.
+  const locked = busy || created !== null;
 
   const summary = [
     workloadKind === "worker" ? "background worker" : "website or API",
@@ -190,144 +192,155 @@ export function NewImageApp({ servers, onBack }: { servers: Server[]; onBack: ()
       </p>
 
       <form onSubmit={submit} className="mt-5 space-y-4" noValidate>
-        <div>
-          <Label htmlFor="img-ref">Image</Label>
-          <Input
-            id="img-ref"
-            value={image}
-            onChange={(e) => setImage(e.target.value)}
-            placeholder="nginx:1.27 or ghcr.io/you/app:1.2.0"
-            autoComplete="off"
-            spellCheck={false}
-            className="font-mono"
-            aria-invalid={parsed?.ok === false || undefined}
-            aria-describedby="img-ref-help"
-          />
-          <Hint id="img-ref-help">
-            {parsed?.ok === false ? (
-              <span className="text-destructive">{parsed.reason}</span>
-            ) : parsed?.ok && parsed.ref.movableTag ? (
-              "This tag can point at a different image later. A version tag, such as :1.27, keeps each deploy the same."
-            ) : (
-              "The name you would give to docker pull. Docker Hub is used when no registry is named."
-            )}
-          </Hint>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
+        <fieldset disabled={locked} className="min-w-0 space-y-4">
           <div>
-            <Label htmlFor="img-server">Nest server</Label>
-            <NativeSelect id="img-server" value={serverId} onChange={(e) => setServerId(e.target.value)} aria-describedby="img-server-help">
-              {servers.map((s) => <option key={s.id} value={s.id}>{serverAddress(s)}</option>)}
-            </NativeSelect>
-            <Hint id="img-server-help">
-              {checked === null ? "Checking that this server can run images…" : checked.ok ? "Where the image will run." : "This server cannot run images yet."}
-            </Hint>
-          </div>
-          <div>
-            <Label htmlFor="img-name">App name</Label>
+            <Label htmlFor="img-ref">Image</Label>
             <Input
-              id="img-name"
-              value={name}
-              onChange={(e) => setName(e.target.value.toLowerCase())}
+              id="img-ref"
+              value={image}
+              onChange={(e) => setImage(e.target.value)}
+              placeholder="nginx:1.27 or ghcr.io/you/app:1.2.0"
               autoComplete="off"
               spellCheck={false}
-              aria-invalid={(name !== "" && !nameOk) || undefined}
-              aria-describedby="img-name-help"
+              className="font-mono"
+              aria-invalid={parsed?.ok === false || undefined}
+              aria-describedby="img-ref-help"
             />
-            <Hint id="img-name-help">
-              {name !== "" && !nameOk
-                ? <span className="text-destructive">Use up to 40 lowercase letters, numbers and hyphens, starting and ending with a letter or number.</span>
-                : "A short name for this app in Egg."}
+            <Hint id="img-ref-help">
+              {parsed?.ok === false ? (
+                <span className="text-destructive">{parsed.reason}</span>
+              ) : parsed?.ok && parsed.ref.movableTag ? (
+                "This tag can point at a different image later. A version tag, such as :1.27, keeps each deploy the same."
+              ) : (
+                "The name you would give to docker pull. Docker Hub is used when no registry is named."
+              )}
             </Hint>
           </div>
-        </div>
 
-        {checked && !checked.ok ? (
-          <Alert tone="warning" title="Images need Docker Compose on the server">
-            {checked.reason ?? "Docker could not be verified on this server."} Install Docker with the Compose plugin, then
-            come back.
-          </Alert>
-        ) : null}
-
-        <div>
-          <Label htmlFor="img-port">Port the image listens on</Label>
-          <Input
-            id="img-port"
-            value={containerPort}
-            onChange={(e) => setContainerPort(e.target.value)}
-            inputMode="numeric"
-            className="w-32 font-mono"
-            aria-invalid={!validPort(containerPort) || undefined}
-            aria-describedby="img-port-help"
-          />
-          <Hint id="img-port-help">The image&apos;s documentation says which one. nginx and most web servers use 80.</Hint>
-        </div>
-
-        <AdvancedSection summary={summary} forceOpen={Boolean(error?.advanced) || (loginId === NEW_LOGIN && !loginReady)}>
-          <div className="grid gap-4 px-4 pb-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <Label htmlFor="img-kind">Kind of app</Label>
-              <NativeSelect id="img-kind" value={workloadKind} onChange={(e) => setWorkloadKind(e.target.value as WorkloadKind)}>
-                <option value="web">Website or API</option>
-                <option value="worker">Bot or background worker</option>
+              <Label htmlFor="img-server">Nest server</Label>
+              <NativeSelect id="img-server" value={serverId} onChange={(e) => setServerId(e.target.value)} aria-describedby="img-server-help">
+                {servers.map((s) => <option key={s.id} value={s.id}>{serverAddress(s)}</option>)}
               </NativeSelect>
-            </div>
-            <div>
-              <Label htmlFor="img-host-port">Port on your server</Label>
-              <Input
-                id="img-host-port"
-                value={serverPort}
-                onChange={(e) => setServerPort(e.target.value)}
-                inputMode="numeric"
-                placeholder={workloadKind === "web" ? containerPort : "none"}
-                className="font-mono"
-                aria-invalid={(serverPort.trim() !== "" && !validPort(serverPort)) || undefined}
-                aria-describedby="img-host-port-help"
-              />
-              <Hint id="img-host-port-help">Reachable on 127.0.0.1 only. Domains point here. Change it if another app uses it.</Hint>
-            </div>
-            {workloadKind === "web" ? (
-              <div>
-                <Label htmlFor="img-health">Health check path</Label>
-                <Input id="img-health" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} className="font-mono" aria-describedby="img-health-help" />
-                <Hint id="img-health-help">Egg sends visitors only after this path answers.</Hint>
-              </div>
-            ) : null}
-            <div>
-              <Label htmlFor="img-pull">When to pull</Label>
-              <NativeSelect id="img-pull" value={pullPolicy} onChange={(e) => setPullPolicy(e.target.value as PullPolicy)}>
-                {(Object.keys(PULL_LABELS) as PullPolicy[]).map((p) => <option key={p} value={p}>{PULL_LABELS[p]}</option>)}
-              </NativeSelect>
-            </div>
-            <div className="sm:col-span-2">
-              <Label htmlFor="img-login">Registry login</Label>
-              <NativeSelect id="img-login" value={loginId} onChange={(e) => setLoginId(e.target.value)} aria-describedby="img-login-help">
-                <option value="">None: the image is public</option>
-                {hostLogins.map((l) => <option key={l.id} value={l.id}>{l.username} on {l.host}</option>)}
-                {host ? <option value={NEW_LOGIN}>Add a login for {host}…</option> : null}
-              </NativeSelect>
-              <Hint id="img-login-help">
-                {host ? "Only for a private image. The token is stored encrypted and never shown again." : "Enter the image first."}
+              <Hint id="img-server-help">
+                {checked === null ? "Checking that this server can run images…" : checked.ok ? "Where the image will run." : "This server cannot run images yet."}
               </Hint>
             </div>
-            {loginId === NEW_LOGIN ? (
-              <>
-                <div>
-                  <Label htmlFor="img-user">Username</Label>
-                  <Input id="img-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" spellCheck={false} />
-                </div>
-                <div>
-                  <Label htmlFor="img-token">Password or access token</Label>
-                  <Input id="img-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="new-password" aria-describedby="img-token-help" />
-                  <Hint id="img-token-help">A read-only token is enough.</Hint>
-                </div>
-              </>
-            ) : null}
+            <div>
+              <Label htmlFor="img-name">App name</Label>
+              <Input
+                id="img-name"
+                value={name}
+                onChange={(e) => setName(e.target.value.toLowerCase())}
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={(name !== "" && !nameOk) || undefined}
+                aria-describedby="img-name-help"
+              />
+              <Hint id="img-name-help">
+                {name !== "" && !nameOk
+                  ? <span className="text-destructive">Use up to 40 lowercase letters, numbers and hyphens, starting and ending with a letter or number.</span>
+                  : "A short name for this app in Egg."}
+              </Hint>
+            </div>
           </div>
-        </AdvancedSection>
+
+          {checked && !checked.ok ? (
+            <Alert tone="warning" title="Images need Docker Compose on the server">
+              {checked.reason ?? "Docker could not be verified on this server."} Install Docker with the Compose plugin, then
+              come back.
+            </Alert>
+          ) : null}
+
+          <div>
+            <Label htmlFor="img-port">Port the image listens on</Label>
+            <Input
+              id="img-port"
+              value={containerPort}
+              onChange={(e) => setContainerPort(e.target.value)}
+              inputMode="numeric"
+              className="w-32 font-mono"
+              aria-invalid={!validPort(containerPort) || undefined}
+              aria-describedby="img-port-help"
+            />
+            <Hint id="img-port-help">The image&apos;s documentation says which one. nginx and most web servers use 80.</Hint>
+          </div>
+
+          <AdvancedSection summary={summary} forceOpen={Boolean(error?.advanced) || (loginId === NEW_LOGIN && !loginReady)}>
+            <div className="grid gap-4 px-4 pb-4 sm:grid-cols-2">
+              <div>
+                <Label htmlFor="img-kind">Kind of app</Label>
+                <NativeSelect id="img-kind" value={workloadKind} onChange={(e) => setWorkloadKind(e.target.value as WorkloadKind)}>
+                  <option value="web">Website or API</option>
+                  <option value="worker">Bot or background worker</option>
+                </NativeSelect>
+              </div>
+              <div>
+                <Label htmlFor="img-host-port">Port on your server</Label>
+                <Input
+                  id="img-host-port"
+                  value={serverPort}
+                  onChange={(e) => setServerPort(e.target.value)}
+                  inputMode="numeric"
+                  placeholder={workloadKind === "web" ? containerPort : "none"}
+                  className="font-mono"
+                  aria-invalid={(serverPort.trim() !== "" && !validPort(serverPort)) || undefined}
+                  aria-describedby="img-host-port-help"
+                />
+                <Hint id="img-host-port-help">Reachable on 127.0.0.1 only. Domains point here. Change it if another app uses it.</Hint>
+              </div>
+              {workloadKind === "web" ? (
+                <div>
+                  <Label htmlFor="img-health">Health check path</Label>
+                  <Input id="img-health" value={healthPath} onChange={(e) => setHealthPath(e.target.value)} className="font-mono" aria-describedby="img-health-help" />
+                  <Hint id="img-health-help">Egg sends visitors only after this path answers.</Hint>
+                </div>
+              ) : null}
+              <div>
+                <Label htmlFor="img-pull">When to pull</Label>
+                <NativeSelect id="img-pull" value={pullPolicy} onChange={(e) => setPullPolicy(e.target.value as PullPolicy)}>
+                  {(Object.keys(PULL_LABELS) as PullPolicy[]).map((p) => <option key={p} value={p}>{PULL_LABELS[p]}</option>)}
+                </NativeSelect>
+              </div>
+              <div className="sm:col-span-2">
+                <Label htmlFor="img-login">Registry login</Label>
+                <NativeSelect id="img-login" value={loginId} onChange={(e) => setLoginId(e.target.value)} aria-describedby="img-login-help">
+                  <option value="">None: the image is public</option>
+                  {hostLogins.map((l) => <option key={l.id} value={l.id}>{l.username} on {l.host}</option>)}
+                  {host ? <option value={NEW_LOGIN}>Add a login for {host}…</option> : null}
+                </NativeSelect>
+                <Hint id="img-login-help">
+                  {host ? "Only for a private image. The token is stored encrypted and never shown again." : "Enter the image first."}
+                </Hint>
+              </div>
+              {loginId === NEW_LOGIN ? (
+                <>
+                  <div>
+                    <Label htmlFor="img-user">Username</Label>
+                    <Input id="img-user" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" spellCheck={false} />
+                  </div>
+                  <div>
+                    <Label htmlFor="img-token">Password or access token</Label>
+                    <Input id="img-token" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="new-password" aria-describedby="img-token-help" />
+                    <Hint id="img-token-help">A read-only token is enough.</Hint>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </AdvancedSection>
+        </fieldset>
 
         {error ? <Alert tone="error" role="alert">{error.text}</Alert> : null}
+        {created && !busy ? (
+          <p className="text-label text-muted-foreground">
+            The app now exists, so change its settings on its{" "}
+            <Link href={`/projects/${created.slug}/settings`} className="link">
+              settings page
+            </Link>
+            .
+          </p>
+        ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-label text-muted-foreground">

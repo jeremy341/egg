@@ -305,7 +305,7 @@ function ServerCard({
             }
             tone="destructive"
             title={`Disconnect ${server.nestUsername}?`}
-            description="This closes its terminals and removes our key for it. Your running apps are not touched. Remove the key from the Nest dashboard to end our access."
+            description="This closes its terminals and removes our key for it. Your running apps and databases are not touched. Remove the key from the Nest dashboard to end our access."
             confirmLabel="Disconnect"
             pendingLabel="Disconnecting…"
             onConfirm={remove}

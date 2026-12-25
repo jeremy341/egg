@@ -11,7 +11,7 @@ import { config, resetConfigForTests } from "@/server/config";
 import { newId } from "@/server/crypto";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
-import { backupStatus, lastBackups, offsiteStatus, runBackupNow } from "@/server/backups";
+import { backupStatus, lastBackups, offsiteStatus, runBackupNow, runScheduledBackupIfDue } from "@/server/backups";
 import { listBackups } from "@/server/backup-check";
 import { S3_ENV_NAMES } from "../../scripts/s3-lib.mjs";
 import { FAKE_S3_KEYS, startFakeS3, type FakeS3 } from "@/server/test/fake-s3";
@@ -185,6 +185,23 @@ describe("scheduled database backups", () => {
       overdue: true,
     });
     await expect(backupStatus(new Date(lastOkAt.getTime() + 3 * 60 * 60_000))).resolves.toMatchObject({ overdue: false });
+  });
+
+  it("runs on every interval, however long the last backup took", async () => {
+    const hour = 60 * 60_000;
+    const previous = async (startedAgoMs: number, tookMs: number) => {
+      await ctx.db.delete(schema.backupRuns);
+      const startedAt = new Date(Date.now() - startedAgoMs);
+      await ctx.db.insert(schema.backupRuns).values({
+        id: newId(), startedAt, finishedAt: new Date(startedAt.getTime() + tookMs), ok: true, remoteOk: true, file: null, bytes: 1, error: null,
+      });
+    };
+    // Half way through the interval nothing is due.
+    await previous(hour / 2, 1_000);
+    await expect(runScheduledBackupIfDue()).resolves.toBeNull();
+    // The timer's next tick lands one interval after the last run started, a little short by the clock.
+    await previous(hour - 200, 5 * 60_000);
+    await expect(runScheduledBackupIfDue()).resolves.toMatchObject({ ok: true });
   });
 
   it("keeps only the latest 100 run records", async () => {

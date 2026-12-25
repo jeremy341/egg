@@ -332,7 +332,7 @@ const CALLS: Call[] = [
   ["verify_domain", "POST", "/domains/{domainId}/verify", "domains:write", "Changes"],
   ["remove_domain", "DELETE", "/domains/{domainId}", "domains:write", "Changes"],
   ["get_notifications", "GET", "/projects/{projectId}/notify", "notifications:read", "Reads"],
-  ["test_notification", "POST", "/projects/{projectId}/notify/test", "notifications:read", "Changes"],
+  ["test_notification", "POST", "/projects/{projectId}/notify/test", "notifications:write", "Changes"],
   ["get_alerts", "GET", "/projects/{projectId}/alerts", "alerts:read", "Reads"],
   ["get_analytics", "GET", "/projects/{projectId}/analytics", "analytics:read", "Reads"],
   ["get_activity", "GET", "/activity", "activity:read", "Reads"],
@@ -2526,7 +2526,8 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           [<C key="7">env:write</C>, "Set and remove variables, and change whether a variable is secret.", "set_env_var, delete_env_var, set_env_var_secret"],
           [<C key="8">domains:read</C>, "Read domains.", "list_domains"],
           [<C key="9">domains:write</C>, "Add, check and remove domains.", "add_domain, verify_domain, remove_domain"],
-          [<C key="10">notifications:read</C>, "Read notification settings and send a test message.", "get_notifications, test_notification"],
+          [<C key="10">notifications:read</C>, "Read notification settings.", "get_notifications"],
+          [<C key="notifications-write">notifications:write</C>, "Create and route notification destinations, and send test or replayed messages.", "test_notification, test_notification_destination, replay_destination_events"],
           [<C key="11">alerts:read</C>, "Read alert settings and history.", "get_alerts"],
           [<C key="12">analytics:read</C>, "Read visitor analytics.", "get_analytics"],
           [<C key="13">activity:read</C>, "Read your activity log and a project’s change feed.", "get_activity, get_changes"],
@@ -2540,11 +2541,11 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         ]}
       />
       <P>
-        You get write permissions for projects, deployments, variables, domains, files and webhooks, and{" "}
-        <C>terminal:use</C> lets you run commands. Notifications, alerts, analytics, resources, activity, the
-        container and logs are read only, and no permission changes notification or alert settings: those stay in the
-        browser. You can call <C>test_notification</C> with only <C>notifications:read</C>, but it posts a real message
-        to your channel. Send it only when you ask for it, and tell an agent to do the same.
+        You get write permissions for projects, deployments, variables, domains, files, notifications and webhooks, and{" "}
+        <C>terminal:use</C> lets you run commands. Alerts, analytics, resources, activity, the container and logs are
+        read only, and no permission changes alert settings: those stay in the browser. <C>test_notification</C> needs{" "}
+        <C>notifications:write</C> and posts a real message to your channel. Send it only when you ask for it, and tell
+        an agent to do the same.
       </P>
 
       <H2 id="api-limits" />

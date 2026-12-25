@@ -199,7 +199,7 @@ export async function rotateServerKey(userId: string, serverId: string) {
 export const disconnectBody = z.object({ deleteProjects: z.boolean().default(false) });
 
 /** Disconnect and remove Egg's key. Keep projects by default, or delete their records and logs when
- * `deleteProjects` is set. */
+ * `deleteProjects` is set. A server with databases always keeps its record. */
 export async function deleteServer(
   userId: string,
   serverId: string,
@@ -257,18 +257,22 @@ export async function deleteServer(
   await db.transaction(async (tx) => {
     const projects = await assertDisconnectAllowed(tx);
     if (deleteProjects && projects.length > 0) await assertNoServerWork(tx);
-    if (deleteProjects || projects.length === 0) {
-      const deployments = await tx
+    const deployments = deleteProjects
+      ? await tx
         .select({ id: schema.deployments.id })
         .from(schema.deployments)
         .innerJoin(schema.projects, eq(schema.projects.id, schema.deployments.projectId))
-        .where(eq(schema.projects.serverId, server.id));
+        .where(eq(schema.projects.serverId, server.id))
+      : [];
+    // A database's record holds the only saved copy of its password, and its container keeps running.
+    const database = await tx.select({ id: schema.databases.id }).from(schema.databases)
+      .where(eq(schema.databases.serverId, server.id)).limit(1).get();
+    if (!database && (deleteProjects || projects.length === 0)) {
       // Foreign keys remove the projects, deployments, logs, domains and samples with it.
       await tx.delete(schema.servers).where(and(eq(schema.servers.id, server.id), eq(schema.servers.userId, userId)));
-      // Delivery history survives the cascade, so links to the deleted deployments are forgotten.
-      await forgetDeliveriesForDeployments(tx, deployments.map((d) => d.id));
     } else {
-      // The projects need the record to point at. Drop the key and the pinned host,
+      if (deleteProjects) await tx.delete(schema.projects).where(eq(schema.projects.serverId, server.id));
+      // What is kept needs the record to point at. Drop the key and the pinned host,
       // so nothing can connect until the account is connected again.
       await tx
         .update(schema.servers)
@@ -283,6 +287,8 @@ export async function deleteServer(
         })
         .where(and(eq(schema.servers.id, server.id), eq(schema.servers.userId, userId)));
     }
+    // Delivery history survives the cascade, so links to the deleted deployments are forgotten.
+    await forgetDeliveriesForDeployments(tx, deployments.map((d) => d.id));
   });
   await audit(userId, "server.disconnect", null, {
     server: server.nestUsername,

@@ -258,7 +258,9 @@ export function Configure({
   const detectStatusRef = useRef<HTMLDivElement>(null);
   const advancedRef = useRef<HTMLDivElement>(null);
   // Set once the project exists, so a retry after a failed env save does not create it twice.
-  const createdRef = useRef<{ id: string; slug: string } | null>(null);
+  const [created, setCreated] = useState<{ id: string; slug: string } | null>(null);
+  // A retry sends only the variables, so the settings the project was created with stop taking edits.
+  const locked = busy || created !== null;
 
   useEffect(() => {
     if (!serverId) return;
@@ -428,8 +430,9 @@ export function Configure({
     setError(null);
     setBusy(true);
     try {
-      if (!createdRef.current) {
-        const created = await api<{ project: { id: string; slug: string } }>("/api/projects", {
+      let project = created;
+      if (!project) {
+        const response = await api<{ project: { id: string; slug: string } }>("/api/projects", {
           body: {
             serverId,
             name,
@@ -456,9 +459,9 @@ export function Configure({
             ...(canChooseBuild ? { buildLocation } : {}),
           },
         });
-        createdRef.current = created.project;
+        project = response.project;
+        setCreated(project);
       }
-      const project = createdRef.current;
       // Only names the user gave a value become variables, through the normal env path.
       for (const e of envRows) {
         const value = envValues[e.name] ?? "";
@@ -549,52 +552,57 @@ export function Configure({
             something else, change it under Advanced.
           </p>
         ) : null}
-        {detection ? (
-          <>
-            <DetectedSummary detection={detection} applied={matchesDetection} onUse={restoreDetected} onPickRoot={pickRoot} />
-            <DetectionWarnings warnings={detection.warnings} />
-          </>
-        ) : null}
+        <fieldset disabled={locked} className="min-w-0">
+          {detection ? (
+            <>
+              <DetectedSummary detection={detection} applied={matchesDetection} onUse={restoreDetected} onPickRoot={pickRoot} />
+              <DetectionWarnings warnings={detection.warnings} />
+            </>
+          ) : null}
 
-        <div className="mt-5 grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label htmlFor="np-server">Nest server</Label>
-            <NativeSelect id="np-server" value={serverId} onChange={(e) => setServerId(e.target.value)} aria-describedby="np-server-help">
-              {servers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {serverAddress(s)}
-                </option>
-              ))}
-            </NativeSelect>
-            <Hint id="np-server-help">Where your app will run.</Hint>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="np-server">Nest server</Label>
+              <NativeSelect id="np-server" value={serverId} onChange={(e) => setServerId(e.target.value)} aria-describedby="np-server-help">
+                {servers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {serverAddress(s)}
+                  </option>
+                ))}
+              </NativeSelect>
+              <Hint id="np-server-help">Where your app will run.</Hint>
+            </div>
+            <div>
+              <Label htmlFor="np-name">Project name</Label>
+              <Input
+                id="np-name"
+                value={name}
+                onChange={(e) => setName(e.target.value.toLowerCase())}
+                aria-invalid={!nameOk}
+                aria-describedby={nameOk ? "np-name-help" : "np-name-error"}
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {nameOk ? (
+                <Hint id="np-name-help">A short name for this app in Egg.</Hint>
+              ) : (
+                <p id="np-name-error" className="mt-1.5 text-label text-destructive">
+                  Use up to 40 lowercase letters, numbers and hyphens, starting and ending with a letter or number.
+                </p>
+              )}
+            </div>
           </div>
-          <div>
-            <Label htmlFor="np-name">Project name</Label>
-            <Input
-              id="np-name"
-              value={name}
-              onChange={(e) => setName(e.target.value.toLowerCase())}
-              aria-invalid={!nameOk}
-              aria-describedby={nameOk ? "np-name-help" : "np-name-error"}
-              autoComplete="off"
-              spellCheck={false}
+
+        </fieldset>
+
+        {detection ? (
+          <fieldset disabled={busy} className="min-w-0">
+            <EnvValueFields
+              env={envRows}
+              values={envValues}
+              onChange={(name, value) => setEnvValues((v) => ({ ...v, [name]: value }))}
             />
-            {nameOk ? (
-              <Hint id="np-name-help">A short name for this app in Egg.</Hint>
-            ) : (
-              <p id="np-name-error" className="mt-1.5 text-label text-destructive">
-                Use up to 40 lowercase letters, numbers and hyphens, starting and ending with a letter or number.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {detection ? (
-          <EnvValueFields
-            env={envRows}
-            values={envValues}
-            onChange={(name, value) => setEnvValues((v) => ({ ...v, [name]: value }))}
-          />
+          </fieldset>
         ) : null}
         {envRows.length === 0 && !detecting ? (
           <p className="mt-4 text-label text-muted-foreground">
@@ -602,150 +610,152 @@ export function Configure({
           </p>
         ) : null}
 
-        <div ref={advancedRef} className="mt-5">
-          <AdvancedSection summary={<span className="break-words">{summary}</span>} forceOpen={needsOpen}>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <HostingOptions
-                prefix="np"
-                workloadKind={workloadKind}
-                deploymentMode={deploymentMode}
-                capabilities={capabilities}
-                onWorkloadChange={(value) =>
-                  edit({ workloadKind: value, ...(value === "worker" && runtime === "static" ? { runtime: "node" as const } : {}) })
-                }
-                onModeChange={setDeploymentMode}
-              />
-              {capabilityError && <p role="status" className="text-label text-muted-foreground sm:col-span-2">Could not check target capabilities: {capabilityError} Container deployment modes remain unavailable.</p>}
-              <ContainerDeploymentFields prefix="np" mode={deploymentMode} workloadKind={workloadKind} value={container} onChange={setContainer} />
-              {containerError && <p role="alert" className="text-label text-destructive sm:col-span-2">{containerError}</p>}
-              <div>
-                <Label htmlFor="np-runtime">Application preset</Label>
-                <NativeSelect
-                  id="np-runtime"
-                  value={runtime}
-                  // The kind of app follows by itself (a static site is always a web app), so it is not pinned here.
-                  onChange={(e) => edit({ runtime: e.target.value as RuntimeValue })}
-                  aria-describedby="np-runtime-help"
-                >
-                  {RUNTIMES.map((r) => (
-                    <option key={r.value} value={r.value} disabled={capabilities ? !capabilities.runtimes.includes(r.value) : false}>
-                      {r.label}{capabilities && !capabilities.runtimes.includes(r.value) ? " · unavailable" : ""}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <Hint id="np-runtime-help">The language or kind of app.</Hint>
-              </div>
-              <div>
-                <Label htmlFor="np-branch">Production branch</Label>
-                <Input id="np-branch" value={branch} onChange={(e) => setBranch(e.target.value)} aria-invalid={!branch.trim()} aria-describedby="np-branch-help" className="font-mono" />
-                <Hint id="np-branch-help">{branch.trim() ? "The Git branch (line of work) that goes live." : "Enter the branch to deploy, often main."}</Hint>
-              </div>
-              <div>
-                <Label htmlFor="np-root">Root directory</Label>
-                <Input id="np-root" value={rootDir} onChange={(e) => setRootDir(e.target.value)} aria-describedby="np-root-help" className="font-mono" />
-                <Hint id="np-root-help">The folder that holds your app. A dot means the top folder.</Hint>
-              </div>
-              <div>
-                <Label htmlFor="np-port">{workloadKind === "worker" ? "Listen port (optional)" : "Port your app listens on"}</Label>
-                <Input
-                  id="np-port"
-                  inputMode="numeric"
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                  aria-invalid={portBlocks}
-                  aria-describedby={portBlocks ? "np-port-error" : "np-port-help"}
-                  className="font-mono"
+        <fieldset disabled={locked} className="min-w-0">
+          <div ref={advancedRef} className="mt-5">
+            <AdvancedSection summary={<span className="break-words">{summary}</span>} forceOpen={needsOpen}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <HostingOptions
+                  prefix="np"
+                  workloadKind={workloadKind}
+                  deploymentMode={deploymentMode}
+                  capabilities={capabilities}
+                  onWorkloadChange={(value) =>
+                    edit({ workloadKind: value, ...(value === "worker" && runtime === "static" ? { runtime: "node" as const } : {}) })
+                  }
+                  onModeChange={setDeploymentMode}
                 />
-                {portBlocks ? (
-                  <p id="np-port-error" className="mt-1.5 text-label text-destructive">
-                    Use a port from 1024 to 19999 or 30000 to 65535. Ports 20000 to 29999 are for previews.
-                  </p>
-                ) : workloadKind === "worker" ? (
-                  <Hint id="np-port-help">Only for bots that must receive webhooks over HTTP. Leave it empty for a closed background app.</Hint>
-                ) : (
-                  <Hint id="np-port-help">
-                    Your app must listen on the <code className="font-mono">PORT</code> environment variable on{" "}
-                    <code className="font-mono">0.0.0.0</code>.{" "}
-                    <Link href="/docs/projects#projects-guarantees" className="link font-medium">
-                      Learn more
-                    </Link>
-                  </Hint>
-                )}
-              </div>
-              <div className="sm:col-span-2">
-                <Label htmlFor="np-install">Install command (optional)</Label>
-                <Input id="np-install" value={installCommand} onChange={(e) => edit({ installCommand: e.target.value })} placeholder="Leave empty to use the runtime preset" aria-describedby="np-install-help" className="font-mono" />
-                <Hint id="np-install-help">Downloads the libraries your app needs.</Hint>
-              </div>
-              <div className="sm:col-span-2">
-                <Label htmlFor="np-start">Start command (optional)</Label>
-                <Input id="np-start" value={startCommand} onChange={(e) => edit({ startCommand: e.target.value })} placeholder={hint} className="font-mono" aria-describedby="np-start-help" />
-                <StartCommandHelp runtime={runtime} id="np-start-help" />
-              </div>
-              <div className={runtime === "static" ? "" : "sm:col-span-2"}>
-                <Label htmlFor="np-build">Build command (optional)</Label>
-                <Input id="np-build" value={buildCommand} onChange={(e) => edit({ buildCommand: e.target.value })} placeholder="Leave empty to use the runtime preset" aria-describedby="np-build-help" className="font-mono" />
-                <Hint id="np-build-help">Prepares the app before it starts, if it needs that.</Hint>
-              </div>
-              {runtime === "static" ? (
+                {capabilityError && <p role="status" className="text-label text-muted-foreground sm:col-span-2">Could not check target capabilities: {capabilityError} Container deployment modes remain unavailable.</p>}
+                <ContainerDeploymentFields prefix="np" mode={deploymentMode} workloadKind={workloadKind} value={container} onChange={setContainer} />
+                {containerError && <p role="alert" className="text-label text-destructive sm:col-span-2">{containerError}</p>}
                 <div>
-                  <Label htmlFor="np-out">Output directory</Label>
-                  <Input id="np-out" value={outputDir} onChange={(e) => edit({ outputDir: e.target.value })} placeholder="dist" aria-describedby="np-out-help" className="font-mono" />
-                  <Hint id="np-out-help">The folder the build writes your site into.</Hint>
+                  <Label htmlFor="np-runtime">Application preset</Label>
+                  <NativeSelect
+                    id="np-runtime"
+                    value={runtime}
+                    // The kind of app follows by itself (a static site is always a web app), so it is not pinned here.
+                    onChange={(e) => edit({ runtime: e.target.value as RuntimeValue })}
+                    aria-describedby="np-runtime-help"
+                  >
+                    {RUNTIMES.map((r) => (
+                      <option key={r.value} value={r.value} disabled={capabilities ? !capabilities.runtimes.includes(r.value) : false}>
+                        {r.label}{capabilities && !capabilities.runtimes.includes(r.value) ? " · unavailable" : ""}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <Hint id="np-runtime-help">The language or kind of app.</Hint>
                 </div>
-              ) : null}
-
-              <div className="sm:col-span-2">
-                <label
-                  htmlFor="np-adopt"
-                  className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md bg-[var(--ds-gray-100)] px-3 py-2.5"
-                >
-                  <input
-                    id="np-adopt"
-                    type="checkbox"
-                    className="mt-1 size-4 shrink-0"
-                    checked={adopted}
-                    onChange={(e) => setAdopted(e.target.checked)}
-                    aria-describedby="np-adopt-note"
+                <div>
+                  <Label htmlFor="np-branch">Production branch</Label>
+                  <Input id="np-branch" value={branch} onChange={(e) => setBranch(e.target.value)} aria-invalid={!branch.trim()} aria-describedby="np-branch-help" className="font-mono" />
+                  <Hint id="np-branch-help">{branch.trim() ? "The Git branch (line of work) that goes live." : "Enter the branch to deploy, often main."}</Hint>
+                </div>
+                <div>
+                  <Label htmlFor="np-root">Root directory</Label>
+                  <Input id="np-root" value={rootDir} onChange={(e) => setRootDir(e.target.value)} aria-describedby="np-root-help" className="font-mono" />
+                  <Hint id="np-root-help">The folder that holds your app. A dot means the top folder.</Hint>
+                </div>
+                <div>
+                  <Label htmlFor="np-port">{workloadKind === "worker" ? "Listen port (optional)" : "Port your app listens on"}</Label>
+                  <Input
+                    id="np-port"
+                    inputMode="numeric"
+                    value={port}
+                    onChange={(e) => setPort(e.target.value)}
+                    aria-invalid={portBlocks}
+                    aria-describedby={portBlocks ? "np-port-error" : "np-port-help"}
+                    className="font-mono"
                   />
-                  <span className="min-w-0">
-                    <span className="block font-medium">Start with automatic deploys off</span>
-                    <span className="block text-label text-muted-foreground">
-                      For a repository you already run here by hand. Egg does not take over or stop that copy.
-                    </span>
-                  </span>
-                </label>
-                <p id="np-adopt-note" className="mt-1.5 text-label text-muted-foreground">
-                  {adopted
-                    ? "The first deploy is manual, and automatic deploys start only after you confirm that first deploy works. Egg changes nothing it did not create, so stop your old process yourself if it holds the port."
-                    : source.sourceProvider === "github" && source.installationId !== null
-                      ? "Tick this if you already run this repository here by hand. Otherwise automatic deploys stay on."
-                      : source.sourceProvider === "bitbucket"
-                        ? "Tick this if you already run this repository here by hand. Automatic push deployments stay off until you set up the Bitbucket webhook in the project’s settings."
-                        : "Tick this if you already run this repository here by hand. This source uses manual deployments or a deploy hook; automatic push deployments are off."}
-                </p>
-              </div>
-
-              {canChooseBuild ? (
+                  {portBlocks ? (
+                    <p id="np-port-error" className="mt-1.5 text-label text-destructive">
+                      Use a port from 1024 to 19999 or 30000 to 65535. Ports 20000 to 29999 are for previews.
+                    </p>
+                  ) : workloadKind === "worker" ? (
+                    <Hint id="np-port-help">Only for bots that must receive webhooks over HTTP. Leave it empty for a closed background app.</Hint>
+                  ) : (
+                    <Hint id="np-port-help">
+                      Your app must listen on the <code className="font-mono">PORT</code> environment variable on{" "}
+                      <code className="font-mono">0.0.0.0</code>.{" "}
+                      <Link href="/docs/projects#projects-guarantees" className="link font-medium">
+                        Learn more
+                      </Link>
+                    </Hint>
+                  )}
+                </div>
                 <div className="sm:col-span-2">
-                  <BuildLocationChoice
-                    name="np-build-location"
-                    legend="How should Egg build it?"
-                    showLegend
-                    value={buildLocation}
-                    onChange={setBuildLocation}
-                    describedBy="np-build-note"
-                  />
-                  <p id="np-build-note" className="mt-1.5 text-label text-muted-foreground">
-                    {buildsOnGithub
-                      ? "Next you make the build credentials and add the workflow file. The first build runs after that."
-                      : "Egg builds on your container and deploys when the build finishes."}
+                  <Label htmlFor="np-install">Install command (optional)</Label>
+                  <Input id="np-install" value={installCommand} onChange={(e) => edit({ installCommand: e.target.value })} placeholder="Leave empty to use the runtime preset" aria-describedby="np-install-help" className="font-mono" />
+                  <Hint id="np-install-help">Downloads the libraries your app needs.</Hint>
+                </div>
+                <div className="sm:col-span-2">
+                  <Label htmlFor="np-start">Start command (optional)</Label>
+                  <Input id="np-start" value={startCommand} onChange={(e) => edit({ startCommand: e.target.value })} placeholder={hint} className="font-mono" aria-describedby="np-start-help" />
+                  <StartCommandHelp runtime={runtime} id="np-start-help" />
+                </div>
+                <div className={runtime === "static" ? "" : "sm:col-span-2"}>
+                  <Label htmlFor="np-build">Build command (optional)</Label>
+                  <Input id="np-build" value={buildCommand} onChange={(e) => edit({ buildCommand: e.target.value })} placeholder="Leave empty to use the runtime preset" aria-describedby="np-build-help" className="font-mono" />
+                  <Hint id="np-build-help">Prepares the app before it starts, if it needs that.</Hint>
+                </div>
+                {runtime === "static" ? (
+                  <div>
+                    <Label htmlFor="np-out">Output directory</Label>
+                    <Input id="np-out" value={outputDir} onChange={(e) => edit({ outputDir: e.target.value })} placeholder="dist" aria-describedby="np-out-help" className="font-mono" />
+                    <Hint id="np-out-help">The folder the build writes your site into.</Hint>
+                  </div>
+                ) : null}
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="np-adopt"
+                    className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md bg-[var(--ds-gray-100)] px-3 py-2.5"
+                  >
+                    <input
+                      id="np-adopt"
+                      type="checkbox"
+                      className="mt-1 size-4 shrink-0"
+                      checked={adopted}
+                      onChange={(e) => setAdopted(e.target.checked)}
+                      aria-describedby="np-adopt-note"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-medium">Start with automatic deploys off</span>
+                      <span className="block text-label text-muted-foreground">
+                        For a repository you already run here by hand. Egg does not take over or stop that copy.
+                      </span>
+                    </span>
+                  </label>
+                  <p id="np-adopt-note" className="mt-1.5 text-label text-muted-foreground">
+                    {adopted
+                      ? "The first deploy is manual, and automatic deploys start only after you confirm that first deploy works. Egg changes nothing it did not create, so stop your old process yourself if it holds the port."
+                      : source.sourceProvider === "github" && source.installationId !== null
+                        ? "Tick this if you already run this repository here by hand. Otherwise automatic deploys stay on."
+                        : source.sourceProvider === "bitbucket"
+                          ? "Tick this if you already run this repository here by hand. Automatic push deployments stay off until you set up the Bitbucket webhook in the project’s settings."
+                          : "Tick this if you already run this repository here by hand. This source uses manual deployments or a deploy hook; automatic push deployments are off."}
                   </p>
                 </div>
-              ) : null}
-            </div>
-          </AdvancedSection>
-        </div>
+
+                {canChooseBuild ? (
+                  <div className="sm:col-span-2">
+                    <BuildLocationChoice
+                      name="np-build-location"
+                      legend="How should Egg build it?"
+                      showLegend
+                      value={buildLocation}
+                      onChange={setBuildLocation}
+                      describedBy="np-build-note"
+                    />
+                    <p id="np-build-note" className="mt-1.5 text-label text-muted-foreground">
+                      {buildsOnGithub
+                        ? "Next you make the build credentials and add the workflow file. The first build runs after that."
+                        : "Egg builds on your container and deploys when the build finishes."}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </AdvancedSection>
+          </div>
+        </fieldset>
       </div>
 
       <div className="mt-5">
@@ -803,6 +813,15 @@ export function Configure({
         <Alert tone="error" role="alert" className="mt-4">
           {error}
         </Alert>
+      ) : null}
+      {created && !busy ? (
+        <p className="mt-2 text-label text-muted-foreground">
+          The project now exists, so change its settings on its{" "}
+          <Link href={`/projects/${created.slug}/settings`} className="link">
+            settings page
+          </Link>
+          .
+        </p>
       ) : null}
 
       {startMissing ? (
@@ -904,7 +923,8 @@ function GithubRepos({
   if (error) {
     return (
       <Alert tone="error" role="alert">
-        {error}
+        {error}{" "}
+        <a href="/api/github/connect" className="link">Connect GitHub again</a>
       </Alert>
     );
   }

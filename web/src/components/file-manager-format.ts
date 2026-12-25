@@ -1,4 +1,5 @@
 import { joinPath, parentPath } from "@/server/files-paths";
+import type { EditState } from "@/components/file-manager-preview";
 import type { FileEntry } from "@/server/files";
 
 /** Shared by the page and its loading skeleton, so the two cannot drift apart. */
@@ -85,4 +86,27 @@ export function pageHref(basePath: string, path: string): string {
 /** Where a name typed into Rename ends up: same folder, new last segment. */
 export function renamedPath(path: string, newName: string): string {
   return joinPath(parentPath(path), newName);
+}
+
+export type FileDialog = { dir: string } & (
+  | { kind: "mkdir" }
+  | { kind: "rename"; entry: FileEntry }
+  | { kind: "delete"; entry: FileEntry }
+);
+
+/** What confirming a dialog sends. The folder is the one the dialog was opened in, not the one shown now. */
+export function dialogRequest(dialog: FileDialog, value: string) {
+  const name = value.trim();
+  if (dialog.kind === "mkdir") return { action: "mkdir" as const, body: { path: joinPath(dialog.dir, name) } };
+  const target = joinPath(dialog.dir, dialog.entry.name);
+  if (dialog.kind === "rename") {
+    return { action: "rename" as const, body: { from: target, to: joinPath(dialog.dir, name) } };
+  }
+  return { action: "delete" as const, body: { path: target, recursive: dialog.entry.type === "dir" } };
+}
+
+/** The editor once a save has landed: closed only if it still holds exactly what was saved. */
+export function afterSave(edit: EditState | null, savedPath: string, savedDraft: string): EditState | null {
+  if (!edit || edit.path !== savedPath) return edit;
+  return edit.draft === savedDraft ? null : { ...edit, original: savedDraft };
 }

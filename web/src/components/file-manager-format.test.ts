@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  afterSave,
   breadcrumbs,
+  dialogRequest,
   formatBytes,
   formatModified,
   isFolderLike,
@@ -61,5 +63,45 @@ describe("paths in the page", () => {
     expect(pageHref("/projects/app/files", "shared/my dir")).toBe("/projects/app/files?path=shared/my%20dir");
     expect(renamedPath("shared/a/b.txt", "c.txt")).toBe("shared/a/c.txt");
     expect(renamedPath("shared", "x")).toBe("x");
+  });
+});
+
+describe("dialogRequest", () => {
+  const entry = { name: "X", type: "dir" as const, size: 0, modified: null, target: null, linkTo: null };
+
+  it("acts in the folder the dialog was opened in, whatever folder is shown by then", () => {
+    expect(dialogRequest({ kind: "delete", dir: "shared/a", entry }, "X")).toEqual({
+      action: "delete",
+      body: { path: "shared/a/X", recursive: true },
+    });
+    expect(dialogRequest({ kind: "rename", dir: "shared/a", entry }, " Y ")).toEqual({
+      action: "rename",
+      body: { from: "shared/a/X", to: "shared/a/Y" },
+    });
+    expect(dialogRequest({ kind: "mkdir", dir: "shared/a" }, "new")).toEqual({
+      action: "mkdir",
+      body: { path: "shared/a/new" },
+    });
+  });
+});
+
+describe("afterSave", () => {
+  const saved = { path: "shared/a.txt", draft: "one", original: "zero" };
+
+  it("closes the editor that still holds what was saved", () => {
+    expect(afterSave(saved, "shared/a.txt", "one")).toBeNull();
+  });
+
+  it("leaves a draft of another file open", () => {
+    const other = { path: "shared/b.txt", draft: "unsaved", original: "" };
+    expect(afterSave(other, "shared/a.txt", "one")).toBe(other);
+  });
+
+  it("keeps a newer draft of the same file, now compared with what was saved", () => {
+    expect(afterSave({ ...saved, draft: "two" }, "shared/a.txt", "one")).toEqual({
+      path: "shared/a.txt",
+      draft: "two",
+      original: "one",
+    });
   });
 });

@@ -120,6 +120,23 @@ export async function runBackupNow(actorId: string | null = null): Promise<Backu
   }
 }
 
+/**
+ * Measured from when the last good run started: the timer ticks one interval after that, while the run
+ * finished later, so measuring from its end would skip every other tick. The margin covers timer drift.
+ */
+async function scheduledBackupDue(now = new Date()): Promise<boolean> {
+  const interval = backupScheduleIntervalMs();
+  const db = await getDb();
+  const last = await db
+    .select({ startedAt: schema.backupRuns.startedAt })
+    .from(schema.backupRuns)
+    .where(and(eq(schema.backupRuns.ok, true), isNotNull(schema.backupRuns.finishedAt)))
+    .orderBy(desc(schema.backupRuns.startedAt))
+    .limit(1)
+    .get();
+  return !last || now.getTime() - last.startedAt.getTime() >= interval - Math.min(60_000, interval / 10);
+}
+
 /** Called under the worker's periodic maintenance lease. */
 export async function runScheduledBackupIfDue(): Promise<BackupRun | null> {
   try {
@@ -127,8 +144,7 @@ export async function runScheduledBackupIfDue(): Promise<BackupRun | null> {
     return await withMaintenanceLease(
       RUN_LOCK,
       async () => {
-        const status = await backupStatus();
-        if (!status.enabled || !status.overdue) return null;
+        if (!(await scheduledBackupDue())) return null;
         return performBackup(null);
       },
       5 * 60_000,

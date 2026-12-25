@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_NODE_RANGE,
   MIN_SECRET_LENGTH,
+  checkLocalMode,
   hasBlocker,
   isPortFree,
   parseEnvFile,
@@ -86,21 +87,19 @@ export function checkEnvLocal({ envLocalExists, settings }) {
   return result(name, true, "warning", ".env.local already exists; setup will leave it alone");
 }
 
-/**
- * The two sign-in methods must not be mixed: with both set, anyone with a Hack Club account can
- * get their own account on a local instance (see docs/selfhost/README.md, "Confirming again").
- */
+/** LOCAL_MODE must be the only sign-in method: the app refuses to start with it beside any other. */
 export function checkSignInChoice({ settings }) {
   const name = "Sign-in";
   const local = isOn(settings?.LOCAL_MODE);
   const hackClub = isSet(settings?.HACKCLUB_CLIENT_ID) && isSet(settings?.HACKCLUB_CLIENT_SECRET);
-  if (local && hackClub) {
+  const localMode = checkLocalMode({ env: settings });
+  if (!localMode.ok) {
     return result(
       name,
       false,
       "blocker",
-      "LOCAL_MODE=1 and Hack Club keys are both set: sign-up is open to any Hack Club account",
-      "Clear HACKCLUB_CLIENT_ID and HACKCLUB_CLIENT_SECRET in .env.local, or set LOCAL_MODE=0 if you use Hack Club Auth."
+      localMode.message,
+      "Clear HACKCLUB_CLIENT_ID, HACKCLUB_CLIENT_SECRET, PASSWORD_ACCOUNTS and AUTH_OIDC_* in .env.local, or set LOCAL_MODE=0 to use one of them."
     );
   }
   if (local) return result(name, true, "warning", "LOCAL_MODE=1: local sign-in (keep LOCAL_MODE_SECRET private)");

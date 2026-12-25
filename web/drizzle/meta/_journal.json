@@ -423,17 +423,17 @@
       "breakpoints": true
     },
     {
-      "idx": 61,
-      "version": "6",
-      "when": 1795510089856,
-      "tag": "0061_deploy_features",
-      "breakpoints": true
-    },
-    {
       "idx": 60,
       "version": "6",
       "when": 1795431017086,
       "tag": "0060_ssh_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1795510089856,
+      "tag": "0061_deploy_features",
       "breakpoints": true
     },
     {
@@ -581,6 +581,27 @@
       "version": "6",
       "when": 1797001500000,
       "tag": "0091_private_submodules",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "6",
+      "when": 1797001700000,
+      "tag": "0093_public_oauth_client_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1797001800000,
+      "tag": "0094_github_links_verified_domains",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1797001900000,
+      "tag": "0095_release_compose_service",
       "breakpoints": true
     }
   ]

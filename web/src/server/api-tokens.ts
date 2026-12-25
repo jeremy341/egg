@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { hasScope, type McpScope } from "@/server/oauth";
 import { terminals } from "@/server/terminal";
@@ -51,8 +51,8 @@ export const SCOPE_LABEL: Record<Scope, string> = {
   "env:write": "Set and remove environment variables",
   "domains:read": "Read domains",
   "domains:write": "Add, check and remove domains",
-  "notifications:read": "Read notification settings and send a test message",
-  "notifications:write": "Create and route notification destinations (Discord, Slack, webhooks)",
+  "notifications:read": "Read notification settings",
+  "notifications:write": "Create and route notification destinations (Discord, Slack, webhooks), and send test or replayed messages",
   "alerts:read": "Read alert settings and history",
   "alerts:write": "Create, change and delete custom alert rules",
   "analytics:read": "Read visitor analytics and client error groups",
@@ -227,6 +227,28 @@ export async function revokeApiToken(userId: string, tokenId: string, now = new 
   if (gone.length === 0) throw notFound("Token not found");
   await terminals().closeAllForToken(userId, tokenId, "signed-out");
   await audit(userId, "token.revoke", tokenId);
+}
+
+/**
+ * After a password reset: end every API token, app grant and pending code of this user,
+ * since whoever had the account may have made their own.
+ */
+export async function revokeAllApiAccess(userId: string, now = new Date()) {
+  const db = await getDb();
+  const tokens = await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      for (const table of [schema.oauthGrants, schema.oauthTokens, schema.oauthRefreshTokens, schema.oauthCodes]) {
+        await tx.delete(table).where(eq(table.userId, userId));
+      }
+      return tx
+        .update(schema.apiTokens)
+        .set({ revokedAt: now })
+        .where(and(eq(schema.apiTokens.userId, userId), isNull(schema.apiTokens.revokedAt)))
+        .returning({ id: schema.apiTokens.id });
+    })
+  );
+  await terminals().closeAllForUser(userId, "signed-out");
+  for (const token of tokens) await audit(userId, "token.revoke", token.id);
 }
 
 /** Revoked tokens stay final; another user's and unknown token ids both return 404. */

@@ -394,7 +394,7 @@ const SPECS: Record<string, Spec> = {
   },
   list_deploy_webhook_tokens: { scope: "deployments:read", handler: listDeployWebhookTokensRoute, method: "GET", path: proj("/hook"), params: projParams, owned: true },
   get_notifications: { scope: "notifications:read", handler: notifyRoute, method: "GET", path: proj("/notify"), params: projParams, owned: true },
-  test_notification: { scope: "notifications:read", handler: notifyTestRoute, method: "POST", path: proj("/notify/test"), params: projParams, owned: true },
+  test_notification: { scope: "notifications:write", handler: notifyTestRoute, method: "POST", path: proj("/notify/test"), params: projParams, owned: true },
   get_alerts: { scope: "alerts:read", handler: alertsRoute, method: "GET", path: proj("/alerts"), params: projParams, owned: true },
   get_status_page: { scope: "projects:read", handler: statusPageRoute, method: "GET", path: proj("/status-page"), params: projParams, owned: true },
   create_status_collection: { scope: "projects:write", handler: v1Route("create_status_collection"), method: "POST", path: () => "/status-collections", params: () => ({}), body: () => ({ name: "Status", projectIds: [] }) },
@@ -460,8 +460,8 @@ const SPECS: Record<string, Spec> = {
   create_notification_destination: { scope: "notifications:write", handler: createNotificationDestinationRoute, method: "POST", path: () => "/notification-destinations", params: () => ({}), body: () => ({ name: "Webhook", kind: "webhook", url: "https://example.com/hook" }) },
   update_notification_destination: { scope: "notifications:write", handler: updateNotificationDestinationRoute, method: "PATCH", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }), body: () => ({ name: "Webhook" }) },
   delete_notification_destination: { scope: "notifications:write", handler: deleteNotificationDestinationRoute, method: "DELETE", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }) },
-  test_notification_destination: { scope: "notifications:read", handler: testNotificationDestinationRoute, method: "POST", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}/test`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }) },
-  replay_destination_events: { scope: "notifications:read", handler: replayNotificationDestinationRoute, method: "POST", path: (i) => `/notification-destinations/${i.destinationId}/replay`, params: (i) => ({ destinationId: i.destinationId }), body: () => ({ limit: 5, since: "2026-11-05T12:00:00.000Z" }), owned: true },
+  test_notification_destination: { scope: "notifications:write", handler: testNotificationDestinationRoute, method: "POST", path: () => `/notification-destinations/${SAMPLE_DESTINATION_ID}/test`, params: () => ({ destinationId: SAMPLE_DESTINATION_ID }) },
+  replay_destination_events: { scope: "notifications:write", handler: replayNotificationDestinationRoute, method: "POST", path: (i) => `/notification-destinations/${i.destinationId}/replay`, params: (i) => ({ destinationId: i.destinationId }), body: () => ({ limit: 5, since: "2026-11-05T12:00:00.000Z" }), owned: true },
   list_project_notification_destinations: { scope: "notifications:read", handler: listProjectNotificationDestinationsRoute, method: "GET", path: proj("/notification-destinations"), params: projParams, owned: true },
   set_project_notification_destination: { scope: "notifications:write", handler: setProjectNotificationDestinationRoute, method: "PUT", path: (i) => `/projects/${i.projectId}/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: (i) => ({ projectId: i.projectId, destinationId: SAMPLE_DESTINATION_ID }), body: () => ({ events: ["alerts"] }), owned: true },
   remove_project_notification_destination: { scope: "notifications:write", handler: removeProjectNotificationDestinationRoute, method: "DELETE", path: (i) => `/projects/${i.projectId}/notification-destinations/${SAMPLE_DESTINATION_ID}`, params: (i) => ({ projectId: i.projectId, destinationId: SAMPLE_DESTINATION_ID }), owned: true },
@@ -1097,8 +1097,20 @@ describe("notifications, alerts and the status page", () => {
     await ctx.db.delete(schema.projects).where(eq(schema.projects.id, "plain-project"));
   });
 
+  it("does not let a read-only token send to a channel", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const res = await run(notifyTestRoute, req(`/projects/${projectId}/notify/test`, { secret: await token(["notifications:read"]), method: "POST" }), { projectId });
+      expect(res.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends a test message through the real service, and fails plainly without a webhook", async () => {
-    const secret = await token(["notifications:read"]);
+    const secret = await token(["notifications:write"]);
     const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
     try {

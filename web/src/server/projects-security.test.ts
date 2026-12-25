@@ -22,14 +22,14 @@ beforeAll(async () => {
     userId: alex,
     accountLogin: "alex",
     accountType: "User",
-    createdAt: new Date(),
+    ownAccount: true, createdAt: new Date(),
   });
   await db.insert(schema.githubInstallations).values({
     id: 888,
     userId: sam,
     accountLogin: "sam",
     accountType: "User",
-    createdAt: new Date(),
+    ownAccount: true, createdAt: new Date(),
   });
 });
 afterAll(async () => {

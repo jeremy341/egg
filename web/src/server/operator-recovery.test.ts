@@ -159,6 +159,38 @@ describe("operator recovery", () => {
     expect(sweepScript).not.toContain("docker compose -p");
     await release(server.id);
   });
+  /** Recover a worker that died after the switch, with the deployment left as `row` says. */
+  async function recoverAfterSwitch(name: string, row: Partial<typeof schema.deployments.$inferInsert>) {
+    const { server, dep, job, stale } = await setup(name);
+    await ctx.db.update(schema.deployments).set({ activationStartedAt: new Date(), ...row }).where(eq(schema.deployments.id, dep.id));
+    await ctx.db.update(schema.servers).set({ buildLockHolder: null, buildLockAt: null }).where(eq(schema.servers.id, server.id));
+    let sweepScript = "";
+    await recoverBuild(admin, server.id, { confirm: true, holder: dep.id, lockAt: stale.toISOString(), workerStoppedConfirmed: true, workerId: job.lockedBy! }, async () => ({
+      script: async (text: string) => { sweepScript = text; return { code: 0, stdout: "", stderr: "" }; },
+      close() {},
+    } as never));
+    const result = {
+      sweepScript,
+      job: (await ctx.db.select().from(schema.jobs).where(eq(schema.jobs.id, job.id)).get())!,
+      deployment: (await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, dep.id)).get())!,
+    };
+    await release(server.id);
+    return result;
+  }
+  it.each([
+    ["recover-ready", "a release that is ready", { state: "ready" as const, isCurrent: true }, "ready"],
+    ["recover-marked", "a release marked live but not yet ready", { state: "deploying" as const, isCurrent: true }, "ready"],
+    ["recover-failed", "a failed deployment that was already reverted", { state: "error" as const }, "error"],
+  ])("never tears down the server's services (%s: %s)", async (name, _what, row, state) => {
+    const { sweepScript, job, deployment } = await recoverAfterSwitch(name, row);
+    expect(sweepScript).toContain("egg-build-");
+    expect(sweepScript).not.toContain("systemctl stop 'egg-");
+    expect(sweepScript).not.toContain("docker rm -f");
+    expect(sweepScript).not.toContain("docker compose -p");
+    expect(job.state).toBe("failed");
+    expect(deployment.state).toBe(state);
+  });
+
   // Sets free the per-user server cap so later setups can create one.
   async function release(serverId: string) {
     await ctx.db.delete(schema.projects).where(eq(schema.projects.serverId, serverId));

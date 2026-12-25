@@ -4,7 +4,9 @@ import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { isUniqueViolation } from "@/server/db/errors";
 import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
-import { assertDeletable, assertOwned, assertProjectIdle, type ProjectRow } from "@/server/projects";
+import { orgRoleOf } from "@/server/organizations";
+import { assertDeletable, assertOwned, assertPortFree, assertProjectIdle, type ProjectRow } from "@/server/projects";
+import { servicePortsForProject } from "@/server/service-config";
 import { forgetDeliveriesForDeployments } from "@/server/webhooks";
 
 /** A deleted app stays restorable for this long, then the cleanup job removes it for good. */
@@ -30,6 +32,20 @@ export type TrashSnapshot = {
   alertRules?: Row[];
   /** Domains that pointed at the app. They are kept by the database and re-linked on restore. */
   domainIds: string[];
+  /** Databases that were linked to the app, re-linked the same way. */
+  databaseIds?: string[];
+  members?: Row[];
+  sshKeys?: Row[];
+  webhooks?: Row[];
+  notificationRoutes?: Row[];
+  statusPages?: Row[];
+  resourceLimits?: Row[];
+  analyticsSettings?: Row[];
+  statistics?: Row[];
+  registryLogins?: Row[];
+  securityFindings?: Row[];
+  workspaces?: Row[];
+  workspaceNotes?: Row[];
 };
 
 const DATE_KEY = "__date";
@@ -69,6 +85,23 @@ export async function moveProjectToTrash(tx: Tx, userId: string, project: Projec
     .select({ id: schema.domains.id })
     .from(schema.domains)
     .where(eq(schema.domains.projectId, project.id));
+  const id = project.id;
+  const members = await tx.select().from(schema.projectMembers).where(eq(schema.projectMembers.projectId, id));
+  const sshKeys = await tx.select().from(schema.sshKeys).where(eq(schema.sshKeys.projectId, id));
+  const webhooks = await tx.select().from(schema.webhooks).where(eq(schema.webhooks.projectId, id));
+  const routes = await tx.select().from(schema.projectNotificationRoutes).where(eq(schema.projectNotificationRoutes.projectId, id));
+  const statusPages = await tx.select().from(schema.statusPageCollectionMembers).where(eq(schema.statusPageCollectionMembers.projectId, id));
+  const limits = await tx.select().from(schema.projectResourceLimits).where(eq(schema.projectResourceLimits.projectId, id));
+  const analytics = await tx.select().from(schema.analyticsSettings).where(eq(schema.analyticsSettings.projectId, id));
+  const statistics = await tx.select().from(schema.projectStatistics).where(eq(schema.projectStatistics.projectId, id));
+  const registryLogins = await tx.select().from(schema.projectRegistryCredentials).where(eq(schema.projectRegistryCredentials.projectId, id));
+  const findings = await tx.select().from(schema.configSecurityFindings).where(eq(schema.configSecurityFindings.projectId, id));
+  const workspaces = await tx.select().from(schema.graftGreenhouseWorkspaces).where(eq(schema.graftGreenhouseWorkspaces.projectId, id));
+  const notes = await tx.select().from(schema.graftGreenhouseNotes).where(inArray(
+    schema.graftGreenhouseNotes.workspaceId,
+    tx.select({ id: schema.graftGreenhouseWorkspaces.id }).from(schema.graftGreenhouseWorkspaces).where(eq(schema.graftGreenhouseWorkspaces.projectId, id)),
+  ));
+  const databases = await tx.select({ id: schema.databases.id }).from(schema.databases).where(eq(schema.databases.projectId, id));
   const snapshot: TrashSnapshot = {
     project: pack(project),
     envVars: envVars.map(pack),
@@ -76,6 +109,19 @@ export async function moveProjectToTrash(tx: Tx, userId: string, project: Projec
     scheduledJobs: scheduledJobs.map(pack),
     alertRules: rules.map(pack),
     domainIds: domains.map((d) => d.id),
+    databaseIds: databases.map((d) => d.id),
+    members: members.map(pack),
+    sshKeys: sshKeys.map(pack),
+    webhooks: webhooks.map(pack),
+    notificationRoutes: routes.map(pack),
+    statusPages: statusPages.map(pack),
+    resourceLimits: limits.map(pack),
+    analyticsSettings: analytics.map(pack),
+    statistics: statistics.map(pack),
+    registryLogins: registryLogins.map(pack),
+    securityFindings: findings.map(pack),
+    workspaces: workspaces.map(pack),
+    workspaceNotes: notes.map(pack),
   };
   await tx.insert(schema.projectTrash).values({
     projectId: project.id,
@@ -135,38 +181,125 @@ export async function listTrashedProjects(userId: string): Promise<TrashedProjec
 }
 
 
-/** Restore records only if names, ports, webhooks, and domains remain free; remote services must be redeployed. */
+/** The app must still fit where it was: its server, no cleanup running, and every port free. */
+async function assertPlacement(tx: Tx, userId: string, project: ProjectRow) {
+  // Not necessarily the owner's: an app transferred before transfers were refused sits on the old owner's server.
+  const server = await tx.select({ id: schema.servers.id }).from(schema.servers)
+    .where(eq(schema.servers.id, project.serverId)).get();
+  if (!server) throw new HttpError(409, "The server this app ran on has been removed, so the app cannot be restored.", "conflict");
+  await assertCleanupAllowsWork(tx, userId, project.id);
+  const wanted = servicePortsForProject(project).map((p) => p.servicePort);
+  if (wanted.length === 0) return;
+  const taken = "Another app on this server now uses one of this app's ports. Change that port, then restore.";
+  for (const port of wanted) await assertPortFree(tx, project.serverId, port, taken);
+  const others = await tx.select().from(schema.projects).where(eq(schema.projects.serverId, project.serverId));
+  if (others.some((other) => servicePortsForProject(other).some((p) => wanted.includes(p.servicePort)))) {
+    throw new HttpError(409, taken, "conflict");
+  }
+}
+
+/**
+ * Roles that are still meant to apply. In an organization that is people who have stayed in it since
+ * the delete; someone removed meanwhile would have lost the role had the app been live.
+ */
+async function restorableMembers(tx: Tx, rows: Row[], orgId: string | null, deletedAt: Date): Promise<Row[]> {
+  if (rows.length === 0) return [];
+  const present = orgId
+    ? (await tx.select({ id: schema.orgMembers.userId, since: schema.orgMembers.createdAt }).from(schema.orgMembers)
+      .where(eq(schema.orgMembers.orgId, orgId))).filter((m) => m.since <= deletedAt)
+    : await tx.select({ id: schema.users.id }).from(schema.users)
+      .where(inArray(schema.users.id, rows.map((row) => row.userId as string)));
+  const ids = new Set(present.map((p) => p.id));
+  return rows.filter((row) => ids.has(row.userId as string));
+}
+
+/** Put back the rows that hang off the app, dropping any whose other end has gone since. */
+async function restoreSettings(tx: Tx, userId: string, snapshot: TrashSnapshot) {
+  const destinations = new Set((await tx.select({ id: schema.notificationDestinations.id }).from(schema.notificationDestinations)
+    .where(eq(schema.notificationDestinations.userId, userId))).map((d) => d.id));
+  const pages = new Set((await tx.select({ id: schema.statusPageCollections.id }).from(schema.statusPageCollections)
+    .where(eq(schema.statusPageCollections.userId, userId))).map((p) => p.id));
+  const authors = [...(snapshot.workspaces ?? []).map((row) => row.userId), ...(snapshot.workspaceNotes ?? []).map((row) => row.authorId)] as string[];
+  const users = new Set((await tx.select({ id: schema.users.id }).from(schema.users)
+    .where(inArray(schema.users.id, [...new Set(authors)]))).map((u) => u.id));
+  const owned = (rows: Row[] = []) => rows.filter((row) => row.userId === userId);
+  const workspaces = (snapshot.workspaces ?? []).filter((row) => users.has(row.userId as string));
+  const workspaceIds = new Set(workspaces.map((row) => row.id));
+  const notes = (snapshot.workspaceNotes ?? []).filter((row) => workspaceIds.has(row.workspaceId) && users.has(row.authorId as string));
+
+  await inBatches(owned(snapshot.sshKeys), (b) => tx.insert(schema.sshKeys).values(b as (typeof schema.sshKeys.$inferInsert)[]));
+  await inBatches(owned(snapshot.webhooks), (b) => tx.insert(schema.webhooks).values(b as (typeof schema.webhooks.$inferInsert)[]));
+  await inBatches((snapshot.notificationRoutes ?? []).filter((row) => destinations.has(row.destinationId as string)),
+    (b) => tx.insert(schema.projectNotificationRoutes).values(b as (typeof schema.projectNotificationRoutes.$inferInsert)[]));
+  await inBatches((snapshot.statusPages ?? []).filter((row) => pages.has(row.collectionId as string)),
+    (b) => tx.insert(schema.statusPageCollectionMembers).values(b as (typeof schema.statusPageCollectionMembers.$inferInsert)[]));
+  await inBatches(snapshot.resourceLimits ?? [], (b) => tx.insert(schema.projectResourceLimits).values(b as (typeof schema.projectResourceLimits.$inferInsert)[]));
+  await inBatches(snapshot.analyticsSettings ?? [], (b) => tx.insert(schema.analyticsSettings).values(b as (typeof schema.analyticsSettings.$inferInsert)[]));
+  await inBatches(snapshot.statistics ?? [], (b) => tx.insert(schema.projectStatistics).values(b as (typeof schema.projectStatistics.$inferInsert)[]));
+  await inBatches(snapshot.registryLogins ?? [], (b) => tx.insert(schema.projectRegistryCredentials).values(b as (typeof schema.projectRegistryCredentials.$inferInsert)[]));
+  await inBatches(snapshot.securityFindings ?? [], (b) => tx.insert(schema.configSecurityFindings).values(b as (typeof schema.configSecurityFindings.$inferInsert)[]));
+  await inBatches(workspaces, (b) => tx.insert(schema.graftGreenhouseWorkspaces).values(b as (typeof schema.graftGreenhouseWorkspaces.$inferInsert)[]));
+  await inBatches(notes, (b) => tx.insert(schema.graftGreenhouseNotes).values(b as (typeof schema.graftGreenhouseNotes.$inferInsert)[]));
+}
+
+/** A saved login or connection removed while the app was in the trash is left unset. */
+async function withExistingLogins(tx: Tx, project: ProjectRow): Promise<ProjectRow> {
+  const connection = project.providerConnectionId && await tx.select({ id: schema.providerConnections.id }).from(schema.providerConnections)
+    .where(eq(schema.providerConnections.id, project.providerConnectionId)).get();
+  const registry = project.registryCredentialId && await tx.select({ id: schema.registryCredentials.id }).from(schema.registryCredentials)
+    .where(eq(schema.registryCredentials.id, project.registryCredentialId)).get();
+  return {
+    ...project,
+    providerConnectionId: connection ? project.providerConnectionId : null,
+    registryCredentialId: registry ? project.registryCredentialId : null,
+  };
+}
+
+/**
+ * Restore records only if names, ports, webhooks, and domains remain free; remote services must be
+ * redeployed. An app whose owner has left its organization comes back as a personal app.
+ */
 export async function restoreTrashedProject(userId: string, projectId: string): Promise<ProjectRow> {
   const db = await getDb();
-  const trashed = await db
-    .select()
-    .from(schema.projectTrash)
-    .where(and(eq(schema.projectTrash.projectId, projectId), eq(schema.projectTrash.userId, userId)))
-    .get();
-  if (!trashed) throw new HttpError(404, "Trashed project not found", "not_found");
-  const server = await db
-    .select({ id: schema.servers.id })
-    .from(schema.servers)
-    .where(eq(schema.servers.id, trashed.serverId))
-    .get();
-  if (!server) throw new HttpError(409, "The server this app ran on has been removed, so the app cannot be restored.", "conflict");
-
-  const snapshot = decodeSnapshot(trashed.payload);
-  const project = unpack(snapshot.project) as ProjectRow;
+  let project: ProjectRow;
   try {
-    await db.transaction(async (tx) => {
-      await tx.insert(schema.projects).values(project as typeof schema.projects.$inferInsert);
+    project = await db.transaction(async (tx) => {
+      const trashed = await tx
+        .select()
+        .from(schema.projectTrash)
+        .where(and(eq(schema.projectTrash.projectId, projectId), eq(schema.projectTrash.userId, userId)))
+        .get();
+      if (!trashed) throw new HttpError(404, "Trashed project not found", "not_found");
+      const snapshot = decodeSnapshot(trashed.payload);
+      const saved = unpack(snapshot.project) as ProjectRow;
+      await assertPlacement(tx, userId, saved);
+
+      const orgId = saved.orgId && (await orgRoleOf(userId, saved.orgId, tx)) !== null ? saved.orgId : null;
+      const leftOrganization = Boolean(saved.orgId) && orgId === null;
+      const restored = { ...(await withExistingLogins(tx, saved)), orgId };
+      await tx.insert(schema.projects).values(restored as typeof schema.projects.$inferInsert);
       await inBatches(snapshot.deployments, (batch) => tx.insert(schema.deployments).values(batch as (typeof schema.deployments.$inferInsert)[]));
       await inBatches(snapshot.envVars, (batch) => tx.insert(schema.envVars).values(batch as (typeof schema.envVars.$inferInsert)[]));
       await inBatches(snapshot.scheduledJobs, (batch) => tx.insert(schema.scheduledJobs).values(batch as (typeof schema.scheduledJobs.$inferInsert)[]));
       if (snapshot.domainIds.length) {
         await tx
           .update(schema.domains)
-          .set({ projectId: project.id })
+          .set({ projectId: restored.id })
           .where(and(inArray(schema.domains.id, snapshot.domainIds), isNull(schema.domains.projectId)));
       }
+      if (snapshot.databaseIds?.length) {
+        await tx.update(schema.databases).set({ projectId: restored.id }).where(and(
+          inArray(schema.databases.id, snapshot.databaseIds), isNull(schema.databases.projectId),
+          eq(schema.databases.userId, userId), eq(schema.databases.serverId, restored.serverId),
+        ));
+      }
       await inBatches(snapshot.alertRules ?? [], (batch) => tx.insert(schema.alertRules).values(batch as (typeof schema.alertRules.$inferInsert)[]));
+      // Roles granted inside an organization do not follow the app out of it.
+      const members = leftOrganization ? [] : await restorableMembers(tx, (snapshot.members ?? []).map(unpack), orgId, trashed.deletedAt);
+      if (members.length) await tx.insert(schema.projectMembers).values(members as (typeof schema.projectMembers.$inferInsert)[]);
+      await restoreSettings(tx, userId, snapshot);
       await tx.delete(schema.projectTrash).where(eq(schema.projectTrash.projectId, projectId));
+      return restored;
     });
   } catch (err) {
     if (isUniqueViolation(err)) {

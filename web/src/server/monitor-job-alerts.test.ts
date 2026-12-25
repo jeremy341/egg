@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
+import { setNotifications } from "@/server/notify";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -75,6 +76,21 @@ async function jobAlerts() {
 }
 
 describe("scheduled job failure alerts", () => {
+  it("posts a failed run to the project's own webhook", async () => {
+    const url = "https://discord.com/api/webhooks/123456789012345678/abc_DEF-123";
+    const { userId } = (await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get())!;
+    await setNotifications(userId, projectId, { url, on: "all" });
+    const cursor = createJobFailureAlertCursor(baseTime);
+    await addRun("hooked", "failed", new Date(baseTime.getTime() + 1_000));
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+    try {
+      await evaluateJobFailureAlerts(new Date(baseTime.getTime() + 2_000), cursor);
+      expect(spy.mock.calls.map(([target]) => target)).toEqual([url]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("creates one event per newly seen failed run and advances its cursor", async () => {
     const runTime = new Date(baseTime.getTime() + 1_000);
     const evaluatedAt = new Date(runTime.getTime() + 1_000);

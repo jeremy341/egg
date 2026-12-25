@@ -215,6 +215,19 @@ describe("project-scoped API tokens", () => {
     expect((await listStatusCollections(owner.id))[0]).toMatchObject({ published: false, projectIds: [ownerProjectId, unlistedProjectId] });
   });
 
+  it("does not count a null or empty project field as naming a project", async () => {
+    const made = await createApiToken(owner.id, { name: "scoped nulls", scopes: ["projects:write", "domains:write"], projectIds: [ownerProjectId] });
+    const principal = (await principalFor(made.secret))!;
+    const call = (id: string, input: Record<string, unknown>) => callEndpoint(principal, endpointById(id)!, input);
+    const serverId = (await ctx.db.select().from(schema.servers)).find((row) => row.userId === owner.id)!.id;
+    const before = (await ctx.db.select().from(schema.domains)).length;
+
+    await expect(call("add_domain", { serverId, domain: "nulls.example.com", port: 3400, projectId: null })).rejects.toMatchObject({ status: 403 });
+    await expect(call("create_database", { serverId, engine: "postgres", projectId: null })).rejects.toMatchObject({ status: 403 });
+    await expect(call("create_status_collection", { name: "Empty", projectIds: [] })).rejects.toMatchObject({ status: 403 });
+    expect(await ctx.db.select().from(schema.domains)).toHaveLength(before);
+  });
+
   it("refuses changes to a domain that is attached to no project", async () => {
     const serverId = (await ctx.db.select().from(schema.servers)).find((row) => row.userId === owner.id)!.id;
     const now = new Date();
@@ -224,6 +237,8 @@ describe("project-scoped API tokens", () => {
     const principal = (await principalFor(made.secret))!;
 
     await expect(callEndpoint(principal, endpointById("remove_domain")!, { domainId })).rejects.toMatchObject({ status: 403 });
+    // Nor by moving it into the token's own project first.
+    await expect(callEndpoint(principal, endpointById("update_domain")!, { domainId, projectId: ownerProjectId })).rejects.toMatchObject({ status: 403 });
     expect(await ctx.db.select().from(schema.domains).where(eq(schema.domains.id, domainId))).toHaveLength(1);
     await ctx.db.delete(schema.domains).where(eq(schema.domains.id, domainId));
   });

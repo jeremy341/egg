@@ -451,7 +451,7 @@ export async function apiGetNotifications(p: Principal, projectId: string) {
 }
 
 export async function apiTestNotification(p: Principal, projectId: string) {
-  requireScope(p, "notifications:read");
+  requireScope(p, "notifications:write");
   await sendTestNotification(p.userId, projectId);
   return { sent: true };
 }
@@ -468,7 +468,7 @@ const alertSettingsSchema = z.object({
 
 const alertEventSchema = z.object({
   id: z.string(),
-  type: z.enum(["down", "cpu", "memory", "disk", "deploy", "job"]),
+  type: z.enum(["down", "cpu", "memory", "disk", "deploy", "job", "rule"]),
   message: z.string(),
   firedAt: z.string(),
   resolvedAt: z.string().nullable(),
@@ -1362,7 +1362,7 @@ export const EXPANDED_ENDPOINTS: Endpoint[] = [
     id: "test_notification",
     method: "POST",
     path: "/projects/{projectId}/notify/test",
-    scope: "notifications:read",
+    scope: "notifications:write",
     bucket: "write",
     tag: "Notifications",
     summary: "Send a test notification",

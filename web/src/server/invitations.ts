@@ -7,7 +7,7 @@ import { getDb, schema } from "@/server/db";
 import type { OrgRole } from "@/server/db/schema";
 import { mailConfigured, sendMail } from "@/server/mail";
 import { HttpError, notFound } from "@/server/http";
-import { assertOrgRole, orgRoleOf } from "@/server/organizations";
+import { assertOrgRole, orgRoleAtLeast, orgRoleOf } from "@/server/organizations";
 
 /** Invite links are hashed, expire in seven days, and are spent atomically; acceptance also requires a matching verified email. */
 export const INVITATION_DAYS = 7;
@@ -119,7 +119,8 @@ export async function createInvitation(
 /** Issue a fresh token for a pending invitation. The old link stops working at once. */
 export async function resendInvitation(actorId: string, invitationId: string, now = new Date()): Promise<IssuedInvitation> {
   const row = await findInvitation(invitationId);
-  await assertOrgRole(actorId, row.orgId, "admin");
+  const actorRole = await assertOrgRole(actorId, row.orgId, "admin");
+  if (row.role === "owner" && actorRole !== "owner") throw new HttpError(403, "Only an owner can invite an owner.", "forbidden");
   if (row.acceptedAt) throw new HttpError(409, "This invitation was already accepted.", "conflict");
   if (row.cancelledAt) throw new HttpError(409, "This invitation was cancelled.", "conflict");
 
@@ -128,7 +129,8 @@ export async function resendInvitation(actorId: string, invitationId: string, no
   const db = await getDb();
   await db
     .update(schema.invitations)
-    .set({ tokenHash: sha256Hex(token), expiresAt, updatedAt: now })
+    // Whoever sends the new link now vouches for it.
+    .set({ tokenHash: sha256Hex(token), invitedBy: actorId, expiresAt, updatedAt: now })
     .where(eq(schema.invitations.id, row.id));
   const delivery = await deliver(row.email, await orgName(row.orgId), token);
   await audit(actorId, "org.invite.resend", row.id, { delivery: delivery.delivery }, { level: "organization", orgId: row.orgId });
@@ -202,6 +204,12 @@ export async function acceptInvitation(userId: string, token: string, now = new 
 
   let won = false;
   await db.transaction(async (tx) => {
+    // The invitation carries its sender's authority, so it lapses when they lose it.
+    const inviterRole = await orgRoleOf(row.invitedBy, row.orgId, tx);
+    const inviter = await tx.select({ status: schema.users.status }).from(schema.users).where(eq(schema.users.id, row.invitedBy)).get();
+    if (inviter?.status === "suspended" || !orgRoleAtLeast(inviterRole, row.role === "owner" ? "owner" : "admin")) {
+      throw new HttpError(410, "The person who sent this invitation can no longer invite you. Ask for a new one.", "gone");
+    }
     const claimed = await tx
       .update(schema.invitations)
       .set({ acceptedAt: now, acceptedBy: userId, updatedAt: now })

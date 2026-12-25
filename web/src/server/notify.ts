@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
@@ -122,6 +122,17 @@ async function post(url: string, kind: Kind, m: Message, fetcher: Fetcher) {
 
 const appLink = (path: string) => `${config().APP_URL.replace(/\/$/, "")}${path}`;
 
+/** Post to the project's own Discord or Slack webhook, if it has one. Never throws, so routed destinations still get theirs. */
+async function postProjectWebhook(project: { id: string; notifyUrlEnc: string | null }, m: Message, fetcher: Fetcher) {
+  try {
+    if (!project.notifyUrlEnc) return;
+    const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
+    await post(url, kind, m, fetcher);
+  } catch (err) {
+    console.warn("webhook notification failed", err instanceof Error ? err.message : err);
+  }
+}
+
 type DeploymentMessageProject = Pick<typeof schema.projects.$inferSelect, "name" | "slug">;
 
 function deploymentNotificationMessage(
@@ -183,7 +194,8 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
       .get();
     if (!project) return;
     if (!project.alertOnDeploy) return;
-    if (project.notifyOn === "failures" && dep.state === "ready") return;
+    // "Failures only" is a setting of the project's webhook, so it ends when the webhook is removed.
+    if (project.notifyUrlEnc !== null && project.notifyOn === "failures" && dep.state === "ready") return;
     const legacy = project.notifyUrlEnc !== null;
     if (!legacy && (await routesFor(project.id, "deployments")).length === 0) return;
 
@@ -199,10 +211,7 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
       muted,
     });
     if (muted) return;
-    if (project.notifyUrlEnc !== null) {
-      const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
-      await post(url, kind, message, fetcher);
-    }
+    await postProjectWebhook(project, message, fetcher);
     await notifyDestinations(
       project,
       "deployments",
@@ -229,17 +238,19 @@ export async function notifyDeployRegressed(deploymentId: string, reasons: strin
     const muted = isMuted(project, now);
     const title = `${project.name} is slower or less reliable since a deploy`;
     const detail = reasons.join(" ").slice(0, 300);
+    const alertEventId = newId();
     await db.insert(schema.alertEvents).values({
-      id: newId(),
+      id: alertEventId,
       projectId: project.id,
       type: "deploy",
       message: `${title}. ${detail}`.slice(0, 400),
       firedAt: now,
       muted,
     });
-    if (muted || !project.alertOnDeploy || !project.notifyUrlEnc) return;
-    const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
-    await post(url, kind, { title, detail, link: appLink(`/projects/${project.slug}/deployments/${dep.id}`) }, fetcher);
+    if (muted || !project.alertOnDeploy) return;
+    const message = { title, detail, link: appLink(`/projects/${project.slug}/deployments/${dep.id}`) };
+    await postProjectWebhook(project, message, fetcher);
+    await notifyDestinations(project, "deployments", "deployment.regressed", message, fetcher, {}, { kind: "alert", id: alertEventId });
   } catch (err) {
     console.warn("regression notification failed", err instanceof Error ? err.message : err);
   }
@@ -273,6 +284,8 @@ export async function notifyProjectStatus(
 // Alert settings
 
 export type AlertKind = AlertType;
+/** The alerts with their own wording: not deploy results, and not the owner's threshold rules. */
+type BuiltInAlert = Exclude<AlertKind, "deploy" | "rule">;
 
 /** How long alert history is kept. */
 export const ALERT_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
@@ -530,7 +543,7 @@ const RESOURCE_TITLE: Record<"disk" | "memory" | "cpu" | "job", [string, string]
 
 function titleFor(
   project: AlertProject,
-  type: Exclude<AlertKind, "deploy">,
+  type: BuiltInAlert,
   phase: "fire" | "resolve"
 ): string {
   if (type === "down") {
@@ -544,27 +557,12 @@ function titleFor(
 /** Send to the webhook if there is one. Never throws. */
 async function deliver(
   project: AlertProject,
-  type: Exclude<AlertKind, "deploy">,
+  type: BuiltInAlert,
   phase: "fire" | "resolve",
   detail: string,
   fetcher: Fetcher
 ) {
-  try {
-    if (!project.notifyUrlEnc) return;
-    const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
-    await post(
-      url,
-      kind,
-      {
-        title: titleFor(project, type, phase),
-        detail,
-        link: appLink(`/projects/${project.slug}`),
-      },
-      fetcher
-    );
-  } catch (err) {
-    console.warn("alert notification failed", err instanceof Error ? err.message : err);
-  }
+  await postProjectWebhook(project, { title: titleFor(project, type, phase), detail, link: appLink(`/projects/${project.slug}`) }, fetcher);
 }
 
 /**
@@ -574,7 +572,7 @@ async function deliver(
  */
 export async function openAlert(
   project: AlertProject,
-  type: Exclude<AlertKind, "deploy">,
+  type: BuiltInAlert,
   message: string,
   now = new Date(),
   fetcher: Fetcher = fetch
@@ -608,7 +606,7 @@ export async function openAlert(
  */
 export async function resolveAlert(
   project: AlertProject,
-  type: Exclude<AlertKind, "deploy">,
+  type: BuiltInAlert,
   message: string,
   now = new Date(),
   fetcher: Fetcher = fetch
@@ -634,6 +632,66 @@ export async function resolveAlert(
       link: appLink(`/projects/${project.slug}`),
     }, fetcher, {}, { kind: "alert", id: rows[0].id });
   }
+}
+
+/** A scheduled run failed: tell the webhook and the routed destinations. The history row is already written. */
+export async function announceJobFailure(
+  project: { id: string; slug: string; name: string; notifyUrlEnc: string | null },
+  alertEventId: string,
+  detail: string,
+  fetcher: Fetcher = fetch
+) {
+  const message = { title: `${project.name}: scheduled job failed`, detail, link: appLink(`/projects/${project.slug}`) };
+  await postProjectWebhook(project, message, fetcher);
+  await notifyDestinations(project, "alerts", "alert.job", message, fetcher, {}, { kind: "alert", id: alertEventId });
+}
+
+/** The start of the history ids of one threshold rule, so its open entry can be found again. */
+export const ruleAlertPrefix = (ruleId: string) => `rule:${ruleId}:`;
+
+/**
+ * A threshold rule from Settings fired or recovered: keep it in the history, then tell the webhook and
+ * destinations unless alerts are muted, now or when it fired.
+ */
+export async function recordRuleAlert(
+  project: AlertProject,
+  rule: { id: string; name: string },
+  phase: "fire" | "resolve",
+  detail: string,
+  now = new Date(),
+  fetcher: Fetcher = fetch
+) {
+  const db = await getDb();
+  let muted = isMuted(project, now);
+  if (phase === "fire") {
+    await db.insert(schema.alertEvents).values({
+      id: `${ruleAlertPrefix(rule.id)}${newId()}`,
+      projectId: project.id,
+      type: "rule",
+      message: detail.slice(0, 400),
+      firedAt: now,
+      muted,
+    });
+  } else {
+    const closed = await db
+      .update(schema.alertEvents)
+      .set({ resolvedAt: now })
+      .where(and(
+        eq(schema.alertEvents.projectId, project.id),
+        like(schema.alertEvents.id, `${ruleAlertPrefix(rule.id)}%`),
+        isNull(schema.alertEvents.resolvedAt)
+      ))
+      .returning({ muted: schema.alertEvents.muted });
+    if (!closed.length) return;
+    muted = muted || closed.some((row) => row.muted);
+  }
+  if (muted) return;
+  await postProjectWebhook(project, {
+    title: phase === "fire" ? `${project.name}: ${rule.name} fired` : `${project.name}: ${rule.name} recovered`,
+    detail,
+    link: appLink(`/projects/${project.slug}`),
+  }, fetcher);
+  await announceRuleAlert(project, rule, phase, detail, fetcher);
 }
 
 // Alert rules
@@ -1300,21 +1358,26 @@ async function deliverToDestination(
   m: Message,
   fetcher: Fetcher,
   deps: DestinationSendDeps,
-  source?: DeliverySource
+  source?: DeliverySource,
+  /** A failed delivery being sent again: its own row is updated, so it can only be replayed until it succeeds. */
+  retry?: { id: string; attempts: number; createdAt: Date }
 ): Promise<DestinationDeliveryView> {
   const db = await getDb();
-  const deliveryId = newId();
-  const createdAt = new Date();
+  const deliveryId = retry?.id ?? newId();
+  const createdAt = retry?.createdAt ?? new Date();
+  const attempts = (retry?.attempts ?? 0) + 1;
   const ledgerEvent = storeDeliverySource(event, source);
-  await db.insert(schema.notificationDeliveries).values({
-    id: deliveryId,
-    destinationId: row.id,
-    projectId: project.id,
-    event: ledgerEvent,
-    status: "pending",
-    attempts: 0,
-    createdAt,
-  });
+  if (!retry) {
+    await db.insert(schema.notificationDeliveries).values({
+      id: deliveryId,
+      destinationId: row.id,
+      projectId: project.id,
+      event: ledgerEvent,
+      status: "pending",
+      attempts: 0,
+      createdAt,
+    });
+  }
   let status: "success" | "failed" = "failed";
   let lastError: string | null = null;
   try {
@@ -1340,7 +1403,7 @@ async function deliverToDestination(
           title: m.title,
           detail: m.detail,
           link: m.link,
-          time: createdAt.toISOString(),
+          time: new Date().toISOString(),
         }),
         { lookup: deps.lookup, transport: deps.transport }
       );
@@ -1361,7 +1424,7 @@ async function deliverToDestination(
   const finishedAt = new Date();
   await db
     .update(schema.notificationDeliveries)
-    .set({ status, attempts: 1, lastErrorCode: lastError, finishedAt })
+    .set({ status, attempts, lastErrorCode: lastError, finishedAt, event: ledgerEvent })
     .where(eq(schema.notificationDeliveries.id, deliveryId));
   return {
     id: deliveryId,
@@ -1369,7 +1432,7 @@ async function deliverToDestination(
     projectId: project.id,
     event: ledgerEvent,
     status,
-    attempts: 1,
+    attempts,
     lastErrorCode: lastError,
     createdAt: createdAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
@@ -1479,9 +1542,21 @@ async function replayMessageForDelivery(
     };
   }
 
+  if (event === "deployment.regressed") {
+    if (source?.kind !== "alert") return null;
+    const regression = await db
+      .select({ message: schema.alertEvents.message })
+      .from(schema.alertEvents)
+      .where(and(eq(schema.alertEvents.id, source.id), eq(schema.alertEvents.projectId, project.id)))
+      .get();
+    if (!regression) return null;
+    const message = { title: `${project.name} changed after a deploy`, detail: regression.message, link: appLink(`/projects/${project.slug}`) };
+    return { event, project, message, source };
+  }
+
   const alertMatch = /^alert\.(down|disk|memory|cpu|job)(\.resolved)?$/.exec(event);
   if (!alertMatch) return null;
-  const type = alertMatch[1] as Exclude<AlertKind, "deploy">;
+  const type = alertMatch[1] as BuiltInAlert;
   const phase = alertMatch[2] ? "resolve" : "fire";
   let alert: typeof schema.alertEvents.$inferSelect | undefined;
   if (source) {
@@ -1570,6 +1645,17 @@ export async function replayDestinationEvents(
       summary.skipped++;
       continue;
     }
+    // Taken before sending, so two replays at once cannot both send it.
+    const taken = await db
+      .update(schema.notificationDeliveries)
+      // The row keeps its age, so finishedAt says when this attempt started.
+      .set({ status: "pending", finishedAt: new Date() })
+      .where(and(eq(schema.notificationDeliveries.id, delivery.id), eq(schema.notificationDeliveries.status, "failed")))
+      .returning({ id: schema.notificationDeliveries.id });
+    if (!taken.length) {
+      summary.skipped++;
+      continue;
+    }
     const outcome = await deliverToDestination(
       row,
       { id: original.project.id, slug: original.project.slug },
@@ -1577,7 +1663,8 @@ export async function replayDestinationEvents(
       { ...original.message, title: `Replay: ${original.message.title}` },
       fetcher,
       deps,
-      original.source
+      original.source,
+      delivery
     );
     summary.replayed++;
     if (outcome.status === "failed") {
@@ -1629,7 +1716,7 @@ export async function pruneNotificationDeliveries(now = new Date()): Promise<voi
     .where(
       and(
         eq(schema.notificationDeliveries.status, "pending"),
-        lt(schema.notificationDeliveries.createdAt, new Date(now.getTime() - DESTINATION_STALE_PENDING_MS))
+        lt(sql`coalesce(${schema.notificationDeliveries.finishedAt}, ${schema.notificationDeliveries.createdAt})`, sql.param(new Date(now.getTime() - DESTINATION_STALE_PENDING_MS), schema.notificationDeliveries.createdAt))
       )
     );
 }

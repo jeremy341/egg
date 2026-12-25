@@ -102,7 +102,7 @@ beforeAll(async () => {
     userId: ownerId,
     accountLogin: "sam",
     accountType: "User",
-    createdAt: new Date(),
+    ownAccount: true, createdAt: new Date(),
   });
   githubProject = await linkedGithubProject("app");
 });
