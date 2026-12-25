@@ -53,7 +53,7 @@ const deliveryLimit = z.coerce.number().int().min(1).max(100).default(20).descri
 
 const channelSchema = z.object({
   id: z.string(),
-  url: z.string().describe("The receiver address. The signing secret is never returned."),
+  url: z.string().describe("The receiver address, which often contains a secret. Empty for a token limited to selected projects. The signing secret is never returned."),
   host: z.string(),
   projectId: z.string().nullable().describe("Null means the channel covers all of the owner's projects."),
   events: z.array(eventName),
@@ -96,9 +96,16 @@ const isEvent = (value: string): value is WebhookEventName => (EVENTS as readonl
 
 // ------------------------------------------------------------- channel CRUD
 
+/** A receiver address often carries its own secret, so a token limited to selected projects gets the host only. */
+export function channelFor(p: Principal, channel: WebhookView): WebhookView {
+  return p.projectIds?.length ? { ...channel, url: "" } : channel;
+}
+
 /** A limited token sees no channel that is bound to a project outside its selection. */
 async function visibleChannels(p: Principal): Promise<WebhookView[]> {
-  return (await listWebhooks(p.userId)).filter((c) => !c.projectId || tokenAllowsProject(p, c.projectId));
+  return (await listWebhooks(p.userId))
+    .filter((c) => !c.projectId || tokenAllowsProject(p, c.projectId))
+    .map((c) => channelFor(p, c));
 }
 
 export async function apiListNotificationChannels(p: Principal) {
@@ -122,7 +129,7 @@ export async function apiCreateNotificationChannel(p: Principal, input: z.output
 
 export async function apiGetNotificationChannel(p: Principal, channel: string) {
   requireScope(p, "webhooks:read");
-  return { channel: await getWebhook(p.userId, channel) };
+  return { channel: channelFor(p, await getWebhook(p.userId, channel)) };
 }
 
 export async function apiUpdateNotificationChannel(p: Principal, channel: string, changes: Record<string, unknown>) {

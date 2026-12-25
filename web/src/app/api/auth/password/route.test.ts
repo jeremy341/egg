@@ -85,6 +85,19 @@ const resetWith = (fields: Record<string, string>, headers: Record<string, strin
 
 const cookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`)) ?? "";
 const rows = () => ctx.db.select().from(schema.localAuthCredentials).all();
+const addPasskey = (userId: string) => ctx.db.insert(schema.passkeys).values({ id: "planted", userId, credentialId: "planted", publicKey: "key", name: "Planted", createdAt: new Date() });
+
+describe("password reset and passkeys", () => {
+  it("removes every passkey of the account it resets, and only after a right recovery key", async () => {
+    const { user, recoveryKey } = await member();
+    await addPasskey(user.id);
+    expect((await resetWith({ recoveryKey: generateRecoveryKey() })).status).toBe(403);
+    expect(await ctx.db.select().from(schema.passkeys).all()).toHaveLength(1);
+
+    expect((await resetWith({ recoveryKey })).status).toBe(200);
+    expect(await ctx.db.select().from(schema.passkeys).all()).toEqual([]);
+  });
+});
 
 describe("password sign-in", () => {
   it("emits a security event after successful sign-in", async () => {

@@ -13,7 +13,7 @@ const worker: ProjectView = {
   registryCredentialId: null,
   dockerTargetStage: null, watchPathsInclude: [], watchPathsExclude: [], buildArgNames: [],
   healthPath: "/", healthTimeoutSeconds: 3, healthIntervalSeconds: null, healthDeployIntervalSeconds: 1, healthDeployWaitSeconds: 45,
-  failuresBeforeDown: 2, stoppedAt: null, autoDeploy: false, deletionProtected: false, buildLocation: "container", hookActive: false,
+  failuresBeforeDown: 2, stoppedAt: null, autoDeploy: false, privateSubmodules: false, deletionProtected: false, buildLocation: "container", hookActive: false,
   hookCreatedAt: null, notify: null, serverId: "server-1", serverHost: "hackclub.app", nestUsername: "sam",
   lastShaFull: null, latestDeploymentId: null, monitorSince: null, analyticsKey: null,
   statusUrl: null, homepageFeed: false, homepageFeedPossible: false,

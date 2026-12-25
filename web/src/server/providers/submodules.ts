@@ -49,6 +49,8 @@ export type SubmoduleOptions = {
   /** Set when `sourceDir` is an unpacked archive with no Git data of its own. */
   commit?: string | null;
   credential: GitCredential | null;
+  /** A connection exists but the project has not turned private submodules on; the build log says so. */
+  signInOff?: boolean;
   /** Hosted providers all serve `<path>.git`, and some answer the bare path with a redirect, which is refused. */
   appendGitSuffix: boolean;
   /** Require a public address for the host and connect only to it. */
@@ -162,6 +164,7 @@ export async function fetchSubmodules(options: SubmoduleOptions): Promise<number
   const needles = secretNeedles(gitSecrets(credential));
   const log: LogFn = (level, message) => options.log(level, maskSecrets(message, needles));
   const run = options.run ?? runBuildProcess;
+  if (options.signInOff) log("info", "Private submodules are off for this project, so submodules are fetched without signing in. Turn them on in the project's settings.");
 
   const repoUrl = new URL(options.repoUrl);
   repoUrl.pathname = repoUrl.pathname.replace(/\/+$/, "");
@@ -291,7 +294,8 @@ export async function fetchCloneSubmodules(req: BuildRequest, srcDir: string, lo
     workDir: path.dirname(srcDir),
     rootDir: req.rootDir,
     repoUrl: req.source.cloneUrl,
-    credential: !generic && req.source.token ? providerGitCredential("github", req.source.cloneUrl, req.source.token) : null,
+    credential: !generic && req.source.privateSubmodules && req.source.token ? providerGitCredential("github", req.source.cloneUrl, req.source.token) : null,
+    signInOff: !generic && !req.source.privateSubmodules && Boolean(req.source.token),
     // github.com is a fixed host; any other one is checked and pinned.
     appendGitSuffix: !generic,
     pinHost: generic,

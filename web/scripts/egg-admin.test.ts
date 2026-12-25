@@ -128,6 +128,7 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     const account = await user({ signInId: "pw:password-target", email: "password@example.test" });
     await credential(account.id);
     await createSession(account.id);
+    await db.insert(schema.passkeys).values({ id: "planted", userId: account.id, credentialId: "planted", publicKey: "key", name: "Planted", createdAt: new Date() });
 
     const result = run(["set-password", account.email!], { EGG_NEW_PASSWORD: SECRET_PASSWORD });
     expect(result.status, result.out).toBe(0);
@@ -137,6 +138,7 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     expect(await verifyLocalPassword(SECRET_PASSWORD, stored!.passwordHash)).toBe(true);
     expect(await verifyLocalPassword("original-password-2026", stored!.passwordHash)).toBe(false);
     expect(await db.select().from(schema.sessions).all()).toHaveLength(0);
+    expect(await db.select().from(schema.passkeys).all()).toEqual([]);
     const auditRows = await db.select().from(schema.auditLog).all();
     expect(auditRows).toEqual(expect.arrayContaining([
       expect.objectContaining({ userId: "host-cli", action: "host.set_password", target: account.id }),

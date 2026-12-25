@@ -2,6 +2,7 @@ import { readObjectBody, webhookRoute } from "@/server/webhooks-http";
 import { deleteWebhook, getWebhook, listDeliveries, updateWebhook } from "@/server/webhooks";
 import { notFound } from "@/server/http";
 import { tokenAllowsProject } from "@/server/api-tokens";
+import { channelFor } from "@/server/api-v1-notifications";
 
 const need = (id: string | undefined) => {
   if (!id) throw notFound("Webhook not found");
@@ -12,7 +13,7 @@ const need = (id: string | undefined) => {
 export const GET = webhookRoute("webhooks:read", "read", async (p, _req, id) => {
   const webhook = await getWebhook(p.userId, need(id));
   if (webhook.projectId && !tokenAllowsProject(p, webhook.projectId)) throw notFound("Webhook not found");
-  return { data: { webhook, deliveries: await listDeliveries(p.userId, need(id)) } };
+  return { data: { webhook: channelFor(p, webhook), deliveries: await listDeliveries(p.userId, need(id)) } };
 });
 
 /** Change the URL, the events or whether it is active. */

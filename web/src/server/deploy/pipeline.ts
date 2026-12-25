@@ -755,6 +755,7 @@ export async function runDeployJob(
           token,
           branch: dep.branch,
           sha: dep.source === "redeploy" ? dep.commitSha : null,
+          privateSubmodules: project.privateSubmodules,
         },
         env,
         log: log.log,

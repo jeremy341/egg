@@ -225,6 +225,20 @@ describe("the notification endpoint list", () => {
   });
 });
 
+describe("receiver addresses and limited tokens", () => {
+  it("shows the address to a full token and only the host to a token limited to projects", async () => {
+    const { channel } = await create();
+    const limited: Principal = { ...reader(), projectIds: ["some-project"] };
+    const read = async (p: Principal) => [
+      ((await call("list_notification_channels", p)) as { channels: Channel[] }).channels.find((c) => c.id === channel.id)!,
+      ((await call("get_notification_channel", p, { channelId: channel.id })) as { channel: Channel }).channel,
+    ];
+    for (const seen of await read(reader())) expect(seen.url).toBe(URL);
+    for (const seen of await read(limited)) expect(seen).toMatchObject({ url: "", host: "hooks.example.com" });
+    await call("delete_notification_channel", writer(), { channelId: channel.id, confirmName: channel.host });
+  });
+});
+
 describe("channel CRUD", () => {
   it("creates, lists, reads, updates and deletes a channel, showing the secret only once", async () => {
     const { channel, webhook, secret } = await create();

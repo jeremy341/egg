@@ -1977,7 +1977,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         database, found through its production <C>DATABASE_URL</C> or <C>POSTGRES_URL</C> variable, to the
         S3-compatible storage in the <C>BACKUP_S3_*</C> settings. The <B>Database backups</B> card on a project
         makes the same copy on demand. Egg runs <C>pg_dump</C> for these copies, so it must be installed where Egg runs. The Docker image
-        does not include it, and a copy there fails with a message that says so. Databases made on the Databases
+        includes version 18, which can copy Postgres 18 and older; without it, install the client yourself. Databases made on the Databases
         page are dumped on their own server instead.
       </P>
 

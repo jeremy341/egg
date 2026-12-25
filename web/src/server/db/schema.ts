@@ -392,6 +392,8 @@ export const projects = sqliteTable(
      */
     buildArgs: text("build_args"),
     /** JSON array of glob path patterns a push must touch before an auto-deploy runs. Empty means every path. */
+    /** Whether a deploy may sign in with the project's Git connection to fetch submodules. Off unless the owner turns it on. */
+    privateSubmodules: integer("private_submodules", { mode: "boolean" }).notNull().default(false),
     watchPathsInclude: text("watch_paths_include").notNull().default("[]"),
     /** JSON array of glob path patterns that never count towards an auto-deploy, even when an include pattern matched. */
     watchPathsExclude: text("watch_paths_exclude").notNull().default("[]"),

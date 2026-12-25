@@ -235,6 +235,8 @@ const projectInputShape = z.object({
   /** Where builds run: "container" (the default) or "github" (a GitHub Actions workflow uploads the release). */
   buildLocation: z.enum(BUILD_LOCATIONS).optional(),
   buildCacheEnabled: z.boolean().optional(),
+  /** Fetch submodules signed in with the project's Git connection. Anyone who can push can then pull what it can read. */
+  privateSubmodules: z.boolean().optional(),
   port: port.optional(),
   listenPort: port.nullable().optional(),
   healthPath: z.string().trim().max(200).regex(/^\//, "Must start with /").default("/"),

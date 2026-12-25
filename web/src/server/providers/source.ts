@@ -41,10 +41,11 @@ export async function buildProviderSource(req: BuildRequest, api: ArchiveClient,
     } });
     if (invalid || !entries || !root) throw new BuildError("The provider archive contains unsafe entries.");
     await tar.x({ file: incoming, fs: tarFs, cwd: sourceDir, strip: 1, strict: true, preservePaths: false });
-    // Provider archives leave submodule folders empty.
+    // Provider archives leave submodule folders empty. Signing in for them is the project owner's choice.
+    const connection = api.gitCredential?.() ?? null;
     await fetchSubmodules({
       sourceDir, workDir, rootDir: req.rootDir, repoUrl: req.source.cloneUrl, commit: sha,
-      credential: api.gitCredential?.() ?? null, appendGitSuffix: true, pinHost: true, log: req.log, signal: req.signal,
+      credential: req.source.privateSubmodules ? connection : null, signInOff: !req.source.privateSubmodules && connection !== null, appendGitSuffix: true, pinHost: true, log: req.log, signal: req.signal,
     });
     const appDir = resolveInside(sourceDir, req.rootDir);
     if (!existsSync(appDir)) throw new BuildError("The root directory does not exist in this repository.");

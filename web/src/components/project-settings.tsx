@@ -192,6 +192,7 @@ export function ProjectSettings({
     healthDeployInterval: String(project.healthDeployIntervalSeconds),
     healthDeployWait: String(project.healthDeployWaitSeconds),
     autoDeploy: project.autoDeploy,
+    privateSubmodules: project.privateSubmodules,
   });
   // Runtime, install, build, output and root directory load after the page does.
   const [build, setBuild] = useState<BuildForm | null>(null);
@@ -261,6 +262,7 @@ export function ProjectSettings({
               }
             : {}),
           autoDeploy: pushDeploys && form.autoDeploy,
+          privateSubmodules: form.privateSubmodules,
           ...(build ? buildBody(build) : {}),
         },
       });
@@ -451,6 +453,22 @@ export function ProjectSettings({
                 Deploy automatically on push
               </label>
               {!pushDeploys && <p className="text-label text-muted-foreground sm:col-span-2">{project.pushWebhook ? "Set up the push webhook below to deploy automatically." : "Use manual deployments or a Deploy Hook (under Automation below). Automatic push deployment needs a verified provider webhook."}</p>}
+              {hasGitConnection(project) && (
+                <div className="sm:col-span-2">
+                  <label className="touch-target inline-flex min-h-10 items-center gap-2 sm:min-h-9">
+                    <input
+                      type="checkbox"
+                      checked={form.privateSubmodules}
+                      onChange={(e) => setForm({ ...form, privateSubmodules: e.target.checked })}
+                      aria-describedby="ps-submodules-note"
+                    />
+                    Fetch private submodules
+                  </label>
+                  <p id="ps-submodules-note" className="text-label text-muted-foreground">
+                    Anyone who can push to this repository can then pull any repository on the same host that your Git connection can read.
+                  </p>
+                </div>
+              )}
 
               <SettingsGroup
                 title="Build and run settings"

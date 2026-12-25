@@ -128,26 +128,26 @@ describe("update_ingress", () => {
 });
 
 describe("ingress protection", () => {
-  it("reads open until protection is set, then reads the mode without ever returning the password", async () => {
+  it("refuses to turn protection on, and lets a saved setting be read and removed", async () => {
     const reader = principal(me.id, ["domains:read"]);
-    const before = await callEndpoint(reader, endpoint("get_ingress_protection"), { domainId: myDomainId });
-    expect(before).toEqual({ protection: { mode: "open", excludedPaths: [], passwordSet: false } });
+    const writer = principal(me.id, ["domains:write"]);
+    const read = () => callEndpoint(reader, endpoint("get_ingress_protection"), { domainId: myDomainId });
+    const set = (mode: string) =>
+      callEndpoint(writer, endpoint("set_ingress_protection"), { domainId: myDomainId, mode, password, excludedPaths: [] });
+    expect(await read()).toEqual({ protection: { mode: "open", excludedPaths: [], passwordSet: false } });
 
-    const saved = await callEndpoint(principal(me.id, ["domains:write"]), endpoint("set_ingress_protection"), {
-      domainId: myDomainId,
-      mode: "password",
-      password,
-      excludedPaths: ["/health"],
-    });
+    for (const mode of ["password", "sign_in", "basic-auth"]) {
+      await expect(set(mode), mode).rejects.toMatchObject({ status: 400, message: expect.stringContaining("cannot protect apps yet") });
+    }
+    expect(await read()).toEqual({ protection: { mode: "open", excludedPaths: [], passwordSet: false } });
+
+    // A setting saved before Egg started refusing them: still readable, never with the hash, and removable.
+    const stored = JSON.stringify({ mode: "password", passwordHash: "scrypt$old-hash", excludedPaths: ["/health"] });
+    await ctx.db.run(sql`UPDATE project_access_protection SET config_json = ${stored} WHERE project_id = ${myProjectId}`);
+    const saved = await read();
     expect(saved).toEqual({ protection: { mode: "password", excludedPaths: ["/health"], passwordSet: true } });
-    expect(JSON.stringify(saved)).not.toContain(password);
-
-    const after = await callEndpoint(reader, endpoint("get_ingress_protection"), { domainId: myDomainId });
-    expect(after).toEqual(saved);
-    expect(JSON.stringify(after)).not.toContain(password);
-    const stored = await ctx.db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${myProjectId}`);
-    expect(stored?.config_json).toContain("scrypt$");
-    expect(stored?.config_json).not.toContain(password);
+    expect(JSON.stringify(saved)).not.toContain("old-hash");
+    expect(await set("open")).toEqual({ protection: { mode: "open", excludedPaths: [], passwordSet: false } });
   });
 
   it("cannot be read or set through a domain that belongs to someone else", async () => {

@@ -193,7 +193,7 @@ This is the whole recipe.
 5. You land on Projects as the owner. Egg stores only a salted scrypt hash of your password. It never stores the password.
 6. From then on the form asks for **Local password** and the button reads **Sign in on this computer**.
 
-To change the password, use the local password card on Account. To reset a forgotten one, open **Reset with the recovery key** on the login page. A reset signs out every other session.
+To change the password, use the local password card on Account. To reset a forgotten one, open **Reset with the recovery key** on the login page. A reset signs out every other session and removes the account's passkeys.
 
 A wrong key or password gives "The recovery key is incorrect. Check the private .env.local file." or "The local password is incorrect."
 
@@ -243,7 +243,8 @@ The **Passkeys** card on Account adds, names and removes passkeys (a fingerprint
 - **Adding and removing** need a sign-in from the last 5 minutes. Renaming does not.
 - **Every use** asks the device for its PIN or biometric.
 - **The last passkey** cannot be removed while it is the account's only way in.
-- **A lost device.** Sign in another way and remove its passkey. Changing a password or signing out other browsers does not remove passkeys, so check the list if you think someone else has had access.
+- **A lost device.** Sign in another way and remove its passkey.
+- **Someone else had access.** Resetting the password (with the recovery key, or `set-password` on the host) removes every passkey. Changing it from Account, or signing out other browsers, does not.
 
 ### More than one person
 
@@ -459,13 +460,13 @@ Push deploys have their own webhook, not the deploy-hook token. In the project's
 
 ## Private Git submodules
 
-A deploy fetches the repository's Git submodules, nested ones too, each at the commit the repository pins. Only submodules on the same host as the repository are fetched, and the project's token is never sent to another host. The others are left empty, with a line in the build log.
+A deploy fetches the repository's Git submodules, nested ones too, each at the commit the repository pins. Only submodules on the same host as the repository are fetched. Public ones are fetched without signing in. For private ones, turn on **Fetch private submodules** in the project's settings (off by default); the project's token is never sent to another host. Submodules that are not fetched are left empty, with a line in the build log.
 
 - The GitHub installation or Git connection must be able to read each submodule's repository. A GitLab token needs `read_repository`.
-- With a connection, a same-host submodule that cannot be read fails the deployment. Without one, it is skipped with a warning.
+- With private submodules on, a same-host submodule that cannot be read fails the deployment. With it off, it is skipped with a warning.
 - At most 50 submodules, nested 5 deep, and only those inside or around the project's root directory.
 - Fetching needs `git` on the Egg machine, 2.37 or newer for hosts other than `github.com`.
-- Anyone who can push to the repository can add a submodule that points at any repository on the same host that the credential can read. Give it only the access it needs.
+- With private submodules on, anyone who can push to the repository can add a submodule that points at any repository on the same host that the credential can read. Give it only the access it needs.
 - A build on GitHub Actions uses the workflow's own checkout, which this does not change.
 
 ## Settings, one by one
@@ -1040,11 +1041,6 @@ The list of gaps, ranked, with the file and line for each, is in [docs/design/se
 
 ## Protecting deployed project addresses
 
-Project owners can configure access protection in the project's **Access protection** settings. The setting applies to requests for that project's valid custom domains:
+Egg cannot put a password or sign-in in front of an app: nothing of Egg's sits between a visitor and the site, so every deployed address is public. Protect it in your own reverse proxy (for example `basic_auth` in Caddy), or in the app itself.
 
-- **Off** allows requests without credentials.
-- **Shared password** accepts the password through `X-Egg-Access-Password` or a Bearer authorization value.
-- **Username and password** uses standard HTTP Basic authentication.
-- **Egg sign-in** accepts the project's signed `egg_access` session cookie.
-
-Excluded paths skip the credential check. An exact path such as `/health` matches only that path; a suffix such as `/api/public/**` matches that path and its descendants. The hostname must resolve to a valid custom domain assigned to a project. The owner-only `GET /api/projects/{id}/ingress-protection` endpoint reports `enabled` and `mode`; it never returns the password or its hash.
+Earlier versions offered an **Access protection** setting that was saved but never checked. A project that still has one shows a warning in its settings, where you can remove it.

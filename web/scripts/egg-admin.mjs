@@ -364,7 +364,7 @@ async function setPassword(db, user, env) {
   const passwordHash = await hashLocalPassword(password);
   const localOwner = kind === "local";
 
-  const sessionsRevoked = await withWriteTransaction(db, async (transaction) => {
+  const ended = await withWriteTransaction(db, async (transaction) => {
     const credentialRows = objects(await transaction.execute({
       sql: localOwner
         ? "SELECT id FROM local_auth_credentials WHERE user_id IS NULL ORDER BY created_at LIMIT 2"
@@ -388,10 +388,13 @@ async function setPassword(db, user, env) {
 
     const revoked = await transaction.execute({ sql: "DELETE FROM sessions WHERE user_id = ?", args: [user.id] });
     const count = Number(revoked.rowsAffected);
-    await writeAudit(transaction, "host.set_password", user.id, { sessionsRevoked: count });
-    return count;
+    // A reset ends passkeys too: whoever had the account may have added their own. An older database has no table.
+    const hasPasskeys = objects(await transaction.execute({ sql: "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'passkeys'", args: [] })).length > 0;
+    const passkeys = hasPasskeys ? Number((await transaction.execute({ sql: "DELETE FROM passkeys WHERE user_id = ?", args: [user.id] })).rowsAffected) : 0;
+    await writeAudit(transaction, "host.set_password", user.id, { sessionsRevoked: count, passkeysRemoved: passkeys });
+    return { count, passkeys };
   });
-  console.log(`Password updated; revoked ${sessionsRevoked} session(s).`);
+  console.log(`Password updated; revoked ${ended.count} session(s) and removed ${ended.passkeys} passkey(s).`);
 }
 
 async function revokeSessions(db, user) {

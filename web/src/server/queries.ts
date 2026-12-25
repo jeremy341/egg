@@ -71,6 +71,8 @@ export type ProjectView = {
   /** When the app was stopped on purpose, or null while it is meant to run. */
   stoppedAt: string | null;
   autoDeploy: boolean;
+  /** Whether submodules are fetched signed in with the Git connection. */
+  privateSubmodules: boolean;
   /** Refuses deletion while on. Switched from the danger zone of the settings page. */
   deletionProtected: boolean;
   buildLocation: BuildLocation;
@@ -242,6 +244,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       failuresBeforeDown: p.alertFailures,
       stoppedAt: p.stoppedAt ? p.stoppedAt.toISOString() : null,
       autoDeploy: p.autoDeploy,
+      privateSubmodules: p.privateSubmodules,
       deletionProtected: p.deletionProtected,
       buildLocation: p.buildLocation,
       hookActive: Boolean(p.hookHash),

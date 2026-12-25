@@ -401,6 +401,15 @@ export async function renamePasskey(userId: string, id: string, name: string) {
   await audit(userId, "account.passkey_rename", null, { name });
 }
 
+/** A password reset ends every passkey too: whoever had the account may have added their own. */
+export async function removeAllPasskeys(userId: string): Promise<void> {
+  const db = await getDb();
+  const removed = await db.delete(schema.passkeys).where(eq(schema.passkeys.userId, userId)).returning({ id: schema.passkeys.id });
+  if (removed.length === 0) return;
+  await audit(userId, "account.passkey_remove", null, { count: removed.length, reason: "password_reset" });
+  emitSecurityEvent({ type: "account.passkey_removed", userId });
+}
+
 /** Whether the account could still sign in with no passkey at all. */
 async function hasSignInWithoutPasskey(user: SessionUser): Promise<boolean> {
   if (user.hackClubId.startsWith("local:")) return localModeEnabled() && (await localCredential()) !== undefined;

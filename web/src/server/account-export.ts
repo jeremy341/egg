@@ -101,6 +101,7 @@ const PROJECT_SETTINGS = [
   "containerPort",
   "prebuiltImage",
   "dockerTargetStage",
+  "privateSubmodules",
   "watchPathsInclude",
   "watchPathsExclude",
   "installCommand",

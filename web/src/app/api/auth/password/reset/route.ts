@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { localPasswordProblem } from "@/server/auth/local-password";
+import { removeAllPasskeys } from "@/server/auth/passkey";
 import {
   PASSWORD_AUTH_ERROR,
   authenticatePasswordAccount,
@@ -72,6 +73,8 @@ export const POST = handle(async (req: NextRequest) => {
     newRecoveryKey: recoveryKey,
   });
   if (!replaced) throw new HttpError(403, PASSWORD_AUTH_ERROR, "forbidden");
+  // Passkeys first, so a session opened with one in the meantime ends with the others.
+  await removeAllPasskeys(account.userId);
   await revokeAllSessions(account.userId);
   await audit(account.userId, "account.password_reset");
   emitSecurityEvent({ type: "account.password_changed", userId: account.userId });

@@ -30,6 +30,8 @@ export type BuildRequest = {
     /** GitHub installation token for private repos. */
     token?: string | null;
     provider?: "github" | "generic";
+    /** The project allows signing in to fetch submodules. */
+    privateSubmodules?: boolean;
     branch: string;
     sha?: string | null;
   };

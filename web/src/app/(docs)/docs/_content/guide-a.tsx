@@ -1123,8 +1123,10 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       <P>
         When a repository has Git submodules, Egg fetches them before it builds, each at the commit the repository
         pins, including submodules inside submodules. It fetches a submodule only from the same host as the
-        repository. It signs in to that host with the project’s GitHub installation or Git connection, and never
-        sends that token to another host.
+        repository. Public submodules are fetched without signing in. For private ones, turn on{" "}
+        <strong>Fetch private submodules</strong> in the project’s settings: Egg then signs in to that host with the
+        project’s GitHub installation or Git connection, and never sends that token to another host. It is off by
+        default.
       </P>
       <List>
         <li>
@@ -1133,8 +1135,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         </li>
         <li>A submodule on another host is not fetched. The build log says so, and its folder stays empty.</li>
         <li>
-          With a connection, a same-host submodule that cannot be read fails the deployment. Without one, it is
-          skipped with a warning.
+          With private submodules on, a same-host submodule that cannot be read fails the deployment. With it off,
+          the submodule is skipped with a warning and its folder stays empty.
         </li>
         <li>
           The connection must be able to read each submodule’s repository: share it with the GitHub App, or give the
@@ -1145,8 +1147,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           fetched, and <C>update = none</C> is skipped.
         </li>
         <li>
-          Anyone who can push to the repository can add a submodule that points at any repository on the same host
-          that the connection can read, so give the connection only the access it needs.
+          With private submodules on, anyone who can push to the repository can add a submodule that points at any
+          repository on the same host that the connection can read. Give the connection only the access it needs.
         </li>
         <li>A build on GitHub Actions uses the workflow’s own checkout, which this does not change.</li>
       </List>

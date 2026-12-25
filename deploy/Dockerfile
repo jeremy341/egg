@@ -26,8 +26,15 @@ RUN pnpm run build
 # --- Run --------------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime
 # git clones the projects. Nothing is built in this image: builds run on each user's Nest container.
+# pg_dump copies apps' Postgres databases to backup storage. Debian ships an older client that cannot
+# dump newer servers, so it comes from PostgreSQL's own package repository.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates bash \
+ && apt-get install -y --no-install-recommends git ca-certificates bash curl \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/pgdg.asc \
+ && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-18 \
+ && apt-get purge -y --auto-remove curl \
  && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \

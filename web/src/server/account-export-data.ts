@@ -133,6 +133,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       containerPort: schema.projects.containerPort,
       prebuiltImage: schema.projects.prebuiltImage,
       dockerTargetStage: schema.projects.dockerTargetStage,
+      privateSubmodules: schema.projects.privateSubmodules,
       watchPathsInclude: schema.projects.watchPathsInclude,
       watchPathsExclude: schema.projects.watchPathsExclude,
       installCommand: schema.projects.installCommand,
