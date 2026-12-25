@@ -6,6 +6,7 @@ import { api } from "@/components/api";
 import { LocalDate } from "@/components/local-time";
 import { OrgProjects, type OrgProjectView } from "@/components/org-projects";
 import { Alert } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -145,18 +146,22 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
                     <span className="text-sm text-muted-foreground">{ORG_ROLE_LABELS[m.role]}</span>
                   )}
                   {canRemoveMember(myRole, m.role, isSelf) ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          await api(`/api/orgs/${orgId}/members/${m.userId}`, { method: "DELETE" });
-                        })
+                    <ConfirmDialog
+                      trigger={
+                        <Button variant="outline" size="sm" disabled={busy}>
+                          Remove {m.name}
+                        </Button>
                       }
-                    >
-                      Remove {m.name}
-                    </Button>
+                      tone="destructive"
+                      title={`Remove ${m.name} from ${orgName}?`}
+                      description="They lose access to the organization and any project roles they have in it. To come back, they need a new invitation."
+                      confirmLabel="Remove"
+                      pendingLabel="Removing…"
+                      onConfirm={async () => {
+                        await api(`/api/orgs/${orgId}/members/${m.userId}`, { method: "DELETE" });
+                        router.refresh();
+                      }}
+                    />
                   ) : null}
                 </div>
               </li>
@@ -238,18 +243,22 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
         <p className="text-sm text-muted-foreground">Owners must give the owner role to another member before they can leave.</p>
       ) : (
         <div>
-          <Button
-            variant="destructive"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await api(`/api/orgs/${orgId}/leave`, { method: "POST" });
-                router.push("/organizations");
-              })
+          <ConfirmDialog
+            trigger={
+              <Button variant="destructive" disabled={busy}>
+                Leave organization
+              </Button>
             }
-          >
-            Leave organization
-          </Button>
+            tone="destructive"
+            title={`Leave ${orgName}?`}
+            description="You lose access to the organization and your project roles in it. To come back, someone has to invite you again."
+            confirmLabel="Leave"
+            pendingLabel="Leaving…"
+            onConfirm={async () => {
+              await api(`/api/orgs/${orgId}/leave`, { method: "POST" });
+              router.push("/organizations");
+            }}
+          />
         </div>
       )}
     </div>

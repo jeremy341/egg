@@ -4,6 +4,8 @@ import {
   needsFreshSignIn,
   normalizePermissions,
   permissionsOrDefault,
+  rememberPermissionRequest,
+  takePermissionRequest,
   typedConfirmFor,
 } from "@/lib/container-permissions";
 
@@ -73,5 +75,35 @@ describe("defaults and sign-in", () => {
     expect(needsFreshSignIn("terminal")).toBe(true);
     expect(needsFreshSignIn("fileWrites")).toBe(true);
     expect(needsFreshSignIn("orphanRemoval")).toBe(false);
+  });
+});
+
+describe("resuming a switch after signing in again", () => {
+  const memory = () => {
+    const items = new Map<string, string>();
+    return {
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => void items.set(k, v),
+      removeItem: (k: string) => void items.delete(k),
+    };
+  };
+
+  it("applies nothing for an address this tab never asked for", () => {
+    expect(takePermissionRequest(memory(), "s1", "terminal", 1_000)).toBe(false);
+  });
+
+  it("applies the asked switch on that server once", () => {
+    const store = memory();
+    rememberPermissionRequest(store, "s1", "terminal", 1_000);
+    expect(takePermissionRequest(store, "s2", "terminal", 2_000)).toBe(false);
+    expect(takePermissionRequest(store, "s1", "fileWrites", 2_000)).toBe(false);
+    expect(takePermissionRequest(store, "s1", "terminal", 2_000)).toBe(true);
+    expect(takePermissionRequest(store, "s1", "terminal", 2_000)).toBe(false);
+  });
+
+  it("forgets a request that was never finished", () => {
+    const store = memory();
+    rememberPermissionRequest(store, "s1", "terminal", 1_000);
+    expect(takePermissionRequest(store, "s1", "terminal", 1_000 + 11 * 60_000)).toBe(false);
   });
 });
