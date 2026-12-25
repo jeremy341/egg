@@ -5,7 +5,7 @@ describe("account and project cleanup", () => {
   it("tears down the containers, images and network of this server's scope", () => {
     const script = cleanupOwnedProject({ home: "/root", slug: "sample-app", units: [], unitDir: "/units", docker: true, scope: "ab12" });
     expect(script).toContain("label=com.docker.compose.project=egg-sample-app-ab12");
-    expect(script).toContain("'^egg-sample-app-ab12(-pv-[0-9a-f]{8})?$'");
+    expect(script).toContain("'^egg-sample-app-ab12(-pv-[0-9a-f]{8})?(\\.previous)?$'");
     expect(script).toContain("'^egg-sample-app-ab12:'");
     expect(script).toContain("docker network rm -- 'egg-sample-app-ab12_default'");
   });
@@ -15,7 +15,7 @@ describe("dockerTeardownLines quoting", () => {
   it("quotes the compose label filter and the name-matching patterns", () => {
     const script = dockerTeardownLines("sample-app");
     expect(script).toContain("--filter 'label=com.docker.compose.project=egg-sample-app'");
-    expect(script).toContain("grep -E '^egg-sample-app(-pv-[0-9a-f]{8})?$'");
+    expect(script).toContain("grep -E '^egg-sample-app(-pv-[0-9a-f]{8})?(\\.previous)?$'");
     expect(script).toContain("grep -E '^egg-sample-app:'");
     expect(script).toContain("docker network rm -- 'egg-sample-app_default'");
     // The old unquoted forms must be gone.
@@ -26,7 +26,7 @@ describe("dockerTeardownLines quoting", () => {
   it("escapes regex dots in a scope so grep matches the literal name", () => {
     // Slugs never contain dots, but the helper accepts any scope the DOCKER_NAME rule allows.
     const script = dockerTeardownLines("sample-app", "a.b");
-    expect(script).toContain("grep -E '^egg-sample-app-a\\.b(-pv-[0-9a-f]{8})?$'");
+    expect(script).toContain("grep -E '^egg-sample-app-a\\.b(-pv-[0-9a-f]{8})?(\\.previous)?$'");
     expect(script).toContain("grep -E '^egg-sample-app-a\\.b:'");
     expect(script).toContain("'label=com.docker.compose.project=egg-sample-app-a.b'");
   });

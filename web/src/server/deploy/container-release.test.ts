@@ -24,6 +24,7 @@ const RESOLVED_COMPOSE = JSON.stringify({ services: { web: { image: "nginx:1.27"
 const FAKE_DOCKER = `
 d="$HOME/.containers"; mkdir -p "$d"
 case "$1" in
+  container) [ -e "$d/$3" ] ;;
   create) name=""; while [ $# -gt 0 ]; do [ "$1" = --name ] && name="$2"; shift; done
     [ -e "$d/$name" ] && { echo "Conflict. The container name is already in use." >&2; exit 1; }
     touch "$d/$name" ;;
@@ -303,7 +304,7 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
     const sw = scripts.find(isSwitch) ?? "";
     expect(sw).toContain(`docker network connect '${stack}_default'`);
     // Joined while the old container still runs, so a failure keeps it.
-    expect(sw.indexOf("docker network connect")).toBeLessThan(sw.indexOf("docker rename"));
+    expect(sw.indexOf("docker network connect")).toBeLessThan(sw.search(/docker rename '[^']+' '[^']+\.previous'/));
     // The password never reaches the deploy log.
     expect(JSON.stringify(await ctx.db.select().from(schema.deploymentLogs).where(eq(schema.deploymentLogs.deploymentId, row.id)))).not.toContain(password);
   });

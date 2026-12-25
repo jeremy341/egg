@@ -46,6 +46,8 @@ function recoveryStopScript(a: {
     (a.activationBegun
       ? `systemctl stop ${shellQuote(a.unit)} >/dev/null 2>&1 || true\n` +
         `docker rm -f -- ${shellQuote(a.container)} ${shellQuote(`${a.container}-back`)} >/dev/null 2>&1 || true\n` +
+        // Stopped, not removed: after an interrupted switch this can be the only copy of the prior release.
+        `docker stop ${shellQuote(remote.setAsideName(a.container))} >/dev/null 2>&1 || true\n` +
         (a.production
           ? `docker compose -p ${shellQuote(a.composeProject)} down --remove-orphans >/dev/null 2>&1 || true\n`
           : "")

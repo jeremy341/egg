@@ -417,7 +417,7 @@ function revertsToContainer(projectUsesDocker: boolean, previousUnitFile: string
 
 /** A container can outlive the `docker start -a` its service ran, and would keep the port from the native one. */
 function removeContainer(container: string) {
-  return `docker rm -f -- ${shellQuote(container)} >/dev/null 2>&1 || true\n`;
+  return `docker rm -f -- ${shellQuote(container)} ${shellQuote(remote.setAsideName(container))} >/dev/null 2>&1 || true\n`;
 }
 
 function unitPaths(project: Project, dep: Deployment, home: string, scope: string) {
