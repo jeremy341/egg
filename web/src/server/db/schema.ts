@@ -71,6 +71,8 @@ export const publicOAuthClients = sqliteTable("public_oauth_clients", {
   /** JSON array of the absolute redirect URIs this client may use. */
   redirectUris: text("redirect_uris").notNull(),
   createdAt: ts("created_at").notNull(),
+  /** Last time someone approved this client. Clients never approved make room when the table is full. */
+  grantedAt: ts("granted_at"),
 });
 
 /**

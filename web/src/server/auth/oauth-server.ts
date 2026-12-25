@@ -1,18 +1,19 @@
 import { createHash } from "node:crypto";
-import { and, eq, gt, lt } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNull, lt, notInArray } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import {
   SCOPES,
+  apiScopesForMcpScopes,
   createApiToken,
   revokeApiToken,
   type Scope,
 } from "@/server/api-tokens";
 import { config, isLoopbackHost } from "@/server/config";
 import { newId, randomToken, safeEqual, sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
-import { OAUTH_SCOPES } from "@/server/oauth";
+import { OAUTH_SCOPES, type McpScope } from "@/server/oauth";
 
 /** Public OAuth for API-token clients: PKCE S256 and browser consent mint ordinary tokens governed by the existing API caps and scope checks. */
 
@@ -77,20 +78,33 @@ export type RegisteredClient = {
 export async function registerClient(raw: unknown, now = new Date()): Promise<RegisteredClient> {
   const input = registrationInput.parse(raw);
   const db = await getDb();
-  const existing = await db
-    .select({ id: schema.publicOAuthClients.id })
-    .from(schema.publicOAuthClients)
-    .limit(MAX_CLIENTS);
-  if (existing.length >= MAX_CLIENTS) {
-    throw new HttpError(400, "This Egg already has its full number of OAuth clients registered.", "limit");
-  }
   const row = {
     id: newId(),
     name: input.client_name,
     redirectUris: JSON.stringify(input.redirect_uris),
     createdAt: now,
   };
-  await db.insert(schema.publicOAuthClients).values(row);
+  await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      const held = (await tx.select({ n: count() }).from(schema.publicOAuthClients).get())?.n ?? 0;
+      const excess = held - MAX_CLIENTS + 1;
+      if (excess > 0) {
+        // Anyone can register, so make room: drop the oldest clients nobody approved or is being asked about.
+        const waiting = tx.select({ id: schema.oauthCodes.clientId }).from(schema.oauthCodes).where(gt(schema.oauthCodes.expiresAt, now));
+        const unused = await tx
+          .select({ id: schema.publicOAuthClients.id })
+          .from(schema.publicOAuthClients)
+          .where(and(isNull(schema.publicOAuthClients.grantedAt), notInArray(schema.publicOAuthClients.id, waiting)))
+          .orderBy(asc(schema.publicOAuthClients.createdAt))
+          .limit(excess);
+        if (unused.length < excess) {
+          throw new HttpError(400, "This Egg already has its full number of OAuth clients registered.", "limit");
+        }
+        await tx.delete(schema.publicOAuthClients).where(inArray(schema.publicOAuthClients.id, unused.map((c) => c.id)));
+      }
+      await tx.insert(schema.publicOAuthClients).values(row);
+    })
+  );
   return {
     client_id: row.id,
     client_name: row.name,
@@ -136,8 +150,11 @@ function parseScopes(raw: string): Scope[] {
 /** The scopes a client asked for, or the default when it asked for none. */
 function requestedScopes(raw: string): { ok: true; scopes: Scope[] } | { ok: false } {
   const asked = [...new Set(raw.trim().split(/\s+/).filter(Boolean))];
-  if (asked.some((s) => !(SCOPES as readonly string[]).includes(s))) return { ok: false };
-  return { ok: true, scopes: asked.length > 0 ? (asked as Scope[]) : [...DEFAULT_REQUESTED_SCOPES] };
+  const isMcp = (s: string): s is McpScope => (OAUTH_SCOPES as readonly string[]).includes(s);
+  if (asked.some((s) => !isMcp(s) && !(SCOPES as readonly string[]).includes(s))) return { ok: false };
+  // The advertised mcp:* scopes stand for API permissions, which the consent screen lists one by one.
+  const scopes = [...new Set([...asked.filter((s) => !isMcp(s)), ...apiScopesForMcpScopes(asked.filter(isMcp))])] as Scope[];
+  return { ok: true, scopes: scopes.length > 0 ? scopes : [...DEFAULT_REQUESTED_SCOPES] };
 }
 
 // -------------------------------------------------------------------- authorize
@@ -331,6 +348,7 @@ export async function decideAuthorization(
     .returning({ id: schema.oauthCodes.id });
   if (issued.length === 0) return { kind: "gone" };
 
+  await db.update(schema.publicOAuthClients).set({ grantedAt: now }).where(eq(schema.publicOAuthClients.id, row.clientId));
   await audit(userId, "oauth.grant", row.clientId, { client: clientName, scopes: picked.join(", ") });
   to.searchParams.set("code", row.id);
   return { kind: "granted", to };
