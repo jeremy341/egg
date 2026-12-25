@@ -204,10 +204,10 @@ export const SEGMENTS: readonly Segment[] = [
         title: "Your Nest username.",
         body: "The name you log in with, as in ssh username@hackclub.app. Then press Create key.",
         kind: "do",
-        // A wide field with helper text under it: the popover goes beside it.
-        side: "right",
-        // Once a server exists its key was already made, so this step is behind the person.
-        when: (ctx) => ctx.facts.servers.length === 0,
+        // The whole form is highlighted, so Create key can be pressed too.
+        side: "bottom",
+        // Shown only while there is no server (see currentView), but always counted, so the next
+        // step reads "2 of 4" and the numbers never go back.
       },
       {
         anchor: "public-key",

@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import {
   ACCESS_SESSION_COOKIE,
   ensureAccessProtectionTable,
+  firstRow,
   isExcludedAccessPath,
   parseStoredAccessProtection,
   verifyAccessPassword,
@@ -22,12 +23,12 @@ export async function resolveIngressProtection(hostname: string, projectId?: str
   if (!projectId && !host) return null;
   const db = await ensureAccessProtectionTable();
   const row = projectId
-    ? await db.get<{ project_id: string; config_json: string }>(sql`
+    ? await firstRow<{ project_id: string; config_json: string }>(db, sql`
         SELECT p.id AS project_id, a.config_json
         FROM projects p LEFT JOIN project_access_protection a ON a.project_id = p.id
         WHERE p.id = ${projectId}
       `)
-    : await db.get<{ project_id: string; config_json: string }>(sql`
+    : await firstRow<{ project_id: string; config_json: string }>(db, sql`
         SELECT d.project_id, a.config_json
         FROM domains d
         LEFT JOIN project_access_protection a ON a.project_id = d.project_id
@@ -70,7 +71,7 @@ export async function verifyIngressRequest(request: Request | NextRequest, prote
   if (protection.mode === "egg") return verifyAccessSession(credentials.session, protection.projectId) !== null;
 
   const db = await getDb();
-  const row = await db.get<{ config_json: string }>(sql`SELECT config_json FROM project_access_protection WHERE project_id = ${protection.projectId}`);
+  const row = await firstRow<{ config_json: string }>(db, sql`SELECT config_json FROM project_access_protection WHERE project_id = ${protection.projectId}`);
   if (!row) return false;
   let stored: ReturnType<typeof parseStoredAccessProtection>;
   try { stored = parseStoredAccessProtection(row.config_json); } catch { return false; }

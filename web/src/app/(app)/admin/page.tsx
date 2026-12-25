@@ -27,22 +27,29 @@ async function AdminContent() {
   if (!(await isInstanceAdmin(user.id))) notFound();
   return (
     <div className="space-y-6">
-      <AdminInstanceHealth />
-      <RecoveryCard />
-      <div className="flex justify-end">
-        <div className="flex flex-wrap gap-2">
-          <Link href="/admin/grafts" className={buttonVariants({ variant: "outline", size: "sm" })}>
-            Apps
-          </Link>
-          <Link href="/admin/backups" className={buttonVariants({ variant: "outline", size: "sm" })}>
-            Backups
-          </Link>
-          <Link href="/admin/users" className={buttonVariants({ variant: "outline", size: "sm" })}>
-            Accounts and bans
-          </Link>
-        </div>
-      </div>
-      <AdminDashboard initial={await adminOverview(user.id)} checklist={<AdminSetupChecklist userId={user.id} />} />
+      <AdminDashboard
+        initial={await adminOverview(user.id)}
+        checklist={<AdminSetupChecklist userId={user.id} />}
+        status={
+          <>
+            <AdminInstanceHealth />
+            <RecoveryCard />
+            <div className="flex justify-end">
+              <div className="flex flex-wrap gap-2">
+                <Link href="/admin/grafts" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                  Apps
+                </Link>
+                <Link href="/admin/backups" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                  Backups
+                </Link>
+                <Link href="/admin/users" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                  Accounts and bans
+                </Link>
+              </div>
+            </div>
+          </>
+        }
+      />
       <AdminAdministrators />
     </div>
   );

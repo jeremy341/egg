@@ -30,3 +30,20 @@ export function LocalTime({ iso, className }: { iso: string; className?: string 
     </time>
   );
 }
+
+/**
+ * A date and time in the reader's own locale and time zone. Like LocalTime, the server and the
+ * first client render show UTC so they match, then it switches once the page is in the browser;
+ * a plain toLocaleString() on both sides differs and breaks hydration.
+ */
+export function LocalDateTime({ iso, className }: { iso: string; className?: string }) {
+  const local = useSyncExternalStore(subscribe, () => true, () => false);
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const text = local ? date.toLocaleString() : `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return (
+    <time dateTime={iso} className={className}>
+      {text}
+    </time>
+  );
+}

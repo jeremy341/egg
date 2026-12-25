@@ -509,13 +509,12 @@ export function ConnectFlow({ servers }: { servers: ServerView[] }) {
   }
 
   const form = (
-    <form onSubmit={create} className="flex flex-wrap items-start gap-2">
+    <form data-tour="nest-username" onSubmit={create} className="flex flex-wrap items-start gap-2">
       <div className="min-w-[220px] flex-1 max-sm:basis-full">
         <label htmlFor="nest-user" className="sr-only">
           Nest username
         </label>
         <Input
-          data-tour="nest-username"
           id="nest-user"
           value={username}
           onChange={(e) => setUsername(e.target.value)}

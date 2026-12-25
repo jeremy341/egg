@@ -72,10 +72,11 @@ describe("chapter 1", () => {
     expect(v?.step.next).toBe("/new");
   });
 
-  it("counts only the steps that apply", () => {
-    const v = view("connect-setup", PENDING, sig({ present: ["public-key"] }));
-    expect(v?.position).toBe(1);
-    expect(v?.total).toBe(3);
+  it("keeps counting forward once the key is made", () => {
+    const first = view("connect-setup", NONE, sig({ present: ["nest-username"] }));
+    const second = view("connect-setup", PENDING, sig({ present: ["public-key"] }));
+    expect([first?.position, first?.total]).toEqual([1, 4]);
+    expect([second?.position, second?.total]).toEqual([2, 4]);
   });
 });
 

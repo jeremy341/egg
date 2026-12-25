@@ -373,17 +373,19 @@ export function Configure({
   /** Why the button is off, said next to it, so the reason is never only inside a closed section. */
   const whyDisabled = !nameOk
     ? "Fix the project name to continue."
-    : portBlocks
-      ? "Fix the port under Advanced to continue."
-      : !modeReady
-        ? "This server is not ready to run the app that way. Change “How it runs” under Advanced."
-        : !runtimeReady
-          ? "This server cannot run that app type. Change “Application preset” under Advanced."
-          : containerError
-            ? "Fix the container settings under Advanced to continue."
-            : detecting
-              ? "Wait a moment while Egg reads your code."
-              : null;
+    : !branch.trim()
+      ? "Enter the production branch under Advanced to continue."
+      : portBlocks
+        ? "Fix the port under Advanced to continue."
+        : !modeReady
+          ? "This server is not ready to run the app that way. Change “How it runs” under Advanced."
+          : !runtimeReady
+            ? "This server cannot run that app type. Change “Application preset” under Advanced."
+            : containerError
+              ? "Fix the container settings under Advanced to continue."
+              : detecting
+                ? "Wait a moment while Egg reads your code."
+                : null;
 
   // Anything inside Advanced that is invalid, unavailable or in the way opens it.
   const attention = [

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { LocalDateTime } from "@/components/local-time";
 import { PageHeader } from "@/components/page-header";
 import { Label } from "@/components/settings-ui";
 import { StatusIndicator } from "@/components/status-dot";
@@ -75,7 +76,16 @@ function QueueCard({
   );
 }
 
-export function AdminDashboard({ initial, checklist }: { initial: Overview; checklist?: React.ReactNode }) {
+export function AdminDashboard({
+  initial,
+  checklist,
+  status,
+}: {
+  initial: Overview;
+  checklist?: React.ReactNode;
+  /** Server-rendered health and recovery cards, shown under the title and the checklist. */
+  status?: React.ReactNode;
+}) {
   const router = useRouter();
   const [overview, setOverview] = useState(initial);
   const [enabled, setEnabled] = useState(initial.maintenance.enabled);
@@ -149,6 +159,8 @@ export function AdminDashboard({ initial, checklist }: { initial: Overview; chec
       />
 
       {checklist}
+
+      {status}
 
       <dl className="grid grid-cols-3 gap-4">
         {totals.map(([label, value]) => (
@@ -311,9 +323,7 @@ export function AdminDashboard({ initial, checklist }: { initial: Overview; chec
             {overview.events.map((event) => (
               <li key={event.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5">
                 <span>{event.label}</span>
-                <time dateTime={event.at} className="tabular font-mono text-caption font-normal text-muted-foreground">
-                  {new Date(event.at).toLocaleString()}
-                </time>
+                <LocalDateTime iso={event.at} className="tabular font-mono text-caption font-normal text-muted-foreground" />
               </li>
             ))}
           </ul>
