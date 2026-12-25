@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/server/db";
 import { sha256Hex } from "@/server/crypto";
 import { setMailSenderForTests, type MailMessage } from "@/server/mail";
-import { orgRoleOf, createOrganization } from "@/server/organizations";
+import { changeMemberRole, createOrganization, orgRoleOf, removeOrgMember } from "@/server/organizations";
 import { useFreshDb } from "@/server/test/db";
 import {
   INVITATION_DAYS,
@@ -244,5 +244,54 @@ describe("resend and cancel", () => {
     const inv = await createInvitation("owner", orgId, { email: "guard@example.com", role: "member" }, t0);
     await expect(cancelInvitation("member", inv.id, t0)).rejects.toMatchObject({ status: 403 });
     await expect(resendInvitation("member", inv.id, t0)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("an invitation needs an inviter who may still invite", () => {
+  const join = async (id: string) => {
+    await ctx.db.insert(schema.users).values({ id, hackClubId: id, name: id, email: `${id}@example.com`, emailVerified: true, createdAt: t0 });
+    return id;
+  };
+  async function inviterAndInvitee(key: string, inviterRole: "admin" | "owner", role: "admin" | "owner" | "member") {
+    const inviter = await join(`${key}-inviter`);
+    const invitee = await join(`${key}-invitee`);
+    await ctx.db.insert(schema.orgMembers).values({ orgId, userId: inviter, role: inviterRole, createdAt: t0 });
+    const inv = await createInvitation(inviter, orgId, { email: `${invitee}@example.com`, role }, t0);
+    if (inv.delivery !== "link") throw new Error("expected link");
+    return { inviter, invitee, id: inv.id, token: tokenFrom(inv.link) };
+  }
+
+  it("is refused once the inviter has been removed", async () => {
+    const { inviter, invitee, token } = await inviterAndInvitee("removed", "admin", "admin");
+    await removeOrgMember("owner", orgId, inviter);
+    await expect(acceptInvitation(invitee, token, t0)).rejects.toMatchObject({ status: 410 });
+    expect(await orgRoleOf(invitee, orgId)).toBeNull();
+  });
+
+  it("is refused once the inviter can no longer invite", async () => {
+    const { inviter, invitee, token } = await inviterAndInvitee("demoted", "admin", "member");
+    await changeMemberRole("owner", orgId, inviter, "member");
+    await expect(acceptInvitation(invitee, token, t0)).rejects.toMatchObject({ status: 410 });
+    expect(await orgRoleOf(invitee, orgId)).toBeNull();
+  });
+
+  it("is refused for an owner role once the inviter is no longer an owner", async () => {
+    const { inviter, invitee, token } = await inviterAndInvitee("former-owner", "owner", "owner");
+    await changeMemberRole("owner", orgId, inviter, "admin");
+    await expect(acceptInvitation(invitee, token, t0)).rejects.toMatchObject({ status: 410 });
+    expect(await orgRoleOf(invitee, orgId)).toBeNull();
+  });
+
+  it("works again when a current admin sends a new link", async () => {
+    const { inviter, invitee, id } = await inviterAndInvitee("resent", "admin", "member");
+    await removeOrgMember("owner", orgId, inviter);
+    const again = await resendInvitation("admin", id, t0);
+    if (again.delivery !== "link") throw new Error("expected link");
+    expect(await acceptInvitation(invitee, tokenFrom(again.link), t0)).toEqual({ orgId, role: "member" });
+  });
+
+  it("does not let an admin re-issue an owner invitation", async () => {
+    const { id } = await inviterAndInvitee("owner-resend", "owner", "owner");
+    await expect(resendInvitation("admin", id, t0)).rejects.toMatchObject({ status: 403 });
   });
 });

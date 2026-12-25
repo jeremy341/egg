@@ -54,12 +54,13 @@ export async function addProjectMember(
   const project = await projectRow(projectId);
   const email = input.email.trim().toLowerCase();
   const db = await getDb();
+  // An unverified address proves nothing: anyone can register one that is not theirs.
   const target = await db
     .select({ id: schema.users.id })
     .from(schema.users)
-    .where(sql`lower(${schema.users.email}) = ${email}`)
+    .where(and(sql`lower(${schema.users.email}) = ${email}`, eq(schema.users.emailVerified, true)))
     .get();
-  if (!target) throw notFound("No account has that email address.");
+  if (!target) throw notFound("No account has that verified email address.");
   if (target.id === project.owner) throw new HttpError(400, "That person already owns this project.", "invalid");
   if (project.orgId !== null && (await orgRoleOf(target.id, project.orgId)) === null) {
     throw new HttpError(400, "Add this person to the organization first.", "invalid");
