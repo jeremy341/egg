@@ -38,11 +38,24 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 
 ## Breaking changes
 
-None found in this range. Checked by:
+No public API endpoint or CLI command is removed, but these behaviors change on upgrade:
 
-- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. No `DROP` or column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
-- No `web/src/app/api/v1` endpoint or `web/src/server/api-v1.ts` entry is removed in this range.
-- The CLI still runs every existing command; the new commands are additions.
+- **Connect GitHub again.** Every GitHub link made before this release, personal ones included, has to be made again, because Egg did not record which GitHub account made it. Until then pushes are not deployed: each one leaves a failed deployment with the reason, and a banner names the projects that are waiting. Listing repositories and creating projects ask for the new link too.
+- **Repository access follows your GitHub account.** Through an organization installation you can use only the private repositories your own account can read. Publishing the build workflow needs write access, and adding a deploy key needs admin.
+- **`egg up` leaves out `.env` files.** Pass `--include-env` to upload them.
+- **Email over SMTP with a username needs TLS** (the secure option or STARTTLS). Otherwise sending fails, including email sign-in codes. Check this before upgrading.
+- **A password reset also ends API tokens and app grants**, so CI jobs need a new token.
+- **Email invitations to a project need a verified address**, and an invitation from someone who has since lost access or been suspended is refused.
+- **Ownership transfer is refused while the app runs on the current owner's server** or uses their database or registry login, which in practice covers almost every app.
+- **Account cleanup needs the account's databases deleted first**, and an account cannot be deleted when its organization would be left with only guests.
+- **Removing a database is refused while Docker is not answering.** A database on a disconnected server can still be forgotten, keeping its data.
+- **Metrics and API tokens.** Non-administrators see metrics for their own servers only, project-limited tokens get 403, and read-only scopes cannot send test or replayed notifications.
+- **Push webhooks for GitLab, Forgejo, Codeberg and generic hosts** deploy a commit again when it is pushed to a branch again.
+- **Domains.** After upgrading, press **Check** on any domain shown as pending, such as one whose port changed, so it stays yours.
+
+Upgrade notes:
+
+- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. `0093` to `0095` add columns for app grants, GitHub links, verified domains and release forms; `0094` rebuilds the `github_installations` table and keeps its rows. No column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
 - Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.
 
 ## Operator notes
