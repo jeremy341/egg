@@ -4,6 +4,7 @@ import { audit } from "@/server/audit";
 import { newId, seal } from "@/server/crypto";
 import { isUniqueViolation } from "@/server/db/errors";
 import { getDb, schema } from "@/server/db";
+import { assertRepoAccess } from "@/server/github/access";
 import { GithubError, headers, installationToken } from "@/server/github/app";
 import { HttpError, notFound } from "@/server/http";
 import { getProjectForUser, type ProjectRow } from "@/server/projects";
@@ -137,8 +138,11 @@ async function addGithubDeployKey(project: ProjectRow, publicKey: string, fetche
   }
   let token: string;
   try {
+    // GitHub itself only lets a repository admin add a deploy key.
+    await assertRepoAccess(project.userId, project.installationId, project.repoFullName, "admin");
     token = await installationToken(project.installationId);
   } catch (err) {
+    if (err instanceof GithubError && err.status === 403) throw new HttpError(403, err.message, "forbidden");
     throw new HttpError(502, err instanceof GithubError ? err.message : "GitHub is not reachable right now.", "upstream");
   }
   let res: Response;

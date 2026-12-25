@@ -3,6 +3,8 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { assertGitRef, assertGitSha } from "@/server/deploy/build";
+import { assertRepoAccess } from "@/server/github/access";
+import { GithubError } from "@/server/github/app";
 import { attachPullRequest, closePullRequestPreviews } from "@/server/github/pulls";
 import { anyPathWatched, changedPathsFromPush, watchPathsOf } from "@/server/github/watch-paths";
 import { APP_STOPPED_CODE } from "@/server/deploy/app-state";
@@ -30,30 +32,35 @@ type PushPayload = {
 
 const ZERO_SHA = /^0+$/;
 
-/** Repository names are case-insensitive on GitHub; the project may store them as typed. */
+/**
+ * The GitHub projects cloned from this repository. Names are case-insensitive on GitHub and the project may store
+ * them as typed. Another host can have the same owner/name, so its projects are left out.
+ */
 const sameRepo = (fullName: string) =>
-  sql`lower(${schema.projects.repoFullName}) = ${fullName.toLowerCase()}`;
+  and(eq(schema.projects.sourceProvider, "github"), sql`lower(${schema.projects.repoFullName}) = ${fullName.toLowerCase()}`);
 
-/** Bind events to the project's installation or, for URL imports, an installation linked by its owner. */
+/**
+ * Bind events to the project's installation or, for URL imports, to an installation its owner linked and whose
+ * repository their own GitHub account can read.
+ */
 async function installationTrusted(
-  db: Awaited<ReturnType<typeof getDb>>,
   project: { userId: string; installationId: number | null },
-  eventInstallationId: number | undefined
+  eventInstallationId: number | undefined,
+  fullName: string
 ): Promise<boolean> {
   if (!eventInstallationId) return true;
   if (project.installationId) return project.installationId === eventInstallationId;
-  const linked = await db
-    .select({ id: schema.githubInstallations.id })
-    .from(schema.githubInstallations)
-    .where(
-      and(
-        eq(schema.githubInstallations.id, eventInstallationId),
-        eq(schema.githubInstallations.userId, project.userId)
-      )
-    )
-    .get();
-  return !!linked;
+  try {
+    await assertRepoAccess(project.userId, eventInstallationId, fullName);
+    return true;
+  } catch (error) {
+    if (error instanceof GithubError && error.status === 403) return false;
+    throw error;
+  }
 }
+
+/** Something broke, or GitHub did not answer, as opposed to Egg refusing this project: sending it again may work. */
+const mayWorkLater = (error: unknown) => !(error instanceof HttpError) || error.status === 502;
 
 /** A branch name that cannot be read by git as an option or as revision syntax (the rule the builder applies). */
 export function isSafeBranch(name: unknown): name is string {
@@ -171,12 +178,13 @@ export async function handleGithubEvent(
   // e.g. GitHub truncates the commit list), computed once for every project.
   const changed = changedPathsFromPush(p.commits);
   const created: string[] = [];
+  let failure: unknown = null;
   let skippedByWatchPaths = 0;
   let skippedStopped = 0;
   for (const project of projects) {
     try {
       // Only trust events for installations the project's owner can use.
-      if (!(await installationTrusted(db, project, p.installation?.id))) continue;
+      if (!(await installationTrusted(project, p.installation?.id, fullName))) continue;
 
       // A production deploy would start an app its owner stopped, so a push does not.
       if (project.stoppedAt && branch === project.productionBranch) {
@@ -229,9 +237,13 @@ export async function handleGithubEvent(
         skippedStopped++;
         continue;
       }
+      if (mayWorkLater(err)) failure ??= err;
       console.warn("push deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
+  // Thrown only after every project had its turn. The route then forgets the delivery, so it can be sent again;
+  // projects already queued for this commit are skipped.
+  if (failure) throw failure;
   const notes = [
     ...(skippedByWatchPaths > 0 ? [`skipped ${skippedByWatchPaths} project(s) with no watched path changes`] : []),
     ...(skippedStopped > 0 ? [`skipped ${skippedStopped} stopped project(s): press Start in their settings to run them again`] : []),
@@ -303,7 +315,7 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
     .where(sameRepo(fullName));
   const trusted: typeof projects = [];
   for (const x of projects) {
-    if (await installationTrusted(db, x, p.installation?.id)) trusted.push(x);
+    if (await installationTrusted(x, p.installation?.id, fullName)) trusted.push(x);
   }
   // Recorded before the build path, for every pull request event (forks and drafts too).
   // Build side effects below are unchanged.
@@ -331,6 +343,7 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
   if (pr.draft) return { handled: false, deployments: [], note: "draft pull request" };
 
   const created: string[] = [];
+  let failure: unknown = null;
   for (const project of trusted) {
     if (!project.autoDeploy || branch === project.productionBranch) continue;
     try {
@@ -351,9 +364,11 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
       // The unique index caught a racing duplicate of the same commit. Anything
       // else is one project's failure; log it and keep the rest deploying.
       if (isUniqueViolation(err)) continue;
+      if (mayWorkLater(err)) failure ??= err;
       console.warn("pull request deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
+  if (failure) throw failure;
   return { handled: true, deployments: created };
 }
 
@@ -377,7 +392,7 @@ async function handleRepository(payload: unknown): Promise<WebhookResult> {
   const projects = await db.select().from(schema.projects).where(sameRepo(oldName));
   let renamed = 0;
   for (const project of projects) {
-    if (!(await installationTrusted(db, project, p.installation?.id))) continue;
+    if (!(await installationTrusted(project, p.installation?.id, newName))) continue;
     // The dispatcher checked maintenance before this event, and this loop awaits
     // between projects; the window can open mid-fan-out, so re-check before every
     // rewrite. A throw releases the replay digest and the delivery is redelivered.

@@ -9,6 +9,7 @@ import { apiDeployFromGithubUrl, parseGithubRepositoryUrl } from "@/server/api-v
 vi.mock("@/server/api-v1", () => ({ apiDeployBranch: vi.fn() }));
 vi.mock("@/server/api-v1-deployments", () => ({ apiUpdateDeploymentGithubRepository: vi.fn() }));
 vi.mock("@/server/projects", () => ({ getProjectForUser: vi.fn() }));
+vi.mock("@/server/github/access", () => ({ assertRepoAccess: vi.fn() }));
 vi.mock("@/server/github/app", () => ({
   GithubError: class extends Error {
     constructor(message: string, readonly status?: number) { super(message); }

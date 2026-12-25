@@ -225,14 +225,18 @@ export const servers = sqliteTable(
 
 export const githubInstallations = sqliteTable("github_installations", {
   /** GitHub's installation id. */
-  id: integer("id").primaryKey(),
+  id: integer("id").notNull(),
   userId: text("user_id")
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   accountLogin: text("account_login").notNull(),
   accountType: text("account_type").notNull(),
+  /** The GitHub account that made this link; null on links made before Egg recorded it. */
+  githubUserId: integer("github_user_id"),
+  githubLogin: text("github_login"),
+  ownAccount: integer("own_account", { mode: "boolean" }).notNull().default(false),
   createdAt: ts("created_at").notNull(),
-});
+}, (t) => [primaryKey({ columns: [t.id, t.userId] })]);
 
 export const providerConnections = sqliteTable("provider_connections", {
   id: text("id").primaryKey(),

@@ -101,7 +101,7 @@ describe("account deletion cleanup", () => {
       id: "delete-passkey-challenge", purpose: "reauth", challenge: "challenge", userId: user.id,
       sessionHash: "delete-session-hash", expiresAt: new Date(now.getTime() + 60_000),
     });
-    await ctx.db.insert(schema.githubInstallations).values({ id: 72501, userId: user.id, accountLogin: "owner", accountType: "User", createdAt: now });
+    await ctx.db.insert(schema.githubInstallations).values({ id: 72501, userId: user.id, accountLogin: "owner", accountType: "User", ownAccount: true, createdAt: now });
     await ctx.db.insert(schema.projectMembers).values({ projectId: "delete-project-other", userId: user.id, role: "member", createdAt: now });
     await ctx.db.insert(schema.sharedEnvSets).values({ id: "delete-env-set", userId: user.id, name: "Shared", createdAt: now, updatedAt: now });
     await ctx.db.insert(schema.sharedEnvVars).values({ id: "delete-env-var", setId: "delete-env-set", key: "SHARED_NAME", valueEnc: "value", createdAt: now });

@@ -15,7 +15,9 @@ import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
-import { assertInstallationOwned, GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
+import { assertRepoAccess } from "@/server/github/access";
+import { GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
+import { repoFromProject } from "@/server/root-detect";
 import { HttpError, notFound } from "@/server/http";
 import { moveDomainsToPort } from "@/server/domains";
 import { getServerForUser } from "@/server/servers";
@@ -359,24 +361,33 @@ export async function listProjects(userId: string) {
     .orderBy(desc(schema.projects.createdAt));
 }
 
+/** Refuse an installation or repository the user's own GitHub account cannot read. */
+async function assertGithubRepo(userId: string, installationId: number, repoFullName: string): Promise<void> {
+  try {
+    await assertRepoAccess(userId, installationId, repoFullName);
+  } catch (e) {
+    if (!(e instanceof GithubError)) throw e;
+    if (e.status === 403 || e.status === 404) throw new HttpError(403, e.message, "forbidden");
+    throw new HttpError(502, e.message, "github");
+  }
+}
+
 /** Bind client-supplied repository data to an installation the user linked; push routing depends on this name. */
 async function assertGithubLinks(
   userId: string,
   input: { installationId?: number | null; repoUrl: string; repoFullName?: string | null }
 ) {
-  if (input.installationId) {
-    try {
-      await assertInstallationOwned(userId, input.installationId);
-    } catch (e) {
-      if (e instanceof GithubError) throw new HttpError(403, e.message, "forbidden");
-      throw e;
-    }
-  }
   if (input.repoFullName) {
     const path = new URL(input.repoUrl).pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "");
     if (path.toLowerCase() !== input.repoFullName.toLowerCase()) {
       throw new HttpError(400, "The repository name does not match the repository URL.", "validation");
     }
+  }
+  if (input.installationId) {
+    // The token clones the URL, so the URL is what has to be checked.
+    const repo = repoFromProject({ repoFullName: null, repoUrl: input.repoUrl });
+    if (!repo) throw new HttpError(400, "A GitHub installation can only be used with a github.com repository.", "validation");
+    await assertGithubRepo(userId, input.installationId, repo);
   }
 }
 
@@ -388,7 +399,7 @@ async function assertInstalledGithubBranch(
 ): Promise<void> {
   if (project.installationId === null || !project.repoFullName) return;
   try {
-    await assertInstallationOwned(userId, project.installationId);
+    await assertRepoAccess(userId, project.installationId, project.repoFullName);
     await verifyGithubRepositoryBranch(project.installationId, project.repoFullName, branchName);
   } catch (err) {
     if (err instanceof HttpError) throw err;
@@ -936,14 +947,7 @@ export async function updateProjectGithubRepository(userId: string, projectId: s
   if (!repoFullName) {
     throw new HttpError(400, "Set a GitHub repository before changing its production branch.", "validation");
   }
-  if (project.installationId) {
-    try {
-      await assertInstallationOwned(userId, project.installationId);
-    } catch (error) {
-      if (error instanceof GithubError) throw new HttpError(403, error.message, "forbidden");
-      throw error;
-    }
-  }
+  if (project.installationId) await assertGithubRepo(userId, project.installationId, repoFullName);
 
   const productionBranch = input.productionBranch ?? project.productionBranch;
   let repository: { fullName: string; cloneUrl: string };
@@ -1257,6 +1261,12 @@ export async function enqueueDeployment(
   // An image app has no pull requests, and its release shares the Compose path, which has no previews yet.
   if (jobType === "deploy" && input.env === "preview" && (project.deploymentMode === "compose" || project.deploymentMode === "image")) {
     throw new HttpError(400, "Pull request previews are not available for Compose projects or image apps. Deploy to production instead.", "validation");
+  }
+  // Access can be taken away on GitHub after the project was saved, so it is asked again before the token clones.
+  // Rollbacks and uploaded archives clone nothing.
+  if (jobType === "deploy" && input.source !== "archive" && project.sourceProvider === "github" &&
+      project.installationId && project.deploymentMode !== "image") {
+    await assertGithubRepo(project.userId, project.installationId, repoFromProject(project) ?? "");
   }
   const db = await getDb();
   const id = newId();

@@ -2,7 +2,8 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
 import { assertGitRef, assertGitSha } from "@/server/deploy/build";
-import { installationToken, headers } from "@/server/github/app";
+import { assertRepoAccess } from "@/server/github/access";
+import { GithubError, installationToken, headers } from "@/server/github/app";
 import { HttpError, notFound } from "@/server/http";
 import { enqueueDeployment, getProjectForUser } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
@@ -17,6 +18,14 @@ export async function inspectRepositoryDrift(userId: string, projectId: string, 
     throw new HttpError(409, "Link this project's GitHub repository before checking for missed pushes.", "repository_required");
   }
   const branch = assertGitRef(project.productionBranch);
+  if (project.installationId) {
+    try {
+      await assertRepoAccess(userId, project.installationId, project.repoFullName);
+    } catch (err) {
+      if (err instanceof GithubError) throw new HttpError(err.status === 403 ? 403 : 502, err.message, "forbidden");
+      throw err;
+    }
+  }
   const token = project.installationId ? await installationToken(project.installationId) : null;
   const response = await fetcher(`https://api.github.com/repos/${project.repoFullName}/commits/${encodeURIComponent(branch)}`, {
     headers: token ? headers(token) : { accept: "application/vnd.github+json", "user-agent": "egg" },

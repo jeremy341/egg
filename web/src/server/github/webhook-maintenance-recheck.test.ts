@@ -38,7 +38,7 @@ beforeAll(async () => {
     .set({ repoFullName: "sample/app", installationId: 777, autoDeploy: true })
     .where(eq(schema.projects.id, projectId));
   await ctx.db.insert(schema.githubInstallations).values({
-    id: 777, userId: owner, accountLogin: "sample", accountType: "User", createdAt: new Date(),
+    id: 777, userId: owner, accountLogin: "sample", accountType: "User", ownAccount: true, createdAt: new Date(),
   });
 });
 afterAll(async () => ctx.cleanup());

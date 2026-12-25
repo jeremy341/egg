@@ -904,7 +904,8 @@ function GithubRepos({
   if (error) {
     return (
       <Alert tone="error" role="alert">
-        {error}
+        {error}{" "}
+        <a href="/api/github/connect" className="link">Connect GitHub again</a>
       </Alert>
     );
   }

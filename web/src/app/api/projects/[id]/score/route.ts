@@ -1,5 +1,6 @@
 import { authed, handle, HttpError, ok } from "@/server/http";
-import { assertInstallationOwned, installationToken, headers as githubHeaders } from "@/server/github/app";
+import { assertRepoAccess } from "@/server/github/access";
+import { installationToken, headers as githubHeaders } from "@/server/github/app";
 import { getProjectForUser } from "@/server/projects";
 import { CONNECTABLE_PROVIDERS, providerClientForUser, publicProviderClient, repositoryNameFromUrl } from "@/server/providers/connections";
 import { parseScore, previewScore } from "@/server/score";
@@ -16,7 +17,7 @@ export const GET = handle<Ctx>(async (_req, { params }) => {
   try {
     if (project.sourceProvider === "github") {
       const repo = project.repoFullName ?? repositoryNameFromUrl(project.repoUrl);
-      if (project.installationId) await assertInstallationOwned(user.id, project.installationId);
+      if (project.installationId) await assertRepoAccess(user.id, project.installationId, repo);
       const token = project.installationId ? await installationToken(project.installationId) : "";
       const requestHeaders = githubHeaders(token, { accept: "application/vnd.github.raw+json" });
       if (!token) delete (requestHeaders as Partial<typeof requestHeaders>).authorization;

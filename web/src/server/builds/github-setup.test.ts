@@ -108,7 +108,7 @@ beforeAll(async () => {
   user = await upsertUser({ id: "u1", name: "Sam", email: null, slackId: null });
   stranger = await upsertUser({ id: "u2", name: "Kim", email: null, slackId: null });
   serverId = (await createServer(user.id, "sam-r")).id;
-  await ctx.db.insert(schema.githubInstallations).values({ id: INSTALLATION, userId: user.id, accountLogin: "sam", accountType: "User", createdAt: new Date() });
+  await ctx.db.insert(schema.githubInstallations).values({ id: INSTALLATION, userId: user.id, accountLogin: "sam", accountType: "User", ownAccount: true, createdAt: new Date() });
 });
 afterAll(async () => {
   await ctx.cleanup();

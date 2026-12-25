@@ -94,24 +94,25 @@ describe("linking installations", () => {
   it("keeps only this app's installations and links them to the user", async () => {
     const fake = (async (url: string) => {
       if (url.includes("login/oauth/access_token")) return Response.json({ access_token: "user-token" });
+      if (url.endsWith("/user")) return Response.json({ id: 50, login: "sam-r" });
       return Response.json({
         installations: [
-          { id: 1, app_id: 12345, account: { login: "sam-r", type: "User" } },
+          { id: 1, app_id: 12345, account: { id: 50, login: "sam-r", type: "User" } },
           { id: 2, app_id: 99999, account: { login: "other-app", type: "User" } },
         ],
       });
     }) as unknown as typeof fetch;
     const installs = await installationsForCode("code", fake);
-    expect(installs).toEqual([{ id: 1, login: "sam-r", type: "User" }]);
+    expect(installs).toEqual([{ id: 1, login: "sam-r", type: "User", githubUserId: 50, githubLogin: "sam-r", ownAccount: true }]);
     await saveInstallations(userId, installs);
     expect((await assertInstallationOwned(userId, 1)).accountLogin).toBe("sam-r");
   });
 
-  it("does not let another user claim an installation", async () => {
+  it("gives a second user their own link without taking over the first", async () => {
     const other = (await upsertUser({ id: "u2", name: "Kim", email: null, slackId: null })).id;
-    await saveInstallations(other, [{ id: 1, login: "sam-r", type: "User" }]);
-    await expect(assertInstallationOwned(other, 1)).rejects.toThrow();
-    expect((await assertInstallationOwned(userId, 1)).userId).toBe(userId);
+    await saveInstallations(other, [{ id: 1, login: "sam-r", type: "User", githubUserId: 51, githubLogin: "kim", ownAccount: false }]);
+    expect((await assertInstallationOwned(other, 1)).ownAccount).toBe(false);
+    expect((await assertInstallationOwned(userId, 1)).ownAccount).toBe(true);
   });
 });
 

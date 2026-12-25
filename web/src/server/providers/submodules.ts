@@ -11,6 +11,10 @@ import {
   type BuildRequest,
   type LogFn,
 } from "@/server/deploy/build";
+import { eq } from "drizzle-orm";
+import { getDb, schema } from "@/server/db";
+import { assertRepoAccess } from "@/server/github/access";
+import { GithubError } from "@/server/github/app";
 import { maskSecrets, secretNeedles } from "@/server/deploy/redact";
 import type { ProviderResolver } from "./api";
 import {
@@ -57,6 +61,8 @@ export type SubmoduleOptions = {
   pinHost: boolean;
   log: LogFn;
   signal?: AbortSignal;
+  /** When set, a submodule is only fetched with the credential if this allows its address. */
+  mayFetch?: (url: string) => Promise<boolean>;
   resolve?: ProviderResolver;
   run?: GitRunner;
 };
@@ -223,6 +229,9 @@ export async function fetchSubmodules(options: SubmoduleOptions): Promise<number
       if (!folder) { log("warn", `Submodule ${name} was not fetched: something else is already at its path.`); continue; }
 
       const moduleGit = path.join(temp, `${attempted}.git`);
+      if (credential && options.mayFetch && !(await options.mayFetch(url))) {
+        throw new BuildError(`Your GitHub account cannot read the repository of the submodule ${name}. Connect GitHub again if you have access to it.`);
+      }
       log("info", `Fetching submodule ${name} from ${repoUrl.host}`);
       try {
         await fetchCommit(git, { repoDir: moduleGit, url, sha });
@@ -286,10 +295,31 @@ export async function fetchSubmodules(options: SubmoduleOptions): Promise<number
   }
 }
 
+async function ownerCanRead(deploymentId: string, url: string): Promise<boolean> {
+  const db = await getDb();
+  const owner = await db
+    .select({ userId: schema.projects.userId, installationId: schema.projects.installationId })
+    .from(schema.deployments)
+    .innerJoin(schema.projects, eq(schema.projects.id, schema.deployments.projectId))
+    .where(eq(schema.deployments.id, deploymentId))
+    .get();
+  if (!owner?.installationId) return false;
+  const repo = new URL(url).pathname.replace(/^\/+/, "").replace(/\.git$/i, "");
+  try {
+    await assertRepoAccess(owner.userId, owner.installationId, repo);
+    return true;
+  } catch (error) {
+    if (error instanceof GithubError && error.status === 403) return false;
+    throw new BuildError(error instanceof Error ? error.message : "GitHub could not confirm your access to a submodule.");
+  }
+}
+
 /** Submodules of a GitHub or public Git clone made by `cloneSource`. */
 export async function fetchCloneSubmodules(req: BuildRequest, srcDir: string, log: LogFn): Promise<void> {
   const generic = req.source.provider === "generic";
   await fetchSubmodules({
+    // A GitHub installation token opens more than the person deploying may read.
+    mayFetch: req.source.provider === "github" ? (url) => ownerCanRead(req.deploymentId, url) : undefined,
     sourceDir: srcDir,
     workDir: path.dirname(srcDir),
     rootDir: req.rootDir,

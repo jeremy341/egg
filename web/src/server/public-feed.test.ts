@@ -41,7 +41,7 @@ beforeAll(async () => {
   sam = await upsertUser({ id: "pf1", name: "Sam", email: null, slackId: null });
   kim = await upsertUser({ id: "pf2", name: "Kim", email: null, slackId: null });
   serverId = (await createServer(sam.id, "sam-r")).id;
-  await saveInstallations(sam.id, [{ id: 501, login: "sam", type: "User" }]);
+  await saveInstallations(sam.id, [{ id: 501, login: "sam", type: "User", githubUserId: 9, githubLogin: "sam", ownAccount: true }]);
 });
 afterAll(async () => {
   await ctx.cleanup();
