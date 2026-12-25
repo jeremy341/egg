@@ -181,10 +181,11 @@ export async function listTrashedProjects(userId: string): Promise<TrashedProjec
 }
 
 
-/** The app must still fit where it was: the owner's server, no cleanup running, and every port free. */
+/** The app must still fit where it was: its server, no cleanup running, and every port free. */
 async function assertPlacement(tx: Tx, userId: string, project: ProjectRow) {
+  // Not necessarily the owner's: an app transferred before transfers were refused sits on the old owner's server.
   const server = await tx.select({ id: schema.servers.id }).from(schema.servers)
-    .where(and(eq(schema.servers.id, project.serverId), eq(schema.servers.userId, userId))).get();
+    .where(eq(schema.servers.id, project.serverId)).get();
   if (!server) throw new HttpError(409, "The server this app ran on has been removed, so the app cannot be restored.", "conflict");
   await assertCleanupAllowsWork(tx, userId, project.id);
   const wanted = servicePortsForProject(project).map((p) => p.servicePort);

@@ -253,6 +253,21 @@ describe("restore and delete", () => {
   });
 });
 
+describe("a database on a disconnected server", () => {
+  it("can be forgotten without the server, but its data cannot be deleted from here", async () => {
+    const made = await createDatabase(userId, { serverId, name: "orphan", engine: "postgres" }, fake().deps);
+    await ctx.db.update(schema.servers).set({ status: "disconnected" }).where(eq(schema.servers.id, serverId));
+    const unreachable = { ...fake().deps, withSession: async () => { throw new Error("no server"); } };
+    try {
+      await expect(deleteDatabase(userId, made.id, { confirmName: "orphan", deleteData: true }, unreachable)).rejects.toMatchObject({ status: 409 });
+      await expect(deleteDatabase(userId, made.id, { confirmName: "orphan" }, unreachable)).resolves.toMatchObject({ deleted: true, dataDeleted: false });
+      await expect(getDatabase(userId, made.id)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      await ctx.db.update(schema.servers).set({ status: "connected" }).where(eq(schema.servers.id, serverId));
+    }
+  });
+});
+
 describe("ports shared with apps", () => {
   it("refuses an app on a port a database holds", async () => {
     const view = await createDatabase(userId, { serverId, engine: "postgres", name: "port-holder" }, fake().deps);
