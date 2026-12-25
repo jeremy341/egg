@@ -41,6 +41,7 @@ const PARAMS: Record<string, string> = {
   registry: "ghcr.io",
   groupId: "CE",
   destinationId: "DEST",
+  databaseId: "DB",
 };
 
 function recorder() {
@@ -297,6 +298,16 @@ const CLIENT_CALLS: Record<string, Call$> = {
   scan_security_findings: (n) => n.scanSecurityFindings("P"),
   scan_project_image: (n) => n.scanProjectImage("P", { imageRef: "alpine:3.20" }),
   list_project_image_scans: (n) => n.listProjectImageScans("P"),
+  list_databases: (n) => n.listDatabases(),
+  get_database: (n) => n.getDatabase("DB"),
+  create_database: (n) => n.createDatabase({ serverId: "S", engine: "postgres" }),
+  update_database: (n) => n.updateDatabase("DB", { projectId: null }),
+  start_database: (n) => n.startDatabase("DB"),
+  stop_database: (n) => n.stopDatabase("DB"),
+  list_database_backups: (n) => n.listDatabaseBackups("DB"),
+  backup_database: (n) => n.backupDatabase("DB"),
+  restore_database: (n) => n.restoreDatabase("DB", { file: "postgres-x.dump", confirmName: "db" }),
+  delete_database: (n) => n.deleteDatabase("DB", { confirmName: "db" }),
 };
 
 function expectedPath(template: string): string {

@@ -708,8 +708,11 @@ export function dockerActivationScript(a: {
   create: string;
   /** Marked current as a native switch does (not for previews): scheduled jobs and status checks read the links. */
   release?: { home: string; slug: string; releaseId: string };
+  /** Extra networks the new container joins before it starts, such as a linked database's. */
+  networks?: string[];
 }) {
   if (!DOCKER_NAME.test(a.container) || !DOCKER_NAME.test(a.candidate)) throw new Error("The container name is not valid.");
+  if ((a.networks ?? []).some((n) => !DOCKER_NAME.test(n))) throw new Error("A network name is not valid.");
   // dockerCreateCommand() shell-quotes every argument, so the flag is emitted as '--name', not --name.
   // Matching the unquoted form silently no-ops and stages the live container's name instead of the
   // candidate, which makes every activation fail. Match the quoted pair and fail closed if absent.
@@ -732,6 +735,11 @@ export function dockerActivationScript(a: {
     `if ! ${createCandidate} >/dev/null 2>&1; then\n` +
     `  echo "The image of this release could not create its container." >&2; exit 1;\n` +
     `fi\n` +
+    (a.networks ?? []).map((n) =>
+      `if ! docker network connect ${shellQuote(n)} ${shellQuote(a.candidate)} >/dev/null 2>&1; then\n` +
+      `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +
+      `  echo ${shellQuote(`The app could not join the database network ${n}, so the old container was kept. Start the database, or unlink it, and deploy again.`)} >&2; exit 1;\n` +
+      `fi\n`).join("") +
     `docker rm -f -- ${shellQuote(a.container)} >/dev/null 2>&1 || true\n` +
     `if ! docker rename ${shellQuote(a.candidate)} ${shellQuote(a.container)} >/dev/null 2>&1; then\n` +
     `  docker rm -f -- ${shellQuote(a.candidate)} >/dev/null 2>&1 || true\n` +

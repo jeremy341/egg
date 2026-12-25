@@ -93,6 +93,26 @@ export const DOCS_NAV: DocsGroup[] = [
         ],
       },
       {
+        id: "image-apps",
+        title: "Run a container image",
+        subsections: [
+          { id: "image-apps-start", title: "Start one" },
+          { id: "image-apps-private", title: "Private images" },
+          { id: "image-apps-updates", title: "Updates, rollbacks and Stop" },
+        ],
+      },
+      {
+        id: "databases",
+        title: "Databases",
+        subsections: [
+          { id: "databases-create", title: "Add a database" },
+          { id: "databases-connect", title: "Connecting an app" },
+          { id: "databases-dumps", title: "Dumps and restore" },
+          { id: "databases-limits", title: "What it is not" },
+          { id: "databases-delete", title: "Stopping and deleting" },
+        ],
+      },
+      {
         id: "build-github-actions",
         title: "Build with GitHub Actions",
         subsections: [

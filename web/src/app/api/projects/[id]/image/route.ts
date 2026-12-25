@@ -4,7 +4,7 @@ import { updateImageSource } from "@/server/registry";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** Set the image an image app runs, and the login that pulls it. The deploy step is not built yet. */
+/** Set the image an image app runs, and the login that pulls it. Applies at the next deploy. */
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { id } = await params;

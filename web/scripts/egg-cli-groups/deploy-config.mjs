@@ -49,7 +49,7 @@ export const commands = [
     args: ["project-id"],
     required: ["policy"],
     options: ["policy"],
-    description: "Save an image app's pull policy. Egg cannot deploy image apps yet.",
+    description: "Set when an image app's image is pulled.",
     runner: "deployPullPolicySet",
   },
   {

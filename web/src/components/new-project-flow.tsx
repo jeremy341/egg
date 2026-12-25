@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  CubeIcon,
   GitBranchIcon,
   GithubLogoIcon,
   HardDrivesIcon,
@@ -23,6 +24,7 @@ import { AdvancedSection } from "@/components/ui/advanced-section";
 import { BuildLocationChoice } from "@/components/build-location-choice";
 import { ProjectConflicts } from "@/components/project-conflicts";
 import { HostingOptions, RUNTIME_OPTIONS, StartCommandHelp, runtimeHint, runtimeLabel, workloadForRuntime, type DeploymentMode, type TargetCapabilities, type WorkloadKind } from "@/components/hosting-options";
+import { NewImageApp } from "@/components/new-image-app";
 import { ProviderConnections } from "@/components/provider-connections";
 import { SOURCE_PROVIDERS, providerLabel, repositoryUrl, type SourceProvider } from "@/components/repository-source";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
@@ -957,13 +959,17 @@ export function NewProjectFlow({
   servers,
   github,
   defaultBranch = "main",
+  startWithImage = false,
 }: {
   servers: Server[];
   github: GithubState;
   /** From Settings > Deploys: the production branch pre-filled for a repository URL. */
   defaultBranch?: string;
+  /** Open on "Run a container image" instead of the repository list. */
+  startWithImage?: boolean;
 }) {
   const [source, setSource] = useState<Source | null>(null);
+  const [imageApp, setImageApp] = useState(startWithImage);
   const [installation, setInstallation] = useState<number | null>(github.installations[0]?.id ?? null);
   const [query, setQuery] = useState("");
   const [url, setUrl] = useState("");
@@ -974,8 +980,20 @@ export function NewProjectFlow({
 
   // Coming back from the configure step: focus the title, not the void.
   useEffect(() => {
-    if (!source && returned) headingRef.current?.focus({ preventScroll: true });
-  }, [source, returned]);
+    if (!source && !imageApp && returned) headingRef.current?.focus({ preventScroll: true });
+  }, [source, imageApp, returned]);
+
+  if (imageApp) {
+    return (
+      <NewImageApp
+        servers={servers}
+        onBack={() => {
+          setReturned(true);
+          setImageApp(false);
+        }}
+      />
+    );
+  }
 
   if (source) {
     return (
@@ -1185,6 +1203,20 @@ export function NewProjectFlow({
             </Link>
           </p>
         ) : null}
+      </section>
+
+      <section aria-labelledby="image-choice-heading" className="mt-8 border-t pt-6">
+        <h2 id="image-choice-heading" className="text-title-2">
+          Or run a container image
+        </h2>
+        <p className="mt-1 text-muted-foreground">
+          No code to build? Run a ready-made image from Docker Hub, GitHub or another registry, such as nginx or an
+          image your own CI builds.
+        </p>
+        <Button variant="outline" className="mt-3 px-3" onClick={() => setImageApp(true)}>
+          <CubeIcon aria-hidden="true" />
+          Run a container image
+        </Button>
       </section>
     </div>
   );

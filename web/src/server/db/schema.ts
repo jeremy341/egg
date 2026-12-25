@@ -2234,3 +2234,52 @@ export const signupInvites = sqliteTable(
     index("signup_invites_email_created_idx").on(t.email, t.createdAt),
   ]
 );
+
+export const DATABASE_ENGINES = ["postgres", "redis"] as const;
+export type DatabaseEngine = (typeof DATABASE_ENGINES)[number];
+export const DATABASE_STATES = ["creating", "running", "stopped", "failed"] as const;
+
+/**
+ * A one-click database: one Postgres or Redis container that Egg runs as its own small Compose stack
+ * on a server that can run Docker Compose. Its data lives in a named Docker volume that Egg never
+ * removes without an explicit confirmation. The password is sealed like an environment variable and
+ * never returned. `projectId` is the app that receives the connection variable `envName` at deploy time.
+ */
+export const databases = sqliteTable(
+  "databases",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    serverId: text("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
+    /** The app that gets the connection variable. Null when no app is linked. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+    /** Lowercase letters, digits and hyphens. Used in the container, volume and folder names. */
+    name: text("name").notNull(),
+    engine: text("engine", { enum: DATABASE_ENGINES }).notNull(),
+    /** The image's major version, such as "17" for postgres:17-alpine. */
+    version: text("version").notNull(),
+    passwordEnc: text("password_enc").notNull(),
+    /** Published on 127.0.0.1 only, for apps that run directly on the server. */
+    hostPort: integer("host_port").notNull(),
+    /** The variable the linked app receives, such as DATABASE_URL. */
+    envName: text("env_name").notNull(),
+    /** Hour of the day (UTC) of the daily dump. Null means scheduled dumps are off. */
+    backupHour: integer("backup_hour"),
+    /** How many dumps are kept on the server. */
+    backupKeep: integer("backup_keep").notNull().default(7),
+    state: text("state", { enum: DATABASE_STATES }).notNull().default("creating"),
+    lastError: text("last_error"),
+    /** Set while the owner has stopped the database on purpose. Only Start runs it again. */
+    stoppedAt: ts("stopped_at"),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("databases_server_name_idx").on(t.serverId, t.name),
+    uniqueIndex("databases_server_port_idx").on(t.serverId, t.hostPort),
+    index("databases_project_idx").on(t.projectId),
+    index("databases_user_idx").on(t.userId),
+  ]
+);
+
+export type DatabaseRow = typeof databases.$inferSelect;

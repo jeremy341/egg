@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { upsertUser } from "@/server/auth/session";
 import { HttpError } from "@/server/http";
 import { createProject, enqueueDeployment, updateProject, type ProjectRow } from "@/server/projects";
+import { createRegistryCredential } from "@/server/registry";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 
@@ -102,8 +103,36 @@ describe("image apps: update and deploy", () => {
     await refused(updateProject(userId, p.id, { autoDeploy: true }));
   });
 
-  it("does not queue a deployment for an image app yet", async () => {
-    const p = await image("Queue Refused");
-    await refused(enqueueDeployment(p, { env: "production", source: "manual", branch: "main" }));
+  it("queues a production deployment, and refuses a preview", async () => {
+    const p = await image("Queue Ok");
+    const dep = await enqueueDeployment(p, { env: "production", source: "manual", branch: "main" });
+    expect(dep).toMatchObject({ env: "production", state: "queued", port: p.port });
+    await refused(enqueueDeployment(p, { env: "preview", source: "manual", branch: "main" }));
+  });
+
+  it("keeps the image's own port apart from the port published on the server", async () => {
+    const p = await image("Two Ports", { containerPort: 80, port: 8090 });
+    expect(p).toMatchObject({ port: 8090, listenPort: 8090, containerPort: 80 });
+  });
+});
+
+describe("image apps: registry logins", () => {
+  it("pulls with a login only when it is the owner's, for the image's own host", async () => {
+    const ghcr = await createRegistryCredential(userId, { host: "ghcr.io", username: "bot", password: "token-1" });
+    const p = await image("Private Image", { imageRef: "ghcr.io/acme/api:1.0.0", registryCredentialId: ghcr.id });
+    expect(p.registryCredentialId).toBe(ghcr.id);
+    // A login for another host would hand one registry's token to another.
+    await refused(image("Wrong Host", { imageRef: "docker.io/acme/api:1.0.0", registryCredentialId: ghcr.id }));
+    await refused(updateProject(userId, p.id, { imageRef: "registry.example.com/acme/api:2" }));
+    const moved = await updateProject(userId, p.id, { imageRef: "registry.example.com/acme/api:2", registryCredentialId: null });
+    expect(moved.registryCredentialId).toBeNull();
+    const other = (await upsertUser({ id: "image-stranger", name: "Stranger", email: null, slackId: null })).id;
+    const theirs = await createRegistryCredential(other, { host: "ghcr.io", username: "them", password: "token-2" });
+    await expect(image("Their Login", { imageRef: "ghcr.io/acme/api:1.0.0", registryCredentialId: theirs.id })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("refuses a login on a source app", async () => {
+    const login = await createRegistryCredential(userId, { host: "quay.io", username: "bot", password: "token-3" });
+    await refused(createProject(userId, { ...base, serverId, name: "Source Login", port: 3803, registryCredentialId: login.id }));
   });
 });

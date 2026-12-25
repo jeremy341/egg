@@ -550,6 +550,60 @@ export type RegistryCredential = {
   updatedAt: string;
 };
 
+export type DatabaseEngine = "postgres" | "redis";
+
+/** A one-click database. Its password is never returned. */
+export type Database = {
+  id: string;
+  name: string;
+  engine: DatabaseEngine;
+  version: string;
+  image: string;
+  serverId: string;
+  serverAddress: string;
+  projectId: string | null;
+  projectName: string | null;
+  projectSlug: string | null;
+  envName: string;
+  hostPort: number;
+  state: "creating" | "running" | "stopped" | "failed";
+  lastError: string | null;
+  stoppedAt: string | null;
+  backupHour: number | null;
+  backupKeep: number;
+  container: string;
+  volume: string;
+  folder: string;
+  shellCommand: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CreateDatabaseInput = {
+  serverId: string;
+  engine: DatabaseEngine;
+  name?: string;
+  version?: string;
+  projectId?: string | null;
+  envName?: string;
+  hostPort?: number;
+  backupHour?: number | null;
+  backupKeep?: number;
+};
+
+export type UpdateDatabaseInput = {
+  projectId?: string | null;
+  envName?: string;
+  backupHour?: number | null;
+  backupKeep?: number;
+};
+
+export type DatabaseBackups = {
+  containerState: string;
+  last: { at: string; result: "ok" | "failed" | "skipped"; message: string } | null;
+  backups: { file: string; sizeBytes: number; createdAt: string }[];
+};
+
 export type SecurityFinding = {
   id: string;
   kind: "plaintext_secret" | "public_exposure" | "cache_privacy" | "mutable_image_tag";
@@ -576,11 +630,19 @@ export type ScoreProjectImportInput = {
 export type CreateProjectInput = {
   serverId: string;
   name: string;
+  /** Leave empty for an image app, which has no repository. */
   repoUrl: string;
-  runtime: Runtime;
+  /** Required for source projects; an image app may leave it out. */
+  runtime?: Runtime;
   port?: number;
   workloadKind?: "web" | "worker";
-  deploymentMode?: "native" | "dockerfile" | "compose";
+  deploymentMode?: "native" | "dockerfile" | "compose" | "image";
+  /** Image apps only: the image to run, such as nginx:1.27 or ghcr.io/owner/app:1.2.0. */
+  imageRef?: string;
+  /** Image apps only: when Docker pulls the image. */
+  pullPolicy?: "auto" | "always" | "cached";
+  /** Image apps only: your registry login for a private image. */
+  registryCredentialId?: string | null;
   dockerfilePath?: string | null;
   composeFilePath?: string | null;
   composeService?: string | null;
@@ -1541,6 +1603,55 @@ export class Egg {
   /** Remove a project's stored credential for one registry host. Needs `deployments:write`. */
   deleteProjectRegistryCredential(projectId: string, registry: string): Promise<{ deleted: boolean; registry: string }> {
     return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
+  }
+
+  /** Your one-click databases, optionally only those linked to one app. Needs `projects:read`. */
+  listDatabases(query: { projectId?: string } = {}): Promise<{ databases: Database[] }> {
+    return this.request("GET", "/databases", query);
+  }
+
+  getDatabase(databaseId: string): Promise<{ database: Database }> {
+    return this.request("GET", `/databases/${seg(databaseId)}`);
+  }
+
+  /** Create and start a Postgres or Redis database on a server that can run Docker Compose. Needs `projects:write`. */
+  createDatabase(input: CreateDatabaseInput): Promise<{ database: Database }> {
+    return this.request("POST", "/databases", {}, input);
+  }
+
+  /** Link or unlink an app, rename its variable, or change the dump schedule. Applies at the app's next deploy. */
+  updateDatabase(databaseId: string, input: UpdateDatabaseInput): Promise<{ database: Database }> {
+    return this.request("PATCH", `/databases/${seg(databaseId)}`, {}, input);
+  }
+
+  startDatabase(databaseId: string): Promise<{ database: Database }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/start`);
+  }
+
+  stopDatabase(databaseId: string): Promise<{ database: Database }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/stop`);
+  }
+
+  listDatabaseBackups(databaseId: string): Promise<DatabaseBackups> {
+    return this.request("GET", `/databases/${seg(databaseId)}/backups`);
+  }
+
+  /** Dump the database now. Returns the new dump's file name. */
+  backupDatabase(databaseId: string): Promise<{ file: string }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/backups`);
+  }
+
+  /** Replace the data with a dump. The current data is dumped first. `confirmName` must match the database name. */
+  restoreDatabase(databaseId: string, input: { file: string; confirmName: string }): Promise<{ restored: string; safetyDump: string | null }> {
+    return this.request("POST", `/databases/${seg(databaseId)}/restore`, {}, input);
+  }
+
+  /** Delete a database. The data volume and dumps are kept unless `deleteData` is true. */
+  deleteDatabase(
+    databaseId: string,
+    input: { confirmName: string; deleteData?: boolean }
+  ): Promise<{ deleted: boolean; dataDeleted: boolean; keptVolume: string | null; message: string }> {
+    return this.request("DELETE", `/databases/${seg(databaseId)}`, {}, input);
   }
 
   /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. `confirmName` must be the project name exactly. Needs `deployments:write`. */

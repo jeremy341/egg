@@ -53,7 +53,7 @@ export const runners = {
   async deployImageSet(nest, [id, image], flags, out, deps, _fail, kit) {
     const data = await nest.updateDeploymentImage(id, { imageRef: image });
     return kit.printData(data, flags, deps, out, (visible) =>
-      `Saved the image for ${kit.clean(visible.project.slug)}. Egg cannot deploy prebuilt images yet, so nothing was queued.\n`);
+      `Saved the image for ${kit.clean(visible.project.slug)}. Nothing was queued; redeploy to run it.\n`);
   },
 
   async deployHistory(nest, [id], flags, out, deps, _fail, kit) {

@@ -32,6 +32,8 @@ import { AppPowerCard } from "@/components/app-power-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { AccessProtectionCard } from "@/components/access-protection-card";
 import { DbBackupCard } from "@/components/db-backup-card";
+import { ProjectDatabasesCard } from "@/components/project-databases-card";
+import { ImageSourceCard } from "@/components/image-source-card";
 import { ScorePreviewCard } from "@/components/score-preview-card";
 import { SecurityChecksCard } from "@/components/security-checks-card";
 import { AlertRulesCard } from "@/components/alert-rules-card";
@@ -376,6 +378,7 @@ export function ProjectSettings({
 
         <div className="min-w-0 space-y-10">
           <Section id="section-build" title="Build">
+          {project.deploymentMode === "image" ? <ImageSourceCard project={project} /> : null}
           <Card
             id="run-heading"
             title="Build and Run"
@@ -695,6 +698,7 @@ export function ProjectSettings({
               <p className="mt-4 text-muted-foreground">No variables yet.</p>
             )}
           </Card>
+          <ProjectDatabasesCard projectId={project.id} />
           </Section>
 
           <Section id="section-automation" title="Automation">

@@ -54,7 +54,7 @@ export function HostingOptions({ prefix, workloadKind, deploymentMode, capabilit
           <option value="native" disabled={capabilities?.deploymentModes.native === false}>Directly on your server (usual)</option>
           <option value="dockerfile" disabled={!capabilities?.deploymentModes.dockerfile}>Dockerfile{!capabilities?.deploymentModes.dockerfile ? " · unavailable" : ""}</option>
           <option value="compose" disabled={!capabilities?.deploymentModes.compose}>Docker Compose{!capabilities?.deploymentModes.compose ? " · unavailable" : ""}</option>
-          {deploymentMode === "image" && <option value="image" disabled>Prebuilt image · set with the API</option>}
+          {deploymentMode === "image" && <option value="image" disabled>Container image from a registry</option>}
         </NativeSelect>
       </div>
       <div className="space-y-2 text-label text-muted-foreground sm:col-span-2">

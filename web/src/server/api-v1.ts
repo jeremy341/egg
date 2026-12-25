@@ -70,6 +70,7 @@ import { INSTANCE_FLAG_ENDPOINTS } from "@/server/api-v1-instance-flags";
 import { CRASH_EVENT_ENDPOINTS } from "@/server/api-v1-crash-events";
 import { INSTANCE_STATUS_ENDPOINTS } from "@/server/api-v1-instance-status";
 import { REGISTRY_CREDENTIAL_ENDPOINTS } from "@/server/api-v1-registry-credentials";
+import { DATABASE_ENDPOINTS } from "@/server/api-v1-databases";
 import { CONFIG_SECURITY_ENDPOINTS } from "@/server/api-v1-config-security";
 import { ALERT_RULE_ENDPOINTS } from "@/server/api-v1-alert-rules";
 import { NOTIFICATION_DESTINATION_ENDPOINTS } from "@/server/api-v1-notification-destinations";
@@ -529,6 +530,7 @@ export const ENDPOINTS: Endpoint[] = [
   ...DEPLOY_ARCHIVE_ENDPOINTS,
   ...CRASH_EVENT_ENDPOINTS,
   ...INSTANCE_STATUS_ENDPOINTS,
+  ...DATABASE_ENDPOINTS,
 ];
 
 export function endpointById(id: string): Endpoint | undefined {

@@ -20,6 +20,9 @@ export const POST = handle<Ctx>(async (_req, { params }) => {
   let databaseUrl: string;
   try { databaseUrl = open(row.valueEnc, `env:${id}:${row.key}:${row.target}`); }
   catch { throw new HttpError(400, "The database connection setting cannot be decrypted. Re-save it and try again.", "database_unavailable"); }
-  const backup = await runDatabaseBackup({ projectId: id, databaseUrl });
+  const backup = await runDatabaseBackup({ projectId: id, databaseUrl }).catch((err: unknown) => {
+    // pg_dump's and the storage's own words, which never hold the password or the storage keys.
+    throw err instanceof HttpError ? err : new HttpError(502, err instanceof Error ? err.message : "The backup failed.", "backup_failed");
+  });
   return ok({ backup }, 201);
 });

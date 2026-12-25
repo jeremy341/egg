@@ -515,6 +515,14 @@ const SSH_IDS = [
   "test_notification_channel",
   "update_deployment_resources",
   "update_job",
+  "backup_database",
+  "create_database",
+  "delete_database",
+  "list_database_backups",
+  "restore_database",
+  "start_database",
+  "stop_database",
+  "update_database",
 ];
 
 describe("the endpoint list", () => {

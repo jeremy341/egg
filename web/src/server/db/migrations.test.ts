@@ -132,6 +132,46 @@ describe("database migrations", () => {
     expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   }, 90_000);
 
+  it("adds the databases table to a database at the previous schema", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "egg-databases-migration-"));
+    dirs.push(dir);
+    const migrations = path.join(dir, "drizzle");
+    cpSync(path.join(process.cwd(), "drizzle"), migrations, { recursive: true });
+    const journalFile = path.join(migrations, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalFile, "utf8"));
+    const latest = journal.entries.find((entry: { tag: string }) => entry.tag === "0090_databases");
+    expect(latest).toBeDefined();
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < latest.idx);
+    writeFileSync(journalFile, JSON.stringify(journal));
+    const client = createClient({ url: `file:${path.join(dir, "test.db").replace(/\\/g, "/")}` });
+    clients.push(client);
+    await client.execute("PRAGMA foreign_keys=ON");
+    await migrateDatabase(client, migrations);
+    expect((await client.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'databases'")).rows).toEqual([]);
+    await client.execute("INSERT INTO users (id, hack_club_id, name, created_at) VALUES ('u', 'hc', 'User', 1)");
+    await client.execute("INSERT INTO servers (id, user_id, nest_username, host, public_key, private_key_enc, key_fingerprint, created_at) VALUES ('s', 'u', 'user', 'host', 'pub', 'private', 'fingerprint', 1)");
+    await client.execute("INSERT INTO projects (id, user_id, server_id, slug, name, repo_url, runtime, port, created_at, updated_at) VALUES ('p', 'u', 's', 'app', 'App', 'https://github.com/a/b', 'node', 3000, 1, 1)");
+
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    const insert = (id: string, name: string, port: number) => client.execute({
+      sql: "INSERT INTO databases (id, user_id, server_id, project_id, name, engine, version, password_enc, host_port, env_name, created_at, updated_at) VALUES (?, 'u', 's', 'p', ?, 'postgres', '17', 'sealed', ?, 'DATABASE_URL', 1, 1)",
+      args: [id, name, port],
+    });
+    await insert("d1", "main", 15432);
+    expect((await client.execute("SELECT state, backup_keep, backup_hour, stopped_at FROM databases WHERE id = 'd1'")).rows[0]).toMatchObject({
+      state: "creating", backup_keep: 7, backup_hour: null, stopped_at: null,
+    });
+    // One name and one loopback port per server.
+    await expect(insert("d2", "main", 15433)).rejects.toThrow(/UNIQUE/);
+    await expect(insert("d3", "other", 15432)).rejects.toThrow(/UNIQUE/);
+    // Deleting the app unlinks the database; the row, and so the record of its volume, stays.
+    await client.execute("DELETE FROM projects WHERE id = 'p'");
+    expect((await client.execute("SELECT project_id FROM databases WHERE id = 'd1'")).rows[0]).toMatchObject({ project_id: null });
+    // Running it again changes nothing.
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+  }, 90_000);
+
   it("adds the passkey tables to a database at the previous schema without touching its accounts", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "egg-passkey-migration-"));
     dirs.push(dir);

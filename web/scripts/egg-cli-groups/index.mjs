@@ -20,5 +20,6 @@ import * as sshIdentity from "./ssh-identity.mjs";
 import * as meta from "./meta.mjs";
 import * as eggOnlyGaps from "./egg-only-gaps.mjs";
 import * as completion from "./completion.mjs";
+import * as databases from "./databases.mjs";
 
-export const GROUPS = [projects, deployCore, deployReleases, deployConfig, bindingsEnv, jobs, servicesCompose, podsConsole, githubGit, domainsStatus, alertsNotify, observeEvents, useClaudeApi, orgs, projectRegistry, accounts, membersInvites, sshIdentity, meta, eggOnlyGaps, completion];
+export const GROUPS = [projects, deployCore, deployReleases, deployConfig, bindingsEnv, jobs, servicesCompose, podsConsole, githubGit, domainsStatus, alertsNotify, observeEvents, useClaudeApi, orgs, projectRegistry, accounts, membersInvites, sshIdentity, meta, eggOnlyGaps, completion, databases];

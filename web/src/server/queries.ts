@@ -42,6 +42,10 @@ export type ProjectView = {
   composeFilePath: string | null;
   composeService: string | null;
   prebuiltImage: string | null;
+  /** Image apps only: the image, when Docker pulls it, and the registry login that pulls it. */
+  imageRef: string | null;
+  pullPolicy: "auto" | "always" | "cached";
+  registryCredentialId: string | null;
   containerPort: number | null;
   /** Build stage to end the image at, or null for the last stage; used only in dockerfile mode. */
   dockerTargetStage: string | null;
@@ -217,6 +221,9 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       composeFilePath: p.composeFilePath,
       composeService: p.composeService,
       prebuiltImage: p.prebuiltImage,
+      imageRef: p.imageRef,
+      pullPolicy: p.pullPolicy,
+      registryCredentialId: p.registryCredentialId,
       containerPort: p.containerPort,
       dockerTargetStage: p.dockerTargetStage,
       watchPathsInclude: parseWatchPaths(p.watchPathsInclude),

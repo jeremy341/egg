@@ -140,6 +140,26 @@ export function checkImageRef(raw: string | null | undefined): string {
   return raw.trim();
 }
 
+/**
+ * The registry login an image app may pull with: one of the owner's own logins, for the image's own
+ * host, so a token for one registry is never sent to another. Returns the login's id.
+ */
+export async function imageLoginFor(userId: string, credentialId: string, imageRef: string): Promise<string> {
+  const parsed = parseImageRef(imageRef);
+  if (!parsed.ok) throw new HttpError(400, parsed.reason, "validation");
+  const db = await getDb();
+  const login = await db
+    .select({ id: schema.registryCredentials.id, host: schema.registryCredentials.host })
+    .from(schema.registryCredentials)
+    .where(and(eq(schema.registryCredentials.id, credentialId), eq(schema.registryCredentials.userId, userId)))
+    .get();
+  if (!login) throw notFound("Registry login not found");
+  if (login.host !== parsed.ref.host) {
+    throw new HttpError(400, `That login is for ${login.host}, but the image is on ${parsed.ref.host}.`, "validation");
+  }
+  return login.id;
+}
+
 const port = z
   .number()
   .int()
@@ -188,6 +208,8 @@ const projectInputShape = z.object({
   imageRef: z.string().trim().max(IMAGE_REF_MAX).nullable().optional(),
   /** Image mode only: when Docker pulls the image. Defaults to "auto". */
   pullPolicy: z.enum(PULL_POLICIES).optional(),
+  /** Image mode only: the owner's registry login for a private image, for the image's own host. Null for a public image. */
+  registryCredentialId: z.string().trim().min(1).max(64).nullable().optional(),
   /** Run this registry image directly; only used in Compose mode. */
   prebuiltImage: dockerReference.optional(),
   /** Dockerfile path relative to the repository root; used only in "dockerfile" mode. */
@@ -392,8 +414,9 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
   const sourceProvider = prebuilt ? "generic" : input.sourceProvider;
   if (!isImage && !prebuilt && !repoUrl) throw new HttpError(400, "Enter the repository URL.", "validation");
   if (!isImage && !prebuilt && !input.runtime) throw new HttpError(400, "Choose a runtime.", "validation");
-  if (!isImage && (input.imageRef != null || input.pullPolicy !== undefined)) throw new HttpError(400, "Image settings apply only to image apps.", "validation");
+  if (!isImage && (input.imageRef != null || input.pullPolicy !== undefined || input.registryCredentialId != null)) throw new HttpError(400, "Image settings apply only to image apps.", "validation");
   const imageRef = isImage ? checkImageRef(input.imageRef) : null;
+  const registryCredentialId = imageRef && input.registryCredentialId ? await imageLoginFor(userId, input.registryCredentialId, imageRef) : null;
   if (input.port !== undefined && input.listenPort !== undefined && input.port !== input.listenPort) throw new HttpError(400, "Port and listenPort must agree.", "validation");
   const selectedPort = input.listenPort !== undefined ? input.listenPort : (input.port ?? (isImage ? IMAGE_DEFAULT_PORT : undefined));
   if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage && !prebuilt) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
@@ -495,6 +518,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
       deployStrategy: input.deployStrategy,
       imageRef,
       pullPolicy: input.pullPolicy ?? "auto",
+      registryCredentialId,
       // Container settings only mean something in Docker modes; native projects
       // store none, so switching modes never leaves stale file paths behind.
       dockerfilePath: input.deploymentMode === "dockerfile" ? input.dockerfilePath ?? null : null,
@@ -509,7 +533,8 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
           : input.composeService ?? null
         : null,
       prebuiltImage,
-      containerPort: isImage ? (selectedPort ?? null) : input.deploymentMode === "native" ? null : input.containerPort ?? null,
+      // An image app's own port can differ from the port Egg publishes on the server (nginx listens on 80).
+      containerPort: isImage ? (input.containerPort ?? selectedPort ?? null) : input.deploymentMode === "native" ? null : input.containerPort ?? null,
       dockerTargetStage: input.deploymentMode === "dockerfile" ? input.dockerTargetStage ?? null : null,
       buildArgs: input.deploymentMode === "dockerfile" ? sealBuildArgs(input.buildArgs ?? null, id) : null,
       watchPathsInclude: JSON.stringify(input.watchPathsInclude ?? []),
@@ -573,6 +598,13 @@ async function assertPortFree(tx: Tx, serverId: string, port: number, message: s
     .from(schema.projects)
     .where(and(eq(schema.projects.serverId, serverId), eq(schema.projects.listenPort, port)));
   if (taken.some((p) => p.id !== exceptId)) throw new HttpError(409, message, "conflict");
+  // A one-click database holds its loopback port on the server too.
+  const database = await tx
+    .select({ name: schema.databases.name })
+    .from(schema.databases)
+    .where(and(eq(schema.databases.serverId, serverId), eq(schema.databases.hostPort, port)))
+    .get();
+  if (database) throw new HttpError(409, `Port ${port} is used by the database ${database.name} on this server.`, "conflict");
 }
 
 export async function updateProject(userId: string, projectId: string, raw: unknown) {
@@ -611,9 +643,12 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
   const isImage = selectedMode === "image";
   if (isImage) {
     if (input.autoDeploy) throw new HttpError(400, "Image apps deploy when you ask. There is no push to watch.", "validation");
-    if (input.imageRef !== undefined) checkImageRef(input.imageRef);
-    else if (!project.imageRef) throw new HttpError(400, "An image app needs an image reference, such as nginx:1.27.", "validation");
-  } else if (input.imageRef != null || input.pullPolicy !== undefined) {
+    const nextRef = input.imageRef !== undefined ? checkImageRef(input.imageRef) : project.imageRef;
+    if (!nextRef) throw new HttpError(400, "An image app needs an image reference, such as nginx:1.27.", "validation");
+    // A changed image keeps its login only while the login is still for the image's host.
+    const nextLogin = input.registryCredentialId !== undefined ? input.registryCredentialId : project.registryCredentialId;
+    if (nextLogin && (input.registryCredentialId !== undefined || input.imageRef !== undefined)) await imageLoginFor(userId, nextLogin, nextRef);
+  } else if (input.imageRef != null || input.pullPolicy !== undefined || input.registryCredentialId != null) {
     throw new HttpError(400, "Image settings apply only to image apps.", "validation");
   }
   if (selectedPort != null && selectedPort < SOURCE_MIN_PORT && !isImage && !hasPrebuiltImage) throw new HttpError(400, "Ports below 1024 need a container image. Choose 1024 or higher.", "validation");
@@ -1217,12 +1252,9 @@ export async function enqueueDeployment(
   // networks and named volumes are keyed by project name, so a preview would
   // overwrite the live stack. Refuse when the deployment is queued, not after
   // the build has run. Production and rollbacks are unaffected.
-  // Image apps: the deploy step that pulls and runs a prebuilt image is not built yet, so nothing is queued.
-  if (project.deploymentMode === "image") {
-    throw new HttpError(400, "Deploying a prebuilt image is not available yet. The image settings are saved; the deploy step is still to come.", "validation");
-  }
-  if (jobType === "deploy" && input.env === "preview" && project.deploymentMode === "compose") {
-    throw new HttpError(400, "Pull request previews are not available for Compose projects. Deploy the branch to production instead.", "validation");
+  // An image app has no pull requests, and its release shares the Compose path, which has no previews yet.
+  if (jobType === "deploy" && input.env === "preview" && (project.deploymentMode === "compose" || project.deploymentMode === "image")) {
+    throw new HttpError(400, "Pull request previews are not available for Compose projects or image apps. Deploy to production instead.", "validation");
   }
   const db = await getDb();
   const id = newId();
@@ -1281,7 +1313,8 @@ export async function deployBranch(
   branchName?: string
 ) {
   const project = await getDevelopableProject(userId, projectId);
-  const b = branchName ?? project.productionBranch;
+  // An image app has no branches: whatever is named, it deploys its image to production.
+  const b = project.deploymentMode === "image" ? project.productionBranch : branchName ?? project.productionBranch;
   return enqueueDeployment(project, {
     env: b === project.productionBranch ? "production" : "preview",
     source: "manual",

@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
+import { runScheduledDatabaseBackups } from "@/server/db-backup";
 import { HEALTH_TICK_MS, runHealthPass, runMonitorPass } from "@/server/monitor";
 import { runStatusProbes } from "@/server/nest-status";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
@@ -372,7 +373,11 @@ export function startWorker(options: {
   const scheduleBackup = () => {
     if (backingUp || stopped) return;
     backingUp = true;
-    activeBackup = withMaintenanceLease("backup-schedule", () => runScheduledBackupIfDue(), 60_000, backupMs)
+    activeBackup = withMaintenanceLease("backup-schedule", async () => {
+      const run = await runScheduledBackupIfDue();
+      // Apps' own Postgres databases are copied on the same schedule, to the same storage.
+      if (run) await runScheduledDatabaseBackups();
+    }, 60_000, backupMs)
       .then(() => {})
       .catch((err) => {
         if (options.onError) {

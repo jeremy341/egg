@@ -12,6 +12,7 @@ import {
   TerminalWindowIcon,
   CubeFocusIcon,
   CodeIcon,
+  DatabaseIcon,
   GlobeSimpleIcon,
   UsersThreeIcon,
   HardDrivesIcon,
@@ -101,6 +102,12 @@ const TEAM_ITEMS: NavItem[] = [
     active: (p) => p.startsWith("/domains"),
   },
   {
+    href: "/databases",
+    label: "Databases",
+    icon: DatabaseIcon,
+    active: (p) => p.startsWith("/databases"),
+  },
+  {
     href: "/organizations",
     label: "Organizations",
     icon: UsersThreeIcon,
@@ -146,6 +153,7 @@ const TEAM_TITLES: Record<string, string> = {
   "/logs": "Logs",
   "/resources": "Resources",
   "/domains": "Domains",
+  "/databases": "Databases",
   "/organizations": "Organizations",
   "/activity": "Activity",
   "/container": "Container",

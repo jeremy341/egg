@@ -52,12 +52,16 @@ import { probeSession, type NestProbe } from "@/server/ssh/probe";
 import { buildCpuRange, reportedCpus, reportedMemoryMb } from "@/lib/build-memory";
 import { providerClientForUser, publicProviderClient } from "@/server/providers/connections";
 import { buildProviderSource } from "@/server/providers/source";
-import { registryCredentialsForDeploy, registryDockerConfigJson } from "@/server/registry-credentials";
+import { registryAuthKey, registryCredentialsForDeploy, registryDockerConfigJson } from "@/server/registry-credentials";
+import { registryLoginFor } from "@/server/registry";
+import { linkedDatabaseEnv } from "@/server/databases";
 import { resourceLimitsFor } from "@/server/project-limits";
 import {
   buildPrebuiltComposeArtifact,
+  deploysThroughCompose,
   PREBUILT_COMPOSE_FILE_PATH,
   PREBUILT_COMPOSE_SERVICE,
+  registryImageOf,
 } from "@/server/deploy/prebuilt-compose";
 
 export class DeployError extends Error {}
@@ -608,6 +612,20 @@ function throwIfCanceled(signal: AbortSignal) {
   if (signal.aborted) throw new DeployError("The deployment was canceled.");
 }
 
+/** Pull logins for a Compose release: the project's own credentials, plus the registry login an image app pulls with. */
+async function pullCredentialsFor(project: Project) {
+  const own = await registryCredentialsForDeploy(project.id);
+  if (project.deploymentMode !== "image" || !project.registryCredentialId) return own;
+  let login: Awaited<ReturnType<typeof registryLoginFor>>;
+  try {
+    login = await registryLoginFor(project.userId, project.registryCredentialId);
+  } catch {
+    throw new DeployError("The registry login this app pulls with is gone or cannot be read. Choose another login in the app's settings.");
+  }
+  const key = registryAuthKey(login.host);
+  return [...own.filter((c) => registryAuthKey(c.registry) !== key), { registry: login.host, username: login.username, secret: login.password }];
+}
+
 /** Build the project and release it. */
 export async function runDeployJob(
   deploymentId: string,
@@ -633,7 +651,10 @@ export async function runDeployJob(
   let previousUnitFile: string | null = null;
   let nextProductionUnitFile: string | null = null;
   // A GitHub build: the release is uploaded by the project's workflow, and nothing is cloned or built here.
-  const prebuiltImage = project.deploymentMode === "compose" ? project.prebuiltImage : null;
+  // An image app, or a Compose project with a prebuilt image: nothing is built, a generated Compose file runs the image.
+  const prebuiltImage = registryImageOf(project);
+  const composeFilePath = prebuiltImage ? project.composeFilePath || PREBUILT_COMPOSE_FILE_PATH : project.composeFilePath ?? "";
+  const composeService = prebuiltImage ? project.composeService || PREBUILT_COMPOSE_SERVICE : project.composeService ?? "";
   const githubBuild = !prebuiltImage && project.buildLocation === "github";
   let ownsUpload = false;
 
@@ -642,7 +663,8 @@ export async function runDeployJob(
     // The mode at deploy time: docker builds its image on the target, inside the same capped scope as a native build.
     const dockerMode = project.deploymentMode !== "native";
     if (dockerMode && githubBuild) throw new DeployError("Container projects build their image on your server. GitHub build settings are for native projects.");
-    if (dockerMode && project.deploymentMode === "compose" && dep.env === "preview") throw new DeployError("PR previews are not available for Compose projects yet. Deploy the branch to production instead.");
+    if (dockerMode && deploysThroughCompose(project) && dep.env === "preview") throw new DeployError("PR previews are not available for Compose projects or image apps yet. Deploy to production instead.");
+    if (project.deploymentMode === "image" && !prebuiltImage) throw new DeployError("This image app has no image set. Choose one in the app's settings.");
     if (dep.triggeredBy && dep.triggeredBy !== project.userId) {
       throw new DeployError("The deployment actor no longer has permission to deploy this project.");
     }
@@ -654,6 +676,11 @@ export async function runDeployJob(
     );
 
     const env = await envForDeployment(project.id, dep.env);
+    // A linked one-click database hands production its connection variable, and a container app its network.
+    // Previews never get it: a pull request must not reach production data.
+    const linked = dep.env === "production" ? await linkedDatabaseEnv(project) : { env: {}, networks: [], notes: [] };
+    for (const note of linked.notes) log.info(note);
+    Object.assign(env, linked.env);
     const token =
       !githubBuild && !prebuiltImage && project.installationId && deps.installationToken
         ? await deps.installationToken(project.installationId)
@@ -671,9 +698,10 @@ export async function runDeployJob(
       ? await buildPrebuiltComposeArtifact({
           deploymentId,
           image: prebuiltImage,
-          composeFilePath: project.composeFilePath || PREBUILT_COMPOSE_FILE_PATH,
-          composeService: project.composeService || PREBUILT_COMPOSE_SERVICE,
+          composeFilePath,
+          composeService,
           containerPort: project.containerPort,
+          pullPolicy: project.pullPolicy,
           log: log.log,
         })
       : githubBuild
@@ -794,11 +822,11 @@ export async function runDeployJob(
     const dockerImage = remote.dockerImageTag(project.slug, dep.releaseId, dep.env === "preview", scope);
     const composeProject = remote.dockerComposeProjectName(project.slug, scope);
     const composePaths = composeConfigFiles(home, project.slug, dep.releaseId);
-    const composeMode = project.deploymentMode === "compose";
+    const composeMode = deploysThroughCompose(project);
     const deploymentPortMappings = portMappingsFor(project, dep);
     // Registry credentials for the prebuilt Compose images. With none stored the
     // pull runs unauthenticated, exactly as it did before they existed.
-    const registryAuth = composeMode ? await registryCredentialsForDeploy(project.id) : [];
+    const registryAuth = composeMode ? await pullCredentialsFor(project) : [];
     const registryAuthDir = `${releaseDir(home, project.slug, dep.releaseId)}/.egg-registry-auth`;
     // The registry config embeds the pull secrets; mask them like every other
     // secret in case anything ever echoes the prepare script or pull output.
@@ -925,7 +953,7 @@ export async function runDeployJob(
               label: "Reading the Compose file",
               script:
                 remote.dockerComposeConfigScript({
-                  composeFile: `${releaseDir(home, project.slug, dep.releaseId)}/${project.composeFilePath}`,
+                  composeFile: `${releaseDir(home, project.slug, dep.releaseId)}/${composeFilePath}`,
                   canonical: composePaths.canonical,
                   json: composePaths.json,
                   project: composeProject,
@@ -942,12 +970,11 @@ export async function runDeployJob(
               jsonPath: composePaths.json,
               steps: (json: unknown) => {
                 resolvedCompose = json;
-                const serviceName = project.composeService || PREBUILT_COMPOSE_SERVICE;
                 const validationInput = prebuiltImage
-                  ? withoutMainComposeRestart(json, serviceName)
+                  ? withoutMainComposeRestart(json, composeService)
                   : json;
                 const parsed = validateResolvedCompose(validationInput, {
-                  service: project.composeService ?? "",
+                  service: composeService,
                   containerPort: project.containerPort ?? null,
                   project: composeProject,
                 });
@@ -955,16 +982,19 @@ export async function runDeployJob(
                   throw new ContainerBuildError(`The Compose file is not one Egg can deploy: ${parsed.errors.slice(0, 3).join(" ")}`);
                 }
                 composeAux = parsed.aux;
-                composeVolumes = composeMainVolumes(json, project.composeService ?? "", composeProject);
-                const mainImage = composeMainImage(json, project.composeService ?? "");
+                composeVolumes = composeMainVolumes(json, composeService, composeProject);
+                const mainImage = composeMainImage(json, composeService);
                 if (!mainImage) {
-                  throw new ContainerBuildError(`The main Compose service ${project.composeService ?? ""} has no image Docker could resolve.`);
+                  throw new ContainerBuildError(`The main Compose service ${composeService} has no image Docker could resolve.`);
                 }
                 return [
-                  {
-                    label: "Pulling the Compose images",
-                    command: `${registryAuth.length > 0 ? `DOCKER_CONFIG=${shellQuote(registryAuthDir)} ` : ""}docker compose -f ${shellQuote(composePaths.canonical)} -p ${shellQuote(composeProject)} pull`,
-                  },
+                  // An image app set to "Use cached" never pulls: the image must already be on the server.
+                  ...(project.deploymentMode === "image" && project.pullPolicy === "cached"
+                    ? []
+                    : [{
+                        label: "Pulling the Compose images",
+                        command: `${registryAuth.length > 0 ? `DOCKER_CONFIG=${shellQuote(registryAuthDir)} ` : ""}docker compose -f ${shellQuote(composePaths.canonical)} -p ${shellQuote(composeProject)} pull`,
+                      }]),
                   // Compose only pulls; no image with Egg's release tag exists. Tag the
                   // validated image inside the same capped scope so create, prune and
                   // rollback keep using the same release-tag contract as Dockerfile mode.
@@ -989,7 +1019,7 @@ export async function runDeployJob(
     // From here a failure, or a cancel, would leave the folder behind, so the catch block removes it.
     releaseBuilt = true;
     if (prebuiltImage) {
-      const safeCompose = withoutMainComposeRestart(resolvedCompose, project.composeService || PREBUILT_COMPOSE_SERVICE);
+      const safeCompose = withoutMainComposeRestart(resolvedCompose, composeService);
       await session.writeFile(composePaths.json, `${JSON.stringify(safeCompose)}\n`, "644", { signal });
     }
     throwIfCanceled(signal);
@@ -1075,6 +1105,7 @@ export async function runDeployJob(
             candidate: `${dockerContainer}-next`,
             create: dockerCreateFor(dep.releaseId, envFileOf(home, project.slug, dep.releaseId)),
             release: { home, slug: project.slug, releaseId: dep.releaseId },
+            networks: linked.networks,
           })
         );
       } else {
@@ -1145,6 +1176,7 @@ export async function runDeployJob(
                 // The previous release's image and variables file are kept with its folder.
                 create: dockerCreateFor(previous.releaseId, envFileOf(home, project.slug, previous.releaseId)),
                 release: { home, slug: project.slug, releaseId: previous.releaseId },
+                networks: linked.networks,
               })
             : (dockerMode ? removeContainer(dockerContainer) : "") + remote.activateProduction({
                 home,
@@ -1281,7 +1313,9 @@ export async function runRollbackJob(
     // A failure below (docker, the app's journal lines, a restored unit) can echo the project's
     // environment values into the stored log and the raw console error: register them with the
     // logger, exactly like the deploy path does, so log.mask actually masks them.
-    log.setSecrets([...Object.values(await envForDeployment(project.id, dep.env))]);
+    // A rollback re-creates a container from an older release; it joins the networks of the app's databases now.
+    const linked = await linkedDatabaseEnv(project);
+    log.setSecrets([...Object.values(await envForDeployment(project.id, dep.env)), ...Object.values(linked.env)]);
     if (dep.triggeredBy && dep.triggeredBy !== project.userId) {
       throw new DeployError("The deployment actor no longer has permission to deploy this project.");
     }
@@ -1317,21 +1351,22 @@ export async function runRollbackJob(
     if (!(await beginActivation(deploymentId))) throw new DeployError("The rollback was canceled before activation.");
     activationBegun = true;
     // A Compose release's aux services, network and named volumes come from its stored resolved form.
+    const composeService = registryImageOf(project) ? project.composeService || PREBUILT_COMPOSE_SERVICE : project.composeService ?? "";
     const composeRelease = async (releaseId: string) => {
-      if (project.deploymentMode !== "compose") return { aux: [] as string[], extras: {} };
+      if (!deploysThroughCompose(project)) return { aux: [] as string[], extras: {} };
       const read = await session!.exec(`cat ${shellQuote(composeConfigFiles(home, project.slug, releaseId).json)}`, { signal });
       if (read.code !== 0) throw new DeployError("The Compose form of that release is no longer on your server. Deploy the branch again instead.");
       try {
         const json: unknown = JSON.parse(read.stdout);
         const parsed = validateResolvedCompose(json, {
-          service: project.composeService ?? "",
+          service: composeService,
           containerPort: project.containerPort ?? null,
           project: composeProject,
         });
         if (parsed.errors.length === 0) {
           return {
             aux: parsed.aux,
-            extras: { network: `${composeProject}_default`, volumes: composeMainVolumes(json, project.composeService ?? "", composeProject) },
+            extras: { network: `${composeProject}_default`, volumes: composeMainVolumes(json, composeService, composeProject) },
           };
         }
       } catch {
@@ -1360,6 +1395,7 @@ export async function runRollbackJob(
           container,
           candidate: `${container}-back`,
           release: { home, slug: project.slug, releaseId: dep.releaseId },
+          networks: linked.networks,
           create: remote.dockerCreateCommand({
             container,
             image: remote.dockerImageTag(project.slug, dep.releaseId, false, scope),
@@ -1409,6 +1445,7 @@ export async function runRollbackJob(
                 container: remote.dockerContainerName(project.slug, undefined, scope),
                 candidate: `${remote.dockerContainerName(project.slug, undefined, scope)}-restore`,
                 release: { home, slug: project.slug, releaseId: previous.releaseId },
+                networks: linked.networks,
                 create: await (async () => {
                   const restoreExtras = await composeRelease(previous.releaseId).then((r) => r.extras, () => ({}));
                   return remote.dockerCreateCommand({

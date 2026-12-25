@@ -97,7 +97,7 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg deploy volumes get` | `<id>` | — | Show attached volume mount configuration. |
 | `egg deploy volumes set` | `<id>` | `--volume`, `--confirm-deployment` | Refused by Egg: volume mounts are declared in the project's Compose file. |
 | `egg deploy strategy set` | `<id>` | `--type` | Save a deployment strategy. Deploys do not use it yet. |
-| `egg deploy pull-policy set` | `<id>` | `--policy` | Save an image app's pull policy. Egg cannot deploy image apps yet. |
+| `egg deploy pull-policy set` | `<id>` | `--policy` | Set when an image app's image is pulled. |
 | `egg deploy health-check set` | `<id>` | `--path`, `--answer-timeout`, `--interval`, `--retries`, `--deploy-interval`, `--deploy-wait` | Update how an app is checked while it runs and while a new release starts. Times are in seconds. |
 | `egg deploy build-config set` | `<id>` | `--start-cmd`, `--root`, `--install-cmd`, `--build-cmd`, `--output-dir` | Update supported deployment build and start settings. |
 | `egg compose list` | — | — | List Compose stacks in the selected project. |

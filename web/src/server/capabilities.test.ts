@@ -12,19 +12,20 @@ const noDocker = "engine=0\ncompose=0\nnative=1\nnode=1\npython=1\ncgroup=\nroot
 describe("target capabilities", () => {
   it("enables the container modes when Docker answers with cgroup v2, disk space and the port proxy", async () => {
     const result = await probeTargetCapabilities(session(fullOk) as never);
-    // `image` stays false while deploys of image apps are refused.
-    expect(result.deploymentModes).toEqual({ native: true, dockerfile: true, compose: true, image: false });
+    expect(result.deploymentModes).toEqual({ native: true, dockerfile: true, compose: true, image: true });
     expect(result.docker.available).toBe(true);
     expect(result.docker.composeAvailable).toBe(true);
     expect(result.docker.reason).toBeNull();
     expect(result.runtimes).toEqual([...RUNTIMES]);
   });
 
-  it("enables Dockerfile but not Compose when the Compose CLI is missing", async () => {
+  it("enables Dockerfile but not Compose or image apps when the Compose CLI is missing", async () => {
     const target = session(fullOk.replace("compose=1", "compose=0"));
     const result = await probeTargetCapabilities(target as never);
     expect(result.deploymentModes.dockerfile).toBe(true);
     expect(result.deploymentModes.compose).toBe(false);
+    // Image apps run through a generated Compose file.
+    expect(result.deploymentModes.image).toBe(false);
   });
 
   it("keeps the container modes off with the honest reason when the engine cannot run them", async () => {

@@ -16,7 +16,7 @@ const NOTICES: Record<string, string> = {
   not_configured: "The GitHub App is not set up on this installation.",
 };
 
-type Props = { searchParams: Promise<{ github?: string }> };
+type Props = { searchParams: Promise<{ github?: string; from?: string }> };
 
 export default function NewProjectPage({ searchParams }: Props) {
   return (
@@ -28,7 +28,7 @@ export default function NewProjectPage({ searchParams }: Props) {
 
 async function NewProjectContent({ searchParams }: Props) {
   const user = await requireUser();
-  const { github: notice } = await searchParams;
+  const { github: notice, from } = await searchParams;
   const [servers, installations, prefs] = await Promise.all([
     serverViews(user.id),
     githubConfigured() ? userInstallations(user.id) : Promise.resolve([]),
@@ -50,6 +50,7 @@ async function NewProjectContent({ searchParams }: Props) {
       servers={servers.map((s) => ({ id: s.id, host: s.host, nestUsername: s.nestUsername, status: s.status }))}
       github={github}
       defaultBranch={prefs.defaultBranch ?? "main"}
+      startWithImage={from === "image"}
     />
   );
 }

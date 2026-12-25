@@ -10,6 +10,7 @@ export const ACCOUNT_EXPORT_USER_ID_TABLES = {
   githubInstallations: "github_installations",
   providerConnections: "provider_connections",
   registryCredentials: "registry_credentials",
+  databases: "databases",
   orgMembers: "org_members",
   projects: "projects",
   projectMembers: "project_members",
@@ -50,6 +51,7 @@ export type AccountExportInput = {
   githubInstallations: readonly unknown[];
   providerConnections: readonly unknown[];
   registryCredentials: readonly unknown[];
+  databases: readonly unknown[];
   sshKeys: readonly unknown[];
   projects: readonly unknown[];
   projectMemberships: readonly unknown[];
@@ -253,6 +255,12 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
     })),
     registryCredentials: input.registryCredentials.map((value) => ({
       ...pick(value, ["id", "host", "createdAt", "updatedAt"]),
+      createdAt: iso(row(value).createdAt),
+      updatedAt: iso(row(value).updatedAt),
+    })),
+    databases: input.databases.map((value) => ({
+      ...pick(value, ["id", "serverId", "projectId", "name", "engine", "version", "hostPort", "envName", "backupHour", "backupKeep", "state", "stoppedAt", "createdAt", "updatedAt"]),
+      stoppedAt: iso(row(value).stoppedAt),
       createdAt: iso(row(value).createdAt),
       updatedAt: iso(row(value).updatedAt),
     })),

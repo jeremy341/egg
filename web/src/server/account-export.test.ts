@@ -43,7 +43,7 @@ describe("account export table coverage", () => {
   it("exports the sign-in kind without exposing an unprefixed provider subject", () => {
     const emptyInput = (hackClubId: string): AccountExportInput => ({
       profile: { id: "user-id", name: "Person", email: null, hackClubId, createdAt: new Date("2026-12-16T00:00:00Z") },
-      servers: [], githubInstallations: [], providerConnections: [], registryCredentials: [], sshKeys: [], projects: [],
+      servers: [], githubInstallations: [], providerConnections: [], registryCredentials: [], databases: [], sshKeys: [], projects: [],
       projectMemberships: [], environmentVariables: [], sharedEnvironmentSets: [], deployments: [], domains: [],
       notificationDestinations: [], notificationRoutes: [], webhooks: [], apiTokens: [], oauthClients: [], oauthTokens: [],
       oauthRefreshTokens: [], sessions: [], passkeys: [], auditEntries: [], organizationMemberships: [], organizationInvitations: [], preferences: null, themes: [],
