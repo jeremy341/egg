@@ -7,6 +7,9 @@ import { config } from "@/server/config";
 export const HACK_CLUB_STATE_COOKIE = "egg_oauth";
 export const GITHUB_STATE_COOKIE = "egg_gh_state";
 
+/** An authorization request waiting for its owner to sign in; the proxy resumes it. */
+export const RETURN_COOKIE = "egg_return_to";
+
 /** True when APP_URL says the app is served over HTTPS. */
 export function appServedOverHttps(): boolean {
   try {
