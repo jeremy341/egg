@@ -92,6 +92,17 @@ describe("Bitbucket push webhook", () => {
     expect(await deployments(id)).toHaveLength(2);
   });
 
+  it("deploys an identical push again when the host gives it a new request id", async () => {
+    const id = await makeProject();
+    const { secret } = await createProjectWebhook(userId, id);
+    const body = payload([change("main", "d".repeat(40))]);
+    const send = (request: string) => deliver(id, secret, body, { "x-request-uuid": request });
+    expect((await send("first")).body.deployments).toHaveLength(1);
+    await ctx.db.update(schema.deployments).set({ state: "ready" }).where(eq(schema.deployments.projectId, id));
+    expect((await send("first")).body.note).toBe("duplicate delivery");
+    expect((await send("second")).body.deployments).toHaveLength(1);
+  });
+
   it("refuses unsigned, wrongly signed and unknown requests", async () => {
     const id = await makeProject();
     const body = payload([change("main", "d".repeat(40))]);
