@@ -373,6 +373,7 @@ egg deployments metrics "$id" --hours 24
 
 # Deploy the current folder without a Git checkout
 egg up my-app                       # egg upload my-app is an alias
+egg up my-app --include-env         # .env files are left out unless you ask for them
 
 # Create a Compose project and inspect its services
 egg projects create my-compose-app --server nest-user --repo https://github.com/acme/app.git --runtime node --mode compose --compose-file compose.yml --compose-service web --container-port 3000

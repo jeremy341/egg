@@ -42,11 +42,11 @@ function reply(status: number, body: unknown): FetchResponse {
   return { ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => text };
 }
 
-async function up(root: string, answer: (init: FetchInit) => Promise<FetchResponse> | FetchResponse) {
+async function up(root: string, answer: (init: FetchInit) => Promise<FetchResponse> | FetchResponse, options: string[] = []) {
   vi.spyOn(process, "cwd").mockReturnValue(root);
   let archive: Buffer | undefined;
   let err = "";
-  const code: number = await run(["up", "my-app", "--json"], {
+  const code: number = await run(["up", "my-app", "--json", ...options], {
     env: { EGG_TOKEN: "egg_upload_test_token", EGG_URL: "https://egg.example.com" },
     fetch: async (url: string, init: FetchInit) => {
       if (init.method === "GET") return reply(200, { projects: [{ id: "p_1", slug: "my-app" }] });
@@ -109,6 +109,29 @@ describe.each(tarDirectories)("egg up with %s", (_name, directory) => {
 
     expect(result.code, result.err).toBe(0);
     expect(await packedFiles(result.archive!)).toEqual([...kept, ".eggignore"].sort());
+  });
+});
+
+describe("egg up and .env files", () => {
+  it("names the ones it leaves out, and uploads them with --include-env", async () => {
+    const files = { ".env.production": "x", ".env": "x", "index.js": "x", ".eggignore": "/.env" };
+
+    const without = await up(project(files), queued);
+    expect(await packedFiles(without.archive!)).toEqual([".eggignore", "index.js"]);
+    expect(without.err).toContain(".env.production");
+
+    // An explicit .eggignore entry still wins.
+    const included = await up(project(files), queued, ["--include-env"]);
+    expect(await packedFiles(included.archive!)).toEqual([".eggignore", ".env.production", "index.js"]);
+  });
+
+  it("reads a UTF-16 .eggignore, as Windows PowerShell writes it", async () => {
+    const root = project({ "secrets/db.txt": "x", "index.js": "x" });
+    writeFileSync(join(root, ".eggignore"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("secrets/\r\n", "utf16le")]));
+
+    const result = await up(root, queued);
+
+    expect(await packedFiles(result.archive!)).toEqual([".eggignore", "index.js"]);
   });
 });
 

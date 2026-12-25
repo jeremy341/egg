@@ -56,6 +56,10 @@ describe("egg CLI helpers", () => {
     expect(isIgnoredPath("a/c.pem", ["a/**/c.pem"])).toBe(true);
     expect(isIgnoredPath("config/prod/db.json", ["config/*.json"])).toBe(true);
     expect(isIgnoredPath("key1.pem", ["key?.pem", "nothing"])).toBe(true);
+    // A star in a plain name stays inside one file or folder name, so it cannot swallow source folders.
+    expect(isIgnoredPath("tests/conftest.py", ["test*.py"])).toBe(false);
+    expect(isIgnoredPath("build/index.js", ["build*.js"])).toBe(false);
+    expect(isIgnoredPath("Secrets/db.txt", ["secrets/"])).toBe(process.platform === "win32" || process.platform === "darwin");
     expect(isIgnoredPath("key10.pem", ["key?.pem", "key[!0-9]*"])).toBe(false);
     expect(isIgnoredPath("token7.txt", ["token[0-9].txt"])).toBe(true);
     expect(isIgnoredPath("src/index.js", ["index", "rc", "/", "#src"])).toBe(false);

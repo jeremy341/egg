@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
-import { accountArchiveSize, diffLogLines, hidingValue, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
+import { accountArchiveSize, diffLogLines, hidingValue, isEnvFile, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
 
 const FINAL_STATES = new Set(["ready", "error", "canceled"]);
 const POLL_MS = 2000;
@@ -69,7 +69,8 @@ Use a running Egg (needs EGG_TOKEN and EGG_URL):
   egg projects status <slug>         Show its latest deployment and public status page
   egg projects branch <slug> <name>  Change the production branch; a different repo needs a new project
   egg deploy <slug> [--branch <name>] Queue a deployment (default: the production branch)
-  egg up <project>                    Deploy this folder; project is a slug or id
+  egg up <project> [--include-env]    Deploy this folder; project is a slug or id. .env files stay
+                                      behind unless you add --include-env
   egg upload <project>                Alias for egg up
   egg deployments list <slug>         List a project's deployments, newest first
   egg deployments rollout <id>        Explain a deployment's current Egg phase and next step
@@ -235,8 +236,8 @@ const COMMANDS = {
   "projects status": { args: ["a project slug"], options: [] },
   "projects branch": { args: ["a project slug", "a branch name"], options: [] },
   deploy: { args: ["a project slug"], options: ["branch"] },
-  up: { args: ["a project slug or id"], options: [] },
-  upload: { args: ["a project slug or id"], options: [] },
+  up: { args: ["a project slug or id"], options: ["include-env"] },
+  upload: { args: ["a project slug or id"], options: ["include-env"] },
   "deployments list": { args: ["a project slug"], options: [] },
   "deployments rollout": { args: ["a deployment id"], options: [] },
   "deployments metrics": { args: ["a deployment id"], options: ["hours"] },
@@ -330,7 +331,7 @@ const EMPTY_ALLOWED_OPTIONS = new Set([
   "root-dir", "install", "build", "start", "output-dir", "health-path",
   "dockerfile", "compose-file", "compose-service", "container-port",
 ]);
-const FLAG_OPTIONS = new Set(["json", "follow", "help", "dev", "remove-from-server", "default", "status"]);
+const FLAG_OPTIONS = new Set(["json", "follow", "help", "dev", "remove-from-server", "default", "status", "include-env"]);
 export const LEGACY_OPTION_TYPES = Object.fromEntries([
   ...[...VALUE_OPTIONS].map((name) => [name, "value"]),
   ...[...FLAG_OPTIONS].map((name) => [name, "flag"]),
@@ -499,13 +500,16 @@ async function projectId(nest, slugOrId) {
   return (await findProject(nest, slugOrId)).id;
 }
 
-/** Everything under root that is not ignored, each folder before what is in it. */
-function* includedEntries(root, patterns, relative = "") {
+/** Everything under root that is not ignored, each folder before what is in it. Skipped .env files are noted. */
+function* includedEntries(root, patterns, options, relative = "") {
   for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
     const path = relative ? `${relative}/${entry.name}` : entry.name;
-    if (isIgnoredPath(path, patterns)) continue;
+    if (isIgnoredPath(path, patterns, options)) {
+      if (!options.includeEnv && isEnvFile(entry.name) && !isIgnoredPath(path, patterns, { includeEnv: true })) options.skippedEnv.push(path);
+      continue;
+    }
     yield { path, entry };
-    if (entry.isDirectory()) yield* includedEntries(root, patterns, path);
+    if (entry.isDirectory()) yield* includedEntries(root, patterns, options, path);
   }
 }
 
@@ -534,9 +538,18 @@ function stageEntries(root, entries, stage) {
   }
 }
 
+/** Windows PowerShell writes UTF-16 by default. Read as UTF-8, every pattern in it would silently match nothing. */
+function decodeText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2)).swap16().toString("utf16le");
+  const text = bytes.toString("utf8");
+  if (text.includes("\u0000")) throw new Failure("Could not read .eggignore. Save it as UTF-8 and try again.");
+  return text;
+}
+
 function eggignorePatterns(root) {
   try {
-    return parseEggignore(readFileSync(join(root, ".eggignore"), "utf8"));
+    return parseEggignore(decodeText(readFileSync(join(root, ".eggignore"))));
   } catch (error) {
     if (error && error.code === "ENOENT") return [];
     throw error;
@@ -547,10 +560,10 @@ function archiveTooLargeMessage() {
   return "This folder exceeds the 64 MiB archive limit. Add large files or folders to .eggignore and try again.";
 }
 
-async function createTarGzip(root, patterns) {
+async function createTarGzip(root, patterns, options) {
   const entries = [];
   function* sizes() {
-    for (const item of includedEntries(root, patterns)) {
+    for (const item of includedEntries(root, patterns, options)) {
       entries.push(item);
       if (item.entry.isFile()) yield statSync(join(root, item.path)).size;
     }
@@ -559,12 +572,22 @@ async function createTarGzip(root, patterns) {
 
   // mkdtemp makes the folder readable by this user only.
   const temporary = mkdtempSync(join(tmpdir(), "egg-up-"));
+  const remove = () => rmSync(temporary, { recursive: true, force: true });
+  // `finally` does not run when the process is interrupted: remove the copy, then let the signal end it.
+  const interrupted = (signal) => {
+    remove();
+    process.kill(process.pid, signal);
+  };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
   try {
     const stage = join(temporary, "source");
     stageEntries(root, entries, stage);
     return await tarFolder(stage);
   } finally {
-    rmSync(temporary, { recursive: true, force: true });
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
+    remove();
   }
 }
 
@@ -668,7 +691,11 @@ async function uploadProjectArchive(nest, projectReference, flags, out, deps, fa
   const project = await findProject(nest, projectReference);
   const root = process.cwd();
   const patterns = eggignorePatterns(root);
-  const archive = await createTarGzip(root, patterns);
+  const options = { includeEnv: flags.includeEnv === true, skippedEnv: [] };
+  const archive = await createTarGzip(root, patterns, options);
+  if (options.skippedEnv.length > 0) {
+    deps.stderr?.write(`Left out ${options.skippedEnv.map(clean).join(", ")}. Add --include-env to upload .env files.\n`);
+  }
   const { deploymentId } = await sendArchive(deps, project, archive);
   if (flags.json) return out(json({ deploymentId }));
 

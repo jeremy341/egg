@@ -18,9 +18,12 @@ function normalizedPath(value) {
 }
 
 /** `.env` and `.env.<anything>`, except the files that only show which names to set. */
-function isEnvFile(name) {
+export function isEnvFile(name) {
   return /^\.env(\..*)?$/i.test(name) && !/\.(example|sample|template|dist)$/i.test(name);
 }
+
+/** File names ignore case on Windows and macOS, so the patterns do too. */
+const PATTERN_FLAGS = process.platform === "win32" || process.platform === "darwin" ? "i" : "";
 
 /**
  * A pattern matches a file or folder of that name or path at any depth, and everything in it.
@@ -34,20 +37,20 @@ function patternRegex(rawPattern) {
   const source = pattern.replace(/\/\*\*\/|\*\*|\*|\?|\[([!^]?)([^\]/]+)\]|[.+^${}()|[\]\\]/g, (token, negate, set) => {
     if (token === "/**/") return "/(?:.*/)?";
     if (token === "**") return ".*";
-    if (token === "*") return rootOnly ? "[^/]*" : ".*";
+    if (token === "*") return rootOnly || !pattern.includes("/") ? "[^/]*" : ".*";
     if (token === "?") return "[^/]";
     if (set !== undefined) return `[${negate ? "^" : ""}${set.replace(/[\\^]/g, "\\$&")}]`;
     return `\\${token}`;
   });
-  return new RegExp(`${rootOnly ? "^" : "(?:^|/)"}${source}(?:/|$)`);
+  return new RegExp(`${rootOnly ? "^" : "(?:^|/)"}${source}(?:/|$)`, PATTERN_FLAGS);
 }
 
 /** Match built-in exclusions and .eggignore patterns against a relative path. */
-export function isIgnoredPath(path, patterns = []) {
+export function isIgnoredPath(path, patterns = [], { includeEnv = false } = {}) {
   const relative = normalizedPath(path);
   if (!relative) return false;
   const segments = relative.split("/");
-  if (segments.some((segment) => segment === ".git" || segment === "node_modules" || isEnvFile(segment))) return true;
+  if (segments.some((segment) => segment === ".git" || segment === "node_modules" || (!includeEnv && isEnvFile(segment)))) return true;
 
   return patterns.some((pattern) => patternRegex(pattern)?.test(relative) === true);
 }
