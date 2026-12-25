@@ -16,8 +16,8 @@ const ROUTES: Record<string, readonly Item[]> = {
   "/": [
     { id: "product", label: "Product" },
     { id: "start", label: "Setup" },
-    { id: "features", label: "Platform" },
-    { id: "self-host", label: "Self-host" },
+    { id: "releases", label: "Releases" },
+    { id: "agents", label: "Agents" },
     { id: "security", label: "Security" },
     { id: "faq", label: "FAQ" },
   ],

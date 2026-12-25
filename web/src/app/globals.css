@@ -1692,9 +1692,6 @@
 :root[data-transparency="reduce"] .fn-pill {
   background: var(--eg-ink, #1f1f1f) !important;
 }
-:root[data-transparency="reduce"] .egg-home .eh-chip-in {
-  background: var(--eg-raised) !important;
-}
 :root[data-transparency="reduce"] .bg-black\/30 {
   background-color: rgb(0 0 0 / 0.75) !important;
 }
@@ -1707,9 +1704,6 @@
   }
   :root .fn-pill {
     background: var(--eg-ink, #1f1f1f) !important;
-  }
-  :root .egg-home .eh-chip-in {
-    background: var(--eg-raised) !important;
   }
   :root .bg-black\/30 {
     background-color: rgb(0 0 0 / 0.75) !important;

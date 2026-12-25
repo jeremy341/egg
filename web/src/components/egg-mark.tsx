@@ -23,16 +23,17 @@ const CELLS: [number, number][] = ROWS.flatMap((row, y) =>
   ),
 );
 
-export function EggMark({ className }: { className?: string }) {
+export function EggMark({ className, decorative = false }: { className?: string; decorative?: boolean }) {
   return (
     <svg
-      role="img"
+      role={decorative ? undefined : "img"}
+      aria-hidden={decorative ? true : undefined}
       viewBox="0 0 5 6"
       shapeRendering="crispEdges"
       fill="currentColor"
       className={cn("size-6", className)}
     >
-      <title>Egg</title>
+      {!decorative && <title>Egg</title>}
       {CELLS.map(([x, y]) => (
         <rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" fill="currentColor" />
       ))}

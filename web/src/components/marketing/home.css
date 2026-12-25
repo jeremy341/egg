@@ -1,138 +1,139 @@
 /*
- * Homepage only. Everything is scoped to .egg-home (and the top bar through body:has(.egg-home)), so
- * the app, its themes and the other public pages are untouched.
+ * Homepage only. Everything is scoped to .egg-home (and the top bar through body:has(.egg-home)), so the app,
+ * its themes and the other public pages are untouched.
  *
- * TOKENS. The colour, radius and motion values are the owner's Mira design tokens (mira-orchard-tokens.css,
- * which adapts the Hack Club Orchard UI scale), written here as --eg-* custom properties:
- *   ink #1f1f1f, ink-soft #535253, ink-faint #7c7c7c
- *   app #f5f5f5, surface #fefefe, raised #ffffff, sunken #ececec, rule #e3e3e3, rule-strong #b7b7b7
- *   accent #5173c5, accent-strong #395cb8, accent-subtle #eef0f5
- *   radii: the app's own scale, rounded-md 6, lg 8, xl 12, 2xl 16, 3xl 20 (px). Buttons, chips and
- *   cards use the same radii as the signed-in app, not pills.
- *   motion: opacity and transform only, 140ms and 220ms
- * In a dark theme the same names point at the app's own theme colours instead, so the page follows
- * the theme the visitor chose.
+ * THE IDEA. One committed colour, a robin's-egg blue, as the field of the first screen and of the last block,
+ * with ink type on it. Between them the page is the app's own neutral: the product window in the hero is the
+ * real deployments list, and everything else is plain type on the app's grounds. The blue meets the ground in
+ * a wave. The eggs on the page are page art, drawn from commit hashes (shell.ts): a speckled blue egg for each
+ * kept release, cream ones in the nest at the end.
  *
- * FONT. The page uses the app's own Geist Sans and Geist Mono, loaded once by the root layout
- * (--font-geist-sans, --font-geist-mono). Nothing is loaded here, and the app's font variables are
- * not remapped, so the app's components inside the page (deployments list, logs, terminal) read the same
- * fonts as everywhere else. The pixel face stays on the wordmark in the marketing layout only.
+ * TOKENS. --eg-* custom properties, set on <body> while the homepage is showing so the top bar and the
+ * floating pill (floating-nav.css) read them too. In a dark theme the neutral ones point at the app's own
+ * theme colours, so the page follows the theme the visitor chose; the brand colours (field, band, shells)
+ * are fixed, with a dark-theme value of their own.
+ *   field   #8ad3da  with ink #0b1d21 (10:1) and soft ink #1f4147 (7:1)
+ *   band    #0d2a30  with text #eaf6f7 (13:1)
+ * There is no yellow or amber accent: the owner removed it. The only warm colours are the cream eggs of the nest
+ * and the app's own "building" state.
+ *
+ * FONT. The app's own Geist Sans and Geist Mono (--font-geist-sans, --font-geist-mono), loaded once by the root
+ * layout. Nothing is loaded here. The pixel face is only on the wordmark, in the marketing layout.
  *
  * RULES THIS FILE FOLLOWS
- * - Space is on a 4px grid. A box's padding is at least 1.5x the gap between its children.
- * - Hierarchy is weight and tone, not many sizes: ink, ink-soft and ink-faint; weights 450, 550 and 650.
- *   The hero headline is the one display size; section headings share one fluid size.
- * - Only transform and opacity animate, and not under reduced motion. Every animation is an enhancement:
+ * - Space is on a 4px grid. Hierarchy is weight and tone: weights 420, 450, 550 and 650/700, three ink tones.
+ * - Radii are the app's scale: controls 6px, cards 8px, panels 12px.
+ * - Only transform and opacity animate, and only when motion is allowed. Every animation is an enhancement:
  *   without it (no scripts, no scroll-driven animation support, motion off) all content is shown.
- *
- * LAYOUT. One centred column (.eg-wrap, at most 1200px). The hero is wider (.eh-wrap), fills about 90% of
- * the first screen and ends in a wave; the band after the wave holds the product window (the real
- * deployments list) and the four numbers, past the fold. Each later section is one idea on a full-bleed band
- * whose tone alternates (see "bands"), with one centred heading pattern; the closing call to action is an ink band.
- *
- * The marketing layout draws a hairline grid and a click ripple behind the whole page. The homepage
- * keeps its own opaque page colour over them. The top bar sits above them, so the rules below hide the
- * grid on this page only and give the bar the hero's colour (the other public pages keep the grid).
+ * - The page never moves after it loads: the product window keeps the same height whatever it plays.
  */
 
-/* ---- tokens: on body so the top bar (outside .egg-home) sees them too --------------------------- */
+/* ---- tokens: on body so the top bar (outside .egg-home) sees them too --------------------------------- */
 
 body:has(.egg-home) {
-  --eg-ink: #1f1f1f;
-  --eg-ink-soft: #535253;
-  --eg-ink-faint: #7c7c7c;
-  --eg-app: #f5f5f5;
-  --eg-surface: #fefefe;
-  --eg-raised: #ffffff;
-  --eg-sunken: #ececec;
-  --eg-rule: #e3e3e3;
-  --eg-rule-strong: #b7b7b7;
-  --eg-accent: #5173c5;
-  --eg-accent-strong: #395cb8;
-  --eg-tint: #eef0f5;
-  /* The ink band (.eg-band-ink) swaps ground and text: these are its colours, written out so the band can
-     redefine --eg-ink and --eg-surface locally without a loop. */
-  --eg-inv-bg: #1f1f1f;
-  --eg-inv-fg: #fefefe;
-  --eg-inv-accent: #8fa8ec;
-  --eg-inv-accent-text: #b4c5f3;
+  --eg-field: #8ad3da;
+  --eg-field-ink: #0b1d21;
+  --eg-field-soft: #1f4147;
+  --eg-field-rule: rgb(11 29 33 / 0.16);
+  --eg-band: #0d2a30;
+  --eg-band-fg: #eaf6f7;
+
+  --eg-ground: var(--background);
+  --eg-surface: var(--background);
+  --eg-card: var(--card);
+  --eg-ink: #0f2327;
+  --eg-ink-soft: #3c565b;
+  --eg-ink-faint: #4f686d;
+  --eg-tint: #e6f2f3;
+  --eg-rule: #d3e2e4;
+  --eg-rule-strong: #8fa9ad;
+
   --eg-r-control: 6px;
   --eg-r-card: 8px;
   --eg-r-panel: 12px;
-  --eg-r-widget: 16px;
-  --eg-r-sheet: 20px;
-  --eg-fast: 140ms;
-  --eg-base: 220ms;
   --eg-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --eg-lift: 0 0 0 1px var(--eg-rule), 0 1px 2px rgb(0 0 0 / 0.04), 0 24px 56px -28px rgb(31 31 31 / 0.22);
+
+  /* The eggs of the clutch: a speckled blue shell. */
+  --shell-lit: #a9dfe4;
+  --shell-shade: #56a9b3;
+  --shell-soft: #7fc6ce;
+  --shell-dark: #1d4a52;
 }
 :root.dark body:has(.egg-home) {
+  --eg-field: #0f3b43;
+  --eg-field-ink: #e9f8f9;
+  --eg-field-soft: #a8d2d8;
+  --eg-field-rule: rgb(233 248 249 / 0.14);
+
   --eg-ink: var(--foreground);
   --eg-ink-soft: var(--muted-foreground);
   --eg-ink-faint: var(--subtle-foreground);
-  --eg-app: var(--background-subtle);
-  --eg-surface: var(--background);
-  --eg-raised: color-mix(in srgb, var(--background) 90%, white);
-  --eg-sunken: var(--background-subtle);
+  --eg-tint: color-mix(in oklab, #35b0be 8%, var(--background));
   --eg-rule: var(--border);
-  --eg-rule-strong: color-mix(in srgb, var(--foreground) 32%, transparent);
-  --eg-accent: #7d97dd;
-  --eg-accent-strong: #9db3ec;
-  --eg-tint: color-mix(in oklab, #5173c5 15%, var(--background));
-  --eg-inv-bg: var(--foreground);
-  --eg-inv-fg: var(--background);
-  --eg-inv-accent: #3f63b8;
-  --eg-inv-accent-text: #2c4ba0;
-  --eg-lift: 0 0 0 1px var(--eg-rule), 0 1px 2px rgb(0 0 0 / 0.3), 0 24px 56px -28px rgb(0 0 0 / 0.7);
+  --eg-rule-strong: color-mix(in srgb, var(--foreground) 34%, transparent);
+
+  --shell-lit: #86d2da;
+  --shell-shade: #3a9aa5;
+  --shell-soft: #5fb8c2;
+  --shell-dark: #0f3239;
 }
 
-/* The layout's hairline grid is hidden here only; the other public pages keep it. */
+/* The layout's hairline grid is hidden here (the hero draws its own, on its colour); the other public pages keep it. */
 body:has(.egg-home) .page-grid {
   display: none;
 }
-/* The bar sits on the hero's colour at every scroll position, with one hairline under it. */
-body:has(.egg-home) header.sticky {
-  background-color: var(--eg-surface);
-  box-shadow: 0 1px 0 var(--eg-rule);
+
+/*
+ * The top bar sits on the hero: clear, with the hero's ink. It is not sticky on this page (it scrolls away and the
+ * floating pill takes over), so it never has to leave the field. With the mobile menu open it keeps the app's own
+ * panel colour (that rule is more specific than this one).
+ */
+body:has(.egg-home) header[class] {
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--eg-field-ink);
+  --eg-ink: var(--eg-field-ink);
+  --eg-ink-soft: var(--eg-field-soft);
+  --eg-tint: color-mix(in srgb, var(--eg-field-ink) 10%, transparent);
+}
+body:has(.egg-home) header .text-muted-foreground {
+  color: var(--eg-field-soft);
+}
+body:has(.egg-home) header .hover\:text-foreground:hover {
+  color: var(--eg-field-ink);
+}
+/* The app's blue ring is nearly invisible on the field, so the header borrows the page's ink ring. */
+body:has(.egg-home) header :focus-visible {
+  outline: 2px solid var(--eg-field-ink);
+  outline-offset: 2px;
 }
 
-/* ---- the page ----------------------------------------------------------------------------------- */
+/* ---- the page ------------------------------------------------------------------------------------- */
 
 .egg-home {
-  --vg-inset: 20px;
   --eg-gutter: 20px;
-  --eg-space: 96px;
-  --eg-wave-h: clamp(72px, 9vw, 150px);
-  /* The amber accent: fills and marks only, for "live / running". */
-  --amber: var(--ds-amber-700);
-  --amber-ink: var(--ds-amber-900);
-  /* Children that read the app's hairline token get Mira's. */
-  --rule: var(--eg-rule);
+  --eg-wave-h: clamp(36px, 4.5vw, 72px);
+  /* How far the product window rises over the hero. */
+  --eg-lap: clamp(88px, 10vw, 150px);
   position: relative;
-  background: var(--eg-app);
+  background: var(--eg-ground);
   color: var(--eg-ink);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   font-weight: 450;
   overflow-x: clip;
 }
-.egg-home ::selection {
-  background: var(--eg-tint);
-  color: var(--eg-ink);
-}
-.egg-home :focus-visible {
-  outline: 2px solid var(--eg-accent);
-  outline-offset: 2px;
-}
 @media (min-width: 640px) {
   .egg-home {
     --eg-gutter: 32px;
-    --eg-space: 128px;
   }
 }
-@media (min-width: 1024px) {
-  .egg-home {
-    --eg-space: 160px;
-  }
+.egg-home ::selection {
+  background: var(--eg-field);
+  color: var(--eg-field-ink);
+}
+.egg-home :focus-visible {
+  outline: 2px solid var(--eg-ink);
+  outline-offset: 3px;
 }
 
 .egg-home .eg-wrap {
@@ -142,82 +143,118 @@ body:has(.egg-home) header.sticky {
   margin-inline: auto;
   padding-inline: var(--eg-gutter);
 }
-/* Every section after the hero: 64px above and below on a phone, 96px from 640px. */
 .egg-home .eg-sec {
-  padding-block: 64px;
+  padding-block: clamp(64px, 9vw, 128px);
 }
-@media (min-width: 640px) {
-  .egg-home .eg-sec {
-    padding-block: 96px;
-  }
+.egg-home .eg-sec-tight {
+  padding-block: clamp(32px, 5vw, 64px);
 }
 
-/*
- * ---- bands -------------------------------------------------------------------------------------------
- * Each section after the hero sits on a full-bleed band, and the tone changes from one to the next:
- * tint (product window, numbers), app (How it works), surface (Platform), tint (Self-host), app
- * (Hack Club), surface (When it breaks), ink (Security), app (Questions), ink (the close). --eg-card is
- * the colour of a card on the band, so a card always lifts off its ground.
- */
-.egg-home .eg-band-app {
-  --eg-card: var(--eg-surface);
-  background: var(--eg-app);
-}
+/* Bands: the ground, a tint of the field, and the deep ink of the field (the security block). */
 .egg-home .eg-band-tint {
-  --eg-card: var(--eg-surface);
   background: var(--eg-tint);
 }
-.egg-home .eg-band-surface {
-  --eg-card: var(--eg-app);
-  background: var(--eg-surface);
-}
-:root.dark .egg-home .eg-band-app,
-:root.dark .egg-home .eg-band-tint,
-:root.dark .egg-home .eg-band-surface {
-  --eg-card: var(--eg-raised);
-}
-/*
- * The ink band: the ink colour as the ground, the surface colour as the text (light text on dark, and
- * the reverse in a dark theme). The names are redefined for everything inside it, so cards, chips,
- * buttons and the eyebrow follow without their own rules.
- */
 .egg-home .eg-band-ink {
-  --eg-ink: var(--eg-inv-fg);
-  --eg-ink-soft: color-mix(in srgb, var(--eg-inv-fg) 80%, var(--eg-inv-bg));
-  --eg-ink-faint: color-mix(in srgb, var(--eg-inv-fg) 64%, var(--eg-inv-bg));
-  --eg-surface: var(--eg-inv-bg);
-  --eg-raised: color-mix(in srgb, var(--eg-inv-fg) 14%, var(--eg-inv-bg));
-  --eg-card: color-mix(in srgb, var(--eg-inv-fg) 8%, var(--eg-inv-bg));
-  --eg-tint: color-mix(in srgb, var(--eg-inv-fg) 14%, var(--eg-inv-bg));
-  --eg-rule: color-mix(in srgb, var(--eg-inv-fg) 18%, var(--eg-inv-bg));
-  --eg-rule-strong: color-mix(in srgb, var(--eg-inv-fg) 50%, var(--eg-inv-bg));
-  --eg-accent: var(--eg-inv-accent);
-  --eg-accent-strong: var(--eg-inv-accent-text);
-  --eg-lift: 0 0 0 1px var(--eg-rule);
-  background: var(--eg-inv-bg);
-  color: var(--eg-inv-fg);
+  --eg-ink: var(--eg-band-fg);
+  --eg-ink-soft: color-mix(in srgb, var(--eg-band-fg) 78%, var(--eg-band));
+  --eg-ink-faint: color-mix(in srgb, var(--eg-band-fg) 62%, var(--eg-band));
+  --eg-surface: var(--eg-band);
+  --eg-card: color-mix(in srgb, var(--eg-band-fg) 6%, var(--eg-band));
+  --eg-rule: color-mix(in srgb, var(--eg-band-fg) 18%, var(--eg-band));
+  --eg-rule-strong: color-mix(in srgb, var(--eg-band-fg) 46%, var(--eg-band));
+  position: relative;
+  background: var(--eg-band);
+  color: var(--eg-band-fg);
 }
 .egg-home .eg-band-ink ::selection {
-  background: var(--eg-tint);
-  color: var(--eg-ink);
+  background: var(--eg-field);
+  color: var(--eg-field-ink);
 }
 
-/* ---- buttons: app radius; ink fill to act, outlined to read ---------------------------------------- */
+/* ---- type ------------------------------------------------------------------------------------------ */
+
+.egg-home .eg-head {
+  max-width: 760px;
+  margin-bottom: clamp(32px, 4.5vw, 56px);
+}
+.egg-home .eg-h2 {
+  font-size: clamp(1.875rem, 1.2rem + 2.6vw, 3.25rem);
+  line-height: 1.08;
+  font-weight: 650;
+  letter-spacing: -0.032em;
+  color: var(--eg-ink);
+  text-wrap: balance;
+}
+.egg-home .eg-lead {
+  max-width: 62ch;
+  margin-top: 16px;
+  font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+  line-height: 1.6;
+  letter-spacing: -0.01em;
+  color: var(--eg-ink-soft);
+  text-wrap: pretty;
+}
+.egg-home .eg-h2 + .eg-lead {
+  margin-top: 16px;
+}
+.egg-home .eg-h3 {
+  font-size: 1.0625rem;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--eg-ink);
+}
+.egg-home .eg-h3l {
+  font-size: clamp(1.375rem, 1.1rem + 1vw, 1.75rem);
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.026em;
+  text-wrap: balance;
+}
+.egg-home .eg-p {
+  max-width: 62ch;
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--eg-ink-soft);
+  text-wrap: pretty;
+}
+.egg-home .eg-h3 + .eg-p,
+.egg-home .eg-h3l + .eg-p {
+  margin-top: 8px;
+}
+.egg-home .eg-p b,
+.egg-home .eg-clutch-note b {
+  font-weight: 650;
+  color: var(--eg-ink);
+}
+.egg-home .eg-caption {
+  margin-top: 14px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--eg-ink-faint);
+}
+.egg-home .eg-more {
+  margin-top: 40px;
+}
+
+/* ---- buttons: app radius; ink fill to act, outlined to read ----------------------------------------- */
 
 /*
- * The hover state is a layer that fades in behind the label (opacity only), so no colour animates. The
- * press is the app's own scale(0.97) from the Button component.
+ * The hover is a layer that fades in behind the label (opacity only), so no colour animates. The press is the
+ * app's own scale(0.97) from the Button component. The colours are written for the hover state too, so the
+ * Button's own hover colours do not show through.
  */
 .egg-home .eg-btn {
   position: relative;
   isolation: isolate;
   height: 48px;
-  padding-inline: 28px;
+  padding-inline: 24px;
   border-radius: var(--eg-r-card);
   font-family: inherit;
   font-size: 15px;
   font-weight: 550;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 .egg-home .eg-btn::before {
   content: "";
@@ -230,1208 +267,1043 @@ body:has(.egg-home) header.sticky {
   pointer-events: none;
 }
 .egg-home .eg-btn-primary,
-.egg-home .eg-btn-primary:hover {
+.egg-home .eg-btn-primary:hover,
+.egg-home .eg-btn-primary:active {
   background: var(--eg-ink);
   color: var(--eg-surface);
 }
 .egg-home .eg-btn-secondary,
-.egg-home .eg-btn-secondary:hover {
-  background: var(--eg-raised);
+.egg-home .eg-btn-secondary:hover,
+.egg-home .eg-btn-secondary:active {
+  background: transparent;
   color: var(--eg-ink);
-  box-shadow: inset 0 0 0 1px var(--eg-rule-strong);
+  box-shadow: inset 0 0 0 1.5px var(--eg-rule-strong);
 }
 @media (hover: hover) {
   .egg-home .eg-btn-primary:hover::before {
-    opacity: 0.16;
+    opacity: 0.18;
   }
   .egg-home .eg-btn-secondary:hover::before {
-    opacity: 0.06;
+    opacity: 0.07;
   }
 }
 .egg-home .eg-btn:focus-visible::before {
-  opacity: 0.08;
+  opacity: 0.1;
 }
-/* The hero's two actions are one step larger than the rest of the page. */
-.egg-home .eh-actions .eg-btn {
+.egg-home .eh-actions .eg-btn,
+.egg-home .eg-close-actions .eg-btn {
   height: 56px;
-  padding-inline: 32px;
+  padding-inline: 28px;
   font-size: 17px;
 }
 
-/* ---- type ---------------------------------------------------------------------------------------- */
+/* ---- the hero: a field of one colour ---------------------------------------------------------------- */
 
-.egg-home .eg-eyebrow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: 20px;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  line-height: 20px;
-  letter-spacing: 0.02em;
-  color: var(--eg-accent-strong);
+.egg-home .eh,
+.egg-home .eg-close {
+  --eg-ink: var(--eg-field-ink);
+  --eg-ink-soft: var(--eg-field-soft);
+  --eg-ink-faint: var(--eg-field-soft);
+  --eg-surface: var(--eg-field);
+  --eg-rule: var(--eg-field-rule);
+  --eg-rule-strong: color-mix(in srgb, var(--eg-field-ink) 46%, transparent);
+  background: var(--eg-field);
+  color: var(--eg-field-ink);
 }
-/* The pixel from the egg, as the mark of every section label. */
-.egg-home .eg-eyebrow::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  flex: none;
-  background: var(--eg-accent);
-}
-.egg-home .eg-h2 {
-  max-width: 24ch;
-  font-size: clamp(2.125rem, 5.2vw, 3.75rem);
-  line-height: 1.04;
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  color: var(--eg-ink);
-  text-wrap: balance;
-}
-/* The one heading pattern: centred label, headline (24ch at most), lede (56ch at most), then 40px (56px from 640px) of space. */
-.egg-home .eg-head {
-  margin-bottom: 40px;
-  text-align: center;
-}
-.egg-home .eg-head .eg-h2,
-.egg-home .eg-head .eg-lead {
-  margin-inline: auto;
-}
-@media (min-width: 640px) {
-  .egg-home .eg-head {
-    margin-bottom: 56px;
-  }
-}
-.egg-home .eg-lead {
-  max-width: 56ch;
-  margin-top: 20px;
-  font-size: clamp(1.125rem, 1.5vw, 1.25rem);
-  line-height: 1.55;
-  letter-spacing: -0.012em;
-  color: var(--eg-ink-soft);
-  text-wrap: pretty;
-}
-.egg-home .eg-h3 {
-  font-size: 19px;
-  line-height: 28px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  color: var(--eg-ink);
-  text-wrap: balance;
-}
-.egg-home .eg-h3 + .eg-p {
-  margin-top: 8px;
-}
-/* A platform feature's title: the large text of its row. */
-.egg-home .eg-h3l {
-  font-size: clamp(1.875rem, 3.6vw, 2.75rem);
-  line-height: 1.06;
-  font-weight: 650;
-  letter-spacing: -0.032em;
-  text-wrap: balance;
-}
-.egg-home .eg-h3l + .eg-p {
-  margin-top: 20px;
-  font-size: 1.125rem;
-}
-.egg-home .eg-p {
-  max-width: 58ch;
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--eg-ink-soft);
-  text-wrap: pretty;
-}
-.egg-home .eg-p strong {
-  color: var(--eg-ink);
-  font-weight: 650;
-}
-/* The caption of a sample, under the picture it labels. */
-.egg-home .vg-caption {
-  padding: 14px 4px 0;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--eg-ink-soft);
-}
-/* A line that may be wider than its box: it scrolls inside itself, not the page. */
-.egg-home .vg-scroll {
-  overflow-x: auto;
-  white-space: nowrap;
-}
-
-/* ---- first screen -------------------------------------------------------------------------------- */
-
-/*
- * The hero fills about 90% of the screen height (at 1280 by 800 that is the whole space under the 60px
- * top bar), so the wave sits at the bottom of the first screen and the product window starts past it.
- *
- * Composition: a very large two-line headline at the left (its second line in the accent colour, the
- * page's one accent), the sentence and the two actions under it, and the egg on the right as the focal
- * object, with two small status chips that look like the product. The
- * headline is sized in vw so that at 1280 it is about 56% of the width ("your Nest." is 4.54em wide in
- * Geist at weight 650 and -0.035em; the cap keeps it inside its column up to 1440 and beyond).
- * Gaps: 28px between the headline and its sentence, 36px before the actions (a new group), 24px
- * before the note.
- */
 .egg-home .eh {
   position: relative;
-  display: flex;
-  align-items: center;
-  min-height: max(640px, 90svh);
-  padding-block: 40px calc(var(--eg-wave-h) + 24px);
-  overflow: hidden;
-  background: var(--eg-surface);
-}
-.egg-home .eh-wrap {
-  max-width: calc(1360px + 2 * var(--eg-gutter));
+  isolation: isolate;
+  /* The 60px top bar sits over the hero, so the field runs up behind it. */
+  margin-top: -60px;
+  padding-top: calc(60px + clamp(32px, 6vh, 72px));
+  padding-bottom: calc(var(--eg-lap) + 40px);
 }
 .egg-home .eh-inner {
   position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: 24px;
-}
-@media (min-width: 900px) {
-  .egg-home .eh-inner {
-    grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
-    gap: 24px;
-  }
-}
-.egg-home .eh-copy {
-  min-width: 0;
 }
 .egg-home .eh-title {
-  font-size: clamp(3.25rem, 12.4vw, 11rem);
-  line-height: 0.92;
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  color: var(--eg-ink);
+  font-size: clamp(2.125rem, 0.8rem + 6vw, 6rem);
+  line-height: 1.02;
+  letter-spacing: -0.038em;
 }
-/* Two lines by design; each line is one unit, so it never breaks inside. */
-.egg-home .eh-line {
+/* What you do, then what happens: one size, two weights. */
+.egg-home .eh-a,
+.egg-home .eh-b {
   display: block;
-  white-space: nowrap;
 }
-.egg-home .eh-line-accent {
-  color: var(--eg-accent);
+.egg-home .eh-a {
+  font-weight: 420;
+  color: var(--eg-field-soft);
 }
-:root.dark .egg-home .eh-line-accent {
-  color: var(--eg-accent-strong);
+.egg-home .eh-b {
+  font-weight: 700;
+  color: var(--eg-field-ink);
 }
 .egg-home .eh-lead {
-  max-width: 38ch;
-  margin-top: 28px;
-  font-size: 1.25rem;
+  max-width: 36ch;
+  margin-top: 24px;
+  font-size: clamp(1.0625rem, 1rem + 0.45vw, 1.3125rem);
   line-height: 1.5;
   letter-spacing: -0.012em;
-  color: var(--eg-ink-soft);
+  color: var(--eg-field-soft);
   text-wrap: pretty;
 }
 .egg-home .eh-actions {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
+  flex-wrap: wrap;
   gap: 12px;
-  max-width: 340px;
-  margin-top: 36px;
+  margin-top: 32px;
+}
+@media (max-width: 479px) {
+  /* Two actions, one width: stacked on a phone, each the full column. */
+  .egg-home .eh-actions,
+  .egg-home .eg-close-actions {
+    flex-direction: column;
+  }
+  .egg-home .eh-actions .eg-btn,
+  .egg-home .eg-close-actions .eg-btn {
+    width: 100%;
+  }
 }
 .egg-home .eh-note {
-  max-width: 60ch;
-  margin-top: 24px;
-  font-size: 14px;
-  line-height: 24px;
-  color: var(--eg-ink-faint);
+  max-width: 52ch;
+  margin-top: 20px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--eg-field-soft);
 }
-@media (min-width: 640px) {
-  .egg-home .eh-actions {
-    flex-direction: row;
-    max-width: none;
-  }
-  .egg-home .eh-lead {
-    max-width: 40ch;
-    font-size: 1.4375rem;
-  }
-}
+
+/* ---- waves ------------------------------------------------------------------------------------------ */
 
 /*
- * The art (hero-egg.tsx and two chips). On a phone it is a row above the headline: the egg and one chip.
- * From 900px it is the right column: the egg at 118% of the column, so it reaches past the column's
- * edges, with the chips on either side of it.
+ * A wave is two layers, each the colour of the band it belongs to, painted through a mask drawn once as an SVG
+ * tile (the same tile for every wave). Each layer is one tile wider than the page and moves one tile to the left
+ * over its loop, so the loop has no seam. The back layer is slower, larger and fainter. At the edge of the hero
+ * the waves are the colour of the ground below; .eg-wave-top, at the top of a band, makes them the band's colour,
+ * hanging above it. Under reduced motion they stand still.
  */
-.egg-home .eh-art {
-  position: relative;
-  order: -1;
-  display: flex;
-  align-items: center;
-  gap: 16px;
+.egg-home {
+  --wave-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 48' preserveAspectRatio='none'%3E%3Cpath d='M0 24C40 4 80 4 120 24S200 44 240 24V48H0Z'/%3E%3C/svg%3E");
 }
-@media (min-width: 900px) {
-  .egg-home .eh-art {
-    order: 0;
-    display: block;
-  }
-}
-
-.egg-home .eg-egg {
-  position: relative;
-  flex: none;
-  width: 120px;
-  aspect-ratio: 1;
-}
-@media (min-width: 640px) {
-  .egg-home .eg-egg {
-    width: 152px;
-  }
-}
-@media (min-width: 900px) {
-  .egg-home .eg-egg {
-    width: 118%;
-    max-width: 580px;
-    margin-inline: -9%;
-  }
-}
-/*
- * The egg's host is a square that takes the pointer; the canvas is 60% larger and lets the cubes fly
- * outside it while it assembles (the hero clips what leaves it), and ignores the pointer. The flat mark
- * is what shows until the 3D egg is drawn, and instead of it when 3D is not available.
- */
-.egg-home .eg-egg-flat {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: auto;
-  height: 100%;
-  aspect-ratio: 5 / 6;
-  color: var(--eg-ink);
-  transform: translateX(-50%);
-  transition: opacity var(--eg-base) ease-out;
-}
-.egg-home .eg-egg-canvas {
-  position: absolute;
-  inset: -30%;
-  width: 160%;
-  height: 160%;
-  pointer-events: none;
-}
-@keyframes eg-fade-in {
-  to {
-    opacity: 1;
-  }
-}
-.egg-home .eg-egg[data-mode="pending"] .eg-egg-flat {
-  opacity: 0;
-  animation: eg-fade-in var(--eg-base) ease-out 1.6s forwards;
-}
-.egg-home .eg-egg[data-mode="3d"] .eg-egg-flat {
-  opacity: 0;
-}
-
-/* The chips: a small piece of the product, in the app's card radius, over the egg. Sample data. */
-.egg-home .eh-chip {
-  min-width: 0;
-  pointer-events: none;
-}
-.egg-home .eh-chip-in {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr);
-  align-items: center;
-  column-gap: 10px;
-  padding: 12px 16px;
-  border-radius: var(--eg-r-panel);
-  background: color-mix(in srgb, var(--eg-raised) 86%, transparent);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--eg-lift);
-}
-.egg-home .eh-chip-state {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  color: var(--eg-ink);
-  white-space: nowrap;
-}
-.egg-home .eh-chip-meta {
-  grid-column: 2;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--eg-ink-faint);
-  white-space: nowrap;
-}
-.egg-home .eh-chip-2 {
-  display: none;
-}
-@media (min-width: 900px) {
-  .egg-home .eh-chip {
-    position: absolute;
-    z-index: 2;
-  }
-  .egg-home .eh-chip-1 {
-    top: 12%;
-    left: -14%;
-  }
-  .egg-home .eh-chip-2 {
-    display: block;
-    right: -6%;
-    bottom: 14%;
-  }
-}
-@media (min-width: 1280px) {
-  .egg-home .eh-chip-1 {
-    left: -8%;
-  }
-}
-
-/*
- * The wave. Two bands, both drawn by wave.tsx, along the bottom edge. The near one is the colour of the
- * band under it (--eg-tint), so the two read as one shape; the far one is the same colour at half
- * strength. Each svg is twice the width of the hero and drifts left by half of itself, which lands on
- * the same picture, so the loop has no seam. Only transform animates, and only when motion is allowed.
- */
 .egg-home .eg-wave {
+  --wave-to: var(--eg-ground);
+  --wave-from: var(--eg-field);
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   bottom: -1px;
+  z-index: 0;
   height: var(--eg-wave-h);
   overflow: hidden;
   pointer-events: none;
 }
-.egg-home .eg-wave svg {
+.egg-home .eg-wave-top {
+  bottom: calc(100% - 1px);
+}
+.egg-home .eg-wave-layer {
   position: absolute;
-  bottom: 0;
+  top: 0;
   left: 0;
-  display: block;
-  width: 200%;
+  width: calc(100% + var(--t));
   height: 100%;
+  background: currentColor;
+  -webkit-mask: var(--wave-mask) repeat-x 0 0 / var(--t) 100%;
+  mask: var(--wave-mask) repeat-x 0 0 / var(--t) 100%;
 }
-.egg-home .eg-wave path {
-  fill: var(--eg-tint);
+.egg-home .eg-wave-front {
+  --t: calc(var(--eg-wave-h) * 5);
+  top: 22%;
+  height: 78%;
+  color: var(--wave-to);
 }
-.egg-home .eg-wave-far {
-  opacity: 0.55;
+.egg-home .eg-wave-back {
+  --t: calc(var(--eg-wave-h) * 7);
+  color: var(--wave-back, color-mix(in oklab, var(--wave-to) 38%, var(--wave-from)));
+}
+.egg-home .eg-band-ink .eg-wave,
+.egg-home .eg-band-ink > .eg-wave-top {
+  --wave-to: var(--eg-band);
+  --wave-from: var(--eg-ground);
+  /* Between the deep band and the field's own blue, not a grey. */
+  --wave-back: color-mix(in oklab, var(--eg-band) 52%, var(--eg-field));
+}
+.egg-home .eg-close .eg-wave-top {
+  --wave-to: var(--eg-field);
+  --wave-from: var(--eg-ground);
+}
+/* The wave at the foot of the closing block is the ground the page ends on. */
+.egg-home .eg-close .eg-wave:not(.eg-wave-top) {
+  --wave-to: var(--eg-ground);
+  --wave-from: var(--eg-field);
+  z-index: 2;
 }
 @keyframes eg-drift {
   to {
-    transform: translate3d(-50%, 0, 0);
+    transform: translate3d(calc(var(--t) * -1), 0, 0);
   }
 }
-
-/* ---- product window and the four numbers ------------------------------------------------------------ */
-
-/*
- * The band after the wave. It is the colour of the wave's near band, with generous space above the
- * window so the hero reads on its own first. The window is a raised white widget with a hairline and a
- * soft shadow, holding the live list. Its padding (16px on a phone, 24px above 640px) is at least
- * 1.5x the 12 to 16px gaps of the list inside it. The four numbers sit in the same band, under it.
- */
-.egg-home .eg-win-sec {
-  padding-block: 80px 0;
-}
-@media (min-width: 900px) {
-  .egg-home .eg-win-sec {
-    padding-top: 112px;
+@media (prefers-reduced-motion: no-preference) {
+  .egg-home .eg-wave-front {
+    animation: eg-drift 46s linear infinite;
   }
+  .egg-home .eg-wave-back {
+    animation: eg-drift 78s linear infinite reverse;
+  }
+}
+:root[data-motion="reduce"] .egg-home .eg-wave-layer {
+  animation: none;
+}
+
+/* ---- the product window ----------------------------------------------------------------------------- */
+
+.egg-home .eg-product {
+  position: relative;
+  z-index: 1;
+  margin-top: calc(var(--eg-lap) * -1);
+  padding-bottom: clamp(24px, 4vw, 48px);
 }
 .egg-home .eg-window {
-  min-width: 0;
-  padding: 16px;
-  border-radius: var(--eg-r-panel);
-  background: var(--eg-raised);
-  box-shadow: var(--eg-lift);
-}
-.egg-home .eg-window-bar {
-  padding: 0 4px 16px;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--eg-ink-soft);
-}
-@media (min-width: 640px) {
-  .egg-home .eg-window {
-    padding: 24px;
-    border-radius: var(--eg-r-widget);
-  }
-}
-
-/* The numbers the app enforces, in four cards that fill the content width: two across on a phone. */
-.egg-home .eg-figs {
-  padding-block: 20px 64px;
-}
-@media (min-width: 640px) {
-  .egg-home .eg-figs {
-    padding-block-end: 96px;
-  }
-}
-.egg-home .eg-figs-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.egg-home .eg-fig {
-  position: relative;
-  min-width: 0;
-  padding: 20px;
-  border-radius: var(--eg-r-panel);
-  background: var(--eg-card, var(--eg-surface));
-  box-shadow: var(--eg-lift);
-}
-.egg-home .eg-fig-value {
-  font-size: clamp(2rem, 4.2vw, 3.5rem);
-  font-weight: 650;
-  line-height: 1;
-  letter-spacing: -0.035em;
-  font-variant-numeric: tabular-nums;
-  color: var(--eg-ink);
-}
-.egg-home .eg-fig-label {
-  margin-top: 12px;
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--eg-ink-soft);
-  text-wrap: pretty;
-}
-@media (min-width: 640px) {
-  .egg-home .eg-figs-grid {
-    gap: 16px;
-  }
-  .egg-home .eg-fig {
-    padding: 24px;
-  }
-}
-@media (min-width: 900px) {
-  .egg-home .eg-figs-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-/* ---- text and picture ------------------------------------------------------------------------------ */
-
-.egg-home .eg-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: 32px;
-}
-.egg-home .eg-stack {
-  display: grid;
-  gap: calc(var(--eg-space) * 0.6);
-}
-.egg-home .eg-visual {
-  min-width: 0;
-  margin: 0;
-}
-@media (min-width: 900px) {
-  .egg-home .eg-pair {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    gap: 80px;
-  }
-  .egg-home .eg-pair-flip {
-    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-  }
-  .egg-home .eg-pair-flip > .eg-copy {
-    order: 2;
-  }
-}
-.egg-home .eg-round {
   overflow: hidden;
-  border-radius: var(--eg-r-widget);
-  box-shadow: var(--eg-lift);
-}
-
-/* ---- setup steps --------------------------------------------------------------------------------- */
-
-.egg-home .eg-steps {
-  display: grid;
-  gap: 36px;
-}
-.egg-home .eg-steps li {
-  position: relative;
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  column-gap: 20px;
-}
-/* A hairline joins one number to the next, so the three read as one path. */
-.egg-home .eg-steps li:not(:last-child)::before {
-  content: "";
-  position: absolute;
-  top: 52px;
-  bottom: -28px;
-  left: 21px;
-  width: 2px;
-  background: var(--eg-rule);
-}
-.egg-home .eg-num {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--eg-r-card);
-  background: var(--eg-tint);
-  font-size: 18px;
-  line-height: 1;
-  font-weight: 650;
-  color: var(--eg-accent-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--eg-accent) 28%, transparent);
-}
-.egg-home .eg-after {
-  margin-top: 36px;
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--eg-ink-soft);
-}
-.egg-home .eg-cta {
-  margin-top: 24px;
-}
-/* The sample terminal sits on the surface so it lifts off the app colour. */
-.egg-home .eg-round,
-.egg-home .vg-panel {
-  background: var(--eg-card, var(--eg-surface));
-}
-
-/* ---- self-host, the club, the log, security, questions, the close -------------------------------------- */
-
-.egg-home .eg-cards {
-  display: grid;
-  gap: 16px;
-}
-.egg-home .eg-card {
-  position: relative;
-  padding: 28px;
   border-radius: var(--eg-r-panel);
-  background: var(--eg-card, var(--eg-surface));
-  box-shadow: var(--eg-lift);
+  background: var(--background-subtle);
+  color: var(--foreground);
+  box-shadow:
+    0 0 0 1px rgb(11 35 40 / 0.1),
+    0 2px 4px rgb(11 35 40 / 0.05),
+    0 44px 90px -36px rgb(8 52 60 / 0.6);
 }
-.egg-home .eg-card .vg-spec {
-  margin-top: 20px;
+:root.dark .egg-home .eg-window {
+  box-shadow:
+    0 0 0 1px rgb(233 248 249 / 0.1),
+    0 44px 90px -30px rgb(0 0 0 / 0.85);
 }
-@media (min-width: 900px) {
-  .egg-home .eg-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-  }
-  .egg-home .eg-card {
-    padding: 40px;
-  }
-  .egg-home .eg-card .eg-h3 {
-    font-size: 22px;
-    line-height: 30px;
+@media (prefers-reduced-motion: no-preference) {
+  .egg-home .eg-window {
+    animation: hero-rise 0.7s var(--eg-out) 0.62s backwards;
   }
 }
-.egg-home .eg-source {
+.egg-home .eg-win-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 20px 40px;
-  margin-top: 64px;
-  padding-top: 36px;
-  box-shadow: inset 0 1px 0 var(--eg-rule);
+  gap: 12px 16px;
+  padding: 14px 16px;
+  background: var(--background);
+  box-shadow: 0 1px 0 var(--border);
 }
-
-.egg-home .eg-log {
-  min-width: 0;
+.egg-home .eg-win-name {
+  font-size: 0.9375rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
-.egg-home .eg-visual-wide {
-  max-width: 100%;
+.egg-home .eg-win-sub {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--muted-foreground);
 }
-.egg-home .eg-stats {
+.egg-home .eg-win-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.egg-home .eg-win-body {
   display: grid;
   gap: 16px;
-  margin-top: 40px;
+  padding: 16px;
 }
-.egg-home .eg-stats li {
-  position: relative;
-  padding: 28px;
-  border-radius: var(--eg-r-panel);
-  background: var(--eg-card, var(--eg-surface));
-  box-shadow: var(--eg-lift);
+/* The list is five rows tall whatever it plays, and filtering it must not move the page below. */
+.egg-home .eg-win-list {
+  min-width: 0;
 }
-@media (min-width: 900px) {
-  .egg-home .eg-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 24px;
-    margin-top: 56px;
-  }
-  .egg-home .eg-stats li {
-    padding: 36px;
-  }
-}
+/* On a phone each row is three lines tall, so the window shows its first three rows. */
 @media (max-width: 639px) {
-  /* The clock would leave a phone about 150px for the message. */
-  .egg-home .eg-log .log-line > span:first-child {
+  .egg-home .eg-win-list li:nth-child(n + 4) {
     display: none;
   }
 }
-
-/*
- * The soft edge: the last section before a dark band ends in a wave in the band's colour (wave.tsx, the same
- * shape as the hero's but lower), so the dark ground rolls in and does not start on a ruled line.
- */
-.egg-home {
-  --eg-edge-h: clamp(40px, 5vw, 88px);
-}
-.egg-home .eg-sec-edge {
-  position: relative;
-  padding-block-end: calc(64px + var(--eg-edge-h));
-}
 @media (min-width: 640px) {
-  .egg-home .eg-sec-edge {
-    padding-block-end: calc(96px + var(--eg-edge-h));
+  .egg-home .eg-win-list {
+    /* The filter (32px), its gap (16px) and five rows (244px). */
+    min-height: 292px;
   }
 }
-.egg-home .eg-wave.eg-wave-ink {
-  height: var(--eg-edge-h);
+.egg-home .eg-win-log {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 280px;
+  overflow: hidden;
+  border-radius: var(--eg-r-card);
+  background: var(--code-bg);
+  box-shadow: var(--ds-shadow-border-small);
 }
-.egg-home .eg-wave-ink path {
-  fill: var(--eg-inv-bg);
+.egg-home .eg-win-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-weight: 550;
+  box-shadow: 0 1px 0 var(--border);
+}
+.egg-home .eg-win-log-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+  font-weight: 450;
+  color: var(--muted-foreground);
+}
+.egg-home .eg-win-log-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--ds-gray-500, currentColor);
+}
+.egg-home .eg-win-log-state[data-running] {
+  color: var(--foreground);
+}
+.egg-home .eg-win-log-state[data-running]::before {
+  background: var(--status-building);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .egg-home .eg-win-log-state[data-running]::before {
+    animation: eg-blink 1.1s ease-in-out infinite;
+  }
+}
+@keyframes eg-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+.egg-home .eg-win-lines {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding-block: 8px;
+  overscroll-behavior: contain;
+}
+@media (min-width: 1024px) {
+  .egg-home .eg-win-bar {
+    padding: 16px 20px;
+  }
+  .egg-home .eg-win-body {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    gap: 20px;
+    padding: 20px;
+  }
+  /* The log is as tall as the list beside it and never taller: its size does not count toward the row. */
+  .egg-home .eg-win-log {
+    height: auto;
+    contain: size;
+  }
 }
 
-/* Security: one card per item, a large mono index as the anchor, the chips padded and at 13px. */
-.egg-home .eg-trust {
+/* ---- setup: the steps and the route ----------------------------------------------------------------- */
+
+.egg-home .eg-pair {
   display: grid;
+  gap: 48px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .egg-home .eg-pair {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 80px;
+  }
+  .egg-home .eg-pair-even {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+  }
+}
+.egg-home .eg-steps {
+  display: grid;
+  gap: 32px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.egg-home .eg-steps > li {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
   gap: 16px;
 }
-.egg-home .eg-tcard {
-  position: relative;
-  padding: 28px;
-  border-radius: var(--eg-r-panel);
-  background: var(--eg-card);
-  box-shadow: var(--eg-lift);
-}
-.egg-home .eg-tcard-idx {
-  display: block;
-  margin-bottom: 24px;
+.egg-home .eg-num {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--eg-r-card);
+  background: var(--eg-field);
+  color: var(--eg-field-ink);
   font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: clamp(2.5rem, 4.4vw, 3.5rem);
-  line-height: 1;
-  font-weight: 450;
-  letter-spacing: -0.04em;
-  color: var(--eg-accent-strong);
+  font-size: 0.9375rem;
+  font-weight: 650;
 }
-.egg-home .eg-tcard .eg-h3 {
-  font-size: clamp(1.25rem, 2vw, 1.5rem);
-  line-height: 1.25;
+.egg-home .eg-after {
+  max-width: 54ch;
+  margin-top: 36px;
+  padding-top: 24px;
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--eg-ink-soft);
+  box-shadow: 0 -1px 0 var(--eg-rule);
 }
-.egg-home .eg-tcard .vg-spec {
-  margin-top: 24px;
-}
-@media (min-width: 900px) {
-  .egg-home .eg-trust {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-  }
-  .egg-home .eg-tcard {
-    padding: 40px;
-  }
-}
-.egg-home .eg-more {
-  display: flex;
-  justify-content: center;
-  margin-top: 40px;
+.egg-home .eg-cta {
+  margin-top: 28px;
 }
 
-/*
- * The closing band: the ink colour (light in a dark theme), one block, centred. It is the heaviest thing
- * on the page, so the page ends on a decision and does not trail off.
- */
-.egg-home .eg-close {
-  padding-block: var(--eg-space);
-  background: var(--eg-ink);
-  color: var(--eg-surface);
-  text-align: center;
+.egg-home .eg-route {
+  margin: 0;
+  padding: clamp(20px, 3vw, 32px);
+  border-radius: var(--eg-r-panel);
+  background: var(--eg-tint);
 }
-.egg-home .eg-close .eg-h2 {
-  max-width: 14ch;
-  margin-inline: auto;
-  font-size: clamp(2.5rem, 7vw, 6rem);
-  line-height: 1;
-  color: var(--eg-surface);
+.egg-home .eg-route-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.egg-home .eg-close-actions {
+.egg-home .eg-node {
+  padding: 16px 18px;
+  border-radius: var(--eg-r-card);
+  background: var(--eg-card);
+  box-shadow: 0 0 0 1px var(--eg-rule);
+}
+.egg-home .eg-node-name {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
-  margin-top: 40px;
-}
-.egg-home .eg-close .eg-btn {
-  height: 56px;
-  padding-inline: 32px;
-  font-size: 17px;
-}
-.egg-home .eg-close .eg-btn-primary,
-.egg-home .eg-close .eg-btn-primary:hover {
-  background: var(--eg-surface);
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-weight: 650;
+  letter-spacing: -0.012em;
   color: var(--eg-ink);
 }
-.egg-home .eg-close .eg-btn-secondary,
-.egg-home .eg-close .eg-btn-secondary:hover {
-  background: transparent;
-  color: var(--eg-surface);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--eg-surface) 45%, transparent);
+.egg-home .eg-node-text {
+  margin-top: 4px;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  color: var(--eg-ink-soft);
+}
+/* Egg is the block in the field's colour: the one place the route is not neutral. */
+.egg-home .eg-node-egg {
+  --eg-ink: var(--eg-field-ink);
+  --eg-ink-soft: var(--eg-field-soft);
+  background: var(--eg-field);
+  box-shadow: none;
+}
+.egg-home .eg-wire {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding-left: 45px;
+  list-style: none;
+}
+.egg-home .eg-wire::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 24px;
+  width: 1px;
+  background: var(--eg-rule-strong);
+}
+.egg-home .eg-wire span {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--eg-ink-faint);
+}
+/* A pixel travels down each wire, the way a push does. Only with motion allowed. */
+@media (prefers-reduced-motion: no-preference) {
+  .egg-home .eg-wire::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 22px;
+    width: 5px;
+    height: 5px;
+    background: var(--eg-ink);
+    opacity: 0;
+    animation: eg-packet 2.6s var(--eg-out) infinite;
+  }
+  .egg-home .eg-wire:nth-of-type(4)::after {
+    animation-delay: 1.3s;
+  }
+}
+@keyframes eg-packet {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  15% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(42px);
+  }
+}
+:root[data-motion="reduce"] .egg-home .eg-wire::after {
+  display: none;
+}
+
+/* ---- releases: the clutch --------------------------------------------------------------------------- */
+
+.egg-home .eg-shell-shade {
+  fill: var(--shell-shade);
+}
+.egg-home .eg-shell-lit {
+  fill: var(--shell-lit);
+}
+.egg-home .eg-shell-soft {
+  fill: var(--shell-soft);
+}
+.egg-home .eg-shell-dark {
+  fill: var(--shell-dark);
+}
+
+.egg-home .eg-clutch-row {
+  display: flex;
+  gap: 12px;
+  margin: 0 calc(var(--eg-gutter) * -1);
+  padding: 20px var(--eg-gutter) 12px;
+  list-style: none;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+}
+.egg-home .eg-clutch-item {
+  display: flex;
+  flex: 0 0 116px;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  scroll-snap-align: start;
+}
+.egg-home .eg-clutch-egg {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  padding-bottom: 14px;
+}
+/* The shelf the eggs rest on, one hairline through the row (half a gap past each egg, none past the ends). */
+.egg-home .eg-clutch-egg::after {
+  content: "";
+  position: absolute;
+  inset-inline: -6px;
+  bottom: 0;
+  height: 1px;
+  background: var(--eg-rule-strong);
+}
+.egg-home .eg-clutch-item:first-child .eg-clutch-egg::after {
+  left: 0;
+}
+.egg-home .eg-clutch-item:last-child .eg-clutch-egg::after {
+  right: 0;
+}
+.egg-home .eg-clutch-svg {
+  display: block;
+  width: clamp(64px, 62%, 132px);
+  height: auto;
+  aspect-ratio: 200 / 260;
+  transition: transform 340ms var(--eg-out);
+}
+.egg-home .eg-clutch-item[data-live] .eg-clutch-svg {
+  transform: translateY(-12px);
+}
+.egg-home .eg-clutch-shadow {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  width: 56%;
+  height: 8px;
+  margin-left: -28%;
+  border-radius: 50%;
+  background: rgb(8 52 60 / 0.28);
+  filter: blur(5px);
+  transition: transform 340ms var(--eg-out), opacity 340ms var(--eg-out);
+}
+.egg-home .eg-clutch-item[data-live] .eg-clutch-shadow {
+  opacity: 0.6;
+  transform: scale(0.82);
+}
+.egg-home .eg-clutch-hash {
+  margin-top: 14px;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  font-weight: 550;
+  color: var(--eg-ink-soft);
+}
+.egg-home .eg-clutch-item[data-live] .eg-clutch-hash {
+  color: var(--eg-ink);
+  font-weight: 650;
+}
+.egg-home .eg-clutch-age {
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--eg-ink-faint);
+}
+.egg-home .eg-clutch-live,
+.egg-home .eg-clutch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-top: 10px;
+  padding-inline: 14px;
+  border-radius: var(--eg-r-card);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.egg-home .eg-clutch-live {
+  color: var(--eg-ink);
+}
+.egg-home .eg-clutch-btn {
+  background: var(--eg-card);
+  color: var(--eg-ink);
+  box-shadow: inset 0 0 0 1px var(--eg-rule-strong);
+  cursor: pointer;
+  transition: transform 100ms var(--eg-out), background-color 150ms var(--eg-out);
 }
 @media (hover: hover) {
-  .egg-home .eg-close .eg-btn-primary:hover::before {
-    opacity: 0.1;
-  }
-  .egg-home .eg-close .eg-btn-secondary:hover::before {
-    opacity: 0.14;
+  .egg-home .eg-clutch-btn:hover {
+    background: var(--eg-field);
+    color: var(--eg-field-ink);
+    box-shadow: none;
   }
 }
-@media (max-width: 479px) {
-  .egg-home .eg-close-actions {
-    flex-direction: column;
-    align-items: stretch;
+.egg-home .eg-clutch-btn:active {
+  transform: scale(0.97);
+}
+.egg-home .eg-clutch-note {
+  min-height: 3.2em;
+  margin-top: 24px;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--eg-ink-soft);
+}
+.egg-home .eg-clutch-note b {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.9375rem;
+}
+@media (min-width: 640px) {
+  .egg-home .eg-clutch-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-inline: 0;
+    padding-inline: 0;
+    overflow: visible;
+  }
+  .egg-home .eg-clutch-item {
+    flex: none;
   }
 }
 
-/* ---- pieces shared by the pictures ------------------------------------------------------------------ */
-
-.egg-home .vg-mark {
+/* The live mark: a pixel, the app's own "ready" colour. Building is the app's own amber, and it blinks. */
+.egg-home .eg-live-mark {
   display: inline-block;
   width: 8px;
   height: 8px;
   flex: none;
-  background: var(--amber);
-  vertical-align: middle;
+  border-radius: 2px;
+  background: var(--status-ready);
 }
-@keyframes vg-blink {
-  50% {
-    opacity: 0.2;
+.egg-home .eg-live-mark-building {
+  background: var(--status-building);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .egg-home .eg-live-mark-building {
+    animation: eg-blink 1.1s ease-in-out infinite;
   }
 }
 
-.egg-home .vg-panel {
-  overflow: hidden;
-  border-radius: var(--eg-r-widget);
-  box-shadow: var(--eg-lift);
-}
-.egg-home .vg-panel-head {
-  display: flex;
-  align-items: center;
-  height: 44px;
-  padding: 0 16px;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  color: var(--eg-ink-soft);
-  box-shadow: inset 0 -1px 0 var(--eg-rule);
-}
-
-/* The release rail (release-rail.tsx). */
-.egg-home .vg-rail ul > li {
-  position: relative;
+.egg-home .eg-previews-row {
   display: grid;
-  grid-template-columns: 8px 64px minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 12px;
-  min-height: 56px;
-  padding: 8px 16px;
-  font-size: 14px;
+  gap: 32px;
+  margin-top: clamp(48px, 7vw, 88px);
+  padding-top: clamp(40px, 5vw, 64px);
+  box-shadow: 0 -1px 0 var(--eg-rule);
 }
-.egg-home .vg-rail ul > li + li {
-  box-shadow: inset 0 1px 0 var(--eg-rule);
-}
-.egg-home .vg-rail ul > li[data-live] {
-  background: color-mix(in oklab, var(--amber) 14%, transparent);
-}
-.egg-home .vg-rail-mark {
-  width: 8px;
-  height: 8px;
-  background: transparent;
-}
-.egg-home .vg-rail li[data-live] .vg-rail-mark {
-  background: var(--amber);
-}
-.egg-home .vg-rail-sha {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-}
-.egg-home .vg-rail-msg {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.egg-home .vg-rail-age {
-  display: none;
-  font-size: 13px;
-  color: var(--eg-ink-soft);
-}
-@media (min-width: 1280px) {
-  .egg-home .vg-rail ul > li {
-    grid-template-columns: 8px 64px minmax(0, 1fr) 56px 88px;
-  }
-  .egg-home .vg-rail-age {
-    display: block;
+@media (min-width: 900px) {
+  .egg-home .eg-previews-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 80px;
+    align-items: start;
   }
 }
-.egg-home .vg-rail-live {
-  justify-self: end;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--amber-ink);
-}
-.egg-home .vg-rail-btn {
-  position: relative;
-  isolation: isolate;
-  justify-self: end;
-  min-height: 32px;
-  padding: 0 14px;
+.egg-home .eg-previews {
+  margin: 0;
+  padding: 0;
+  list-style: none;
   border-radius: var(--eg-r-card);
-  background: var(--eg-raised);
-  box-shadow: inset 0 0 0 1px var(--eg-rule-strong);
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
+  background: var(--eg-card);
+  box-shadow: 0 0 0 1px var(--eg-rule);
 }
-.egg-home .vg-rail-btn::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--eg-tint);
-  opacity: 0;
-}
-@media (hover: hover) {
-  .egg-home .vg-rail-btn:hover::before {
-    opacity: 1;
-  }
-}
-.egg-home .vg-rail-btn:active {
-  transform: scale(0.97);
-}
-@media (pointer: coarse) {
-  .egg-home .vg-rail-btn {
-    min-height: 44px;
-  }
-}
-.egg-home .vg-rail-note {
-  padding: 14px 16px;
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--eg-ink-soft);
-  box-shadow: inset 0 1px 0 var(--eg-rule);
-}
-
-/* Previews: a branch, its own port, its state. */
-.egg-home .vg-previews li {
+.egg-home .eg-previews li {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  column-gap: 12px;
-  min-height: 56px;
-  padding: 8px 16px;
+  gap: 12px;
+  padding: 14px 16px;
 }
-.egg-home .vg-previews li + li {
-  box-shadow: inset 0 1px 0 var(--eg-rule);
+.egg-home .eg-previews li + li {
+  box-shadow: 0 -1px 0 var(--eg-rule);
 }
-.egg-home .vg-previews li > .vg-mark:not(.vg-mark-building) {
-  background: var(--eg-ink);
-}
-.egg-home .vg-prev-name {
+.egg-home .eg-prev-name {
   display: flex;
   min-width: 0;
   flex-direction: column;
   font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  font-weight: 550;
+  color: var(--eg-ink);
   overflow-wrap: anywhere;
 }
-.egg-home .vg-prev-kind {
-  font-family: var(--font-geist-sans), sans-serif;
-  font-size: 13px;
-  line-height: 16px;
+.egg-home .eg-prev-kind {
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.75rem;
+  font-weight: 450;
+  color: var(--eg-ink-faint);
+}
+.egg-home .eg-prev-port {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
   color: var(--eg-ink-soft);
 }
-.egg-home .vg-prev-port {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.egg-home .vg-prev-state {
-  display: none;
-  min-width: 56px;
+.egg-home .eg-prev-state {
+  min-width: 4.5em;
+  font-size: 0.8125rem;
+  font-weight: 600;
   text-align: right;
-  font-size: 13px;
-  color: var(--eg-ink-soft);
-}
-@media (min-width: 480px) {
-  .egg-home .vg-previews li {
-    grid-template-columns: 8px minmax(0, 1fr) auto 64px;
-  }
-  .egg-home .vg-prev-state {
-    display: block;
-  }
-}
-
-/* The defaults list. */
-.egg-home .vg-defaults {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 14px;
-}
-.egg-home .vg-defaults > div {
-  display: grid;
-  grid-template-columns: 88px auto;
-  column-gap: 16px;
-  padding: 16px;
-  line-height: 24px;
-}
-.egg-home .vg-defaults > div + div {
-  box-shadow: inset 0 1px 0 var(--eg-rule);
-}
-.egg-home .vg-defaults dt {
-  color: var(--eg-ink-soft);
-}
-.egg-home .vg-defaults:focus-visible {
-  outline: 2px solid var(--eg-accent);
-  outline-offset: -2px;
-}
-
-.egg-home .vg-stat {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.egg-home .vg-stat-n {
-  font-size: clamp(3.5rem, 6vw, 5.5rem);
-  line-height: 1;
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  font-variant-numeric: tabular-nums;
   color: var(--eg-ink);
 }
-.egg-home .vg-stat-u {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  color: var(--eg-ink-soft);
+@media (max-width: 479px) {
+  .egg-home .eg-previews li {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .egg-home .eg-prev-port {
+    display: none;
+  }
 }
 
-.egg-home .vg-spec {
+/* ---- watching --------------------------------------------------------------------------------------- */
+
+.egg-home .eg-watch {
+  display: grid;
+  gap: 40px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .egg-home .eg-watch {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 96px;
+  }
+  .egg-home .eg-watch-head {
+    position: sticky;
+    top: 112px;
+  }
+}
+.egg-home .eg-ledger {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.egg-home .eg-ledger > li {
+  padding-block: 28px;
+  box-shadow: 0 -1px 0 var(--eg-rule);
+}
+.egg-home .eg-ledger > li:first-child {
+  padding-top: 0;
+  box-shadow: none;
+}
+@media (min-width: 1024px) {
+  .egg-home .eg-ledger > li:first-child {
+    padding-top: 4px;
+  }
+}
+.egg-home .eg-ledger .eg-h3 {
+  font-size: 1.25rem;
+  letter-spacing: -0.022em;
+}
+
+/* ---- agents ----------------------------------------------------------------------------------------- */
+
+.egg-home .eg-token {
+  padding: clamp(20px, 3vw, 32px);
+  border-radius: var(--eg-r-panel);
+  background: var(--eg-card);
+  box-shadow: 0 0 0 1px var(--eg-rule), 0 24px 48px -32px rgb(8 52 60 / 0.35);
+}
+.egg-home .eg-token-name {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 1.125rem;
+  line-height: 1.3;
+  font-weight: 650;
+  color: var(--eg-ink);
+}
+.egg-home .eg-token-sub {
+  margin-top: 4px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--eg-ink-soft);
+}
+.egg-home .eg-token-gap {
+  margin-top: 28px;
+}
+.egg-home .eg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.egg-home .eg-chips li {
+  padding: 5px 10px;
+  border-radius: var(--eg-r-control);
+  background: color-mix(in oklab, var(--eg-field) 30%, var(--eg-card));
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--eg-ink);
+}
+
+/* ---- ownership -------------------------------------------------------------------------------------- */
+
+.egg-home .eg-own {
+  display: grid;
+  gap: 0 80px;
+  margin: 0;
+}
+@media (min-width: 768px) {
+  .egg-home .eg-own {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.egg-home .eg-own > div {
+  padding-block: 24px;
+  box-shadow: 0 -1px 0 var(--eg-rule);
+}
+.egg-home .eg-own dd {
+  margin: 0;
+}
+.egg-home .eg-own dt + dd {
+  margin-top: 6px;
+}
+
+/* ---- security: the ink band ------------------------------------------------------------------------- */
+
+.egg-home .eg-band-ink.eg-sec {
+  padding-block: clamp(72px, 10vw, 144px);
+}
+.egg-home .eg-trust {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (min-width: 768px) {
+  .egg-home .eg-trust {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+.egg-home .eg-trust-item {
+  padding: clamp(22px, 3vw, 32px);
+  border-radius: var(--eg-r-panel);
+  background: var(--eg-card);
+  box-shadow: 0 0 0 1px var(--eg-rule);
+}
+.egg-home .eg-trust-item .eg-h3 {
+  font-size: 1.25rem;
+  letter-spacing: -0.022em;
+}
+.egg-home .eg-spec {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 20px;
 }
-.egg-home .vg-spec span {
-  padding: 6px 12px;
-  border-radius: var(--eg-r-card);
-  background: var(--eg-tint);
+.egg-home .eg-spec span {
+  padding: 4px 10px;
+  border-radius: var(--eg-r-control);
   font-family: var(--font-geist-mono), ui-monospace, monospace;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--eg-accent-strong);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--eg-ink);
+  box-shadow: inset 0 0 0 1px var(--eg-rule-strong);
 }
 
-/* ---- questions ------------------------------------------------------------------------------------ */
+/* ---- questions -------------------------------------------------------------------------------------- */
 
-/* One card per question, in a column 800px wide at most. */
-.egg-home .vg-faq {
-  display: grid;
-  max-width: 800px;
-  gap: 12px;
-  margin-inline: auto;
+.egg-home .eg-faq-wrap {
+  max-width: calc(900px + 2 * var(--eg-gutter));
 }
-.egg-home .vg-faq details {
-  position: relative;
-  border-radius: var(--eg-r-panel);
-  background: var(--eg-card, var(--eg-surface));
-  box-shadow: var(--eg-lift);
+.egg-home .eg-faq details {
+  box-shadow: 0 -1px 0 var(--eg-rule);
 }
-.egg-home .vg-faq summary {
+.egg-home .eg-faq details:last-child {
+  box-shadow: 0 -1px 0 var(--eg-rule), 0 1px 0 var(--eg-rule);
+}
+.egg-home .eg-faq summary {
   display: flex;
-  min-height: 72px;
-  box-sizing: border-box;
-  cursor: pointer;
-  list-style: none;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 20px 24px;
-  border-radius: var(--eg-r-panel);
-  font-size: 18px;
+  min-height: 56px;
+  padding-block: 20px;
+  font-size: 1.125rem;
+  line-height: 1.4;
   font-weight: 550;
-  line-height: 28px;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
+  color: var(--eg-ink);
+  cursor: pointer;
+  list-style: none;
 }
-.egg-home .vg-faq summary::-webkit-details-marker {
+.egg-home .eg-faq summary::-webkit-details-marker {
   display: none;
 }
-.egg-home .vg-faq summary:focus-visible {
-  outline: 2px solid var(--eg-accent);
-  outline-offset: -2px;
-}
-.egg-home .vg-faq p {
-  max-width: 62ch;
-  padding: 0 24px 24px;
-  font-size: 16px;
-  line-height: 1.6;
-  color: var(--eg-ink-soft);
-}
-/* A plus that turns into a minus: two bars, the upright one folds away. */
-.egg-home .vg-faq-icon {
+.egg-home .eg-faq-icon {
   position: relative;
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
-.egg-home .vg-faq-icon::before,
-.egg-home .vg-faq-icon::after {
+.egg-home .eg-faq-icon::before,
+.egg-home .eg-faq-icon::after {
   content: "";
   position: absolute;
-  background: currentColor;
-}
-.egg-home .vg-faq-icon::before {
-  left: 0;
-  top: 6px;
-  width: 14px;
+  inset: 7px 0 auto;
   height: 2px;
+  border-radius: 1px;
+  background: var(--eg-ink);
+  transition: transform 200ms var(--eg-out);
 }
-.egg-home .vg-faq-icon::after {
-  left: 6px;
-  top: 0;
-  width: 2px;
-  height: 14px;
+.egg-home .eg-faq-icon::after {
+  transform: rotate(90deg);
 }
-.egg-home .vg-faq details[open] .vg-faq-icon::after {
-  transform: scaleY(0);
+.egg-home .eg-faq details[open] .eg-faq-icon::after {
+  transform: rotate(0deg);
+}
+.egg-home .eg-faq details > p {
+  max-width: 64ch;
+  padding-bottom: 24px;
+  font-size: 1rem;
+  line-height: 1.65;
+  color: var(--eg-ink-soft);
 }
 
-/* ====================================================================================================
- * MOTION. All of it is here, behind one gate: the device allows motion and the site setting does not
- * turn it off. Outside the gate nothing moves and nothing is hidden, so with motion off, no scripts or
- * a browser without scroll-driven animation the page is fully visible. Only opacity, transform and the
- * individual translate property animate. Easing is a strong ease-out; entrances run 400 to 700ms
- * because this is a marketing page, hovers and presses 140 to 220ms.
- * ================================================================================================== */
+/* ---- the close: the hero's field again, with a nest of cream eggs ------------------------------------- */
 
-@media (prefers-reduced-motion: no-preference) {
-  /* ---- the hero: the rise is .hero-rise (globals.css); here are the pieces around it ------------- */
+.egg-home .eg-close {
+  position: relative;
+  margin-top: var(--eg-wave-h);
+  padding-top: clamp(56px, 8vw, 104px);
+  /* The cream eggs: warm against the cold field. */
+  --shell-lit: #f8f1e3;
+  --shell-shade: #d6c8ad;
+  --shell-soft: #cdb899;
+  --shell-dark: #4a3424;
+}
+.egg-home .eg-close-in {
+  position: relative;
+  z-index: 1;
+}
+.egg-home .eg-close .eg-h2 {
+  max-width: 14ch;
+  font-size: clamp(2.5rem, 1rem + 6vw, 5.25rem);
+  line-height: 1.02;
+  letter-spacing: -0.038em;
+}
+.egg-home .eg-close-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+.egg-home .eg-nest {
+  --egg-w: clamp(40px, 10vw, 132px);
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(6px, 1.6vw, 24px);
+  height: calc(var(--egg-w) * 1.3 * 0.74);
+  margin-top: clamp(40px, 6vw, 72px);
+  overflow: hidden;
+}
+.egg-home .eg-nest-egg {
+  flex: none;
+  width: var(--egg-w);
+  height: auto;
+  aspect-ratio: 200 / 260;
+}
+.egg-home .eg-nest-egg:nth-child(2n) {
+  margin-top: calc(var(--egg-w) * 0.1);
+}
+.egg-home .eg-nest-egg:nth-child(3n) {
+  margin-top: calc(var(--egg-w) * 0.04);
+}
+.egg-home .eg-nest-egg:nth-child(odd) {
+  transform: rotate(-3deg);
+}
+.egg-home .eg-nest-egg:nth-child(even) {
+  transform: rotate(4deg);
+}
 
-  :root:not([data-motion="reduce"]) .egg-home .eg-wave-near {
-    animation: eg-drift 48s linear infinite;
-  }
-  :root:not([data-motion="reduce"]) .egg-home .eg-wave-far {
-    animation: eg-drift 76s linear infinite;
-    animation-delay: -21s;
-  }
-  :root:not([data-motion="reduce"]) .egg-home .eg-wave svg {
-    will-change: transform;
-  }
+/* ---- the footer, on the homepage -------------------------------------------------------------------- */
 
-  @keyframes eh-float {
-    50% {
-      transform: translate3d(0, -8px, 0);
-    }
-  }
-  :root:not([data-motion="reduce"]) .egg-home .eh-chip-in {
-    animation: eh-float 7s ease-in-out infinite;
-  }
-  :root:not([data-motion="reduce"]) .egg-home .eh-chip-2 .eh-chip-in {
-    animation-duration: 8.5s;
-    animation-delay: -3s;
-  }
-  :root:not([data-motion="reduce"]) .egg-home .vg-mark-building {
-    animation: vg-blink 1.1s steps(2, jump-none) infinite;
-  }
-  /* The headline's second line comes a beat after the first. */
-  :root:not([data-motion="reduce"]) .egg-home .eh-line-accent {
-    animation: hero-rise 0.7s var(--eg-out) 0.2s backwards;
-  }
+body:has(.egg-home) footer {
+  background: var(--eg-ground);
+}
+/* The big wordmark at the foot of the page (marketing layout) takes the field's colour here. */
+body:has(.egg-home) .eg-foot-mark {
+  color: var(--eg-field);
+}
 
-  /* ---- hover and press: transform and opacity, on devices that hover ------------------------------- */
+/* ---- scroll reveal: a block rises as it comes into view ------------------------------------------------ */
 
-  :root:not([data-motion="reduce"]) .egg-home .eg-card,
-  :root:not([data-motion="reduce"]) .egg-home .eg-fig,
-  :root:not([data-motion="reduce"]) .egg-home .eg-tcard,
-  :root:not([data-motion="reduce"]) .egg-home .eg-stats li,
-  :root:not([data-motion="reduce"]) .egg-home .vg-panel,
-  :root:not([data-motion="reduce"]) .egg-home .eg-round,
-  :root:not([data-motion="reduce"]) .egg-home .eg-window {
-    transition: transform 260ms var(--eg-out);
-  }
-  :root:not([data-motion="reduce"]) .egg-home .eg-card::after,
-  :root:not([data-motion="reduce"]) .egg-home .eg-fig::after,
-  :root:not([data-motion="reduce"]) .egg-home .eg-tcard::after,
-  :root:not([data-motion="reduce"]) .egg-home .eg-stats li::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 1px var(--eg-accent);
+/*
+ * Visible by default. Only where scroll-driven animation exists and motion is allowed does a block start low and
+ * transparent and settle as it enters; what is already on screen at load is simply shown. --i staggers the blocks
+ * of one row by moving where in the entry each one finishes.
+ */
+@keyframes eg-rise {
+  from {
     opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--eg-base) ease-out;
+    transform: translateY(18px);
   }
-  :root:not([data-motion="reduce"]) .egg-home .vg-faq summary > span:first-child {
-    transition: transform var(--eg-base) var(--eg-out);
-  }
-  :root:not([data-motion="reduce"]) .egg-home .vg-faq-icon::after {
-    transition: transform var(--eg-base) var(--eg-out);
-  }
-  :root:not([data-motion="reduce"]) .egg-home .eg-btn::before,
-  :root:not([data-motion="reduce"]) .egg-home .vg-rail-btn::before {
-    transition: opacity var(--eg-fast) ease-out;
-  }
-  :root:not([data-motion="reduce"]) .egg-home .vg-rail-btn {
-    transition: transform var(--eg-fast) var(--eg-out);
-  }
-  @media (hover: hover) {
-    :root:not([data-motion="reduce"]) .egg-home .eg-card:hover,
-    :root:not([data-motion="reduce"]) .egg-home .eg-fig:hover,
-    :root:not([data-motion="reduce"]) .egg-home .eg-tcard:hover,
-    :root:not([data-motion="reduce"]) .egg-home .eg-stats li:hover {
-      transform: translate3d(0, -4px, 0);
-    }
-    :root:not([data-motion="reduce"]) .egg-home .eg-card:hover::after,
-    :root:not([data-motion="reduce"]) .egg-home .eg-fig:hover::after,
-    :root:not([data-motion="reduce"]) .egg-home .eg-tcard:hover::after,
-    :root:not([data-motion="reduce"]) .egg-home .eg-stats li:hover::after {
-      opacity: 1;
-    }
-    :root:not([data-motion="reduce"]) .egg-home .vg-faq summary:hover > span:first-child {
-      transform: translate3d(4px, 0, 0);
-    }
-  }
-
-  /* An answer fades in as its question opens. */
-  @keyframes eg-answer {
-    from {
-      opacity: 0;
-      transform: translate3d(0, -6px, 0);
-    }
-  }
-  :root:not([data-motion="reduce"]) .egg-home .vg-faq details[open] > p {
-    animation: eg-answer 260ms var(--eg-out) backwards;
-  }
-
-  /*
-   * ---- sections reveal as they scroll in ---------------------------------------------------------
-   * .eg-rv is on a block that is at most a few hundred pixels tall. Where the browser supports
-   * scroll-driven animation (animation-timeline: view()), the block rises and fades in over the first
-   * part of its entry into the screen; --i (set in page.tsx) offsets the range, so the blocks of one
-   * row come in one after another. The animation only holds its "from" frame before its range
-   * (backwards fill), and after it the element is plain, so hover transforms are not fought and
-   * nothing stays hidden. Elsewhere the blocks are simply shown.
-   */
-  @keyframes eg-reveal {
-    from {
-      opacity: 0;
-      translate: 0 32px;
-    }
-  }
+}
+@media (prefers-reduced-motion: no-preference) {
   @supports (animation-timeline: view()) {
-    :root:not([data-motion="reduce"]) .egg-home .eg-rv {
-      animation: eg-reveal linear backwards;
+    .egg-home .eg-rv {
+      animation: eg-rise linear both;
       animation-timeline: view();
-      animation-range: entry calc(var(--i, 0) * 5%) entry calc(45% + var(--i, 0) * 5%);
+      animation-range: entry calc(var(--i, 0) * 6%) entry calc(36% + var(--i, 0) * 6%);
+    }
+    :root[data-motion="reduce"] .egg-home .eg-rv {
+      animation: none;
     }
   }
 }
