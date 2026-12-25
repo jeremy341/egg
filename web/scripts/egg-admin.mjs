@@ -391,10 +391,18 @@ async function setPassword(db, user, env) {
     // A reset ends passkeys too: whoever had the account may have added their own. An older database has no table.
     const hasPasskeys = objects(await transaction.execute({ sql: "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'passkeys'", args: [] })).length > 0;
     const passkeys = hasPasskeys ? Number((await transaction.execute({ sql: "DELETE FROM passkeys WHERE user_id = ?", args: [user.id] })).rowsAffected) : 0;
-    await writeAudit(transaction, "host.set_password", user.id, { sessionsRevoked: count, passkeysRemoved: passkeys });
-    return { count, passkeys };
+    // API tokens and app grants too, for the same reason. An older database may not have every table.
+    const tables = new Set(objects(await transaction.execute({ sql: "SELECT name FROM sqlite_master WHERE type = 'table'", args: [] })).map((row) => row.name));
+    for (const table of ["oauth_grants", "oauth_tokens", "oauth_refresh_tokens", "oauth_codes"]) {
+      if (tables.has(table)) await transaction.execute({ sql: `DELETE FROM ${table} WHERE user_id = ?`, args: [user.id] });
+    }
+    const tokens = tables.has("api_tokens")
+      ? Number((await transaction.execute({ sql: "UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", args: [now, user.id] })).rowsAffected)
+      : 0;
+    await writeAudit(transaction, "host.set_password", user.id, { sessionsRevoked: count, passkeysRemoved: passkeys, tokensRevoked: tokens });
+    return { count, passkeys, tokens };
   });
-  console.log(`Password updated; revoked ${ended.count} session(s) and removed ${ended.passkeys} passkey(s).`);
+  console.log(`Password updated; revoked ${ended.count} session(s) and ${ended.tokens} API token(s), ended app access, and removed ${ended.passkeys} passkey(s).`);
 }
 
 async function revokeSessions(db, user) {

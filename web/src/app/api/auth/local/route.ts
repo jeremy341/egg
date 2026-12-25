@@ -17,6 +17,7 @@ import { removeAllPasskeys } from "@/server/auth/passkey";
 import { createLocalCredential, localCredential, replaceLocalCredential } from "@/server/auth/local-credential";
 import { hashLocalPassword, localPasswordProblem, verifyLocalPassword } from "@/server/auth/local-password";
 import { revokeOtherSessions } from "@/server/account";
+import { revokeAllApiAccess } from "@/server/api-tokens";
 import { deleteSession } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
 import { assertSignupsEnabled } from "@/server/instance-flags";
@@ -86,6 +87,7 @@ export const POST = handle(async (req: NextRequest) => {
       );
       await removeAllPasskeys(owner.id);
       await revokeOtherSessions(owner.id, undefined);
+      await revokeAllApiAccess(owner.id);
       verifiedHash = passwordHash;
     }
   } else if (flow === "login") {
