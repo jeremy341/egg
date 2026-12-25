@@ -58,11 +58,14 @@ const credentials = {
 describe("org commands", () => {
   it("lists organizations and resolves an organization by --org", async () => {
     const listed = await egg(["orgs", "list", "--json"], {
-      "GET /api/v1/organizations": reply(200, { organizations: [organization] }),
+      "GET /api/v1/organizations": reply(200, [organization]),
     });
     expect(listed.code).toBe(0);
     expect(listed.calls).toEqual([{ method: "GET", path: "/api/v1/organizations", body: undefined }]);
-    expect(JSON.parse(listed.out).organizations[0]).toMatchObject({ id: "org_1", slug: "acme" });
+    expect(JSON.parse(listed.out)).toEqual([organization]);
+
+    const table = await egg(["orgs", "list"], { "GET /api/v1/organizations": reply(200, [organization]) });
+    expect(table.out).toContain("Acme Org");
 
     const selected = await egg(["orgs", "get", "--org", "acme", "--json"], orgRoute);
     expect(selected.code).toBe(0);

@@ -14,15 +14,33 @@
 // printed, and if a server echoes it back, it is replaced by [hidden].
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
-import { accountArchiveSize, buildTarArgs, diffLogLines, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
+import { accountArchiveSize, diffLogLines, hidingValue, isEnvFile, isIgnoredPath, MAX_ARCHIVE_BYTES, parseEggignore } from "../egg-cli-lib.mjs";
 
 const FINAL_STATES = new Set(["ready", "error", "canceled"]);
 const POLL_MS = 2000;
+// Node stops waiting for an answer, and Egg for a request body, after five minutes.
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 // ---------------------------------------------------------------------- usage
 
@@ -51,7 +69,8 @@ Use a running Egg (needs EGG_TOKEN and EGG_URL):
   egg projects status <slug>         Show its latest deployment and public status page
   egg projects branch <slug> <name>  Change the production branch; a different repo needs a new project
   egg deploy <slug> [--branch <name>] Queue a deployment (default: the production branch)
-  egg up <project>                    Deploy this folder; project is a slug or id
+  egg up <project> [--include-env]    Deploy this folder; project is a slug or id. .env files stay
+                                      behind unless you add --include-env
   egg upload <project>                Alias for egg up
   egg deployments list <slug>         List a project's deployments, newest first
   egg deployments rollout <id>        Explain a deployment's current Egg phase and next step
@@ -217,8 +236,8 @@ const COMMANDS = {
   "projects status": { args: ["a project slug"], options: [] },
   "projects branch": { args: ["a project slug", "a branch name"], options: [] },
   deploy: { args: ["a project slug"], options: ["branch"] },
-  up: { args: ["a project slug or id"], options: [] },
-  upload: { args: ["a project slug or id"], options: [] },
+  up: { args: ["a project slug or id"], options: ["include-env"] },
+  upload: { args: ["a project slug or id"], options: ["include-env"] },
   "deployments list": { args: ["a project slug"], options: [] },
   "deployments rollout": { args: ["a deployment id"], options: [] },
   "deployments metrics": { args: ["a deployment id"], options: ["hours"] },
@@ -312,7 +331,7 @@ const EMPTY_ALLOWED_OPTIONS = new Set([
   "root-dir", "install", "build", "start", "output-dir", "health-path",
   "dockerfile", "compose-file", "compose-service", "container-port",
 ]);
-const FLAG_OPTIONS = new Set(["json", "follow", "help", "dev", "remove-from-server", "default", "status"]);
+const FLAG_OPTIONS = new Set(["json", "follow", "help", "dev", "remove-from-server", "default", "status", "include-env"]);
 export const LEGACY_OPTION_TYPES = Object.fromEntries([
   ...[...VALUE_OPTIONS].map((name) => [name, "value"]),
   ...[...FLAG_OPTIONS].map((name) => [name, "flag"]),
@@ -481,23 +500,56 @@ async function projectId(nest, slugOrId) {
   return (await findProject(nest, slugOrId)).id;
 }
 
-/** Yield included regular-file sizes, pruning ignored directories before descending. */
-function* includedFileSizes(root, patterns) {
-  function* walk(directory, relative) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = relative ? `${relative}/${entry.name}` : entry.name;
-      if (isIgnoredPath(path, patterns)) continue;
-      const absolute = join(directory, entry.name);
-      if (entry.isDirectory()) yield* walk(absolute, path);
-      else if (entry.isFile()) yield statSync(absolute).size;
+/** Everything under root that is not ignored, each folder before what is in it. Skipped .env files are noted. */
+function* includedEntries(root, patterns, options, relative = "") {
+  for (const entry of readdirSync(join(root, relative), { withFileTypes: true })) {
+    const path = relative ? `${relative}/${entry.name}` : entry.name;
+    if (isIgnoredPath(path, patterns, options)) {
+      if (!options.includeEnv && isEnvFile(entry.name) && !isIgnoredPath(path, patterns, { includeEnv: true })) options.skippedEnv.push(path);
+      continue;
+    }
+    yield { path, entry };
+    if (entry.isDirectory()) yield* includedEntries(root, patterns, options, path);
+  }
+}
+
+/** Copy exactly these entries to `stage`, so tar never has to interpret an ignore pattern itself. */
+function stageEntries(root, entries, stage) {
+  const makeFolder = (from, to) => {
+    mkdirSync(to);
+    chmodSync(to, statSync(from).mode | 0o700);
+  };
+  makeFolder(root, stage);
+  for (const { path, entry } of entries) {
+    const from = join(root, path);
+    const to = join(stage, path);
+    if (entry.isDirectory()) makeFolder(from, to);
+    else if (entry.isSymbolicLink()) {
+      try {
+        symlinkSync(readlinkSync(from), to);
+      } catch (error) {
+        throw new Failure(`Could not copy the link ${clean(path)} (${error.code}). Add it to .eggignore and try again.`);
+      }
+    } else if (entry.isFile()) {
+      copyFileSync(from, to);
+      const { atime, mtime } = statSync(from);
+      utimesSync(to, atime, mtime);
     }
   }
-  yield* walk(root, "");
+}
+
+/** Windows PowerShell writes UTF-16 by default. Read as UTF-8, every pattern in it would silently match nothing. */
+function decodeText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2)).swap16().toString("utf16le");
+  const text = bytes.toString("utf8");
+  if (text.includes("\u0000")) throw new Failure("Could not read .eggignore. Save it as UTF-8 and try again.");
+  return text;
 }
 
 function eggignorePatterns(root) {
   try {
-    return parseEggignore(readFileSync(join(root, ".eggignore"), "utf8"));
+    return parseEggignore(decodeText(readFileSync(join(root, ".eggignore"))));
   } catch (error) {
     if (error && error.code === "ENOENT") return [];
     throw error;
@@ -508,13 +560,40 @@ function archiveTooLargeMessage() {
   return "This folder exceeds the 64 MiB archive limit. Add large files or folders to .eggignore and try again.";
 }
 
-async function createTarGzip(root, patterns) {
-  const accounting = accountArchiveSize(includedFileSizes(root, patterns));
-  if (accounting.exceedsLimit) throw new Failure(archiveTooLargeMessage());
+async function createTarGzip(root, patterns, options) {
+  const entries = [];
+  function* sizes() {
+    for (const item of includedEntries(root, patterns, options)) {
+      entries.push(item);
+      if (item.entry.isFile()) yield statSync(join(root, item.path)).size;
+    }
+  }
+  if (accountArchiveSize(sizes()).exceedsLimit) throw new Failure(archiveTooLargeMessage());
 
-  const args = buildTarArgs(patterns);
+  // mkdtemp makes the folder readable by this user only.
+  const temporary = mkdtempSync(join(tmpdir(), "egg-up-"));
+  const remove = () => rmSync(temporary, { recursive: true, force: true });
+  // `finally` does not run when the process is interrupted: remove the copy, then let the signal end it.
+  const interrupted = (signal) => {
+    remove();
+    process.kill(process.pid, signal);
+  };
+  process.once("SIGINT", interrupted);
+  process.once("SIGTERM", interrupted);
+  try {
+    const stage = join(temporary, "source");
+    stageEntries(root, entries, stage);
+    return await tarFolder(stage);
+  } finally {
+    process.off("SIGINT", interrupted);
+    process.off("SIGTERM", interrupted);
+    remove();
+  }
+}
+
+function tarFolder(folder) {
   return new Promise((resolve, reject) => {
-    const child = spawn("tar", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const child = spawn("tar", ["-czf", "-", "."], { cwd: folder, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const chunks = [];
     const errorChunks = [];
     let bytes = 0;
@@ -550,12 +629,12 @@ async function createTarGzip(root, patterns) {
   });
 }
 
-async function sendArchive(deps, projectIdValue, archive) {
+async function sendArchive(deps, project, archive) {
   const fetch = deps.fetch ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
   if (!fetch) throw new Failure("No fetch is available here to upload the archive.");
   const root = String(deps.baseUrl ?? "").trim().replace(/\/+$/, "").replace(/\/api\/v1$/, "");
-  const url = `${root}/api/v1/projects/${encodeURIComponent(projectIdValue)}/deploy-archive`;
-  const timeoutMs = deps.timeoutMs ?? 30_000;
+  const url = `${root}/api/v1/projects/${encodeURIComponent(project.id)}/deploy-archive`;
+  const timeoutMs = deps.timeoutMs ?? UPLOAD_TIMEOUT_MS;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let response;
@@ -574,7 +653,11 @@ async function sendArchive(deps, projectIdValue, archive) {
     text = await response.text();
   } catch {
     const timedOut = controller?.signal.aborted === true;
-    throw new Failure(timedOut ? `No answer within ${Math.round(timeoutMs / 1000)} seconds.` : "Could not reach Egg.");
+    throw new Failure(
+      timedOut
+        ? `No answer within ${Math.round(timeoutMs / 1000)} seconds. Egg may still have queued it: check egg deployments list ${project.slug} before trying again.`
+        : "Could not reach Egg."
+    );
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -608,8 +691,12 @@ async function uploadProjectArchive(nest, projectReference, flags, out, deps, fa
   const project = await findProject(nest, projectReference);
   const root = process.cwd();
   const patterns = eggignorePatterns(root);
-  const archive = await createTarGzip(root, patterns);
-  const { deploymentId } = await sendArchive(deps, project.id, archive);
+  const options = { includeEnv: flags.includeEnv === true, skippedEnv: [] };
+  const archive = await createTarGzip(root, patterns, options);
+  if (options.skippedEnv.length > 0) {
+    deps.stderr?.write(`Left out ${options.skippedEnv.map(clean).join(", ")}. Add --include-env to upload .env files.\n`);
+  }
+  const { deploymentId } = await sendArchive(deps, project, archive);
   if (flags.json) return out(json({ deploymentId }));
 
   out(`Queued deployment ${clean(deploymentId)}.\n`);
@@ -1264,7 +1351,7 @@ const COMMAND_RUNNERS = {
 
   async "env sets set"(nest, [name, key, value], flags, out) {
     const set = await findEnvSet(nest, name);
-    const data = await nest.setEnvSetVar(set.id, key, { value, target: flags.target });
+    const data = await hidingValue(value, () => nest.setEnvSetVar(set.id, key, { value, target: flags.target }));
     if (flags.json) return out(json(data));
     out(`Set ${clean(data.env.key)} (${data.env.target}) on ${clean(set.name)}. The value is write-only.\n`);
   },
