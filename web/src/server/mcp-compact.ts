@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Principal } from "@/server/api-tokens";
-import { ENDPOINTS, enforceApiRate, type Endpoint } from "@/server/api-v1";
-import { frameOutput, rpcError, rpcResult, RPC, runEndpoint, type McpOutcome, type RpcResponse, TOOLS } from "@/server/mcp";
+import { enforceApiRate, type Endpoint } from "@/server/api-v1";
+import { frameOutput, MCP_ENDPOINTS, rpcError, rpcResult, RPC, runEndpoint, type McpOutcome, type RpcResponse, TOOLS } from "@/server/mcp";
 import { operationFlags } from "@/server/api-v1-flags";
 import { endpointVisible, FULL_VIEW, viewAllows, type McpView } from "@/server/mcp-toolsets";
 
@@ -91,7 +91,7 @@ export const COMPACT_TOOLS: CompactTool[] = [
   },
 ];
 
-const BY_ID = new Map(ENDPOINTS.map((e) => [e.id, e]));
+const BY_ID = new Map(MCP_ENDPOINTS.map((e) => [e.id, e]));
 const MCP_TOOL_BY_ID = new Map(TOOLS.map((t) => [t.name, t]));
 
 /** An operation by id, when the view includes it. Outside the view it reads as unknown, as on /api/mcp. */
@@ -102,7 +102,7 @@ function viewedOp(id: string, view: McpView): Endpoint | undefined {
 
 /** Operations this token and view can see. */
 function visibleOps(p: Principal, view: McpView): Endpoint[] {
-  return ENDPOINTS.filter((ep) => endpointVisible(p, ep, view));
+  return MCP_ENDPOINTS.filter((ep) => endpointVisible(p, ep, view));
 }
 
 /** The keyword search. Every word must match somewhere; the score counts where, id and summary weigh most. */
