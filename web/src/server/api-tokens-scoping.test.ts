@@ -237,6 +237,8 @@ describe("project-scoped API tokens", () => {
     const principal = (await principalFor(made.secret))!;
 
     await expect(callEndpoint(principal, endpointById("remove_domain")!, { domainId })).rejects.toMatchObject({ status: 403 });
+    // Nor by moving it into the token's own project first.
+    await expect(callEndpoint(principal, endpointById("update_domain")!, { domainId, projectId: ownerProjectId })).rejects.toMatchObject({ status: 403 });
     expect(await ctx.db.select().from(schema.domains).where(eq(schema.domains.id, domainId))).toHaveLength(1);
     await ctx.db.delete(schema.domains).where(eq(schema.domains.id, domainId));
   });

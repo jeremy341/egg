@@ -229,7 +229,7 @@ async function enforceProjectScope(p: Principal, input: unknown, write: boolean)
       .get();
     if (target?.projectId && !allowedSet.has(target.projectId)) throw notFound("Domain not found");
     // A domain attached to no project is the account's, like one that is added without a project.
-    if (write && target && !target.projectId && !fields.projectId && !fields.serviceId) assertAccountWideToken(p);
+    if (write && target && !target.projectId) assertAccountWideToken(p);
   }
 }
 
