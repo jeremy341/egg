@@ -4,12 +4,16 @@ import { authenticate } from "@/server/api-v1-http";
 import { apiDeployArchive } from "@/server/api-v1-deploy-archive";
 import { requireScope, tokenAllowsProject } from "@/server/api-tokens";
 import { handle, notFound } from "@/server/http";
+import { enforceIngress } from "@/server/rate-limit";
 
 type Ctx = { params: Promise<{ projectId: string }> };
 
 /** Raw archive bodies need a route that streams the request instead of parsing JSON fields. */
 export const POST = handle<Ctx>(
   async (req: NextRequest, ctx) => {
+    // The proxy skips this route so the archive is not buffered, so the address limits and bans apply here.
+    enforceIngress(req.headers, "all");
+
     const ep = endpointById("deploy_project_archive");
     if (!ep) throw new Error("Unknown API endpoint: deploy_project_archive");
 

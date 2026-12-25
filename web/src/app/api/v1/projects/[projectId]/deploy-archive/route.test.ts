@@ -18,7 +18,7 @@ vi.mock("@/server/api-v1", () => ({
 }));
 vi.mock("@/server/api-v1-http", () => ({ authenticate: routeMocks.authenticate }));
 vi.mock("@/server/api-v1-deploy-archive", () => ({ apiDeployArchive: routeMocks.apiDeployArchive }));
-vi.mock("@/server/api-tokens", () => ({ requireScope: vi.fn() }));
+vi.mock("@/server/api-tokens", () => ({ requireScope: vi.fn(), tokenAllowsProject: vi.fn(() => true) }));
 vi.mock("@/server/http", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/http")>();
   return {
