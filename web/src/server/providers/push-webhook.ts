@@ -6,6 +6,7 @@ import { isSafeBranch, isSafeSha, claimDelivery, releaseDelivery } from "@/serve
 import { changedPathsFromPush, anyPathWatched, watchPathsOf } from "@/server/github/watch-paths";
 import { HttpError, notFound } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
+import { APP_STOPPED_CODE, STOPPED_PUSH_NOTE } from "@/server/deploy/app-state";
 import { enqueueDeployment } from "@/server/projects";
 
 type Provider = "gitlab" | "gitea" | "forgejo" | "generic";
@@ -184,7 +185,7 @@ export async function handlePushWebhook(
     if (!project.autoDeploy) return { handled: true, deployments: [] };
     // A production deploy would start an app its owner stopped, so a push does not.
     if (project.stoppedAt && push.branch === project.productionBranch) {
-      return { handled: true, deployments: [], note: "skipped stopped project" };
+      return { handled: true, deployments: [], note: STOPPED_PUSH_NOTE };
     }
 
     const changed = changedPathsFromPush(push.commits);
@@ -217,6 +218,8 @@ export async function handlePushWebhook(
     return { handled: true, deployments: [deployment.id] };
   } catch (error) {
     if (isUniqueViolation(error)) return { handled: true, deployments: [] };
+    // Stopped after the project was read: the same answer as above.
+    if (error instanceof HttpError && error.code === APP_STOPPED_CODE) return { handled: true, deployments: [], note: STOPPED_PUSH_NOTE };
     try {
       await releaseDelivery(eventHash);
     } catch {}

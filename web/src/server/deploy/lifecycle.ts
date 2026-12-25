@@ -1,7 +1,7 @@
 import { shellQuote } from "@/server/ssh/connection";
 import { audit } from "@/server/audit";
 import type { schema } from "@/server/db";
-import { assertNoActiveDeployment, markAppStarted, markAppStopped, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
+import { appStoppedError, assertNoActiveDeployment, markAppStarted, markAppStopped, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
 import { dockerComposeProjectName, dockerContainerName, resumeUnit, stopUnit } from "@/server/deploy/remote";
 import { serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { HttpError } from "@/server/http";
@@ -97,6 +97,8 @@ export async function operateDeployment(userId: string, deploymentId: string, in
     scope,
   });
   let output: string;
+  // Restart is not Start: it would bring a stopped app up, and only Start does that.
+  if (input.action === "restart" && project.stoppedAt) throw appStoppedError();
   if (input.action === "stop") {
     await assertNoActiveDeployment(project.id);
     // Recorded first, so a check that runs while the service goes down does not report an outage.
@@ -110,7 +112,7 @@ export async function operateDeployment(userId: string, deploymentId: string, in
   } else {
     if (input.action === "start") await assertNoActiveDeployment(project.id);
     output = await run(userId, project, script);
-    if (input.action !== "scale" && project.stoppedAt) await markAppStarted(project.id);
+    if (input.action === "start" && project.stoppedAt) await markAppStarted(project.id);
   }
   forgetServiceStatus(project.id);
   await audit(userId, `deployment.${input.action}`, project.id, {

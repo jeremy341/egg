@@ -1,12 +1,36 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
+import { APP_STOPPED_CODE, APP_STOPPED_MESSAGE } from "@/lib/app-stopped";
 import { HttpError } from "@/server/http";
 import { invalidateStatusPage } from "@/server/status-tags";
 
 /**
  * Whether an app is meant to be running. `stopped_at` is the owner's decision, not a reading: it stays set
- * until someone starts the app or a deployment goes live, and while it is set monitoring leaves the app alone.
+ * until someone starts the app with Start (the start lifecycle action, `egg ops start`), and while it is set
+ * monitoring leaves the app alone. Nothing else starts it: not a push, a deploy hook, an archive upload, a deploy
+ * or rollback, a restart or a reboot. Those are refused or skipped with the message below.
  */
+
+/** The answer for anything that would deploy or restart a stopped app. */
+export { APP_STOPPED_CODE, APP_STOPPED_MESSAGE };
+/** What a push answers when it would have deployed a stopped app. */
+export const STOPPED_PUSH_NOTE = "skipped stopped project: press Start in its settings to run it again";
+export const appStoppedError = () => new HttpError(409, APP_STOPPED_MESSAGE, APP_STOPPED_CODE);
+
+/** Whether the owner has stopped the app. Reads the row, so a project object loaded earlier cannot be stale. */
+export async function isAppStopped(projectId: string, db?: Pick<Awaited<ReturnType<typeof getDb>>, "select">): Promise<boolean> {
+  const row = await (db ?? (await getDb()))
+    .select({ stoppedAt: schema.projects.stoppedAt })
+    .from(schema.projects)
+    .where(eq(schema.projects.id, projectId))
+    .get();
+  return Boolean(row?.stoppedAt);
+}
+
+/** Refuse work that would start the app while its owner has it stopped. */
+export async function assertAppNotStopped(projectId: string, db?: Pick<Awaited<ReturnType<typeof getDb>>, "select">) {
+  if (await isAppStopped(projectId, db)) throw appStoppedError();
+}
 
 /** systemd waits up to 90 seconds for a service to end before it kills it. */
 export const STOP_TIMEOUT_MS = 120_000;

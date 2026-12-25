@@ -8,6 +8,7 @@ import { getDb, schema, withLockRetry, type Db } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { pageLimit, selectDeploymentPage, type DeploymentFilter } from "@/server/deployment-page";
 import { BUILD_LOCATIONS, DEPLOY_STRATEGIES, PULL_POLICIES, RUNTIMES, WORKLOAD_KINDS, DEPLOYMENT_MODES } from "@/server/db/schema";
+import { assertAppNotStopped } from "@/server/deploy/app-state";
 import { strategyRefusal } from "@/server/deploy/strategy";
 import { IMAGE_REF_MAX, parseImageRef } from "@/server/deploy/image-ref";
 import { assertCloneUrl, BuildError } from "@/server/deploy/build";
@@ -1230,6 +1231,9 @@ export async function enqueueDeployment(
       throw notFound("Project not found");
     }
     await assertCleanupAllowsWork(tx, project.userId, project.id);
+    // A production deployment or rollback starts the service. The owner stopped this app, so only Start does.
+    // Read inside the write, so a Stop that landed after the project was loaded still counts.
+    if (input.env === "production") await assertAppNotStopped(project.id, tx);
     // Every deployment, rollback and webhook or hook trigger lands here, so the owner's standing is checked inside the write.
     await assertAccountCanWrite(project.userId, { db: tx });
     if (await maintenanceBlocksUser(project.userId, tx)) throw new HttpError(503, "Maintenance is active. New deployments are paused.", "maintenance");

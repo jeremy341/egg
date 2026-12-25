@@ -125,13 +125,15 @@ export type DeploymentView = {
   createdAt: string;
   /** Always true for the owner unless a caller explicitly hides actions. */
   canAct?: boolean;
+  /** The owner stopped the app, so production deploys and rollbacks are off until they press Start. */
+  appStopped?: boolean;
 };
 
 type DeploymentRow = typeof schema.deployments.$inferSelect;
 
 function toDeploymentView(
   d: DeploymentRow,
-  project: { id: string; userId: string; slug: string; name: string; repoFullName: string | null },
+  project: { id: string; userId: string; slug: string; name: string; repoFullName: string | null; stoppedAt?: Date | null },
   userId: string,
   canAct = true
 ): DeploymentView {
@@ -141,6 +143,7 @@ function toDeploymentView(
     projectSlug: project.userId === userId ? project.slug : `~${project.id}`,
     projectName: project.name,
     canAct,
+    appStopped: Boolean(project.stoppedAt),
     repo: project.repoFullName,
     env: d.env,
     state: uiState(d.state),

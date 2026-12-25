@@ -64,7 +64,7 @@ async function Content({ params }: Props) {
       />
       {project.repo ? (
         <div className="mb-6">
-          <RepositoryDriftCard projectId={project.id} slug={slug} />
+          <RepositoryDriftCard projectId={project.id} slug={slug} appStopped={Boolean(project.stoppedAt)} />
         </div>
       ) : null}
       <DeploymentsView

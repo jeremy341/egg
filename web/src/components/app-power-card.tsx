@@ -55,8 +55,8 @@ export function AppPowerCard({ project, deploymentId }: { project: ProjectView; 
     >
       <div className="space-y-4">
         <ul className="list-disc space-y-1 pl-4 text-label text-muted-foreground">
-          <li>While stopped, the app stays off when your container restarts, and pushes do not deploy it.</li>
-          <li>Deploying it yourself, with the deploy hook or by uploading an archive starts it again.</li>
+          <li>While stopped, the app stays off when your container restarts.</li>
+          <li>Only Start runs it again. Pushes, the deploy hook, archive uploads, deploys, rollbacks and restarts are refused or skipped until then.</li>
           <li>Scheduled jobs, previews and other Compose services keep running.</li>
         </ul>
         {deploymentId === null ? (

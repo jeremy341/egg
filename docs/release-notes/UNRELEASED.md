@@ -24,7 +24,7 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 - **Security review fixes**: one-time login links, email-code guessing limits, protection for unclaimed signups and the last admin, and webhook keys.
 - **Persisted rate limits** for security-sensitive actions, so a limit survives a restart.
 - **Configurable health checks.** Each project sets how long one request may take, how often the running app is checked (every 1 to 15 minutes, or the server's schedule), and how long and how often a new release is tried during a deploy. Set in the project's settings, with `egg deploy health-check set`, or through `PATCH /api/v1/deployments/{deploymentId}/health-check`. Existing projects keep today's behavior: a 3 second request, a 1 second pause and a 45 second deploy wait.
-- **Stop and start an app** from the project's settings, `egg ops stop` and `egg ops start`, or the lifecycle API. A stopped app keeps its release, settings, variables, domains and data, stays off when the container restarts, is not monitored and raises no alert, and is not deployed by a push. Deploying it yourself starts it again.
+- **Stop and start an app** from the project's settings, `egg ops stop` and `egg ops start`, or the lifecycle API. A stopped app keeps its release, settings, variables, domains and data, stays off when the container restarts, is not monitored and raises no alert, and is not deployed by a push. Only Start runs it again: a deploy hook, an archive upload, a deploy, a redeploy, a rollback and a restart are refused with "This app is stopped. Press Start in its settings" (409, code `app_stopped`), and a push is skipped with the same note.
 
 ## Breaking changes
 

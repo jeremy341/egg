@@ -78,6 +78,12 @@ describe("project settings", () => {
     expect(render()).toContain("there is nothing to stop");
   });
 
+  it("says that only Start runs a stopped app, and no longer says a deploy does", () => {
+    const html = render({}, "dep_1");
+    expect(html).toContain("Only Start runs it again");
+    expect(html).not.toContain("starts it again");
+  });
+
   it("says so when a web project has no domain, and shows no address for a worker", () => {
     expect(render({ domains: [] })).toContain("No domain yet.");
     expect(render({ workloadKind: "worker", domains: [] })).not.toContain("Web address");

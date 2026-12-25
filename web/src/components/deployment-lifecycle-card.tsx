@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api, apiErrorCode } from "@/components/api";
 import { lifecycleBody, type LifecycleBody } from "@/components/operator-requests";
 import { Card, Label } from "@/components/settings-ui";
+import { APP_STOPPED_HINT } from "@/lib/app-stopped";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -18,7 +19,7 @@ type LifecycleResult = { action: string; deploymentId: string; output: string };
  * current production deployment; a refusal is shown as its message. Stop and restart cause
  * downtime, so they ask first. Scale changes limits on the running container or service.
  */
-export function DeploymentLifecycleCard({ deploymentId }: { deploymentId: string }) {
+export function DeploymentLifecycleCard({ deploymentId, appStopped = false }: { deploymentId: string; appStopped?: boolean }) {
   const router = useRouter();
   const endpoint = `/api/deployments/${encodeURIComponent(deploymentId)}/lifecycle`;
   const [volumes, setVolumes] = useState<string[] | null>(null);
@@ -72,7 +73,7 @@ export function DeploymentLifecycleCard({ deploymentId }: { deploymentId: string
             Start
           </Button>
           <ConfirmDialog
-            trigger={<Button variant="outline" disabled={busy}>Restart</Button>}
+            trigger={<Button variant="outline" disabled={busy || appStopped} title={appStopped ? APP_STOPPED_HINT : undefined}>Restart</Button>}
             title="Restart this release?"
             description="The app stops for a moment while it starts again. Visitors can see errors during that time."
             confirmLabel="Restart"
@@ -89,6 +90,7 @@ export function DeploymentLifecycleCard({ deploymentId }: { deploymentId: string
             onConfirm={() => send({ action: "stop" })}
           />
         </div>
+        {appStopped ? <p className="text-muted-foreground">{APP_STOPPED_HINT} Restart is off until then.</p> : null}
 
         <form
           className="space-y-3"

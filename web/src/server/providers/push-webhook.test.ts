@@ -5,6 +5,7 @@ import { POST } from "@/app/api/hooks/push/[token]/route";
 import { upsertUser } from "@/server/auth/session";
 import { newId, sha256Hex } from "@/server/crypto";
 import { schema } from "@/server/db";
+import { STOPPED_PUSH_NOTE } from "@/server/deploy/app-state";
 import { handlePushWebhook, normalizePushPayload } from "@/server/providers/push-webhook";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -134,7 +135,7 @@ describe("push webhook deployment", () => {
     await ctx.db.update(schema.projects).set({ stoppedAt: new Date() }).where(eq(schema.projects.id, project.id));
     const headers = new Headers({ "x-gitea-event": "push" });
     const send = (payload: ReturnType<typeof push>) => handlePushWebhook(token, headers, payload, JSON.stringify(payload));
-    expect(await send(push("main"))).toMatchObject({ handled: true, deployments: [], note: "skipped stopped project" });
+    expect(await send(push("main"))).toMatchObject({ handled: true, deployments: [], note: STOPPED_PUSH_NOTE });
     expect((await send(push("feature/while-stopped", "c".repeat(40)))).deployments).toHaveLength(1);
   });
 

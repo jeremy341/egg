@@ -1214,8 +1214,11 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           that the owner stopped it, and an alert that was open when you stopped it is closed without a message.
         </li>
         <li>
-          A push to the production branch does not deploy a stopped app. Deploying it yourself, from the deploy hook,
-          by uploading an archive or with a rollback starts it again like any deploy, and a deploy that fails leaves it stopped.
+          Only Start runs a stopped app again. A push to the production branch is skipped and the webhook answer says
+          so. A deploy hook call, an archive upload, Deploy, Redeploy, Instant rollback, Restart and the missed-push
+          deploy are refused with “This app is stopped. Press Start in its settings”, and their buttons are switched off
+          with that reason. A deploy that was already queued when the app was stopped fails with the same message
+          without touching the service. Previews of other branches still build, because they run as their own service.
         </li>
         <li>
           Start app brings back the same release with the same settings. It works from the same Settings card,{" "}

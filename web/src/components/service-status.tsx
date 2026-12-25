@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { describeConnectionError } from "@/lib/connection-error";
+import { APP_STOPPED_HINT } from "@/lib/app-stopped";
 import { cn } from "@/lib/utils";
 import type { ServiceState, ServiceStatus } from "@/server/service-status";
 
@@ -68,7 +69,7 @@ function Item({
  * open an SSH session. It looks again every 30 seconds while the tab is
  * visible, shows when the reading was taken, and Check now always asks.
  */
-export function ServiceCard({ projectId, workloadKind = "web" }: { projectId: string; workloadKind?: "web" | "worker" }) {
+export function ServiceCard({ projectId, workloadKind = "web", stopped = false }: { projectId: string; workloadKind?: "web" | "worker"; stopped?: boolean }) {
   const worker = workloadKind === "worker";
   const [status, setStatus] = useState<ServiceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -157,7 +158,8 @@ export function ServiceCard({ projectId, workloadKind = "web" }: { projectId: st
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={status?.state === "not_deployed" || unreachable}
+                disabled={status?.state === "not_deployed" || unreachable || stopped}
+                title={stopped ? APP_STOPPED_HINT : undefined}
               >
                 <PowerIcon aria-hidden="true" />
                 Restart
@@ -181,6 +183,10 @@ export function ServiceCard({ projectId, workloadKind = "web" }: { projectId: st
           </Button>
         </div>
       </div>
+
+      {stopped ? (
+        <p className="border-b px-4 py-2 text-label text-muted-foreground">{APP_STOPPED_HINT} Restart is off until then.</p>
+      ) : null}
 
       <div
         role="status"

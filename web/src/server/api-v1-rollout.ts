@@ -296,10 +296,10 @@ export const ROLLOUT_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Restart the production service",
-    description: `Restart the project's production service on its container. Visitors may see a brief gap. ${NOT_FOUND_NOTE}`,
+    description: `Restart the project's production service on its container. Visitors may see a brief gap. Returns 409 (app_stopped) when the app is stopped: only start_deployment runs it again. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId: projectIdInput },
     response: z.object({ restarted: z.boolean(), projectId: z.string() }),
-    errors: [400, 404, 502],
+    errors: [400, 404, 409, 502],
     run: (p, i) => apiRestartService(p, i.projectId),
   }),
 ];

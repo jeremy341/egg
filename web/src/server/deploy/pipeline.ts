@@ -11,7 +11,7 @@ import { resolveEnvReferences } from "@/server/env-refs";
 import { installationToken } from "@/server/github/app";
 import { scanProjectImage } from "@/server/image-scans";
 import { getDb, schema } from "@/server/db";
-import { markAppStarted, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
+import { APP_STOPPED_MESSAGE, isAppStopped, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
 import { defaultSourceBuilder, resolveInside, type Builder } from "@/server/deploy/build";
 import { BuildLockError } from "@/server/deploy/build-lock";
 import { reportCommitStatus } from "@/server/deploy/commit-status";
@@ -460,11 +460,17 @@ async function markCurrent(projectId: string, deploymentId: string) {
     .update(schema.deployments)
     .set({ isCurrent: true })
     .where(eq(schema.deployments.id, deploymentId));
-  // Going live starts the app, so a deliberate stop ends here.
-  await markAppStarted(projectId);
 }
 
-/** A deploy that failed may have restarted an app its owner had stopped. Stop it again. */
+/**
+ * A production deployment starts the service, which the owner may have stopped after this one was queued.
+ * Called before the build and again before the switch. The deployment fails and the service is not touched.
+ */
+async function assertOwnerHasNotStopped(projectId: string) {
+  if (await isAppStopped(projectId)) throw new DeployError(APP_STOPPED_MESSAGE);
+}
+
+/** Stopped while this deployment was activating, and the activation started the service anyway. Stop it again. */
 async function keepStopped(session: NestSession, log: DeploymentLogger, project: Project, unit: string, scope: string) {
   const db = await getDb();
   const now = await db
@@ -618,6 +624,7 @@ export async function runDeployJob(
     }
     if (!(await setState(deploymentId, "building", { startedAt: new Date() }))) return;
     ownsUpload = githubBuild || dep.source === "archive";
+    if (dep.env === "production") await assertOwnerHasNotStopped(project.id);
     log.info(
       `Deploying ${project.name} (${dep.env}) to ${server.nestUsername}@${server.host}`
     );
@@ -1028,6 +1035,7 @@ export async function runDeployJob(
     // ---- switch over, with automatic revert
     const previous = dep.env === "production" ? await currentProduction(project.id, dep.id) : null;
     throwIfCanceled(signal);
+    if (dep.env === "production") await assertOwnerHasNotStopped(project.id);
     if (!(await beginActivation(deploymentId))) throw new DeployError("The deployment was canceled before activation.");
     activationBegun = true;
 
@@ -1251,6 +1259,7 @@ export async function runRollbackJob(
 
   try {
     if ((await stateOf(deploymentId)) !== "queued") return;
+    await assertOwnerHasNotStopped(project.id);
     const dockerMode = project.deploymentMode !== "native";
     // A failure below (docker, the app's journal lines, a restored unit) can echo the project's
     // environment values into the stored log and the raw console error: register them with the
@@ -1287,10 +1296,9 @@ export async function runRollbackJob(
     const oldUnit = await session.exec(`cat ${shellQuote(`${deps.unitDir}/${unit}`)}`);
     const previousUnitFile = oldUnit.code === 0 ? oldUnit.stdout : null;
     throwIfCanceled(signal);
+    await assertOwnerHasNotStopped(project.id);
     if (!(await beginActivation(deploymentId))) throw new DeployError("The rollback was canceled before activation.");
     activationBegun = true;
-    // A stopped app does not start at boot; a deploy registers its unit again, a rollback reuses the old one.
-    if (project.stoppedAt) await session.exec(`systemctl enable ${shellQuote(unit)}`);
     // Compose releases need their network and named volumes re-derived from the
     // stored resolved form instead of being assumed to be defaults. The same
     // helper is used for the rollback target and for the release restored when

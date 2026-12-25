@@ -10,6 +10,7 @@ import {
 } from "@phosphor-icons/react/dist/ssr";
 import { CommitLink } from "@/components/commit-link";
 import { DeployButton } from "@/components/deploy-button";
+import { APP_STOPPED_HINT } from "@/lib/app-stopped";
 import { RollbackButton } from "@/components/rollback-button";
 import { ProjectResources } from "@/components/project-resources";
 import { ActivityHeatmap } from "@/components/activity-heatmap";
@@ -149,12 +150,13 @@ async function ProjectContent({ params }: Props) {
             >
               {project.repoUrl.startsWith("https://github.com/") ? <GithubLogoIcon aria-hidden="true" /> : <GitBranchIcon aria-hidden="true" />}
             </Button>
-            <RollbackButton targetId={rollbackTarget?.id ?? null} projectSlug={slug} />
+            <RollbackButton targetId={rollbackTarget?.id ?? null} projectSlug={slug} disabledReason={project.stoppedAt ? APP_STOPPED_HINT : undefined} />
             <DeployButton
               projectId={project.id}
               projectSlug={slug}
               label={live ? "Redeploy" : "Deploy"}
               variant={address ? "outline" : "default"}
+              disabledReason={project.stoppedAt ? APP_STOPPED_HINT : undefined}
             />
             {!worker && address ? (
               <Button
@@ -321,7 +323,7 @@ async function ProjectContent({ params }: Props) {
         </div>
       </section>
 
-      {live ? <ServiceCard projectId={project.id} workloadKind={project.workloadKind} /> : null}
+      {live ? <ServiceCard projectId={project.id} workloadKind={project.workloadKind} stopped={Boolean(project.stoppedAt)} /> : null}
       {live ? <ProjectResources points={metrics} /> : null}
       {live ? <RightSizeCard suggestion={rightSize} /> : null}
       {live ? <RightSizeCard suggestion={rightSize} /> : null}

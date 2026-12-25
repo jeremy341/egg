@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api, apiErrorCode } from "@/components/api";
 import { driftDeployBody } from "@/components/operator-requests";
 import { Card } from "@/components/settings-ui";
+import { APP_STOPPED_HINT } from "@/lib/app-stopped";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -24,7 +25,7 @@ const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "none");
  * GitHub push). Deploying it calls POST /api/projects/[id]/reconcile with the exact commit
  * just checked, so a branch that moved in the meantime is refused rather than deployed.
  */
-export function RepositoryDriftCard({ projectId, slug }: { projectId: string; slug: string }) {
+export function RepositoryDriftCard({ projectId, slug, appStopped = false }: { projectId: string; slug: string; appStopped?: boolean }) {
   const router = useRouter();
   const endpoint = `/api/projects/${encodeURIComponent(projectId)}/reconcile`;
   const [drift, setDrift] = useState<Drift | null>(null);
@@ -97,7 +98,7 @@ export function RepositoryDriftCard({ projectId, slug }: { projectId: string; sl
           <Button variant="outline" disabled={checking} onClick={() => void check()}>Check again</Button>
           {drift?.needsDeployment ? (
             <ConfirmDialog
-              trigger={<Button disabled={checking}>Deploy {short(drift.headSha)}</Button>}
+              trigger={<Button disabled={checking || appStopped}>Deploy {short(drift.headSha)}</Button>}
               title={`Deploy ${short(drift.headSha)} to production?`}
               description="This starts a production deploy of the exact commit shown. If the branch has moved since this check, Egg refuses and you check again."
               confirmLabel="Deploy commit"
@@ -106,6 +107,7 @@ export function RepositoryDriftCard({ projectId, slug }: { projectId: string; sl
             />
           ) : null}
         </div>
+        {appStopped && drift?.needsDeployment ? <p className="text-muted-foreground">{APP_STOPPED_HINT}</p> : null}
       </div>
     </Card>
   );

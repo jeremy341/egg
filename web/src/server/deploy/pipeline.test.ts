@@ -255,19 +255,27 @@ describe.skipIf(!linuxTestHostAvailable())("deploy pipeline", () => {
     expect(await answer(project.port)).toBe("v1:hello-secret-value");
   });
 
-  it("keeps a stopped app stopped when its deploy fails, and starts it when one succeeds", async () => {
+  it("does not deploy or roll back a stopped app, and a deployment queued before the stop leaves it off", async () => {
+    files = nodeApp("v1");
+    const queued = await deployBranch(userId, project.id, "main");
     await sh(`systemctl stop ${prodUnit()}`);
     await ctx.db.update(schema.projects).set({ stoppedAt: new Date() }).where(eq(schema.projects.id, project.id));
     const stoppedAt = async () => (await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get())?.stoppedAt;
+    const from = mock.commands.length;
 
-    files = brokenApp();
-    expect((await deploy()).state).toBe("error");
+    await runDeployJob(queued.id, deps);
+    const failed = await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, queued.id)).get();
+    expect(failed?.state).toBe("error");
+    expect(failed?.error).toContain("stopped");
+    expect(mock.commands.length).toBe(from);
+
+    await expect(deployBranch(userId, project.id, "main")).rejects.toMatchObject({ status: 409, code: "app_stopped" });
     expect(await stoppedAt()).toBeInstanceOf(Date);
     expect(await answer(project.port)).toBe("");
 
-    files = nodeApp("v1");
+    // Start is the only way back; a deploy then works again.
+    await ctx.db.update(schema.projects).set({ stoppedAt: null }).where(eq(schema.projects.id, project.id));
     expect((await deploy()).state).toBe("ready");
-    expect(await stoppedAt()).toBeNull();
     expect(await answer(project.port)).toBe("v1:hello-secret-value");
   }, DEPLOY_LOOP_TIMEOUT);
 

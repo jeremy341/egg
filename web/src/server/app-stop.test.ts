@@ -1,15 +1,23 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { apiUpdateDeploymentHealthCheck } from "@/server/api-v1-deployments";
 import { upsertUser } from "@/server/auth/session";
-import { newId } from "@/server/crypto";
+import { newId, sha256Hex } from "@/server/crypto";
+import { acceptArchiveUpload } from "@/server/builds/archives";
+import { runDeployJob, runRollbackJob, type PipelineDeps } from "@/server/deploy/pipeline";
+import { handleGithubEvent } from "@/server/github/webhook";
+import { triggerDeployHook } from "@/server/hooks";
+import { reconcileRepository } from "@/server/github/reconcile";
+import { restartService } from "@/server/runtime-info";
+import { APP_STOPPED_MESSAGE } from "@/lib/app-stopped";
+import { deployBranch, redeploy, rollback } from "@/server/projects";
 import { currentProblems } from "@/server/current-problems";
 import { schema } from "@/server/db";
 import { currentProductionId } from "@/server/deploy/app-state";
 import { serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { operateDeployment } from "@/server/deploy/lifecycle";
 import { HEALTH_TICK_MS, runHealthPass, runMonitorPass } from "@/server/monitor";
-import { createProject, updateProject } from "@/server/projects";
+import { createProject, enqueueDeployment, updateProject } from "@/server/projects";
 import { projectViews } from "@/server/queries";
 import { createServer } from "@/server/servers";
 import { publicStatus } from "@/server/status-page";
@@ -253,5 +261,151 @@ describe("health check settings", () => {
     await apiUpdateDeploymentHealthCheck(principal, projectId, { healthIntervalSeconds: null });
     expect((await project()).healthIntervalSeconds).toBeNull();
     await expect(apiUpdateDeploymentHealthCheck(principal, projectId, {})).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+
+describe("a stopped app is only started by Start", () => {
+  const stopped = { code: "app_stopped", status: 409, message: APP_STOPPED_MESSAGE };
+  /** A second release that rollback could return to. */
+  let olderId: string;
+  const noConnection: PipelineDeps = {
+    unitDir: "/nowhere",
+    connect: async () => { throw new Error("The job must not open a connection."); },
+  } as unknown as PipelineDeps;
+  const rows = () => ctx.db.select().from(schema.deployments).where(eq(schema.deployments.projectId, projectId));
+  const extraRows = () => ctx.db.select().from(schema.deployments).where(ne(schema.deployments.id, deploymentId));
+  const stopApp = () => set({ stoppedAt: new Date() });
+
+  beforeEach(async () => {
+    await ctx.db.delete(schema.jobs);
+    await ctx.db.delete(schema.deployments).where(ne(schema.deployments.id, deploymentId));
+    olderId = newId();
+    await ctx.db.insert(schema.deployments).values({
+      id: olderId, projectId, env: "production", state: "ready", isCurrent: false, branch: "main",
+      releaseId: "r0", port: 3055, source: "manual", createdAt: new Date(T0.getTime() - 1000),
+    } as typeof schema.deployments.$inferInsert);
+    await set({ repoFullName: "example/pause", autoDeploy: true, hookHash: sha256Hex("ndh_stopped_test") });
+    scripts = [];
+  });
+
+  it("refuses a manual deploy, a redeploy and a rollback, and queues nothing", async () => {
+    await stopApp();
+    await expect(deployBranch(userId, projectId)).rejects.toMatchObject(stopped);
+    await expect(redeploy(userId, deploymentId)).rejects.toMatchObject(stopped);
+    await expect(rollback(userId, olderId)).rejects.toMatchObject(stopped);
+    expect(await ctx.db.select().from(schema.jobs)).toEqual([]);
+    expect((await extraRows()).map((r) => r.id)).toEqual([olderId]);
+    expect(scripts).toEqual([]);
+  });
+
+  it("still deploys a preview branch, which runs as its own service", async () => {
+    await stopApp();
+    expect((await deployBranch(userId, projectId, "feature/x")).env).toBe("preview");
+  });
+
+  it("answers a deploy hook with the same message and queues nothing", async () => {
+    await stopApp();
+    await expect(triggerDeployHook("ndh_stopped_test", {})).rejects.toMatchObject(stopped);
+    expect((await rows()).length).toBe(2);
+    // A hook for another branch is a preview.
+    expect((await triggerDeployHook("ndh_stopped_test", { branch: "feature/hooked" })).env).toBe("preview");
+  });
+
+  it("refuses an archive upload before reading it", async () => {
+    await stopApp();
+    await expect(acceptArchiveUpload({ userId, projectId, body: null, contentLength: null })).rejects.toMatchObject(stopped);
+    expect(await ctx.db.select().from(schema.jobs)).toEqual([]);
+  });
+
+  it("refuses a GitHub-recovered deploy of a missed push", async () => {
+    await stopApp();
+    const head = "b".repeat(40);
+    const fetcher = (async () => new Response(JSON.stringify({ sha: head }), { status: 200 })) as typeof fetch;
+    await expect(reconcileRepository(userId, projectId, head, fetcher)).rejects.toMatchObject(stopped);
+    expect(await ctx.db.select().from(schema.jobs)).toEqual([]);
+  });
+
+  it("skips a production push from GitHub with a note, and still builds a preview", async () => {
+    const push = (branch: string, after: string) => ({
+      ref: `refs/heads/${branch}`, after, repository: { full_name: "example/pause" }, commits: [], head_commit: { message: "m" },
+    });
+    await stopApp();
+    const result = await handleGithubEvent("push", push("main", "c".repeat(40)));
+    expect(result.deployments).toEqual([]);
+    expect(result.note).toContain("skipped 1 stopped project(s)");
+    expect(result.note).toContain("press Start");
+    expect((await handleGithubEvent("push", push("feature/p", "d".repeat(40)))).deployments).toHaveLength(1);
+  });
+
+  it("treats a production push that races the stop as skipped, not failed", async () => {
+    // The project row read by the webhook says running; the write finds it stopped.
+    const row = await project();
+    await stopApp();
+    await expect(enqueueDeployment(row, { env: "production", source: "webhook", branch: "main" })).rejects.toMatchObject(stopped);
+    await expect(enqueueDeployment(row, { env: "production", source: "rollback", branch: "main", releaseId: "r0" }, "rollback")).rejects.toMatchObject(stopped);
+  });
+
+  it("refuses a restart from the lifecycle API and the restart route, and does not touch the service", async () => {
+    await stopApp();
+    await expect(operateDeployment(userId, deploymentId, { action: "restart" })).rejects.toMatchObject(stopped);
+    await expect(restartService(userId, projectId)).rejects.toMatchObject(stopped);
+    expect(scripts).toEqual([]);
+    expect((await project()).stoppedAt).toBeInstanceOf(Date);
+  });
+
+  it("changing settings does not start it, and resource limits leave it stopped", async () => {
+    await stopApp();
+    await updateProject(userId, projectId, { healthTimeoutSeconds: 5 });
+    await operateDeployment(userId, deploymentId, { action: "scale", memoryMb: 256 });
+    expect(scripts.some((x) => /systemctl (restart|start|enable) /.test(x))).toBe(false);
+    expect((await project()).stoppedAt).toBeInstanceOf(Date);
+    await set({ healthTimeoutSeconds: 3 });
+  });
+
+  it("is not started by the monitor, which neither checks it nor restarts it", async () => {
+    await stopApp();
+    reading = DOWN;
+    await runMonitorPass(fail, T0);
+    // The server itself may be probed; the app is not checked and nothing starts it.
+    expect(scripts.filter((x) => isCheck(x) || /systemctl (restart|start|enable) /.test(x))).toEqual([]);
+    expect((await project()).stoppedAt).toBeInstanceOf(Date);
+  });
+
+  it("fails a deployment that was queued before the stop without opening a connection", async () => {
+    // Stop refuses while a deployment runs, but a deploy can be queued in the moment between the check and the write.
+    const queued = await deployBranch(userId, projectId);
+    await stopApp();
+    await runDeployJob(queued.id, noConnection);
+    const done = (await rows()).find((r) => r.id === queued.id)!;
+    expect(done.state).toBe("error");
+    expect(done.error).toBe(APP_STOPPED_MESSAGE);
+    expect(done.isCurrent).toBe(false);
+    expect(scripts).toEqual([]);
+    expect((await project()).stoppedAt).toBeInstanceOf(Date);
+  });
+
+  it("fails a rollback that was queued before the stop the same way", async () => {
+    const queued = await rollback(userId, olderId);
+    await stopApp();
+    await runRollbackJob(queued.id, noConnection);
+    const done = (await rows()).find((r) => r.id === queued.id)!;
+    expect(done.state).toBe("error");
+    expect(done.error).toBe(APP_STOPPED_MESSAGE);
+    expect((await rows()).find((r) => r.id === deploymentId)?.isCurrent).toBe(true);
+    expect(scripts).toEqual([]);
+  });
+
+  it("refuses to stop while a deployment is queued, so Stop cannot strand one", async () => {
+    await deployBranch(userId, projectId);
+    await expect(operateDeployment(userId, deploymentId, { action: "stop" })).rejects.toMatchObject({ status: 409 });
+    expect((await project()).stoppedAt).toBeNull();
+  });
+
+  it("deploys again after Start", async () => {
+    await operateDeployment(userId, deploymentId, { action: "stop" });
+    await operateDeployment(userId, deploymentId, { action: "start" });
+    expect((await deployBranch(userId, projectId)).env).toBe("production");
+    expect((await redeploy(userId, deploymentId)).source).toBe("redeploy");
   });
 });
