@@ -838,7 +838,9 @@ export function dockerDiscardRelease(a: { container: string; candidate: string; 
   );
 }
 
-/** Stop and remove a preview's container and image. */
+/** Remove a project's containers, images and Compose network. Volumes stay.
+ * A name alone does not prove ownership: the live container of a project called `<slug>-<scope>-pv` reads like a
+ * preview of `<slug>`. So a container matched by name must also run an image from this project's repository. */
 export function dockerTeardownLines(slug: string, scope?: string) {
   const name = `egg-${scopedSlug(slug, scope)}`;
   if (!DOCKER_NAME.test(name)) throw new Error("The container name is not valid.");
@@ -849,7 +851,10 @@ export function dockerTeardownLines(slug: string, scope?: string) {
   return (
     `if command -v docker >/dev/null 2>&1; then\n` +
     `  for c in $(docker ps -aq --filter ${composeFilter} 2>/dev/null); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
-    `  for c in $(docker ps -aq --format '{{.Names}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}(-pv-[0-9a-f]{8})?(\\.previous)?$`)} || true); do docker rm -f -- "$c" >/dev/null 2>&1 || true; done\n` +
+    // No -q here: Docker ignores --format with it and prints ids, which no name pattern matches.
+    `  for c in $(docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}(-pv-[0-9a-f]{8})?(\\.previous)?$`)} || true); do\n` +
+    `    case "$(docker container inspect --format '{{.Config.Image}}' "$c" 2>/dev/null)" in ${shellQuote(`${name}:`)}*) docker rm -f -- "$c" >/dev/null 2>&1 || true ;; esac\n` +
+    `  done\n` +
     `  for i in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -E ${shellQuote(`^${pattern}:`)} || true); do docker rmi -- "$i" >/dev/null 2>&1 || true; done\n` +
     `  docker network rm -- ${shellQuote(`${name}_default`)} >/dev/null 2>&1 || true\n` +
     `  echo "EGG_CLEANUP_WARNING: Docker volumes of this project were preserved. Remove them manually only after making a backup."\n` +
