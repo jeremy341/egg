@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } f
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeTarget, readS3Config } from "./s3-lib.mjs";
 
 /** What the app needs when package.json has no `engines.node`. */
 export const DEFAULT_NODE_RANGE = ">=22.13.0";
@@ -665,6 +666,13 @@ export function checkBackupSettings({ env, hookIsExecutable }) {
     checks.push(hookIsExecutable === false
       ? result("Remote backup hook", false, "warning", "BACKUP_REMOTE_HOOK does not point to an executable file", "Set it to an executable path, make the file executable, or unset BACKUP_REMOTE_HOOK.")
       : result("Remote backup hook", true, "warning", "Configured"));
+  }
+
+  const s3 = readS3Config(env ?? {});
+  if (s3) {
+    checks.push(s3.ok
+      ? result("S3 backup copies", true, "warning", `Copies go to ${describeTarget(s3.config)}`)
+      : result("S3 backup copies", false, "warning", s3.problem, "Correct the BACKUP_S3_ settings, or remove them all to keep backups on this machine only."));
   }
   return checks;
 }

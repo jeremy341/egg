@@ -518,7 +518,13 @@ const event = JSON.parse(rawBody);
 | `BACKUP_SCHEDULE_HOURS` | unset | Runs a consistent SQLite backup from the worker every 1 to 168 hours. Blank means off. The first due check runs when the worker starts. | You want backups without cron. |
 | `BACKUP_DIR` | A `backups/` folder beside the database file | Where compressed database copies are kept. | You want backups on another mounted path. |
 | `BACKUP_KEEP` | `14` | How many matching local backup files to keep. | You want a different retention count. |
-| `BACKUP_REMOTE_HOOK` | unset | An executable that receives the new backup file path as its only argument. Egg runs it directly with a five-minute timeout. A failure is recorded while the local copy stays in place. | You want the app worker to send backups off-server. |
+| `BACKUP_REMOTE_HOOK` | unset | An executable that receives the new backup file path as its only argument. Egg runs it directly with a five-minute timeout. A failure is recorded while the local copy stays in place. | You want the app worker to send backups off-server with your own script. |
+| `BACKUP_S3_ENDPOINT` | unset | The `https://` address of an S3-compatible store. Setting it, the bucket or a key turns S3 copies on. | You want copies in S3 storage. See [Copies in S3 storage](#copies-in-s3-storage). |
+| `BACKUP_S3_BUCKET` | unset | The bucket the copies go to. It must already exist. | With `BACKUP_S3_ENDPOINT`. |
+| `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | unset | The key that signs each request. Never printed, logged or saved in the database. | With `BACKUP_S3_ENDPOINT`. |
+| `BACKUP_S3_REGION` | `us-east-1` | The region in the signature. R2 uses `auto`. | Your store names a region. |
+| `BACKUP_S3_PREFIX` | none | A folder in the bucket. Give each Egg its own when several share a bucket. | Optional. |
+| `BACKUP_S3_ALLOW_HTTP` | `0` | `1` allows an `http://` endpoint on your own network. Loopback addresses need no setting. | Only for a store without TLS. |
 
 ### Read elsewhere in the code, not in `config.ts`
 
@@ -563,12 +569,46 @@ Run **sh deploy/backup.sh** from the repository root while Egg is running. It as
 
 An instance administrator can open **Administration**, then **Backups** to see recent backups, make one now, and check that one can be restored. The page uses **GET /api/admin/backups**, **POST /api/admin/backups** and **POST /api/admin/backups/<id>/check**. The check runs **web/scripts/verify-backup.mjs** on a temporary copy, so the server's temporary folder needs room for the uncompressed database. It never restores anything; a restore is still done on the server, as described below. The API returns backup names and run status; files stay on disk and are not downloadable through Egg. The worker must be running for scheduled backups. With Compose, the worker service is already part of the stack; otherwise run **pnpm worker** from **web/** or set **RUN_WORKER=1**.
 
-The local copy is on the same machine and disk. To send each new backup off-server, choose one of these:
+The local copy is on the same machine and disk. To send each new backup off-server, set up [copies in S3 storage](#copies-in-s3-storage), or choose one of these:
 
 - Set **BACKUP_RCLONE_REMOTE** to an rclone directory. For example, **BACKUP_RCLONE_REMOTE=encrypted:egg-backups sh deploy/backup.sh** runs **rclone copyto** with the backup file and its original name. If rclone is missing or the copy fails, the command exits non-zero and keeps the local file.
 - Set **BACKUP_REMOTE_HOOK** to an executable script. The script receives the new backup file path as its only argument ($1). For rclone, copy **deploy/backup-hooks/rclone.example** and set **BACKUP_HOOK_RCLONE_REMOTE**. For SCP, copy **deploy/backup-hooks/scp.example** and set **BACKUP_SCP_TARGET**; **BACKUP_SCP_IDENTITY_FILE** is optional. Make the copied script executable and keep its configuration in the environment used by the scheduler. A hook failure also exits non-zero while keeping the local file.
 
 Do not pass a shell command string: the hook is executed directly, without eval. The in-app worker supports **BACKUP_REMOTE_HOOK**. The shell script supports either **BACKUP_REMOTE_HOOK** or **BACKUP_RCLONE_REMOTE**, not both. **BACKUP_VERIFY=1** asks the script to run **web/scripts/verify-backup.mjs** on the new file when Node.js and **web/node_modules** are available. It prints a skip message if either is missing; a failed check exits non-zero but leaves the local copy in place.
+
+### Copies in S3 storage
+
+Egg can copy each new backup to AWS S3, Cloudflare R2, Backblaze B2, MinIO or any other S3-compatible store. It signs the requests itself, so there is nothing else to install and it works inside the Docker image.
+
+1. Make a private bucket, and a key that may write to it. A separate key that may also list and read is needed only to get a copy back.
+2. Add the settings to **.env** (Docker Compose) or **web/.env.local**, then restart Egg:
+
+       BACKUP_S3_ENDPOINT=https://s3.eu-central-1.amazonaws.com
+       BACKUP_S3_REGION=eu-central-1
+       BACKUP_S3_BUCKET=my-egg-backups
+       BACKUP_S3_ACCESS_KEY_ID=...
+       BACKUP_S3_SECRET_ACCESS_KEY=...
+       BACKUP_S3_PREFIX=egg
+       BACKUP_SCHEDULE_HOURS=24
+
+   For R2 the endpoint is `https://<account id>.r2.cloudflarestorage.com` and the region is `auto`.
+3. Open **Administration**, **Backups** and press **Back up now**. The page shows where copies go, when the last one got there, and why the newest one did not if it failed. `pnpm run doctor` names any setting that is missing.
+
+**deploy/backup.sh** copies to the same place: it reads **BACKUP_S3_*** from its own environment, then **.env**, then **web/.env.local**. A failed copy keeps the local file, skips pruning and exits non-zero, so **deploy/upgrade.sh** stops too.
+
+A copy is one upload of at most 5 GiB, named like the local file. Egg never deletes anything in the bucket, whatever **BACKUP_KEEP** says: set a lifecycle rule there to expire old copies, and turn on versioning or object lock if a stolen key must not be able to overwrite them.
+
+**Restore from S3.** Fetch the copy, then restore it like any other backup. From the repository root:
+
+    node web/scripts/backup-s3.mjs list
+    node web/scripts/backup-s3.mjs get egg-<time>.db.gz backups/egg-<time>.db.gz
+    sh deploy/restore.sh backups/egg-<time>.db.gz --dry-run
+
+`get` never overwrites a file. To use a different key for reading, set it for that command only, for example `BACKUP_S3_ACCESS_KEY_ID=... BACKUP_S3_SECRET_ACCESS_KEY=... node web/scripts/backup-s3.mjs list`. Without Node.js on the machine, use the app image; this downloads into your `EGG_DATA_DIR`:
+
+    docker compose run --rm --no-deps app node scripts/backup-s3.mjs get egg-<time>.db.gz /data/egg-<time>.db.gz
+
+On a new machine, put **.env** or **web/.env.local** with the same **APP_SECRET** in place first. Without it the restored database's sealed values cannot be opened.
 
 The backup contains sealed SSH keys and environment values. Protect the remote with encryption in transit and at rest (for rclone, use an encrypted remote or provider-side encryption). Keep **APP_SECRET** somewhere separate from the backup; without the matching secret, sealed values cannot be opened.
 
@@ -695,7 +735,7 @@ Nothing is built on this server. The `worker` service clones each repository, pa
 sh deploy/backup.sh
 ```
 
-`pnpm run backup` from `web/` does the same. It makes a consistent copy while Egg runs, gzips it into `backups/` and keeps the newest 14. Set `BACKUP_KEEP` to change the number. For a custom database path, set `EGG_DB` to the actual host file; non-file databases need their own backup process. The copy is useless without `APP_SECRET`, so store the two in different places.
+`pnpm run backup` from `web/` does the same. It makes a consistent copy while Egg runs, gzips it into `backups/` and keeps the newest 14. To keep a copy off the server too, set up [copies in S3 storage](#copies-in-s3-storage). Set `BACKUP_KEEP` to change the number. For a custom database path, set `EGG_DB` to the actual host file; non-file databases need their own backup process. The copy is useless without `APP_SECRET`, so store the two in different places.
 
 ### Upgrade
 

@@ -213,7 +213,7 @@ function devLoginCheck(): InstanceStatusCheck {
 
 /** Read the running configuration and operational state without exposing configured secrets. */
 /** Whether automatic backups are on, and whether the last good one is recent enough. */
-export function backupCheck(status: { enabled: boolean; intervalHours: number | null; ageHours: number | null; overdue: boolean; lastFailureAt: Date | null }): InstanceStatusCheck {
+export function backupCheck(status: { enabled: boolean; intervalHours: number | null; ageHours: number | null; overdue: boolean; lastFailureAt: Date | null; remoteFailed?: boolean }): InstanceStatusCheck {
   if (!status.enabled) {
     return result("backups", "Automatic backups", "warn", "BACKUP_SCHEDULE_HOURS is not set, so the app makes no backups itself.", "Set BACKUP_SCHEDULE_HOURS, or run deploy/backup.sh from cron.");
   }
@@ -222,6 +222,9 @@ export function backupCheck(status: { enabled: boolean; intervalHours: number | 
   }
   if (status.overdue) {
     return result("backups", "Automatic backups", "fail", `The last good backup is ${Math.round(status.ageHours)} hours old; one is due every ${status.intervalHours} hours.`, "Check the backup runs and the server log, and that the worker is running.");
+  }
+  if (status.remoteFailed) {
+    return result("backups", "Automatic backups", "warn", "The newest backup was saved on this server, but copying it off the server failed.", "Open Administration, Backups to see why.");
   }
   return result("backups", "Automatic backups", "ok", `The last good backup is ${Math.round(status.ageHours)} hours old.`);
 }

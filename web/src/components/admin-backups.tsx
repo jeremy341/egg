@@ -23,6 +23,13 @@ export type BackupsData = {
     lastFailureAt: string | null;
     overdue: boolean;
   };
+  offsite: {
+    configured: boolean;
+    problem: string | null;
+    target: string | null;
+    lastUploadAt: string | null;
+    lastUploadFile: string | null;
+  };
   runs: BackupListEntry[];
 };
 
@@ -123,12 +130,13 @@ function BackupRow({
                 ? "Egg keeps only the newest backups, so this file is gone."
                 : state === "running"
                   ? "Egg is writing this backup."
-                  : `${sizeText(run.bytes)} · ${
+                  : `${sizeText(run.bytes)} · ${run.uploadedAt ? `Copied to S3 on ${when(run.uploadedAt)} · ` : ""}${
                       run.lastCheck
                         ? `${run.lastCheck.ok ? "Passed" : "Failed"} a restore check on ${when(run.lastCheck.at)}`
                         : "Not checked yet"
                     }`}
           </p>
+          {run.ok && !run.remoteOk && run.error ? <p className="mt-0.5 break-words text-label text-destructive">{run.error}</p> : null}
         </div>
         {state === "saved" ? (
           <Button type="button" variant="outline" size="sm" loading={checking} disabled={anyChecking} onClick={onCheck}>
@@ -140,6 +148,73 @@ function BackupRow({
       {error ? <Alert tone="error" role="alert">{error}</Alert> : null}
       {check ? <CheckResult check={check} /> : null}
     </li>
+  );
+}
+
+const S3_SETTINGS = `BACKUP_S3_ENDPOINT=https://s3.us-east-1.amazonaws.com
+BACKUP_S3_REGION=us-east-1
+BACKUP_S3_BUCKET=my-egg-backups
+BACKUP_S3_ACCESS_KEY_ID=
+BACKUP_S3_SECRET_ACCESS_KEY=`;
+
+/** Whether copies leave this server, how the last one went, and how to set that up and get one back. */
+function Offsite({ data }: { data: BackupsData }) {
+  const { offsite, runs } = data;
+  const newest = runs.find((run) => run.ok && run.finishedAt !== null);
+  return (
+    <Card
+      id="offsite-heading"
+      title="Off-server copies"
+      description="A copy somewhere else is still there if this server or its disk is lost."
+    >
+      <div className="space-y-4">
+        {offsite.problem ? (
+          <Alert tone="warning" title="S3 copies are not working">
+            {offsite.problem}. Correct the settings and restart Egg.
+          </Alert>
+        ) : offsite.target ? (
+          <p>
+            New backups are copied to <code className="break-all font-mono text-[13px]">{offsite.target}</code>.
+          </p>
+        ) : (
+          <p className="text-muted-foreground">Copies to S3 storage are not set up.</p>
+        )}
+        {newest && !newest.remoteOk ? (
+          <Alert tone="error" title="The newest backup is only on this server">
+            {newest.error ?? "Copying it off the server failed."}
+          </Alert>
+        ) : null}
+        {offsite.lastUploadAt ? (
+          <p className="text-label text-muted-foreground">
+            Last copy to S3: <time dateTime={offsite.lastUploadAt}>{when(offsite.lastUploadAt)}</time>
+            {offsite.lastUploadFile ? <span className="break-all font-mono">, {offsite.lastUploadFile}</span> : null}
+          </p>
+        ) : offsite.configured ? (
+          <p className="text-label text-muted-foreground">Nothing has been copied to S3 yet. Press Back up now to try it.</p>
+        ) : null}
+
+        <AdvancedSection title="Set up S3 storage" summary="Works with AWS S3, R2, B2, MinIO and others">
+          <div className="space-y-3">
+            <p className="text-muted-foreground">
+              Add these to the file with Egg&apos;s settings (.env with Docker, web/.env.local without), fill in your own
+              values and restart Egg. Use a key that may only write to this bucket. Egg never deletes copies there, so
+              set a lifecycle rule on the bucket to remove old ones.
+            </p>
+            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-[12.5px] leading-5">{S3_SETTINGS}</pre>
+          </div>
+        </AdvancedSection>
+        <AdvancedSection title="Get a copy back" summary="Download it on the server, then restore it">
+          <div className="space-y-3">
+            <p className="text-muted-foreground">
+              In Egg&apos;s folder on the server, list the copies and download one. Listing and downloading need a key
+              that may read the bucket. With Docker Compose, see the self-hosting guide.
+            </p>
+            <CopyField label="Command that lists the copies" value="node web/scripts/backup-s3.mjs list" />
+            <CopyField label="Command that downloads a copy" value="node web/scripts/backup-s3.mjs get egg-<time>.db.gz backups/egg-<time>.db.gz" />
+          </div>
+        </AdvancedSection>
+      </div>
+    </Card>
   );
 }
 
@@ -214,6 +289,8 @@ export function BackupsView({
           </ul>
         )}
       </Card>
+
+      <Offsite data={data} />
 
       <Alert tone="note" title="Keep APP_SECRET somewhere else too">
         SSH keys and variables inside a backup are locked with APP_SECRET, which is not in the backup. Without it, a
@@ -292,7 +369,7 @@ export function AdminBackups() {
       const res = await api<ManualRun>("/api/admin/backups", { method: "POST" });
       if ("running" in res) setNotice({ tone: "warning", text: "Another backup is already being made. Reload in a minute." });
       else if (!res.result.ok) setError(`${res.result.error ?? "The backup failed"}. Check the server log and the free disk space.`);
-      else if (!res.result.remoteOk) setNotice({ tone: "warning", text: "The backup is saved on this server, but the off-site copy failed. Check BACKUP_REMOTE_HOOK." });
+      else if (!res.result.remoteOk) setNotice({ tone: "warning", text: `The backup is saved on this server, but the off-site copy failed. ${res.result.error ?? "Check the server log"}.` });
       else setNotice({ tone: "success", text: "Backup saved. Check it to be sure it can be restored." });
       await load();
     } catch (err) {

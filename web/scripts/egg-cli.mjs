@@ -71,7 +71,7 @@ const BASE_OPTION_TYPES = {
   dev: "flag",
 };
 
-const GLOBAL_OPTIONS = new Set(["json", "show-secrets", "help", "token", "url"]);
+export const GLOBAL_OPTIONS = new Set(["json", "show-secrets", "help", "token", "url"]);
 
 /** Canonical command table: parsing and help both derive their command surface from here. */
 const BASE_COMMANDS = [
@@ -282,7 +282,7 @@ const LEGACY_ONLY_COMMANDS = [...LEGACY_ONLY_COMMAND_NAMES].map((name) => ({
   runner: "legacy",
 }));
 export const COMMANDS = [...PRIMARY_COMMANDS, ...LEGACY_ONLY_COMMANDS];
-const OPTION_TYPES = Object.assign({}, BASE_OPTION_TYPES, ...GROUPS.map((group) => group.optionTypes), LEGACY_OPTION_TYPES);
+export const OPTION_TYPES = Object.assign({}, BASE_OPTION_TYPES, ...GROUPS.map((group) => group.optionTypes), LEGACY_OPTION_TYPES);
 const LOCAL_COMMANDS = new Set(COMMANDS.filter((command) => command.local).map((command) => command.name));
 const optionKey = (name) => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 const fail = (message) => ({ ok: false, message });

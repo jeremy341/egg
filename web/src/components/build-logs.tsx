@@ -10,6 +10,7 @@ import {
 import { useDisplay } from "@/components/display-store";
 import { Input } from "@/components/ui/input";
 import { PixelLoader } from "@/components/ui/pixel-loader";
+import { useNow } from "@/components/use-now";
 import { visibleInterval } from "@/components/visible-interval";
 import type { LogTime } from "@/lib/display";
 import { formatBuildTime } from "@/lib/log-time";
@@ -26,10 +27,14 @@ export type LogLine = {
 const subscribeNone = () => () => {};
 
 /** Memoised: a streamed line adds one row, and the rows already there are not formatted and drawn again. */
-const BuildLine = memo(function BuildLine({ line, mounted, logTime }: { line: LogLine; mounted: boolean; logTime: LogTime }) {
+const BuildLine = memo(function BuildLine({ line, mounted, logTime, now }: { line: LogLine; mounted: boolean; logTime: LogTime; now: number }) {
+  // An age says nothing about the moment itself, so that stays one hover away.
+  const relative = mounted && logTime === "relative";
   return (
     <p className="log-line flex gap-4 whitespace-pre-wrap">
-      <span className="tabular shrink-0 text-subtle-foreground">{mounted ? formatBuildTime(line.at, logTime) : "--:--:--.---"}</span>
+      <span className={cn("tabular shrink-0 text-subtle-foreground", relative && "min-w-[8ch]")} title={relative ? formatBuildTime(line.at, "utc") : undefined}>
+        {mounted ? formatBuildTime(line.at, logTime, now) : "--:--:--.---"}
+      </span>
       <span
         className={cn(
           "break-all",
@@ -68,6 +73,9 @@ export function BuildLogs({
   const stick = useRef(true);
   const active = isActive(rawState);
   const { logTime } = useDisplay();
+  const clock = useNow(logTime === "relative" && open);
+  // Only ages change with the clock, so other formats keep their memoised rows.
+  const now = logTime === "relative" ? clock : 0;
   // Local time after mount; the server render shows a placeholder so the two never disagree.
   const mounted = useSyncExternalStore(subscribeNone, () => true, () => false);
   // The newest line id this page has. The stream resumes after it. It is a ref, not an effect
@@ -176,7 +184,7 @@ export function BuildLogs({
                 )}
               </p>
             ) : (
-              visible.map((l) => <BuildLine key={l.id} line={l} mounted={mounted} logTime={logTime} />)
+              visible.map((l) => <BuildLine key={l.id} line={l} mounted={mounted} logTime={logTime} now={now} />)
             )}
           </div>
         </div>

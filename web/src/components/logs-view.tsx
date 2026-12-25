@@ -15,6 +15,7 @@ import { StatusIndicator } from "@/components/status-dot";
 import { ConnectionAlert } from "@/components/connection-alert";
 import { CrashPanel } from "@/components/crash-panel";
 import { useDisplay } from "@/components/display-store";
+import { useNow } from "@/components/use-now";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
@@ -32,7 +33,7 @@ import {
   type LogRange,
 } from "@/lib/log-filter";
 import { LOG_REFRESH_MS, newerLines } from "@/lib/log-page";
-import { formatLogLine } from "@/lib/log-time";
+import { formatLogLine, logStamp } from "@/lib/log-time";
 import { cn } from "@/lib/utils";
 
 /**
@@ -172,7 +173,12 @@ export function LogsView({
   const levels = useMemo(() => (level === "problems" ? lineLevels(all) : null), [level, all]);
   // Only the drawn text takes the chosen timestamp format; levels, paging and downloads read the server's lines.
   const { logTime } = useDisplay();
-  const drawn = useMemo(() => all.map((l) => formatLogLine(l, logTime)), [all, logTime]);
+  const clock = useNow(logTime === "relative");
+  // Only ages change with the clock, so other formats are not rewritten on every tick.
+  const now = logTime === "relative" ? clock : 0;
+  const drawn = useMemo(() => all.map((l) => formatLogLine(l, logTime, now)), [all, logTime, now]);
+  // An age says nothing about the moment itself, so the server's stamp stays one hover away.
+  const stampTitle = (i: number) => (logTime === "relative" ? (logStamp(all[i]) ?? undefined) : undefined);
 
   // Older lines go above the ones on screen. Keep what the reader was looking at in place.
   useLayoutEffect(() => {
@@ -425,13 +431,13 @@ export function LogsView({
               const mark = levels?.[i];
               if (!levels) {
                 return (
-                  <p key={i} className="log-line whitespace-pre-wrap break-all">
+                  <p key={i} className="log-line whitespace-pre-wrap break-all" title={stampTitle(i)}>
                     {l}
                   </p>
                 );
               }
               return (
-                <p key={i} className="log-line flex gap-3 whitespace-pre-wrap">
+                <p key={i} className="log-line flex gap-3 whitespace-pre-wrap" title={stampTitle(i)}>
                   <LevelMark level={mark ?? "info"} />
                   <span className="min-w-0 flex-1 break-all">{l}</span>
                 </p>

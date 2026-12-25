@@ -25,6 +25,10 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 - **Persisted rate limits** for security-sensitive actions, so a limit survives a restart.
 - **Configurable health checks.** Each project sets how long one request may take, how often the running app is checked (every 1 to 15 minutes, or the server's schedule), and how long and how often a new release is tried during a deploy. Set in the project's settings, with `egg deploy health-check set`, or through `PATCH /api/v1/deployments/{deploymentId}/health-check`. Existing projects keep today's behavior: a 3 second request, a 1 second pause and a 45 second deploy wait.
 - **Stop and start an app** from the project's settings, `egg ops stop` and `egg ops start`, or the lifecycle API. A stopped app keeps its release, settings, variables, domains and data, stays off when the container restarts, is not monitored and raises no alert, and is not deployed by a push. Only Start runs it again: a deploy hook, an archive upload, a deploy, a redeploy, a rollback and a restart are refused with "This app is stopped. Press Start in its settings" (409, code `app_stopped`), and a push is skipped with the same note.
+- **Backups copied off the server.** With `BACKUP_S3_*` set, every scheduled or manual database backup is also uploaded to S3-compatible storage. The Backups page shows the last copy and why one failed, and `node web/scripts/backup-s3.mjs list` and `get` fetch copies for a restore. See `docs/selfhost/README.md`.
+- **Shell completion** for the CLI: `egg completion bash`, `zsh` or `powershell`.
+- **Relative log timestamps**, a new choice in the log timestamps preference.
+- **Clear a server's Docker build cache** from the Container page, after a confirmation. It runs `docker builder prune`, so images, containers and volumes are kept, and each clear is recorded in Activity.
 
 ## Breaking changes
 

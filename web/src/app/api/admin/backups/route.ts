@@ -1,6 +1,6 @@
 import { authed, handle, HttpError, ok } from "@/server/http";
 import { isInstanceAdmin } from "@/server/admin-identity";
-import { backupStatus, runBackupNow } from "@/server/backups";
+import { backupStatus, offsiteStatus, runBackupNow } from "@/server/backups";
 import { listBackups } from "@/server/backup-check";
 import { enforceRateLimit } from "@/server/rate-limit";
 
@@ -13,7 +13,7 @@ async function requireInstanceAdmin(userId: string): Promise<void> {
 export const GET = handle(async () => {
   const user = await authed();
   await requireInstanceAdmin(user.id);
-  const response = ok({ status: await backupStatus(), runs: await listBackups(20) });
+  const response = ok({ status: await backupStatus(), offsite: await offsiteStatus(), runs: await listBackups(20) });
   response.headers.set("Cache-Control", "private, no-store");
   return response;
 });

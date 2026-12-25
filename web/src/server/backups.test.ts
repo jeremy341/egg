@@ -11,7 +11,10 @@ import { config, resetConfigForTests } from "@/server/config";
 import { newId } from "@/server/crypto";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
-import { backupStatus, lastBackups, runBackupNow } from "@/server/backups";
+import { backupStatus, lastBackups, offsiteStatus, runBackupNow } from "@/server/backups";
+import { listBackups } from "@/server/backup-check";
+import { S3_ENV_NAMES } from "../../scripts/s3-lib.mjs";
+import { FAKE_S3_KEYS, startFakeS3, type FakeS3 } from "@/server/test/fake-s3";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -52,6 +55,8 @@ beforeEach(async () => {
   vi.stubEnv("BACKUP_KEEP", "14");
   vi.stubEnv("BACKUP_REMOTE_HOOK", "");
   vi.stubEnv("BACKUP_DIR", backupDir);
+  // A developer's own settings must not send test databases anywhere.
+  for (const name of S3_ENV_NAMES) vi.stubEnv(name, "");
   resetConfigForTests();
   vi.mocked(execFile).mockReset();
   await ctx.db.delete(schema.backupRuns);
@@ -230,5 +235,81 @@ describe("scheduled database backups", () => {
       overdue: false,
     });
     expect(await lastBackups(10)).toEqual([]);
+  });
+});
+
+describe("copies to S3 storage", () => {
+  let fake: FakeS3;
+  beforeAll(async () => {
+    fake = await startFakeS3();
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+  beforeEach(() => {
+    fake.objects.clear();
+    fake.refuse = null;
+    for (const [name, value] of Object.entries(fake.env())) vi.stubEnv(name, value);
+  });
+
+  it("copies the new backup off the server and records when", async () => {
+    const run = await runBackupNow();
+    expect(run).toMatchObject({ ok: true, remoteOk: true, error: null });
+    expect(fake.objects.get(`backups/egg/${run!.file}`)?.length).toBe(run!.bytes);
+
+    const audits = await ctx.db.select().from(schema.auditLog);
+    expect(audits.map((row) => row.action)).toContain("backup.upload");
+    const [listed] = await listBackups(1);
+    expect(listed.uploadedAt).toEqual(expect.any(String));
+    await expect(offsiteStatus()).resolves.toMatchObject({
+      configured: true,
+      problem: null,
+      target: `${new URL(fake.url).host}/backups/egg`,
+      lastUploadFile: run!.file,
+    });
+    await expect(backupStatus()).resolves.toMatchObject({ remoteFailed: false });
+  });
+
+  it("keeps the local copy and a reason without keys when the store refuses it", async () => {
+    fake.refuse = { status: 403, code: "AccessDenied" };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const run = await runBackupNow();
+      expect(run).toMatchObject({ ok: true, remoteOk: false, error: "S3 upload failed: S3 answered HTTP 403 (AccessDenied)" });
+      expect((await stat(path.join(backupDir, run!.file!))).isFile()).toBe(true);
+      const [listed] = await listBackups(1);
+      expect(listed.uploadedAt).toBeNull();
+      await expect(backupStatus()).resolves.toMatchObject({ remoteFailed: true });
+      const recorded = JSON.stringify([await ctx.db.select().from(schema.auditLog), await lastBackups(5), warn.mock.calls]);
+      expect(recorded).not.toContain(FAKE_S3_KEYS.accessKeyId);
+      expect(recorded).not.toContain(FAKE_S3_KEYS.secretAccessKey);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("reports incomplete settings as a failed copy, and tries the hook and S3 independently", async () => {
+    vi.stubEnv("BACKUP_S3_BUCKET", "");
+    vi.stubEnv("BACKUP_REMOTE_HOOK", path.join(root, "backup-hook"));
+    resetConfigForTests();
+    hookResult(new Error("hook failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(runBackupNow()).resolves.toMatchObject({
+        ok: true,
+        remoteOk: false,
+        error: "Remote backup hook failed; S3 upload failed: Not set: BACKUP_S3_BUCKET",
+      });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(fake.objects.size).toBe(0);
+    await expect(offsiteStatus()).resolves.toMatchObject({ configured: true, problem: "Not set: BACKUP_S3_BUCKET", target: null });
+  });
+
+  it("says copies are off when nothing is set", async () => {
+    for (const name of S3_ENV_NAMES) vi.stubEnv(name, "");
+    await expect(runBackupNow()).resolves.toMatchObject({ remoteOk: true, error: null });
+    await expect(offsiteStatus()).resolves.toMatchObject({ configured: false, target: null, lastUploadAt: null });
   });
 });

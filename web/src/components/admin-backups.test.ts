@@ -19,8 +19,10 @@ const saved: BackupsData["runs"][number] = {
   error: null,
   available: true,
   lastCheck: null,
+  uploadedAt: null,
 };
 const status = { enabled: true, intervalHours: 24, lastOkAt: saved.finishedAt, lastFailureAt: null, overdue: false };
+const offsite: BackupsData["offsite"] = { configured: false, problem: null, target: null, lastUploadAt: null, lastUploadFile: null };
 
 const view = (data: BackupsData) =>
   renderToStaticMarkup(createElement(BackupsView, { data, now, running: false, onRun() {}, onCheck() {} }));
@@ -47,22 +49,45 @@ describe("backup words", () => {
 
 describe("BackupsView", () => {
   it("offers a check only for a file that is still there", () => {
-    expect(view({ status, runs: [saved] })).toContain("Check backup");
-    const gone = view({ status, runs: [{ ...saved, available: false }] });
+    expect(view({ status, offsite, runs: [saved] })).toContain("Check backup");
+    const gone = view({ status, offsite, runs: [{ ...saved, available: false }] });
     expect(gone).not.toContain("Check backup");
     expect(gone).toContain("File removed");
   });
 
   it("explains automatic backups only while they are off, and warns when one is overdue", () => {
-    expect(view({ status, runs: [saved] })).not.toContain("BACKUP_SCHEDULE_HOURS");
-    const off = view({ status: { ...status, enabled: false, intervalHours: null }, runs: [] });
+    expect(view({ status, offsite, runs: [saved] })).not.toContain("BACKUP_SCHEDULE_HOURS");
+    const off = view({ status: { ...status, enabled: false, intervalHours: null }, offsite, runs: [] });
     expect(off).toContain("BACKUP_SCHEDULE_HOURS=24");
     expect(off).toContain("No backups yet");
-    expect(view({ status: { ...status, overdue: true }, runs: [saved] })).toContain("A backup is overdue");
+    expect(view({ status: { ...status, overdue: true }, offsite, runs: [saved] })).toContain("A backup is overdue");
+  });
+
+  it("says where copies go and when one last got there", () => {
+    const off = view({ status, offsite, runs: [saved] });
+    expect(off).toContain("Copies to S3 storage are not set up.");
+    const on = view({
+      status,
+      offsite: { configured: true, problem: null, target: "s3.example.test/egg", lastUploadAt: saved.finishedAt, lastUploadFile: saved.file },
+      runs: [{ ...saved, uploadedAt: saved.finishedAt }],
+    });
+    expect(on).toContain("s3.example.test/egg");
+    expect(on).toContain("Last copy to S3:");
+    expect(on).toContain("Copied to S3 on");
+  });
+
+  it("shows why the newest backup did not leave the server, and which settings are wrong", () => {
+    const error = "S3 upload failed: S3 answered HTTP 403 (AccessDenied)";
+    const failed = view({ status, offsite: { ...offsite, configured: true, target: "s3.example.test/egg" }, runs: [{ ...saved, remoteOk: false, error }] });
+    expect(failed).toContain("The newest backup is only on this server");
+    expect(failed).toContain("AccessDenied");
+    expect(failed).toContain("Off-site copy failed");
+    const broken = view({ status, offsite: { ...offsite, configured: true, problem: "Not set: BACKUP_S3_BUCKET" }, runs: [] });
+    expect(broken).toContain("Not set: BACKUP_S3_BUCKET");
   });
 
   it("never offers a restore button, only the command to run with Egg stopped", () => {
-    const html = view({ status, runs: [saved] });
+    const html = view({ status, offsite, runs: [saved] });
     expect(html).toContain("deploy/restore.sh");
     expect(html).not.toMatch(/<button[^>]*>[^<]*Restore/);
   });

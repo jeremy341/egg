@@ -378,6 +378,7 @@ const FIELD_LABELS: Record<string, string> = {
   count: "Count",
   expiresInDays: "Expires in",
   keys: "Variables",
+  freed: "Space freed",
 };
 
 const ACTION_FIELD_LABELS: Record<string, Record<string, string>> = {
@@ -444,6 +445,8 @@ function suffixFor(action: string, m: Record<string, Scalar>): string | null {
       return branch ? `from branch ${branch}` : null;
     case "deploy.rollback":
       return s("sha") ? `to commit ${s("sha")}` : null;
+    case "server.build_cache_clear":
+      return s("freed") ? `(freed ${s("freed")})` : null;
     case "file.write":
     case "file.mkdir":
     case "file.delete":

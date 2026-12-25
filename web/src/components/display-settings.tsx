@@ -96,7 +96,7 @@ export function DisplaySettings() {
       />
       <Choice<LogTime>
         legend="Log timestamps"
-        hint="For build and runtime logs. Default shows build logs in your local time and runtime logs as the server wrote them. 24-hour and 12-hour use your local time. Downloads and exports keep the server's timestamps, and so does runtime log search."
+        hint="For build and runtime logs. Default shows build logs in your local time and runtime logs as the server wrote them. 24-hour and 12-hour use your local time. Relative shows how long ago each line was written; point at a line to see the exact time. Downloads and exports keep the server's timestamps, and so does runtime log search."
         value={display.logTime}
         onChange={(logTime) => change({ logTime })}
         options={[
@@ -104,6 +104,7 @@ export function DisplaySettings() {
           { value: "24h", label: "24-hour" },
           { value: "12h", label: "12-hour" },
           { value: "utc", label: "ISO UTC" },
+          { value: "relative", label: "Relative" },
         ]}
       />
     </div>

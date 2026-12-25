@@ -21,6 +21,18 @@ node scripts/egg-cli.mjs whoami
 
 On Node 22.18 or newer this works as it is. On Node 20 or an older Node 22, run it through tsx: `npx tsx scripts/egg-cli.mjs whoami`. To get an `egg` command on your path, run `npm link` in `web/` (the `bin` entry in `web/package.json` points at the script).
 
+### Tab completion
+
+With `egg` on your path, `egg completion <shell>` prints a script that completes commands and their options. It needs no token and makes no request. Add one line to your shell's startup file:
+
+| Shell | Line | Startup file |
+| --- | --- | --- |
+| bash | `source <(egg completion bash)` | `~/.bashrc` (`~/.bash_profile` on macOS) |
+| zsh | `source <(egg completion zsh)` | `~/.zshrc`, after `autoload -Uz compinit && compinit` |
+| PowerShell | `egg completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+zsh users can instead save the output as a file named `_egg` in a folder on `$fpath`. The macOS system bash (3.2) does not read from `<(...)` with `source`; save the output to a file and source that. The script lists the commands of the version that printed it, so run it again after an update if you saved it to a file.
+
 From a checkout, `pnpm audit:prod` checks the production dependencies for high-severity advisories. CI runs the same check on Linux and macOS: a finding fails the Linux job, while the macOS job only reports it.
 
 ## Commands
@@ -31,7 +43,7 @@ From a checkout, `pnpm audit:prod` checks the production dependencies for high-s
 
 ### Command reference
 
-Egg has **153 commands**. The tables list every registered command once, including aliases and offline information commands. Arguments and supported option names come from the command registry. `--token <token>`, `--url <url>`, `--json`, `--show-secrets`, and `--help` (`-h`) are global. Without `--json`, output is plain text in a terminal and JSON when piped.
+Egg has **154 commands**. The tables list every registered command once, including aliases and offline information commands. Arguments and supported option names come from the command registry. `--token <token>`, `--url <url>`, `--json`, `--show-secrets`, and `--help` (`-h`) are global. Without `--json`, output is plain text in a terminal and JSON when piped.
 
 Most project and service commands accept a slug or id. `egg use <project|org> [--org <org>] [--env <environment>]` saves local context; `egg context show` and `egg context clear` inspect or remove it. Context is stored at `EGG_CONTEXT_FILE` when set, otherwise `~/.egg/context.json`. Offline commands never store or print a token. The offline information commands are `version`, `commands`, `exit-codes`, `licenses`, and `root`.
 
@@ -247,6 +259,7 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg exit-codes` | — | — | List documented process exit codes. |
 | `egg licenses` | — | — | Print the CLI package license. |
 | `egg root` | — | — | Show the bare CLI usage text. |
+| `egg completion` | `<shell>` | — | Print a tab completion script for bash, zsh or powershell. |
 
 ### Destructive commands
 

@@ -48,6 +48,22 @@ const temp = mkdtempSync(path.join(os.tmpdir(), "egg-doctor-test-"));
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
 
 describe("backup settings", () => {
+  it("reports S3 copies only when they are set up, and never prints a key", () => {
+    const named = (env: Record<string, string>) => checkBackupSettings({ env }).find((check) => check.name === "S3 backup copies");
+    expect(named({})).toBeUndefined();
+    const half = named({ BACKUP_S3_BUCKET: "backups", BACKUP_S3_ACCESS_KEY_ID: "AKIAEXAMPLEKEY" });
+    expect(half).toMatchObject({ ok: false, severity: "warning", message: "Not set: BACKUP_S3_ENDPOINT, BACKUP_S3_SECRET_ACCESS_KEY" });
+    const full = named({
+      BACKUP_S3_ENDPOINT: "https://s3.example.test",
+      BACKUP_S3_BUCKET: "backups",
+      BACKUP_S3_ACCESS_KEY_ID: "AKIAEXAMPLEKEY",
+      BACKUP_S3_SECRET_ACCESS_KEY: "very-secret-value",
+      BACKUP_S3_PREFIX: "egg",
+    });
+    expect(full).toMatchObject({ ok: true, message: "Copies go to s3.example.test/backups/egg" });
+    expect(JSON.stringify([half, full])).not.toMatch(/AKIAEXAMPLEKEY|very-secret-value/);
+  });
+
   it("warns when scheduled backups are off with the shell backup as the alternative", () => {
     const checks = checkBackupSettings({ env: {} });
     expect(checks[0]).toMatchObject({

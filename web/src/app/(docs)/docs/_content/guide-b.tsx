@@ -1015,7 +1015,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["Appearance, Density", "Comfortable or Compact", "Comfortable"],
           [
             "Appearance, Reading and logs",
-            "Typeface (default, high legibility or dyslexia-friendly), text size (default, large or larger), contrast (device or more), transparency (device or reduce) and log timestamps (default, 24-hour, 12-hour or ISO UTC). Saved in this browser only.",
+            "Typeface (default, high legibility or dyslexia-friendly), text size (default, large or larger), contrast (device or more), transparency (device or reduce) and log timestamps (default, 24-hour, 12-hour, ISO UTC or relative). Saved in this browser only.",
             "Default or Device",
           ],
           [
@@ -1265,8 +1265,8 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
 
       <H2 id="container-page" />
       <P>
-        Container in the sidebar opens one SSH connection to your container and runs read-only commands, so it changes
-        nothing there. It shows what is running and what Egg left behind. Pick a server if you have more than one, and
+        Container in the sidebar opens one SSH connection to your container and runs read-only commands, so opening it
+        changes nothing there. It shows what is running and what Egg left behind. Pick a server if you have more than one, and
         press <B>Refresh</B> to read it again. A read that takes longer than 60 seconds fails.
       </P>
       <List>
@@ -1350,6 +1350,17 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       <P>
         A value outside the range is refused with “Build CPU must be a number from 0.5 to &lt;max&gt; cores in
         0.25-core steps.” The cap limits the build’s maximum CPU time; it does not reserve cores for a build.
+      </P>
+
+      <H3 id="container-build-cache" title="Build cache" />
+      <P>
+        Docker keeps parts of earlier builds so the next one can skip work, and on a small disk they add up. The Build
+        cache card has a <B>Clear build cache</B> button. It asks you to confirm, runs{" "}
+        <C>docker builder prune --all --force</C> on that server and says how much space it freed. It removes unused
+        build cache only, for every app on the server, including apps Egg did not deploy. Images, containers and
+        volumes are not touched, and a running build keeps the cache it is using. The next build of each app takes
+        longer. Access tokens cannot do this. Each clear is recorded in Activity as “Cleared the Docker build cache
+        on”, and one that failed partway as “Tried to clear the Docker build cache on”.
       </P>
 
       <H2 id="container-leftovers" />
@@ -2035,6 +2046,14 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         one now, and runs the <B>restore check</B> on a backup: Egg opens a temporary copy and tests that the data is
         whole, that this version of Egg can use it and that your <C>APP_SECRET</C> unlocks it. Nothing is restored or
         changed. A restore is still done on the server with Egg stopped, using <C>sh deploy/restore.sh</C>.
+      </P>
+      <P>
+        A backup on the same disk does not survive that disk. Set <C>BACKUP_S3_ENDPOINT</C>,{" "}
+        <C>BACKUP_S3_BUCKET</C>, <C>BACKUP_S3_ACCESS_KEY_ID</C> and <C>BACKUP_S3_SECRET_ACCESS_KEY</C> (and{" "}
+        <C>BACKUP_S3_REGION</C> if your store names one) and every new backup is also copied to that S3-compatible
+        bucket. The Backups page shows when the last copy got there and why one failed. Egg never deletes copies in
+        the bucket, so set a lifecycle rule there. To restore, fetch a copy with{" "}
+        <C>node web/scripts/backup-s3.mjs get</C> (<C>list</C> shows the names), then use <C>sh deploy/restore.sh</C>.
       </P>
       <P>
         Security on a server: a signed-in JSON request is limited to 256 KB. One address may make 20 sign-in attempts a

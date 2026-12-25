@@ -33,6 +33,8 @@ export type BackupListEntry = {
   /** Whether the file is still in the backup folder. Older files are removed once BACKUP_KEEP is reached. */
   available: boolean;
   lastCheck: { ok: boolean; at: string } | null;
+  /** When this backup was copied to S3 storage, or null when it was not. */
+  uploadedAt: string | null;
 };
 
 /** Read the script's PASS, FAIL and SKIP lines. Folder names of this server are taken out of the details. */
@@ -66,15 +68,20 @@ export async function listBackups(limit = 20): Promise<BackupListEntry[]> {
   const db = await getDb();
   const rows = files.length
     ? await db
-        .select({ target: schema.auditLog.target, meta: schema.auditLog.meta, at: schema.auditLog.at })
+        .select({ action: schema.auditLog.action, target: schema.auditLog.target, meta: schema.auditLog.meta, at: schema.auditLog.at })
         .from(schema.auditLog)
-        .where(and(eq(schema.auditLog.action, "backup.check"), eq(schema.auditLog.level, "instance"), inArray(schema.auditLog.target, files)))
+        .where(and(inArray(schema.auditLog.action, ["backup.check", "backup.upload"]), eq(schema.auditLog.level, "instance"), inArray(schema.auditLog.target, files)))
         .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
     : [];
   const checks = new Map<string, { ok: boolean; at: string }>();
+  const uploads = new Map<string, string>();
   for (const row of rows) {
-    if (!row.target || checks.has(row.target)) continue;
-    checks.set(row.target, { ok: checkPassed(row.meta), at: row.at.toISOString() });
+    if (!row.target) continue;
+    if (row.action === "backup.upload") {
+      if (!uploads.has(row.target)) uploads.set(row.target, row.at.toISOString());
+    } else if (!checks.has(row.target)) {
+      checks.set(row.target, { ok: checkPassed(row.meta), at: row.at.toISOString() });
+    }
   }
   return Promise.all(
     runs.map(async (run) => ({
@@ -88,6 +95,7 @@ export async function listBackups(limit = 20): Promise<BackupListEntry[]> {
       error: run.error,
       available: (await backupFile(run)) !== null,
       lastCheck: (run.file && checks.get(run.file)) || null,
+      uploadedAt: (run.file && uploads.get(run.file)) || null,
     }))
   );
 }

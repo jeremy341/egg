@@ -10,7 +10,7 @@ export const TYPEFACES = ["default", "legible", "dyslexia"] as const;
 export const TEXT_SIZES = ["default", "large", "larger"] as const;
 export const CONTRASTS = ["system", "more"] as const;
 export const TRANSPARENCIES = ["system", "reduce"] as const;
-export const LOG_TIMES = ["default", "24h", "12h", "utc"] as const;
+export const LOG_TIMES = ["default", "24h", "12h", "utc", "relative"] as const;
 
 export type Typeface = (typeof TYPEFACES)[number];
 export type TextSize = (typeof TEXT_SIZES)[number];

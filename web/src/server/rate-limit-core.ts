@@ -137,6 +137,7 @@ export const RATE_LIMITS = {
   sshSession: { limit: 10, windowMs: 60_000, what: "container sessions" },
   fileWrite: { limit: 60, windowMs: 60_000, what: "file changes" },
   orphanRemoval: { limit: 10, windowMs: 60_000, what: "leftover removals" },
+  buildCacheClear: { limit: 5, windowMs: 60_000, what: "build cache clears" },
   // Shared bucket for slow container reads; service restarts have a tighter cap.
   sshCall: { limit: 10, windowMs: 60_000, what: "slow calls to your container" },
   // A bulk deployment action opens one fresh SSH session per id (up to MAX_BULK=50). Charge this bucket once per
