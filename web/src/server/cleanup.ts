@@ -365,7 +365,19 @@ async function waitForRemoteOperations(userId: string, serverId: string, deps: C
   return ops.some((op) => now.getTime() - op.openedAt.getTime() >= REMOTE_SESSION_STALE_MS) ? "stale" : "wait";
 }
 
-async function cleanItem(userId: string, itemId: string, deps: CleanupDeps, now: Date) {
+class LeaseLost extends Error {}
+
+/** Renew this worker's lease. A retry takes it away, and from then on nothing more is removed or recorded. */
+async function holdLease(jobId: string, workerId: string) {
+  const db = await getDb();
+  const held = await db.update(schema.cleanupJobs)
+    .set({ leaseUntil: new Date(Date.now() + CLEANUP_LEASE_MS), updatedAt: new Date() })
+    .where(and(eq(schema.cleanupJobs.id, jobId), eq(schema.cleanupJobs.leaseOwner, workerId)))
+    .returning({ id: schema.cleanupJobs.id });
+  if (held.length === 0) throw new LeaseLost();
+}
+
+async function cleanItem(userId: string, itemId: string, deps: CleanupDeps, now: Date, hold: () => Promise<void>) {
   const db = await getDb();
   const item = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.id, itemId)).get();
   if (!item) throw new Error("Cleanup target no longer exists.");
@@ -395,7 +407,7 @@ async function cleanItem(userId: string, itemId: string, deps: CleanupDeps, now:
     );
     const warnings: string[] = [];
     const scope = serverDiscriminator(server.id);
-    const res = await session.script(cleanupOwnedProject({
+    const removal = cleanupOwnedProject({
       home: probe.home,
       slug: project.slug,
       scope,
@@ -406,9 +418,12 @@ async function cleanItem(userId: string, itemId: string, deps: CleanupDeps, now:
       ],
       unitDir: deps.unitDir,
       docker: project.deploymentMode !== "native",
-    }), { timeoutMs: 120_000 });
+    });
+    await hold();
+    const res = await session.script(removal, { timeoutMs: 120_000 });
     if (res.code !== 0) throw new Error(res.stderr.trim().slice(0, 300) || "Could not remove the Egg-managed project resources from the Nest server.");
     warnings.push(...extractWarnings(`${res.stdout}\n${res.stderr}`));
+    await hold();
     await db.update(schema.deployments).set({ cleanedUp: true }).where(eq(schema.deployments.projectId, project.id));
     await db.update(schema.cleanupItems).set({ state: "done", step: "remote_complete", error: null, warnings: JSON.stringify([...new Set(warnings)]), updatedAt: now }).where(eq(schema.cleanupItems.id, item.id));
     return { wait: false as const, warnings };
@@ -441,13 +456,14 @@ async function claimCleanup(workerId: string, now: Date) {
   return claimed[0] ?? null;
 }
 
-async function finalizeProject(userId: string, jobId: string, projectId: string) {
+async function finalizeProject(userId: string, jobId: string, projectId: string, workerId: string) {
   const db = await getDb();
   await db.transaction(async (tx) => {
     const job = await tx.select().from(schema.cleanupJobs)
       .where(and(eq(schema.cleanupJobs.id, jobId), eq(schema.cleanupJobs.userId, userId), eq(schema.cleanupJobs.scope, "project"))).get();
     const item = await tx.select().from(schema.cleanupItems)
       .where(and(eq(schema.cleanupItems.cleanupJobId, jobId), eq(schema.cleanupItems.projectId, projectId))).get();
+    if (job && job.leaseOwner !== workerId) throw new LeaseLost();
     if (!job || !item || item.state !== "done") throw new Error("Remote cleanup is not complete; project records were kept.");
     // The app goes to the trash, like any other delete, so it can still be restored.
     const project = await tx.select().from(schema.projects).where(and(eq(schema.projects.id, projectId), eq(schema.projects.userId, userId))).get();
@@ -480,10 +496,9 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
   const db = await getDb();
   const job = await claimCleanup(workerId, now);
   if (!job) return null;
-  const heartbeat = setInterval(() => {
-    void db.update(schema.cleanupJobs).set({ leaseUntil: new Date(Date.now() + CLEANUP_LEASE_MS), updatedAt: new Date() })
-      .where(and(eq(schema.cleanupJobs.id, job.id), eq(schema.cleanupJobs.leaseOwner, workerId))).catch(() => {});
-  }, 30_000);
+  const hold = () => holdLease(job.id, workerId);
+  // Best effort between the checks below, which are what stop a worker that lost its lease.
+  const heartbeat = setInterval(() => void hold().catch(() => {}), 30_000);
   const failures: string[] = [];
   try {
     // Inside the try: the heartbeat must stop, and the job fail, if this read throws.
@@ -495,8 +510,13 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
     }
     for (const item of items) {
       if (item.state === "done") continue;
+      await hold();
       await db.update(schema.cleanupItems).set({ state: "running", step: "waiting_for_work", error: null, attempts: sql`${schema.cleanupItems.attempts} + 1`, updatedAt: now }).where(eq(schema.cleanupItems.id, item.id));
-      const result = await cleanItem(job.userId, item.id, deps, now).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
+      const result = await cleanItem(job.userId, item.id, deps, now, hold).catch((err: unknown) => {
+        if (err instanceof LeaseLost) throw err;
+        return { error: err instanceof Error ? err.message : String(err) };
+      });
+      await hold();
       if ("wait" in result && result.wait) {
         await db.update(schema.cleanupItems).set({ state: "pending", step: result.step, updatedAt: now }).where(eq(schema.cleanupItems.id, item.id));
         await setJobWait(job.id, workerId, result.step, now);
@@ -511,11 +531,11 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
     const updatedItems = await db.select().from(schema.cleanupItems).where(eq(schema.cleanupItems.cleanupJobId, job.id));
     const itemWarnings = updatedItems.flatMap((x) => parseWarnings(x.warnings));
     if (failures.length > 0) {
-      await db.update(schema.cleanupJobs).set({ state: "failed", step: "remote_failed", error: failures.join("; ").slice(0, 1000), warnings: JSON.stringify([...new Set(itemWarnings)]), leaseOwner: null, leaseUntil: null, updatedAt: now }).where(eq(schema.cleanupJobs.id, job.id));
+      await db.update(schema.cleanupJobs).set({ state: "failed", step: "remote_failed", error: failures.join("; ").slice(0, 1000), warnings: JSON.stringify([...new Set(itemWarnings)]), leaseOwner: null, leaseUntil: null, updatedAt: now }).where(and(eq(schema.cleanupJobs.id, job.id), eq(schema.cleanupJobs.leaseOwner, workerId)));
       return job.id;
     }
     if (job.scope === "project" && job.projectId) {
-      await finalizeProject(job.userId, job.id, job.projectId);
+      await finalizeProject(job.userId, job.id, job.projectId, workerId);
     } else {
       const serverIds = (await db.select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.userId, job.userId))).map((s) => s.id);
       const ops = serverIds.length ? await db.select().from(schema.cleanupOperations).where(inArray(schema.cleanupOperations.serverId, serverIds)) : [];
@@ -533,6 +553,8 @@ export async function runCleanupOnce(deps = defaultCleanupDeps(), now = new Date
     }
     return job.id;
   } catch (err) {
+    // Another worker, or the owner's retry, has the job now.
+    if (err instanceof LeaseLost) return job.id;
     const message = err instanceof Error ? err.message : String(err);
     const isRemoteGuard = message.includes("SSH session");
     await db.update(schema.cleanupJobs).set({

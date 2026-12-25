@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BUSY_EXIT,
@@ -23,9 +26,15 @@ const PASSWORD = "Q2hhbmdlTWVQbGVhc2UtXzEyMzQ1Njc4OTA";
 const pg: DatabaseTarget = { id: "db_1", name: "shop-db", engine: "postgres", version: "17", hostPort: 15432, backupKeep: 7, scope: "a1b2c3d4", home: "/home/nest" };
 const redis: DatabaseTarget = { ...pg, id: "db_2", name: "shop-redis", engine: "redis", version: "7.4", hostPort: 16379 };
 
+const BASH = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
+
 function bashSyntax(script: string) {
-  const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
-  return spawnSync(bash, ["-n", "-c", script], { encoding: "utf8" });
+  return spawnSync(BASH, ["-n", "-c", script], { encoding: "utf8" });
+}
+
+/** Run a script with shell functions standing in for the server's commands, so nothing real is touched. */
+function bashRun(stubs: string, script: string) {
+  return spawnSync(BASH, ["-c", `${stubs}\n${script}`], { encoding: "utf8" });
 }
 
 describe("database compose file", () => {
@@ -128,6 +137,66 @@ describe("database scripts", () => {
     const wipe = databaseRemoveScript(pg, "/etc/systemd/system", true);
     expect(wipe).toContain("docker volume rm 'eggdb-shop-db-a1b2c3d4_data'");
     expect(wipe).toContain("rm -rf -- '/home/nest/.egg/.databases/shop-db'");
+  });
+
+  /** `daemon` down fails every call; `stuck` is the one thing whose removal does nothing. */
+  const fakeDocker = (daemon: "up" | "down", stuck: "container" | "volume" | "none" = "none") =>
+    `systemctl() { return 0; }\n` +
+    `rm() { echo "RM $*"; }\n` +
+    `docker() {\n` +
+    (daemon === "down" ? `  return 1\n` : "") +
+    `  case "$1 $2" in\n` +
+    (stuck === "container" ? `    "ps -aq") echo 0123abcd ;;\n` : "") +
+    (stuck === "volume" ? `    "volume ls") echo eggdb-shop-db-a1b2c3d4_data ;;\n` : "") +
+    `    "volume inspect"|"container inspect") return 1 ;;\n` +
+    `  esac\n` +
+    `  return 0\n` +
+    `}`;
+
+  it("deletes nothing when Docker does not answer", () => {
+    for (const deleteData of [true, false]) {
+      const result = bashRun(fakeDocker("down"), databaseRemoveScript(pg, "/nowhere", deleteData));
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("Docker did not answer");
+      expect(result.stdout).not.toContain("RM ");
+      expect(result.stdout).not.toContain("Kept the data volume");
+    }
+  });
+
+  it("keeps the folder and reports failure while the container or volume is still there", () => {
+    for (const stuck of ["container", "volume"] as const) {
+      const result = bashRun(fakeDocker("up", stuck), databaseRemoveScript(pg, "/nowhere", true));
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(`${stuck} could not be removed`);
+      expect(result.stdout).not.toContain("RM -rf");
+    }
+    const gone = bashRun(fakeDocker("up"), databaseRemoveScript(pg, "/nowhere", true));
+    expect(gone.status).toBe(0);
+    expect(gone.stdout).toContain("RM -rf -- /home/nest/.egg/.databases/shop-db");
+  });
+
+  it("fails a Redis restore that leaves the server unhealthy", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "egg-redis-")).replace(/\\/g, "/");
+    try {
+      const dir = `${root}/.egg/.databases/shop-redis`;
+      mkdirSync(`${dir}/backups`, { recursive: true });
+      writeFileSync(`${dir}/backups/redis-20261224-030000.rdb`, "x");
+      writeFileSync(`${dir}/backup.sh`, "echo redis-20261225-101500.rdb\n");
+      const restore = (health: string) => bashRun(
+        `sleep() { :; }\ndocker() {\n  case "$*" in\n    *State.Running*) echo true ;;\n    *State.Health*) echo ${health} ;;\n  esac\n}\nset -- redis-20261224-030000.rdb`,
+        databaseRestoreScript({ ...redis, home: root }),
+      );
+
+      const bad = restore("unhealthy");
+      expect(bad.status).not.toBe(0);
+      expect(bad.stdout).not.toContain("Restored");
+      expect(bad.stderr).toContain("redis-20261225-101500.rdb");
+      const good = restore("healthy");
+      expect(good.stderr).toBe("");
+      expect(good.stdout).toContain("Restored redis-20261224-030000.rdb");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("generates scripts bash can parse", () => {

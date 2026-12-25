@@ -362,14 +362,20 @@ export async function startDatabase(userId: string, id: string, deps: DatabaseDe
   await assertAccountCanWrite(userId);
   const row = await ownedRow(userId, id);
   const db = await getDb();
+  let started = false;
   try {
-    await withDatabaseSession(row, deps, (session, target, password) =>
-      run(session, databaseSetupScript(target, password, { up: true, fresh: false }), "The database could not be started"));
+    await withDatabaseSession(row, deps, async (session, target, password) => {
+      await run(session, databaseSetupScript(target, password, { up: true, fresh: false }), "The database could not be started");
+      started = true;
+      // A first setup that failed never got as far as the timer.
+      await run(session, databaseScheduleScript(target, unitDir(), row.backupHour), "The database runs, but its backup schedule could not be set");
+    });
   } catch (err) {
     // A database that once ran keeps its state, so its app still gets the variable at the next deploy.
     await db.update(schema.databases)
       .set({
-        state: row.state === "creating" ? "failed" : row.state,
+        ...(started ? { stoppedAt: null } : {}),
+        state: started ? "running" : row.state === "creating" ? "failed" : row.state,
         lastError: err instanceof Error ? err.message.slice(0, 600) : "The database could not be started.",
         updatedAt: new Date(),
       })

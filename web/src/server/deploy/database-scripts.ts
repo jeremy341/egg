@@ -177,7 +177,8 @@ export function databaseRestoreScript(t: DatabaseTarget): string {
     : `docker stop "$c" >/dev/null\n` +
       `docker cp "backups/$file" "$c:/data/dump.rdb" >/dev/null\n` +
       `docker start "$c" >/dev/null\n` +
-      `for _ in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null || true)" = healthy ] && break; sleep 1; done\n`;
+      `s=""\nfor _ in $(seq 1 600); do s=$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null || true); [ "$s" = healthy ] && break; sleep 1; done\n` +
+      `if [ "$s" != healthy ]; then echo "Redis did not become healthy after loading $file. The data from before the restore is saved as $safety." >&2; exit 1; fi\n`;
   return (
     scriptHead(t, "Restores one dump from backups/. Usage: restore.sh <file>") +
     `file="\${1-}"\n` +
@@ -328,15 +329,19 @@ export function databaseRemoveScript(t: DatabaseTarget, unitDir: string, deleteD
   const dir = databaseDir(t.home, t.name);
   const network = databaseNetwork(stack);
   return (
+    // A daemon that does not answer looks like "no container, no volume", so nothing is removed until it does.
+    `docker version >/dev/null 2>&1 || { echo "Docker did not answer, so nothing was removed. Try again when Docker is running." >&2; exit 1; }\n` +
     databaseScheduleScript(t, unitDir, null) +
     `set +e\n` +
     // Linked apps joined the network; Docker refuses to remove a network that still has members.
     `for m in $(docker network inspect -f '{{range $k, $v := .Containers}}{{$k}} {{end}}' ${shellQuote(network)} 2>/dev/null); do docker network disconnect -f ${shellQuote(network)} "$m" >/dev/null 2>&1; done\n` +
     `docker rm -f ${shellQuote(stack)} >/dev/null 2>&1\n` +
+    // Listed rather than inspected: a list that fails is not the same answer as "gone".
+    `left=$(docker ps -aq --filter ${shellQuote(`name=^/?${stack}$`)}) && [ -z "$left" ] || { echo "The database container could not be removed." >&2; exit 1; }\n` +
     `docker network rm ${shellQuote(network)} >/dev/null 2>&1\n` +
     (deleteData
       ? `docker volume rm ${shellQuote(databaseVolume(stack))} >/dev/null 2>&1\n` +
-        `if docker volume inspect ${shellQuote(databaseVolume(stack))} >/dev/null 2>&1; then echo "The data volume could not be removed." >&2; exit 1; fi\n` +
+        `left=$(docker volume ls -q) && ! printf '%s\\n' "$left" | grep -qxF ${shellQuote(databaseVolume(stack))} || { echo "The data volume could not be removed." >&2; exit 1; }\n` +
         `rm -rf -- ${shellQuote(dir)}\n`
       : `echo ${shellQuote(`Kept the data volume ${databaseVolume(stack)} and the folder ${dir} with its dumps.`)}\n`) +
     `exit 0\n`

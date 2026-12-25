@@ -190,6 +190,22 @@ describe("the connection variable", () => {
     expect(started).toMatchObject({ state: "running", stoppedAt: null, lastError: null });
   });
 
+  it("sets the backup timer when a database that failed its first setup is started", async () => {
+    await createDatabase(userId, { serverId, engine: "postgres", name: "late-start" }, fake(() => ({ code: 1 })).deps).catch(() => {});
+    const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "late-start"));
+    const { deps, scripts } = fake();
+    expect(await startDatabase(userId, row.id, deps)).toMatchObject({ state: "running", backupHour: 3 });
+    expect(scripts.some((s) => s.includes("systemctl enable --now"))).toBe(true);
+  });
+
+  it("says the database runs when only its backup timer could not be set", async () => {
+    await createDatabase(userId, { serverId, engine: "postgres", name: "no-timer" }, fake(() => ({ code: 1 })).deps).catch(() => {});
+    const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "no-timer"));
+    const { deps } = fake((s) => (s.includes("systemctl enable --now") ? { code: 1, stderr: "timer refused" } : { code: 0 }));
+    expect(await status(startDatabase(userId, row.id, deps))).toBe(502);
+    expect(await getDatabase(userId, row.id)).toMatchObject({ state: "running", lastError: expect.stringContaining("timer refused") });
+  });
+
   it("moves to another app when relinked, and stops when unlinked", async () => {
     const first = await imageApp("First");
     const second = await imageApp("Second");
