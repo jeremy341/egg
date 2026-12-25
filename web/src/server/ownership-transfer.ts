@@ -1,12 +1,15 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { audit } from "@/server/audit";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, type Db } from "@/server/db";
+import { isUniqueViolation } from "@/server/db/errors";
 import { HttpError, notFound } from "@/server/http";
 import { orgRoleOf } from "@/server/organizations";
 
 /** Requests expire in seven days; recipients must still be project/org members on acceptance.
- * The old owner stays a project admin; server ownership does not transfer.
+ * The old owner stays a project admin. Servers, databases and registry logins do not move, so a transfer
+ * is refused while the app depends on any that are not the recipient's. The new owner replaces the Git
+ * connection afterwards (server/project-connection.ts).
  */
 export const TRANSFER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +47,23 @@ async function recipientProblem(projectId: string, orgId: string | null, toUserI
   return null;
 }
 
+/** What the app runs on or signs in with that would stay behind with someone else. */
+async function dependencyProblem(db: Pick<Db, "select">, projectId: string, toUserId: string): Promise<string | null> {
+  const project = await db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get();
+  if (!project) throw notFound("Project not found");
+  const blockers: string[] = [];
+  const server = await db.select({ owner: schema.servers.userId }).from(schema.servers).where(eq(schema.servers.id, project.serverId)).get();
+  if (server && server.owner !== toUserId) blockers.push("server");
+  const database = await db.select({ id: schema.databases.id }).from(schema.databases)
+    .where(and(eq(schema.databases.projectId, projectId), ne(schema.databases.userId, toUserId))).limit(1).get();
+  if (database) blockers.push("database");
+  const login = project.registryCredentialId && await db.select({ id: schema.registryCredentials.id }).from(schema.registryCredentials)
+    .where(and(eq(schema.registryCredentials.id, project.registryCredentialId), ne(schema.registryCredentials.userId, toUserId))).get();
+  if (login) blockers.push("registry login");
+  if (blockers.length === 0) return null;
+  return `Ownership cannot be transferred: this app depends on the current owner's ${blockers.join(" and ")}, which cannot move with it yet.`;
+}
+
 /** The current owner asks to hand the project to a project member. */
 export async function requestTransfer(
   actorId: string,
@@ -71,6 +91,8 @@ export async function requestTransfer(
     .where(and(eq(schema.ownershipTransfers.projectId, projectId), eq(schema.ownershipTransfers.state, "pending")))
     .get();
   if (open) throw new HttpError(409, "A transfer for this project is already waiting for a reply.", "conflict");
+  const blocked = await dependencyProblem(db, projectId, toUserId);
+  if (blocked) throw new HttpError(409, blocked, "conflict");
 
   const id = randomUUID();
   const expiresAt = new Date(now.getTime() + TRANSFER_DAYS * DAY_MS);
@@ -157,6 +179,8 @@ export async function acceptTransfer(userId: string, transferId: string, now = n
   const db = await getDb();
   let won = false;
   await db.transaction(async (tx) => {
+    const blocked = await dependencyProblem(tx, transfer.projectId, userId);
+    if (blocked) throw new HttpError(409, blocked, "conflict");
     const claimed = await tx
       .update(schema.ownershipTransfers)
       .set({ state: "accepted", resolvedAt: now })
@@ -177,6 +201,11 @@ export async function acceptTransfer(userId: string, transferId: string, now = n
       .insert(schema.projectMembers)
       .values({ projectId: transfer.projectId, userId: transfer.fromUserId, role: "admin", createdAt: now })
       .onConflictDoUpdate({ target: [schema.projectMembers.projectId, schema.projectMembers.userId], set: { role: "admin" } });
+  }).catch((err: unknown) => {
+    if (isUniqueViolation(err)) {
+      throw new HttpError(409, "You already have an app with the same name, so this one cannot be transferred to you.", "conflict");
+    }
+    throw err;
   });
   if (!won) throw new HttpError(410, "This transfer is no longer pending.", "gone");
   await audit(userId, "project.transfer.accept", transfer.projectId, { from: transfer.fromUserId });

@@ -33,6 +33,11 @@ beforeAll(async () => {
 });
 afterAll(async () => ctx.cleanup());
 
+/** A transfer is only allowed once nothing the app runs on belongs to someone else. */
+async function serverBelongsTo(userId: string) {
+  await ctx.db.update(schema.servers).set({ userId }).where(eq(schema.servers.id, "s"));
+}
+
 describe("requesting a transfer", () => {
   it("only the current owner can ask; anyone else gets not found", async () => {
     await expect(requestTransfer("member", "p", "member", t0)).rejects.toMatchObject({ status: 404 });
@@ -48,6 +53,7 @@ describe("requesting a transfer", () => {
   });
 
   it("allows one pending request per project", async () => {
+    await serverBelongsTo("member");
     const first = await requestTransfer("owner", "p", "member", t0);
     expect(first.expiresAt.getTime() - t0.getTime()).toBe(TRANSFER_DAYS * DAY);
     await expect(requestTransfer("owner", "p", "gone", t0)).rejects.toMatchObject({ status: 409 });
@@ -58,6 +64,7 @@ describe("requesting a transfer", () => {
 
 describe("accepting, declining and expiry", () => {
   it("only the recipient can accept, and the owner keeps the project until they do", async () => {
+    await serverBelongsTo("member");
     const req = await requestTransfer("owner", "p", "member", t0);
     await expect(acceptTransfer("owner", req.id, t0)).rejects.toMatchObject({ status: 404 });
     await expect(acceptTransfer("gone", req.id, t0)).rejects.toMatchObject({ status: 404 });
@@ -85,6 +92,7 @@ describe("accepting, declining and expiry", () => {
   });
 
   it("a declined request can not be accepted afterwards", async () => {
+    await serverBelongsTo("owner");
     // Reset: the project now belongs to "member"; "owner" is an admin member.
     const req = await requestTransfer("member", "p", "owner", t0);
     await declineTransfer("owner", req.id, t0);
@@ -102,6 +110,7 @@ describe("accepting, declining and expiry", () => {
   });
 
   it("a recipient who lost project membership cannot accept", async () => {
+    await serverBelongsTo("gone");
     const req = await requestTransfer("member", "p", "gone", t0);
     await ctx.db.delete(schema.projectMembers).where(eq(schema.projectMembers.userId, "gone"));
     await expect(acceptTransfer("gone", req.id, t0)).rejects.toMatchObject({ status: 409 });
@@ -119,6 +128,7 @@ describe("accepting, declining and expiry", () => {
 
   it("refuses to accept after the owner changed underneath the request", async () => {
     // Request from "owner" on the solo project; then "owner" is replaced as owner by someone else.
+    await serverBelongsTo("member");
     const req = await requestTransfer("owner", "solo", "member", t0);
     await ctx.db.update(schema.projects).set({ userId: "gone" }).where(eq(schema.projects.id, "solo"));
     await expect(acceptTransfer("member", req.id, t0)).rejects.toMatchObject({ status: 409 });
@@ -127,6 +137,7 @@ describe("accepting, declining and expiry", () => {
   });
 
   it("the owner can cancel, and a cancelled request cannot be accepted", async () => {
+    await serverBelongsTo("owner");
     const req = await requestTransfer("member", "p", "owner", t0);
     await cancelTransfer("member", req.id, t0);
     await expect(acceptTransfer("owner", req.id, t0)).rejects.toMatchObject({ status: 410 });
@@ -136,7 +147,57 @@ describe("accepting, declining and expiry", () => {
 describe("personal project", () => {
   it("a project with no organization still requires a project membership for the recipient", async () => {
     await expect(requestTransfer("owner", "solo", "outsider", t0)).rejects.toMatchObject({ status: 400 });
+    await serverBelongsTo("member");
     const req = await requestTransfer("owner", "solo", "member", t0);
     await cancelTransfer("owner", req.id, t0);
+  });
+});
+
+describe("what the app depends on stays with its owner", () => {
+  const base = { repoUrl: "https://github.com/a/b", runtime: "node" as const, createdAt: t0, updatedAt: t0 };
+  const ownerOf = async (id: string) => (await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, id)).get())?.userId;
+
+  beforeAll(async () => {
+    await ctx.db.insert(schema.users).values(["giver", "taker"].map((id) => ({ id, hackClubId: id, name: id, createdAt: t0 })));
+    const server = { host: "host", publicKey: "key", privateKeyEnc: "sealed", keyFingerprint: "fp", createdAt: t0 };
+    await ctx.db.insert(schema.servers).values([
+      { ...server, id: "giver-server", userId: "giver", nestUsername: "giver" },
+      { ...server, id: "taker-server", userId: "taker", nestUsername: "taker" },
+    ]);
+    await ctx.db.insert(schema.projects).values([
+      { ...base, id: "rooted", userId: "giver", serverId: "giver-server", slug: "rooted", name: "Rooted", port: 4000 },
+      { ...base, id: "clash", userId: "giver", serverId: "taker-server", slug: "clash", name: "Clash", port: 4001 },
+      { ...base, id: "taken", userId: "taker", serverId: "giver-server", slug: "clash", name: "Taken", port: 4002 },
+      { ...base, id: "linked", userId: "giver", serverId: "taker-server", slug: "linked", name: "Linked", port: 4003 },
+    ]);
+    await ctx.db.insert(schema.projectMembers).values(["rooted", "clash", "linked"].map((projectId) => ({ projectId, userId: "taker", role: "member" as const, createdAt: t0 })));
+  });
+
+  it("refuses while the app runs on the owner's server, also for a request already waiting", async () => {
+    await expect(requestTransfer("giver", "rooted", "taker", t0)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("server") });
+    await ctx.db.insert(schema.ownershipTransfers).values({
+      id: "old-request", projectId: "rooted", fromUserId: "giver", toUserId: "taker", expiresAt: new Date(t0.getTime() + DAY), createdAt: t0,
+    });
+    await expect(acceptTransfer("taker", "old-request", t0)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("server") });
+    expect(await ownerOf("rooted")).toBe("giver");
+    expect((await pendingTransfersFor("taker", t0)).map((t) => t.id)).toContain("old-request");
+  });
+
+  it("refuses while the app uses the owner's database or registry login", async () => {
+    await ctx.db.insert(schema.databases).values({
+      id: "linked-db", userId: "giver", serverId: "giver-server", projectId: "linked", name: "data", engine: "postgres", version: "17",
+      passwordEnc: "sealed", hostPort: 15432, envName: "DATABASE_URL", createdAt: t0, updatedAt: t0,
+    });
+    await expect(requestTransfer("giver", "linked", "taker", t0)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("database") });
+    await ctx.db.delete(schema.databases).where(eq(schema.databases.id, "linked-db"));
+    await ctx.db.insert(schema.registryCredentials).values({ id: "login", userId: "giver", host: "ghcr.io", usernameEnc: "u", passwordEnc: "p", createdAt: t0, updatedAt: t0 });
+    await ctx.db.update(schema.projects).set({ registryCredentialId: "login" }).where(eq(schema.projects.id, "linked"));
+    await expect(requestTransfer("giver", "linked", "taker", t0)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("login") });
+  });
+
+  it("answers 409 when the recipient already has an app with that name", async () => {
+    const req = await requestTransfer("giver", "clash", "taker", t0);
+    await expect(acceptTransfer("taker", req.id, t0)).rejects.toMatchObject({ status: 409 });
+    expect(await ownerOf("clash")).toBe("giver");
   });
 });
