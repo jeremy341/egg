@@ -213,3 +213,31 @@ describe("Prometheus metrics endpoint", () => {
     expect(samples).toContain("egg_alerts_24h_total 1");
   });
 });
+
+describe("Prometheus metrics visibility", () => {
+  const scrape = async (secret: string) => (await callEndpoint((await principalFor(secret))!, metricsEndpoint, {})) as string;
+  const samplesOf = (text: string) => text.split("\n").filter((line) => line.length > 0 && !line.startsWith("#"));
+
+  it("shows another user none of this account's servers or totals", async () => {
+    const outsider = await upsertUser({ id: "metrics-outsider", name: "Outsider", email: null, slackId: null });
+    const { secret } = await createApiToken(outsider.id, { name: "outsider", scopes: ["resources:read"], expiresInDays: 7 });
+    expect(samplesOf(await scrape(secret))).toEqual(["egg_projects_total 0", "egg_deployments_24h_total 0", "egg_alerts_24h_total 0"]);
+  });
+
+  it("shows an instance administrator the whole instance", async () => {
+    const admin = await upsertUser({ id: "metrics-admin", name: "Admin", email: null, slackId: null });
+    await ctx.db.insert(schema.instanceAdmins).values({ userId: admin.id, grantedAt: new Date() });
+    const { secret } = await createApiToken(admin.id, { name: "admin", scopes: ["resources:read"], expiresInDays: 7 });
+    const samples = samplesOf(await scrape(secret));
+    expect(samples.some((line) => line.includes(`server_id="${metricsServerId}"`))).toBe(true);
+    expect(samples).toContain("egg_projects_total 1");
+    expect(samples).toContain("egg_deployments_24h_total 1");
+    expect(samples).toContain("egg_alerts_24h_total 1");
+  });
+
+  it("refuses a token limited to selected projects", async () => {
+    const { secret } = await createApiToken(userId, { name: "limited", scopes: ["resources:read"], projectIds: ["project-metrics"], expiresInDays: 7 });
+    const res = await runRoute(secret);
+    expect(res.status).toBe(403);
+  });
+});

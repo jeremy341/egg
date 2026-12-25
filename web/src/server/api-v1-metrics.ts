@@ -1,8 +1,10 @@
-import { and, count, desc, eq, gte, lte } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { z } from "zod";
+import { isInstanceAdmin } from "@/server/admin-identity";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { endpoint, type Endpoint } from "@/server/api-v1-kit";
 import { getDb, schema } from "@/server/db";
+import { HttpError } from "@/server/http";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
@@ -82,13 +84,19 @@ function formatMetrics(servers: ServerMetricRow[], totals: { projects: number; d
   return `${lines.join("\n")}\n`;
 }
 
-/** Return the bounded, instance-wide metrics snapshot for an authorized scraper. */
+/** The whole instance for its administrators; anyone else gets only their own servers and totals. */
 export async function apiGetPrometheusMetrics(p: Principal): Promise<string> {
   requireScope(p, "resources:read");
+  if (p.projectIds?.length) {
+    throw new HttpError(403, "This token is limited to selected projects, so it cannot read server metrics.", "forbidden");
+  }
 
+  const owner = (await isInstanceAdmin(p.userId)) ? null : p.userId;
   const db = await getDb();
   const now = new Date();
   const since = new Date(now.getTime() - DAY_MS);
+
+  const ownProjects = owner ? db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.userId, owner)) : null;
 
   // Samples are ordered newest first, then by their increasing row id to make
   // equal timestamps deterministic. Keeping the first row per server bounds
@@ -108,6 +116,7 @@ export async function apiGetPrometheusMetrics(p: Principal): Promise<string> {
     })
     .from(schema.servers)
     .leftJoin(schema.usageSamples, eq(schema.usageSamples.serverId, schema.servers.id))
+    .where(owner ? eq(schema.servers.userId, owner) : undefined)
     .orderBy(desc(schema.usageSamples.at), desc(schema.usageSamples.id));
 
   const latestByServer = new Map<string, ServerMetricRow>();
@@ -128,16 +137,24 @@ export async function apiGetPrometheusMetrics(p: Principal): Promise<string> {
   }
 
   const [projectCount, deploymentCount, alertCount] = await Promise.all([
-    db.select({ value: count() }).from(schema.projects).get(),
+    db.select({ value: count() }).from(schema.projects).where(owner ? eq(schema.projects.userId, owner) : undefined).get(),
     db
       .select({ value: count() })
       .from(schema.deployments)
-      .where(and(gte(schema.deployments.createdAt, since), lte(schema.deployments.createdAt, now)))
+      .where(and(
+        gte(schema.deployments.createdAt, since),
+        lte(schema.deployments.createdAt, now),
+        ownProjects ? inArray(schema.deployments.projectId, ownProjects) : undefined,
+      ))
       .get(),
     db
       .select({ value: count() })
       .from(schema.alertEvents)
-      .where(and(gte(schema.alertEvents.firedAt, since), lte(schema.alertEvents.firedAt, now)))
+      .where(and(
+        gte(schema.alertEvents.firedAt, since),
+        lte(schema.alertEvents.firedAt, now),
+        ownProjects ? inArray(schema.alertEvents.projectId, ownProjects) : undefined,
+      ))
       .get(),
   ]);
 
@@ -156,9 +173,9 @@ export const PROMETHEUS_METRICS_ENDPOINTS: Endpoint[] = [
     scope: "resources:read",
     bucket: "read",
     tag: "Resources",
-    summary: "Export instance metrics for Prometheus",
+    summary: "Export server metrics for Prometheus",
     description:
-      "Export bounded, instance-wide server resource samples and 24-hour project, deployment and alert totals in Prometheus text exposition format. Requires resources:read. Server labels use the server id and its Nest account username; no per-project series are exported.",
+      "Export bounded server resource samples and 24-hour project, deployment and alert totals in Prometheus text exposition format. An instance administrator gets the whole instance; anyone else gets only their own servers and totals. Requires resources:read and a token that is not limited to selected projects. Server labels use the server id and its Nest account username; no per-project series are exported.",
     response: z.string().describe("Prometheus 0.0.4 text exposition format."),
     run: (p) => apiGetPrometheusMetrics(p),
   }),

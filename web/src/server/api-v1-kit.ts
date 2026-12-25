@@ -173,9 +173,11 @@ async function enforceProjectScope(p: Principal, input: unknown, write: boolean)
 
   // A write that names no project acts on the whole account, such as creating a project whose
   // build command runs next to the others, or changing variables that other projects share.
-  if (write && !["projectId", "projectIds", "serviceId", "deploymentId", "domainId"].some((key) => fields[key] !== undefined)) {
-    assertAccountWideToken(p);
-  }
+  // A null id or an empty list names no project.
+  const namesProject =
+    ["projectId", "serviceId", "deploymentId", "domainId"].some((key) => typeof fields[key] === "string") ||
+    (Array.isArray(fields.projectIds) && fields.projectIds.length > 0);
+  if (write && !namesProject) assertAccountWideToken(p);
 
   if (typeof fields.projectId === "string") assertProject(fields.projectId);
   // A service is a project under another name.
