@@ -683,6 +683,8 @@ export const deployments = sqliteTable(
   (t) => [
     index("deployments_project_idx").on(t.projectId, t.createdAt, t.id),
     index("deployments_state_idx").on(t.state),
+    // One app in one state. Without it SQLite answers from the state index and reads every app's ready releases.
+    index("deployments_project_state_idx").on(t.projectId, t.state, t.createdAt),
     // Closes the check-then-act race in the webhook dedupe: a retried or racing
     // push for the same commit cannot start a second active build.
     uniqueIndex("deployments_active_webhook_commit_idx")
@@ -803,6 +805,8 @@ export const jobs = sqliteTable(
   },
   (t) => [
     index("jobs_state_idx").on(t.state, t.createdAt),
+    // Deleting a deployment cascades here. The index below it is partial, so SQLite read every job per deployment.
+    index("jobs_deployment_idx").on(t.deploymentId),
     // One live job per deployment, so a double enqueue cannot run it twice.
     uniqueIndex("jobs_active_deployment_idx")
       .on(t.deploymentId)
@@ -967,6 +971,8 @@ export const auditLog = sqliteTable("audit_log", {
   // Retention pruning deletes by timestamp alone.
   index("audit_log_at_idx").on(t.at),
   index("audit_log_org_idx").on(t.orgId, t.at),
+  // A person's own activity: the feed, its total and the account export.
+  index("audit_log_user_at_idx").on(t.userId, t.at),
 ]);
 
 /** Server load, memory and disk, sampled by the worker so the dashboard can show trends. */
@@ -2045,7 +2051,11 @@ export const imageScanFindings = sqliteTable(
     scanner: text("scanner").notNull().default("trivy"),
     scannedAt: ts("scanned_at").notNull(),
   },
-  (t) => [index("image_scan_findings_project_idx").on(t.projectId, t.scannedAt)]
+  (t) => [
+    index("image_scan_findings_project_idx").on(t.projectId, t.scannedAt),
+    // Deleting a deployment clears this link; without the index that read every stored report.
+    index("image_scan_findings_deployment_idx").on(t.deploymentId),
+  ]
 );
 
 /** A named group of projects shown together on one public status page. */

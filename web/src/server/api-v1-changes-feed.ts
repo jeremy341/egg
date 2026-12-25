@@ -77,14 +77,11 @@ function summarize(row: ChangeRow, projectName: string): string {
   return oneLine([label, target, suffix].filter(Boolean).join(" "));
 }
 
-function deploymentIdFor(row: ChangeRow, projectDeployments: Set<string>): string | undefined {
-  if (row.target && projectDeployments.has(row.target)) return row.target;
+/** The values of a row that may name a deployment, most specific first. */
+function deploymentCandidates(row: ChangeRow): string[] {
   const meta = textMeta(parseMeta(row.meta));
-  for (const key of ["deploymentId", "deployment"]) {
-    const value = stringMeta(meta, key);
-    if (value && projectDeployments.has(value)) return value;
-  }
-  return undefined;
+  return [row.target, stringMeta(meta, "deploymentId"), stringMeta(meta, "deployment")]
+    .filter((value): value is string => Boolean(value));
 }
 
 export async function apiGetChanges(
@@ -95,17 +92,16 @@ export async function apiGetChanges(
   requireScope(p, "activity:read");
   const project = await getProjectForUser(p.userId, projectId);
   const db = await getDb();
-  const deployments = await db
+  // A subquery, not a list of ids: releases are never pruned and a statement takes only 32,766 values.
+  const projectDeployments = db
     .select({ id: schema.deployments.id })
     .from(schema.deployments)
     .where(eq(schema.deployments.projectId, projectId));
-  const projectDeploymentIds = deployments.map((deployment) => deployment.id);
-  const projectDeploymentSet = new Set(projectDeploymentIds);
 
   const changePrefixes = Object.values(KIND_PREFIXES).flat();
   const conditions: SQL[] = [
     eq(schema.auditLog.userId, p.userId),
-    inArray(schema.auditLog.target, [projectId, ...projectDeploymentIds]),
+    or(eq(schema.auditLog.target, projectId), inArray(schema.auditLog.target, projectDeployments))!,
     or(...changePrefixes.map((prefix) => sql`${schema.auditLog.action} GLOB ${`${prefix}*`}`))!,
   ];
   const after = parseCursor(input.cursor);
@@ -128,18 +124,24 @@ export async function apiGetChanges(
   const pageRows = rows.slice(0, input.limit);
 
   const tokenIds = [...new Set(pageRows.map((row) => tokenIdOf(parseMeta(row.meta))).filter((id): id is string => Boolean(id)))];
-  const [owner, tokens] = await Promise.all([
+  const candidates = [...new Set(pageRows.flatMap(deploymentCandidates))];
+  const [owner, tokens, named] = await Promise.all([
     db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, project.userId)).get(),
     tokenIds.length
       ? db.select({ id: schema.apiTokens.id, name: schema.apiTokens.name }).from(schema.apiTokens).where(inArray(schema.apiTokens.id, tokenIds))
       : Promise.resolve([]),
+    candidates.length
+      ? db.select({ id: schema.deployments.id }).from(schema.deployments)
+          .where(and(eq(schema.deployments.projectId, projectId), inArray(schema.deployments.id, candidates)))
+      : Promise.resolve([]),
   ]);
+  const pageDeployments = new Set(named.map((deployment) => deployment.id));
   const tokenNames = new Map(tokens.map((token) => [token.id, token.name]));
 
   const items = pageRows.map((row) => {
     const tokenId = tokenIdOf(parseMeta(row.meta));
     const kind = kindOf(row.action);
-    const deploymentId = deploymentIdFor(row, projectDeploymentSet);
+    const deploymentId = deploymentCandidates(row).find((value) => pageDeployments.has(value));
     return {
       time: row.at.toISOString(),
       kind: kind as ChangeKind,

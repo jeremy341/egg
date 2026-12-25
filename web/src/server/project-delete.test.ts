@@ -16,7 +16,10 @@ import { containerReadyFacts, fakeBuilder, freePort, installFakeContainerBuild, 
 import { useFreshDb } from "@/server/test/db";
 import { linuxTestHostAvailable, startMockSsh, type MockSsh } from "@/server/test/mock-ssh";
 
-describe.skipIf(!linuxTestHostAvailable())("deleting a project with a remote step on a mock Nest", () => {
+// Four of these run a whole deployment first: dozens of commands, each a wsl.exe process on Windows.
+// That does not fit the default 20s on a busy machine, and a test that times out keeps running into
+// the next one, where its deploy meets that test's cleanup reservation.
+describe.skipIf(!linuxTestHostAvailable())("deleting a project with a remote step on a mock Nest", { timeout: 180_000 }, () => {
   let ctx: Awaited<ReturnType<typeof useFreshDb>>;
   let mock: MockSsh;
   let userId: string;

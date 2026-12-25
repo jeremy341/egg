@@ -242,4 +242,23 @@ describe("the project changes feed endpoint", () => {
       callEndpoint(principal(me.id), foundEndpoint(), { projectId: theirProjectId })
     ).rejects.toMatchObject({ status: 404 });
   });
+
+  it("reads changes of an app with more releases than one statement can name", async () => {
+    await clearAuditRows();
+    // SQLite takes 32,766 bound values per statement, and releases are never pruned.
+    for (let start = 0; start < 33_000; start += 1000) {
+      await ctx.db.insert(schema.deployments).values(
+        Array.from({ length: 1000 }, (_, i) => ({
+          id: `long-${start + i}`, projectId, env: "production" as const, state: "ready" as const,
+          source: "manual" as const, branch: "main", port: 3000, releaseId: `long-release-${start + i}`, createdAt: new Date(start + i),
+        }))
+      );
+    }
+    const base = Date.now() - 60_000;
+    await row(me.id, "deploy.rollback", "long-0", new Date(base + 1_000));
+    await row(me.id, "deploy.rollback", projectId, new Date(base + 2_000), { deploymentId: "long-32999" });
+    await row(me.id, "deploy.rollback", theirProjectId, new Date(base + 3_000), { deploymentId: "long-1" });
+    const page = await run();
+    expect(page.items.map((item) => item.deploymentId)).toEqual(["long-32999", "long-0"]);
+  }, 120_000);
 });

@@ -349,6 +349,22 @@ describe("firing and sending", () => {
     expect(e.resolvedAt?.getTime()).toBe(NOW.getTime() + 60_000);
   });
 
+  it("announces recovery only once when two checks close the same alert", async () => {
+    await reset();
+    const fetcher = vi.fn(okFetch);
+    const current = await row();
+    const recoveredAt = new Date(NOW.getTime() + 60_000);
+    await openAlert(current, "down", "The service is failed.", NOW, fetcher);
+
+    await Promise.all([
+      resolveAlert(current, "down", "It is answering again.", recoveredAt, fetcher),
+      resolveAlert(current, "down", "It is answering again.", recoveredAt, fetcher),
+    ]);
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(await events()).toMatchObject([{ resolvedAt: recoveredAt }]);
+  });
+
   it("sends resource warnings and the all-clear", async () => {
     await reset();
     const fetcher = vi.fn(okFetch);

@@ -1,4 +1,4 @@
-import { asc, gte, lt, sql } from "drizzle-orm";
+import { and, gte, inArray, lt, sql } from "drizzle-orm";
 import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
 import { FAILURES_BEFORE_DOWN, nextMonitorState } from "@/server/monitor";
@@ -150,7 +150,8 @@ export function incidentsFromProbes(samples: Pick<Sample, "at" | "ok">[], now: D
  */
 export function probeStrip(samples: Pick<Sample, "at" | "ok">[], now: Date, days = WINDOW_DAYS): StripDay[] {
   if (samples.length === 0) return dailyStrip([], now, days, false);
-  const checked = new Set(samples.map((s) => s.at.toISOString().slice(0, 10)));
+  // Day numbers first: formatting a date per check cost more than the rest of the strip.
+  const checked = new Set([...new Set(samples.map((s) => Math.floor(s.at.getTime() / DAY_MS)))].map((day) => new Date(day * DAY_MS).toISOString().slice(0, 10)));
   return dailyStrip(incidentsFromProbes(samples, now), now, days).map((d) =>
     checked.has(d.day) ? d : { day: d.day, state: "none", downMinutes: 0 }
   );
@@ -169,7 +170,11 @@ export function median(values: number[]): number | null {
 /** Delete probes older than 90 days. Run by the same job that writes them. */
 export async function pruneStatusProbes(now = new Date()) {
   const db = await getDb();
-  await db.delete(schema.statusProbes).where(lt(schema.statusProbes.checkedAt, new Date(now.getTime() - PROBE_KEEP_MS)));
+  // With the targets named this seeks (target, checked_at) instead of reading 90 days of probes every minute.
+  await db.delete(schema.statusProbes).where(and(
+    inArray(schema.statusProbes.target, [...schema.statusProbes.target.enumValues]),
+    lt(schema.statusProbes.checkedAt, new Date(now.getTime() - PROBE_KEEP_MS))
+  ));
 }
 
 async function eggDatabaseAnswers() {
@@ -256,23 +261,31 @@ export async function buildNestStatus(
   const db = await getDb();
   // One extra day so a down period that began before the window still pairs up.
   const since = new Date(now.getTime() - (WINDOW_DAYS + 1) * DAY_MS);
+  const probes = schema.statusProbes;
+  // A month is about 134,000 checks, and reading them as that many rows held the event loop for
+  // seconds. One JSON array per target, oldest first, carries the same figures in three rows.
   const rows = await db
     .select({
-      target: schema.statusProbes.target,
-      at: schema.statusProbes.checkedAt,
-      ok: schema.statusProbes.ok,
-      httpStatus: schema.statusProbes.httpStatus,
-      latencyMs: schema.statusProbes.latencyMs,
+      target: probes.target,
+      samples: sql<string>`json_group_array(json_array(${probes.checkedAt}, ${probes.ok}, ${probes.httpStatus}, ${probes.latencyMs}) order by ${probes.checkedAt}, ${probes.id})`,
     })
-    .from(schema.statusProbes)
-    .where(gte(schema.statusProbes.checkedAt, since))
-    .orderBy(asc(schema.statusProbes.checkedAt), asc(schema.statusProbes.id));
+    .from(probes)
+    .where(and(inArray(probes.target, [...probes.target.enumValues]), gte(probes.checkedAt, since)))
+    .groupBy(probes.target);
+  const byTarget = new Map(
+    rows.map((row) => [
+      row.target,
+      (JSON.parse(row.samples) as [number, number, number | null, number | null][]).map(
+        ([at, ok, httpStatus, latencyMs]): Sample => ({ at: new Date(at), ok: ok === 1, httpStatus, latencyMs })
+      ),
+    ])
+  );
 
   const day24 = now.getTime() - DAY_MS;
   const windowStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - (WINDOW_DAYS - 1) * DAY_MS;
 
   const targets: TargetStatus[] = TARGETS.map((t) => {
-    const samples: Sample[] = rows.filter((r) => r.target === t.id);
+    const samples = byTarget.get(t.id) ?? [];
     const last = samples.at(-1) ?? null;
     const fresh = last !== null && now.getTime() - last.at.getTime() <= STALE_MS;
     const state: TargetState = fresh ? targetState([...samples].reverse().slice(0, FAILURES_BEFORE_DOWN)) : "unknown";

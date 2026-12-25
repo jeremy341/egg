@@ -646,8 +646,15 @@ async function runOwnedMonitorPass(onError?: (err: unknown) => void, now?: Date)
     onError?.(err);
   }
   const cutoff = new Date(passFinishedAt.getTime() - SAMPLE_KEEP_MS);
-  await db.delete(schema.usageSamples).where(lt(schema.usageSamples.at, cutoff));
-  await db.delete(schema.projectSamples).where(lt(schema.projectSamples.at, cutoff));
+  // Naming the parents makes each delete a seek on (parent, at); `at` alone reads every sample.
+  await db.delete(schema.usageSamples).where(and(
+    inArray(schema.usageSamples.serverId, db.select({ id: schema.servers.id }).from(schema.servers)),
+    lt(schema.usageSamples.at, cutoff)
+  ));
+  await db.delete(schema.projectSamples).where(and(
+    inArray(schema.projectSamples.projectId, db.select({ id: schema.projects.id }).from(schema.projects)),
+    lt(schema.projectSamples.at, cutoff)
+  ));
   await prunePageviews(passFinishedAt);
   await pruneAlertEvents(passFinishedAt);
   // Retain main's regression checks and deleted-project cleanup alongside the new notification and job-alert pruning.

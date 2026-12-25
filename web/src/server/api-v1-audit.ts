@@ -16,11 +16,8 @@ export async function tagAudit<T>(
   extra: Record<string, string | number | boolean> = {}
 ): Promise<T> {
   const db = await getDb();
-  const before = await db
-    .select({ id: max(schema.auditLog.id) })
-    .from(schema.auditLog)
-    .where(eq(schema.auditLog.userId, p.userId))
-    .get();
+  // Every entry written from here on is above the newest one of any account, and that is one index seek.
+  const before = await db.select({ id: max(schema.auditLog.id) }).from(schema.auditLog).get();
   const floor = before?.id ?? 0;
 
   const result = await fn();

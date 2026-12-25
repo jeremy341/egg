@@ -98,6 +98,40 @@ describe("database migrations", () => {
     expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
   }, 90_000);
 
+  it("indexes a database at the previous schema so deletes and the activity feed seek", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "egg-index-migration-"));
+    dirs.push(dir);
+    const migrations = path.join(dir, "drizzle");
+    cpSync(path.join(process.cwd(), "drizzle"), migrations, { recursive: true });
+    const journalFile = path.join(migrations, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalFile, "utf8"));
+    const latest = journal.entries.find((entry: { tag: string }) => entry.tag === "0087_data_access_indexes");
+    expect(latest).toBeDefined();
+    journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx < latest.idx);
+    writeFileSync(journalFile, JSON.stringify(journal));
+    const client = createClient({ url: `file:${path.join(dir, "test.db").replace(/\\/g, "/")}` });
+    clients.push(client);
+    await client.execute("PRAGMA foreign_keys=ON");
+    await migrateDatabase(client, migrations);
+
+    // The first two are what SQLite runs for each deployment a delete removes. The last finds an app's live release.
+    const queries = {
+      jobs_deployment_idx: "SELECT 1 FROM jobs WHERE deployment_id = 'd'",
+      image_scan_findings_deployment_idx: "SELECT 1 FROM image_scan_findings WHERE deployment_id = 'd'",
+      audit_log_user_at_idx: "SELECT * FROM audit_log WHERE user_id = 'u' ORDER BY at DESC, id DESC LIMIT 50",
+      deployments_project_state_idx: "SELECT id FROM deployments WHERE project_id = 'p' AND env = 'production' AND state = 'ready' AND is_current = 1",
+    };
+    const plan = async (query: string) =>
+      (await client.execute(`EXPLAIN QUERY PLAN ${query}`)).rows.map((row) => String(row.detail)).join("; ");
+    for (const [name, query] of Object.entries(queries)) expect(await plan(query)).not.toContain(name);
+
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    for (const [name, query] of Object.entries(queries)) expect(await plan(query)).toContain(name);
+    // Running it again changes nothing.
+    await migrateDatabase(client, path.join(process.cwd(), "drizzle"));
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toEqual([]);
+  }, 90_000);
+
   it("recovers when first migrations compete across separate connections", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "egg-migration-race-"));
     dirs.push(dir);

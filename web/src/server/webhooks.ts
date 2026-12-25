@@ -486,11 +486,13 @@ const maybePrune = createPruneScheduler(pruneDeliveries);
  * the deployments and their delivery rows change together.
  */
 export async function forgetDeliveriesForDeployments(db: Pick<Db, "update">, deploymentIds: string[]): Promise<void> {
-  if (deploymentIds.length === 0) return;
-  await db
-    .update(schema.webhookDeliveries)
-    .set({ deploymentId: null })
-    .where(inArray(schema.webhookDeliveries.deploymentId, deploymentIds));
+  // In batches: a long history holds more ids than one statement takes (32,766).
+  for (let i = 0; i < deploymentIds.length; i += 500) {
+    await db
+      .update(schema.webhookDeliveries)
+      .set({ deploymentId: null })
+      .where(inArray(schema.webhookDeliveries.deploymentId, deploymentIds.slice(i, i + 500)));
+  }
 }
 
 /** Delete deliveries older than 30 days and close ones that were cut off. */
