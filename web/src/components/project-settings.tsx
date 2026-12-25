@@ -42,6 +42,7 @@ import { ProjectMembersCard } from "@/components/project-members-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import { serverAddress } from "@/lib/site";
+import { wouldBlankStoredValue } from "@/lib/env-values";
 
 type EnvVar = { id: string; key: string; target: "all" | "production" | "preview" };
 
@@ -297,6 +298,10 @@ export function ProjectSettings({
   async function addEnv(e: React.FormEvent) {
     e.preventDefault();
     setEnvError(null);
+    if (wouldBlankStoredValue(env, key, target, value)) {
+      setEnvError(`${key.trim()} is already stored. Type a new value: saving a blank one would erase it.`);
+      return;
+    }
     setEnvSaving(true);
     try {
       const res = await api<{ env: EnvVar[] }>(`/api/projects/${project.id}/env`, {

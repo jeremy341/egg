@@ -16,6 +16,8 @@ import {
   SECTION_INTRO,
   needsFreshSignIn,
   normalizePermissions,
+  rememberPermissionRequest,
+  takePermissionRequest,
   type ContainerPermissions,
   type PermissionKey,
 } from "@/lib/container-permissions";
@@ -173,7 +175,7 @@ function PermissionRow({
     toastFor(permKey, next, server.label);
   }
 
-  // Coming back from the Hack Club confirmation: apply the switch that was asked for.
+  // Coming back from the sign-in confirmation: apply the switch that was asked for in this tab.
   const resumed = useRef(false);
   useEffect(() => {
     if (resumed.current) return;
@@ -184,6 +186,11 @@ function PermissionRow({
     params.delete("server");
     const query = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+    try {
+      if (!takePermissionRequest(window.sessionStorage, server.id, permKey)) return;
+    } catch {
+      return; // Storage is blocked: the person presses the switch again.
+    }
     void (async () => {
       setPending(true);
       try {
@@ -201,6 +208,11 @@ function PermissionRow({
     // Turning the terminal or file changes on needs a fresh Hack Club sign-in first.
     if (needsFreshSignIn(permKey) && next) {
       const back = `/account?turn=${permKey}&server=${server.id}#container-permissions-heading`;
+      try {
+        rememberPermissionRequest(window.sessionStorage, server.id, permKey);
+      } catch {
+        // Without storage the switch is not applied on return.
+      }
       window.location.assign(`/api/auth/reauth?next=${encodeURIComponent(back)}`);
       return;
     }

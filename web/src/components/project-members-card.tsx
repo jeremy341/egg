@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/components/api";
 import { Alert } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -78,14 +79,22 @@ export function ProjectMembersCard({ projectId }: { projectId: string }) {
                   <option key={r} value={r}>{r}</option>
                 ))}
               </NativeSelect>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => void act(() => api(`/api/projects/${projectId}/members/${m.userId}`, { method: "DELETE" }))}
-              >
-                Remove {m.name}
-              </Button>
+              <ConfirmDialog
+                trigger={
+                  <Button variant="outline" size="sm" disabled={busy}>
+                    Remove {m.name}
+                  </Button>
+                }
+                tone="destructive"
+                title={`Remove ${m.name} from this project?`}
+                description="They lose their role on this project. You can add them again by email."
+                confirmLabel="Remove"
+                pendingLabel="Removing…"
+                onConfirm={async () => {
+                  await api(`/api/projects/${projectId}/members/${m.userId}`, { method: "DELETE" });
+                  await load();
+                }}
+              />
             </div>
           </li>
         ))}
