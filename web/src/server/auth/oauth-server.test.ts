@@ -80,6 +80,17 @@ describe("the public client table", () => {
   });
 });
 
+describe("a client that was just registered", () => {
+  it("is not pushed out by a burst of newer registrations", async () => {
+    const first = await register("First");
+    await ctx.db.insert(schema.publicOAuthClients).values(
+      Array.from({ length: 499 }, (_, i) => ({ id: `burst-${i}`, name: "Burst", redirectUris: JSON.stringify([REDIRECT]), createdAt: new Date() }))
+    );
+    await expect(register("One more")).rejects.toMatchObject({ code: "limit" });
+    expect(await isPublicOAuthClient(first.client_id)).toBe(true);
+  });
+});
+
 describe("the advertised mcp:* scopes", () => {
   it.each(["mcp:read", "mcp:deploy", "mcp:exec"] as const)("asks consent for the permissions %s stands for", async (scope) => {
     const client = await register();

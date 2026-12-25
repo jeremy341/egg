@@ -206,7 +206,8 @@ export async function acceptInvitation(userId: string, token: string, now = new 
   await db.transaction(async (tx) => {
     // The invitation carries its sender's authority, so it lapses when they lose it.
     const inviterRole = await orgRoleOf(row.invitedBy, row.orgId, tx);
-    if (!orgRoleAtLeast(inviterRole, row.role === "owner" ? "owner" : "admin")) {
+    const inviter = await tx.select({ status: schema.users.status }).from(schema.users).where(eq(schema.users.id, row.invitedBy)).get();
+    if (inviter?.status === "suspended" || !orgRoleAtLeast(inviterRole, row.role === "owner" ? "owner" : "admin")) {
       throw new HttpError(410, "The person who sent this invitation can no longer invite you. Ask for a new one.", "gone");
     }
     const claimed = await tx

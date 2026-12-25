@@ -24,6 +24,7 @@ export const ACCESS_TOKEN_DAYS = 7;
 /** RFC 7591 registration caps. Soft, instance-wide; a self-hosted Egg needs few clients. */
 const MAX_REDIRECT_URIS = 10;
 const MAX_CLIENTS = 500;
+const CLIENT_GRACE_MS = 15 * 60 * 1000;
 /** What a client gets when it asks for no scope at all. */
 const DEFAULT_REQUESTED_SCOPES: readonly Scope[] = ["projects:read"];
 /** SHA-256 of a 32-byte verifier, base64url: 43 characters, no padding. */
@@ -94,7 +95,12 @@ export async function registerClient(raw: unknown, now = new Date()): Promise<Re
         const unused = await tx
           .select({ id: schema.publicOAuthClients.id })
           .from(schema.publicOAuthClients)
-          .where(and(isNull(schema.publicOAuthClients.grantedAt), notInArray(schema.publicOAuthClients.id, waiting)))
+          .where(and(
+            isNull(schema.publicOAuthClients.grantedAt),
+            notInArray(schema.publicOAuthClients.id, waiting),
+            // Its user may still be signing in: a burst of registrations must not push it out meanwhile.
+            lt(schema.publicOAuthClients.createdAt, new Date(now.getTime() - CLIENT_GRACE_MS))
+          ))
           .orderBy(asc(schema.publicOAuthClients.createdAt))
           .limit(excess);
         if (unused.length < excess) {
@@ -430,6 +436,13 @@ export async function exchangeCode(form: URLSearchParams, now = new Date()): Pro
     { name: tokenName(client.name), scopes, expiresInDays: ACCESS_TOKEN_DAYS },
     now
   );
+  // A password reset removes this code and every token in one transaction. One that ran between spending
+  // the code and issuing the token could not see the token, so it is withdrawn here.
+  const stillHeld = await db.select({ id: schema.oauthCodes.id }).from(schema.oauthCodes).where(eq(schema.oauthCodes.id, code)).get();
+  if (!stillHeld) {
+    await db.update(schema.apiTokens).set({ revokedAt: now }).where(eq(schema.apiTokens.id, token.id));
+    throw new OAuthTokenError("invalid_grant", "That authorization code is not valid.");
+  }
   return {
     accessToken: secret,
     tokenType: "Bearer",

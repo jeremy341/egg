@@ -282,6 +282,13 @@ describe("an invitation needs an inviter who may still invite", () => {
     expect(await orgRoleOf(invitee, orgId)).toBeNull();
   });
 
+  it("is refused once the inviter has been suspended", async () => {
+    const { inviter, invitee, token } = await inviterAndInvitee("suspended", "admin", "admin");
+    await ctx.db.update(schema.users).set({ status: "suspended" }).where(eq(schema.users.id, inviter));
+    await expect(acceptInvitation(invitee, token, t0)).rejects.toMatchObject({ status: 410 });
+    expect(await orgRoleOf(invitee, orgId)).toBeNull();
+  });
+
   it("works again when a current admin sends a new link", async () => {
     const { inviter, invitee, id } = await inviterAndInvitee("resent", "admin", "member");
     await removeOrgMember("owner", orgId, inviter);
