@@ -188,6 +188,9 @@ async function dropMembership(tx: OrgWriter, orgId: string, userId: string, role
   await tx.delete(schema.projectMembers)
     .where(and(eq(schema.projectMembers.userId, userId), inArray(schema.projectMembers.projectId, orgProjectIds)));
   await tx.delete(schema.orgMembers).where(and(eq(schema.orgMembers.orgId, orgId), eq(schema.orgMembers.userId, userId)));
+  // A budget is the organization's allowance for this member, so it ends with their membership.
+  await tx.delete(schema.orgMemberResourceQuotas)
+    .where(and(eq(schema.orgMemberResourceQuotas.orgId, orgId), eq(schema.orgMemberResourceQuotas.userId, userId)));
 }
 
 export async function removeOrgMember(actorId: string, orgId: string, targetId: string): Promise<void> {

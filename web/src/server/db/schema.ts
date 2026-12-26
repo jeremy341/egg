@@ -347,6 +347,28 @@ export const orgMembers = sqliteTable(
 );
 
 /**
+ * A budget on one member's projects inside one organization: the most CPU cores and memory
+ * (in MB) their projects there may reserve between them, counted from each project's own
+ * ceilings. A null field means no budget for that resource, so no row (or null fields) changes
+ * nothing. Set by organization owners and admins; removed when the member leaves.
+ */
+export const orgMemberResourceQuotas = sqliteTable(
+  "org_member_resource_quotas",
+  {
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    cpuCores: real("cpu_cores"),
+    memoryLimitMb: integer("memory_limit_mb"),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.orgId, t.userId] })]
+);
+
+/**
  * The bearer token an identity provider uses for SCIM provisioning (`/api/scim/v2`). One active
  * token per organization: rotating revokes the old one at once. Only a SHA-256 hash is stored.
  * The token acts with its creator's authority and stops working when they lose admin rank.

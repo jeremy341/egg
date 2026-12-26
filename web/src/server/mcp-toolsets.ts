@@ -218,6 +218,8 @@ export const TOOLSET_OF: Record<string, Toolset> = {
   get_org_scim_token: "core",
   set_org_scim_token: "core",
   revoke_org_scim_token: "core",
+  get_member_resource_quota: "servers",
+  set_member_resource_quota: "servers",
   get_image_history: "logs",
   list_build_runs: "logs",
   get_deploy_verdict: "deployments",
