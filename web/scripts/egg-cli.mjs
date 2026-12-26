@@ -1023,10 +1023,15 @@ const BASE_COMMAND_RUNNERS = {
 
   async deployRollout(nest, [id], flags, out, deps) {
     const data = await nest.rollout(id, { wait: flags.wait });
-    return printData(data, flags, deps, out, (visible) => {
+    printData(data, flags, deps, out, (visible) => {
       const rollout = visible.rollout;
       return `${deploymentLine(rollout.deployment)}${rollout.done ? " (finished)" : " (still running)"}.\n`;
     });
+    // A script that waits for a release needs the exit code to say it did not go live.
+    const { deployment } = data.rollout;
+    if (flags.wait && (deployment.state === "error" || deployment.state === "canceled")) {
+      throw new Failure(`Deployment ${deployment.id} finished with state ${deployment.state}${deployment.error ? `: ${clean(deployment.error)}` : ""}.`);
+    }
   },
 
   async deployRollback(nest, [id], flags, out, deps) {

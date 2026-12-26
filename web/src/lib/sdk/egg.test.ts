@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Egg, EggError, type FetchInit, type FetchLike, type FetchResponse } from "./egg";
 
 type Call = { url: string; init: FetchInit };
@@ -30,6 +30,33 @@ const TOKEN = "egg_secretsecretsecret";
 const BASE = "https://deploy.example.com";
 const client = (f: FetchLike, extra: Partial<ConstructorParameters<typeof Egg>[0]> = {}) =>
   new Egg({ token: TOKEN, baseUrl: BASE, fetch: f, ...extra });
+
+describe("slow calls", () => {
+  /** How long a call waits before it gives up on a server that never answers. */
+  async function patience(call: (nest: Egg) => Promise<unknown>) {
+    vi.useFakeTimers();
+    try {
+      const fetch: FetchLike = (_url, init) =>
+        new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+      let gaveUp: number | null = null;
+      const started = Date.now();
+      void call(client(fetch)).catch(() => void (gaveUp = Date.now() - started));
+      await vi.advanceTimersByTimeAsync(2 * 3_600_000);
+      return gaveUp as unknown as number;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("waits longer than the server does before giving up", async () => {
+    expect(await patience((nest) => nest.rollout("d1", { wait: true }))).toBeGreaterThanOrEqual(70_000);
+    expect(await patience((nest) => nest.createDatabase({ serverId: "s", engine: "postgres", name: "db" }))).toBeGreaterThan(10 * 60_000);
+    expect(await patience((nest) => nest.backupDatabase("db1"))).toBeGreaterThan(60 * 60_000);
+    expect(await patience((nest) => nest.restoreDatabase("db1", { file: "f", confirmName: "db" }))).toBeGreaterThan(60 * 60_000);
+    expect(await patience((nest) => nest.scanProjectImage("p1"))).toBeGreaterThan(135_000);
+    expect(await patience((nest) => nest.rollout("d1"))).toBe(30_000);
+  });
+});
 
 describe("requests", () => {
   it("sends the token as a bearer header and asks for JSON", async () => {
