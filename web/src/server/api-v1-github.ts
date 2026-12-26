@@ -1,7 +1,9 @@
+import { and, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { requireScope, type Principal, tokenAllowsProject } from "@/server/api-tokens";
 import { endpoint, type Endpoint } from "@/server/api-v1-kit";
 import { config, githubConfigured } from "@/server/config";
+import { getDb, schema } from "@/server/db";
 import {
   GithubError,
   headers,
@@ -11,7 +13,9 @@ import {
 } from "@/server/github/app";
 import { accessibleRepos, assertRepoAccess, isVerifiedLink, RECONNECT_GITHUB } from "@/server/github/access";
 import { HttpError, notFound } from "@/server/http";
+import { projectReadableBy } from "@/server/project-roles";
 import { projectViews, serverViews } from "@/server/queries";
+import { repoFromProject } from "@/server/root-detect";
 
 /**
  * GitHub endpoints for API v1. Every call is scoped to the token owner's linked
@@ -153,8 +157,25 @@ function githubFailure(error: unknown, what: string): never {
   throw new HttpError(502, `Could not ${what} from GitHub.`, "github");
 }
 
+/**
+ * The repositories (lower-case owner/name) a token limited to selected projects may see:
+ * the ones those projects use. Null for an account-wide token, which is not restricted.
+ */
+async function tokenRepos(p: Principal): Promise<ReadonlySet<string> | null> {
+  if (!p.projectIds?.length) return null;
+  const db = await getDb();
+  const rows = await db
+    .select({ repoFullName: schema.projects.repoFullName, repoUrl: schema.projects.repoUrl })
+    .from(schema.projects)
+    .where(and(inArray(schema.projects.id, p.projectIds), projectReadableBy(p.userId)));
+  return new Set(rows.flatMap((row) => repoFromProject(row)?.toLowerCase() ?? []));
+}
+
 /** A 404 hides both an unknown installation and someone else's installation. The repository must be one the user can read. */
-async function ownedRepo(userId: string, installationId: number, repo: string, fetchImpl?: FetchLike) {
+async function ownedRepo(p: Principal, installationId: number, repo: string, fetchImpl?: FetchLike) {
+  const userId = p.userId;
+  const linked = await tokenRepos(p);
+  if (linked && !linked.has(repo.toLowerCase())) throw notFound("Repository not found");
   const installations = await userInstallations(userId);
   if (!installations.some((installation) => installation.id === installationId)) {
     throw notFound("GitHub installation not found");
@@ -264,11 +285,12 @@ export async function listGithubRepos(p: Principal, installationId?: number) {
   // A link made before Egg recorded the GitHub account opens nothing until it is made again.
   const verified = selected.filter(isVerifiedLink);
   if (selected.length > 0 && verified.length === 0) throw new HttpError(403, RECONNECT_GITHUB, "github");
+  const linked = await tokenRepos(p);
   try {
     const pages = await Promise.all(
       verified.map(async (installation) => {
         const repositories = await accessibleRepos(installation, await listInstallationRepos(installation.id));
-        return repositories.map((repo) => ({
+        return repositories.filter((repo) => !linked || linked.has(repo.fullName.toLowerCase())).map((repo) => ({
           id: repo.id,
           installationId: installation.id,
           account: installation.accountLogin,
@@ -346,7 +368,7 @@ export async function listRepoBranches(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedRepo(p.userId, installationId, repo, fetchImpl);
+  await ownedRepo(p, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const data = await githubJson<{ name: string; commit: { sha: string }; protected: boolean }[]>(
     installationId,
@@ -373,7 +395,7 @@ export async function readRepoContents(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedRepo(p.userId, installationId, repo, fetchImpl);
+  await ownedRepo(p, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const suffix = path ? `/${encodePath(path)}` : "";
   const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
@@ -423,7 +445,7 @@ export async function findRepoDockerfiles(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedRepo(p.userId, installationId, repo, fetchImpl);
+  await ownedRepo(p, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const branch = await defaultBranch(installationId, owner, name, ref, fetchImpl);
   const tree = await githubJson<{ tree: { path: string; type: string }[]; truncated: boolean }>(
@@ -514,7 +536,7 @@ export async function detectRepositoryConfig(
   fetchImpl?: FetchLike,
 ) {
   requireScope(p, "projects:read");
-  await ownedRepo(p.userId, installationId, repo, fetchImpl);
+  await ownedRepo(p, installationId, repo, fetchImpl);
   const [owner, name] = repoSegments(repo);
   const branch = await defaultBranch(installationId, owner, name, ref, fetchImpl);
   const root = await githubJson<ContentItem | ContentItem[]>(

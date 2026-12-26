@@ -13,7 +13,9 @@ const need = (id: string | undefined) => {
 export const GET = webhookRoute("webhooks:read", "read", async (p, _req, id) => {
   const webhook = await getWebhook(p.userId, need(id));
   if (webhook.projectId && !tokenAllowsProject(p, webhook.projectId)) throw notFound("Webhook not found");
-  return { data: { webhook: channelFor(p, webhook), deliveries: await listDeliveries(p.userId, need(id)) } };
+  // An account-wide webhook's log covers every project, so a token limited to some of them gets none of it.
+  const hidden = !webhook.projectId && !!p.projectIds?.length;
+  return { data: { webhook: channelFor(p, webhook), deliveries: hidden ? [] : await listDeliveries(p.userId, need(id)) } };
 });
 
 /** Change the URL, the events or whether it is active. */

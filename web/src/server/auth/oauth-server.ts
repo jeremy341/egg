@@ -175,15 +175,7 @@ export type AuthorizeCheck =
       state: string | null;
       codeChallenge: string;
     }
-  | { ok: false; redirectTo: URL };
-
-/** Every answer to the client, granted or refused, carries our issuer (RFC 9207). */
-function answerUrl(redirectUri: string, extra: Record<string, string>): URL {
-  const url = new URL(redirectUri);
-  for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value);
-  url.searchParams.set("iss", baseUrl());
-  return url;
-}
+  | { ok: false; error: string };
 
 /** Validate an authorize request's query parameters. */
 export async function checkAuthorize(params: URLSearchParams): Promise<AuthorizeCheck> {
@@ -201,24 +193,19 @@ export async function checkAuthorize(params: URLSearchParams): Promise<Authorize
     );
   }
   const state = params.get("state");
-  const back = (extra: Record<string, string>) => ({
-    ok: false as const,
-    redirectTo: answerUrl(redirectUri, { ...(state !== null && state.length <= 2000 ? { state } : {}), ...extra }),
-  });
+  // Reported to the person, not the client: nobody has consented yet.
+  const refuse = (error: string) => ({ ok: false as const, error });
 
-  if (state !== null && state.length > 2000) return back({ error: "invalid_request", error_description: "The state value is too long." });
-  if (params.get("response_type") !== "code") return back({ error: "unsupported_response_type" });
+  if (state !== null && state.length > 2000) return refuse("invalid_request");
+  if (params.get("response_type") !== "code") return refuse("unsupported_response_type");
 
   const codeChallenge = params.get("code_challenge") ?? "";
   if (params.get("code_challenge_method") !== "S256" || !CODE_CHALLENGE.test(codeChallenge)) {
-    return back({
-      error: "invalid_request",
-      error_description: "Send a PKCE code_challenge of 43 base64url characters with code_challenge_method S256.",
-    });
+    return refuse("invalid_request");
   }
 
   const scope = requestedScopes(params.get("scope") ?? "");
-  if (!scope.ok) return back({ error: "invalid_scope" });
+  if (!scope.ok) return refuse("invalid_scope");
 
   // RFC 8707 resource indicators: this authorization server has one audience
   // (Egg itself), so a `resource` parameter is accepted and ignored.

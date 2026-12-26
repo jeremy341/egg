@@ -1,10 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import {
-  SESSION_COOKIE,
-  createSession,
-  sessionCookieOptions,
-} from "@/server/auth/session";
+import { createSession } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import type { SessionUser } from "@/server/auth/session";
 import { provisionUser } from "@/server/auth/provision-user";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
@@ -106,7 +103,7 @@ export const POST = handle(async (req: NextRequest) => {
   );
   // The session this browser already has ends only once the sign-in is certain,
   // so a raced sign-in that fails never loses it.
-  const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
+  const oldToken = readSessionToken(req.cookies);
   const session = await createSession(user.id, req.headers.get("user-agent"));
   if (verifiedHash) {
     const latest = await localCredential();
@@ -119,6 +116,6 @@ export const POST = handle(async (req: NextRequest) => {
   await deleteSession(oldToken);
   emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
   const res = NextResponse.redirect(new URL("/projects", c.APP_URL), 303);
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(res, session);
   return res;
 });

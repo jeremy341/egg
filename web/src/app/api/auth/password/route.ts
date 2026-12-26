@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, createSession, deleteSession, sessionCookieOptions } from "@/server/auth/session";
+import { createSession, deleteSession } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { authenticatePasswordAccount, normalizeEmail, passwordCredential } from "@/server/auth/password-signin";
 import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
@@ -65,7 +66,7 @@ export const POST = handle(async (req: NextRequest) => {
 
   // The session this browser already has ends only once the sign-in is certain,
   // so a raced sign-in that fails never loses it.
-  const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
+  const oldToken = readSessionToken(req.cookies);
   const session = await createSession(account.userId, req.headers.get("user-agent"));
   // A change, reset or turn-off that landed while we were checking wins.
   const latest = await passwordCredential(account.userId);
@@ -77,6 +78,6 @@ export const POST = handle(async (req: NextRequest) => {
   await deleteSession(oldToken);
   emitSecurityEvent({ type: "signin.succeeded", userId: account.userId });
   const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(res, session);
   return res;
 });

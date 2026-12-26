@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
-import { REAUTH_WINDOW_MS, SESSION_COOKIE, isFreshAuth } from "@/server/auth/session";
+import { REAUTH_WINDOW_MS, isFreshAuth } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { authed, HttpError } from "@/server/http";
 import { enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 
@@ -10,7 +11,7 @@ export async function passkeyOwner(req: NextRequest) {
   const rateKey = `passkey-account:${user.id}`;
   enforceRateLimit("signIn", rateKey);
   await enforcePersistentRateLimit("signIn", rateKey);
-  return { user, token: req.cookies.get(SESSION_COOKIE)?.value ?? "" };
+  return { user, token: readSessionToken(req.cookies) ?? "" };
 }
 
 /** Adding and removing a way to sign in needs a recent sign-in, as turning on a password does. */

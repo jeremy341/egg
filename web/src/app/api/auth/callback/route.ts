@@ -1,12 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { completeLogin } from "@/server/auth/hackclub";
-import {
-  SESSION_COOKIE,
-  createSession,
-  markFreshAuth,
-  sessionCookieOptions,
-  userForSessionToken,
-} from "@/server/auth/session";
+import { createSession, markFreshAuth, userForSessionToken } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { provisionUser } from "@/server/auth/provision-user";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import {
@@ -72,7 +67,7 @@ export async function GET(req: NextRequest) {
 
     if (saved.p === "reauth") {
       // Confirming again: the same Hack Club account must be the one signed in here.
-      const token = req.cookies.get(SESSION_COOKIE)?.value;
+      const token = readSessionToken(req.cookies);
       const user = await userForSessionToken(token);
       if (!user || !token || user.hackClubId !== profile.id) return back("mismatch", "/account");
       // The state cookie carries a hash of the session that started this
@@ -90,12 +85,12 @@ export async function GET(req: NextRequest) {
     const session = await createSession(
       user.id,
       req.headers.get("user-agent"),
-      req.cookies.get(SESSION_COOKIE)?.value,
+      readSessionToken(req.cookies),
       { freshAuth: true }
     );
     emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
     const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
-    res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+    setSessionCookie(res, session);
     clearOauthCookies(res);
     return res;
   } catch (err) {

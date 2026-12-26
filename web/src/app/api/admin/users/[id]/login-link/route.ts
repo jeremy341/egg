@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { NextRequest } from "next/server";
 import { createLoginLink, DEFAULT_LOGIN_LINK_TTL_MS } from "@/server/login-links";
 import { isInstanceAdmin } from "@/server/admin-identity";
-import { SESSION_COOKIE, isFreshAuth } from "@/server/auth/session";
+import { isFreshAuth } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { config } from "@/server/config";
 import { HttpError, authed, handle, ok, readJson } from "@/server/http";
 import { enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
@@ -21,7 +22,7 @@ export const POST = handle(async (req: NextRequest, { params }: Ctx) => {
   }
 
   // Minting a sign-in for someone else is as sensitive as granting administrator rights.
-  if (!(await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), actor.id))) {
+  if (!(await isFreshAuth(readSessionToken(req.cookies), Date.now(), actor.id))) {
     throw new HttpError(403, "Sign in again to create a sign-in link.", "reauth_required");
   }
   const body = await readJson(req, input);

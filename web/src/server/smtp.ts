@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { open, seal } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
+import { HttpError } from "@/server/http";
 
 const DEFAULT_ID = "default";
 const PASSWORD_CONTEXT = "smtp:default";
@@ -77,17 +78,22 @@ export async function getSmtpSettings(): Promise<SmtpSettings | null> {
   return row ? safeSettings(row) : null;
 }
 
-/** Save the single instance configuration. An omitted password keeps the existing sealed value. */
+/** Save the single instance configuration. An omitted password keeps the existing sealed value,
+ *  but never for another host: that would send it to a server it was not given for. */
 export async function saveSmtpSettings(raw: unknown): Promise<SmtpSettings> {
   const input = smtpSettingsInput.parse(raw);
   const db = await getDb();
   const current = await db
-    .select({ passwordEnc: schema.smtpSettings.passwordEnc })
+    .select({ passwordEnc: schema.smtpSettings.passwordEnc, host: schema.smtpSettings.host })
     .from(schema.smtpSettings)
     .where(eq(schema.smtpSettings.id, DEFAULT_ID))
     .get();
+  const moved = current !== undefined && current.host.toLowerCase() !== input.host.toLowerCase();
+  if (moved && input.password === undefined && current.passwordEnc !== null && input.username !== null) {
+    throw new HttpError(400, "Send the password again when you change the SMTP host.", "validation");
+  }
   const passwordEnc = input.password === undefined
-    ? current?.passwordEnc ?? null
+    ? (moved ? null : current?.passwordEnc ?? null)
     : seal(input.password, PASSWORD_CONTEXT);
   const now = new Date();
   await withLockRetry(() =>

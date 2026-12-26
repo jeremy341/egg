@@ -53,6 +53,7 @@ const registerOwnedClient = handle(async (req) => {
 async function registerPublic(req: NextRequest) {
   const ip = clientIp(req.headers);
   if (ip) enforceRateLimit("signIn", ip);
+  else enforceRateLimit("clientRegistration", "unknown");
 
   const text = (await readCappedText(req, 16 * 1024)).trim();
   if (text === "") throw new HttpError(400, "Send a JSON registration document.", "bad_json");

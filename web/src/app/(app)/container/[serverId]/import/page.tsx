@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { ImportApp } from "@/components/import-app";
 import { GenericSkeleton } from "@/components/skeletons/generic";
 import { requireUser } from "@/server/auth/current";
-import { isFreshAuth, SESSION_COOKIE } from "@/server/auth/session";
+import { isFreshAuth } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { importIsExecuting, listImportPreviews, listImportProjects } from "@/server/import-setup";
 import { listServers } from "@/server/servers";
 import { serverAddress } from "@/lib/site";
@@ -35,7 +36,7 @@ async function Content({ params, searchParams }: Props) {
     ? await Promise.all([
         listImportPreviews(user.id, project.id),
         importIsExecuting(user.id, project.id),
-        isFreshAuth((await cookies()).get(SESSION_COOKIE)?.value, undefined, user.id),
+        isFreshAuth(readSessionToken((await cookies())), undefined, user.id),
       ])
     : [[], false, false];
 

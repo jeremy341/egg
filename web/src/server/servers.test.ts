@@ -362,6 +362,41 @@ describe("disconnecting a server that holds databases", () => {
   });
 });
 
+describe("who holds a Nest username", () => {
+  it("is the account that has connected, not whoever typed it first", async () => {
+    const squatter = (await upsertUser({ id: "squatter", name: "Squat", email: null, slackId: null })).id;
+    const real = (await upsertUser({ id: "real-owner", name: "Real", email: null, slackId: null })).id;
+    const late = (await upsertUser({ id: "late", name: "Late", email: null, slackId: null })).id;
+    const squat = await createServer(squatter, "real-name", { host: "127.0.0.1", port: 1 });
+
+    const mine = await createServer(real, "real-name", { host: "127.0.0.1", port: 1 });
+    const mock = await startMockSsh({ authorizedKeys: [mine.publicKey, squat.publicKey] });
+    try {
+      await ctx.db.update(schema.servers).set({ port: mock.port });
+      expect(await testServer(real, mine.id, { confirmHostKey: mock.hostKeyFingerprint })).toMatchObject({ ok: true });
+
+      // Once connected, the name is taken: no new claim, and the earlier pending one cannot connect.
+      await expect(createServer(late, "Real-Name", { host: "127.0.0.1", port: 1 })).rejects.toMatchObject({ status: 409 });
+      await expect(testServer(squatter, squat.id, { confirmHostKey: mock.hostKeyFingerprint }))
+        .rejects.toMatchObject({ status: 409 });
+      expect((await getServerForUser(squatter, squat.id)).hostKeyFingerprint).toBeNull();
+    } finally {
+      await mock.stop();
+    }
+  });
+
+  it("is enforced by the database for connected rows only", async () => {
+    const one = (await upsertUser({ id: "idx-one", name: "One", email: null, slackId: null })).id;
+    const two = (await upsertUser({ id: "idx-two", name: "Two", email: null, slackId: null })).id;
+    const a = await createServer(one, "indexed");
+    const b = await createServer(two, "indexed");
+    const pin = (id: string) =>
+      ctx.db.update(schema.servers).set({ hostKeyFingerprint: "SHA256:x" }).where(eq(schema.servers.id, id));
+    await pin(a.id);
+    await expect(pin(b.id)).rejects.toThrow();
+  });
+});
+
 describe("testing a connection", () => {
   let mock: MockSsh;
   afterAll(async () => {

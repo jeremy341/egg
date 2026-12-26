@@ -30,20 +30,6 @@ const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 /** Keep client-supplied state small enough to echo back safely. */
 const MAX_STATE_LENGTH = 512;
 
-/** Only validated redirect URIs may receive errors, preventing open redirects. */
-class OAuthFailure extends Error {
-  constructor(
-    readonly code: string,
-    readonly redirectUri?: string,
-    readonly state?: string | null
-  ) {
-    super(code);
-    this.name = "OAuthFailure";
-  }
-}
-
-type RequestContext = { redirectUri?: string; state?: string | null };
-
 type AuthorizeRequest = {
   client: ClientSummary;
   redirectUri: string;
@@ -55,27 +41,25 @@ type AuthorizeRequest = {
 
 type Reader = (key: string) => string | null;
 
-function fail(ctx: RequestContext, code: string): never {
-  throw new OAuthFailure(code, ctx.redirectUri, ctx.state);
+function fail(code: string): never {
+  throw new HttpError(400, code, code);
 }
 
 /** GET and POST share validation; POST rechecks hidden fields before granting access. */
-async function validateRequest(read: Reader, ctx: RequestContext): Promise<AuthorizeRequest> {
+async function validateRequest(read: Reader): Promise<AuthorizeRequest> {
   const clientId = read("client_id");
-  if (!clientId) fail(ctx, "invalid_request");
+  if (!clientId) fail("invalid_request");
 
   const row = await getClient(clientId);
-  if (!row) fail(ctx, "invalid_client");
+  if (!row) fail("invalid_client");
   const client = summarizeClient(row);
 
   const redirectUri = validateRedirectUri(read("redirect_uri"), client.redirectUris);
-  ctx.redirectUri = redirectUri;
 
   const state = read("state");
-  if (!state || state.length > MAX_STATE_LENGTH) fail(ctx, "invalid_request");
-  ctx.state = state;
+  if (!state || state.length > MAX_STATE_LENGTH) fail("invalid_request");
 
-  if (read("response_type") !== "code") fail(ctx, "unsupported_response_type");
+  if (read("response_type") !== "code") fail("unsupported_response_type");
 
   // An omitted scope means the default (mcp:deploy), which the client must hold.
   // The client can only ask for scopes it registered, so this never widens it.
@@ -84,13 +68,13 @@ async function validateRequest(read: Reader, ctx: RequestContext): Promise<Autho
     ? [...new Set(scopeParam.split(/\s+/).filter(Boolean))]
     : [DEFAULT_MCP_SCOPE];
   const known = MCP_SCOPES as readonly string[];
-  if (scopes.length === 0 || scopes.some((scope) => !known.includes(scope))) fail(ctx, "invalid_scope");
-  if (scopes.some((scope) => !(client.scopes as readonly string[]).includes(scope))) fail(ctx, "invalid_scope");
+  if (scopes.length === 0 || scopes.some((scope) => !known.includes(scope))) fail("invalid_scope");
+  if (scopes.some((scope) => !(client.scopes as readonly string[]).includes(scope))) fail("invalid_scope");
 
   const codeChallengeMethod = read("code_challenge_method") ?? "S256";
-  if (codeChallengeMethod !== "S256") fail(ctx, "invalid_request");
+  if (codeChallengeMethod !== "S256") fail("invalid_request");
   const codeChallenge = read("code_challenge");
-  if (!codeChallenge || !CHALLENGE_RE.test(codeChallenge)) fail(ctx, "invalid_request");
+  if (!codeChallenge || !CHALLENGE_RE.test(codeChallenge)) fail("invalid_request");
 
   return { client, redirectUri, scopes, state, codeChallenge, codeChallengeMethod: "S256" };
 }
@@ -119,29 +103,15 @@ function consentUrl(request: AuthorizeRequest) {
   return url;
 }
 
-/** Report an error to the registered client, or show a local error when there is no safe URI. */
-function failureResponse(failure: OAuthFailure) {
-  const state = failure.state ?? null;
-  if (failure.redirectUri) {
-    try {
-      const url = new URL(failure.redirectUri);
-      url.searchParams.set("error", failure.code);
-      if (state !== null) url.searchParams.set("state", state);
-      return NextResponse.redirect(url, 303);
-    } catch {
-      // A validated URI should always parse; fall through to the local error.
-    }
-  }
+/**
+ * Errors are shown here and never sent to the client's redirect URI: nobody has consented yet, and
+ * anyone can register a client, so redirecting would make this endpoint an open redirector.
+ */
+function failureResponse(err: unknown) {
+  if (!(err instanceof HttpError)) throw err;
   const url = new URL("/oauth/consent", config().APP_URL);
-  url.searchParams.set("error", failure.code);
-  if (state !== null) url.searchParams.set("state", state);
+  url.searchParams.set("error", err.code);
   return NextResponse.redirect(url, 303);
-}
-
-function toFailure(err: unknown, ctx: RequestContext): OAuthFailure {
-  if (err instanceof OAuthFailure) return err;
-  if (err instanceof HttpError) return new OAuthFailure(err.code, ctx.redirectUri, ctx.state);
-  throw err;
 }
 
 const PUBLIC_NO_STORE = { "Cache-Control": "no-store" };
@@ -162,7 +132,7 @@ async function publicAuthorizeGet(req: NextRequest) {
   if (ip) enforceRateLimit("signIn", ip);
 
   const check = await checkPublicAuthorize(req.nextUrl.searchParams);
-  if (!check.ok) return publicRedirect(check.redirectTo);
+  if (!check.ok) return failureResponse(new HttpError(400, check.error, check.error));
 
   const user = await getCurrentUser();
   if (!user) {
@@ -196,7 +166,7 @@ async function publicAuthorizePost(body: string) {
   }
 }
 
-/** GET /authorize begins sign-in or consent and reports errors only to registered redirect URIs. */
+/** GET /authorize begins sign-in or consent; errors are shown on Egg's own page. */
 export async function GET(req: NextRequest) {
   // State (session, clock) decides the response, so this route is never prerendered.
   await connection();
@@ -204,15 +174,14 @@ export async function GET(req: NextRequest) {
     return publicAuthorizeGet(req);
   }
 
-  const ctx: RequestContext = {};
   try {
-    const request = await validateRequest((key) => req.nextUrl.searchParams.get(key), ctx);
+    const request = await validateRequest((key) => req.nextUrl.searchParams.get(key));
     if (!(await getCurrentUser())) {
       return loginRedirectTo(`${req.nextUrl.pathname}${req.nextUrl.search}`);
     }
     return NextResponse.redirect(consentUrl(request), 303);
   } catch (err) {
-    return failureResponse(toFailure(err, ctx));
+    return failureResponse(err);
   }
 }
 
@@ -225,14 +194,13 @@ export const POST = handle(async (req: NextRequest) => {
   if (new TextEncoder().encode(publicBody).byteLength > 16 * 1024) {
     throw new HttpError(413, "The request body is too large.", "body_too_large");
   }
-  const ctx: RequestContext = {};
   try {
     // OAuth consent is a small form-urlencoded POST. Read it through the
     // capped reader so a huge body cannot be buffered in memory.
     const body = await readTextLimited(req, 16 * 1024);
     const form = new URLSearchParams(body);
     const read: Reader = (key) => form.get(key);
-    const request = await validateRequest(read, ctx);
+    const request = await validateRequest(read);
 
     const user = await getCurrentUser();
     if (!user) {
@@ -247,7 +215,7 @@ export const POST = handle(async (req: NextRequest) => {
       url.searchParams.set("state", request.state);
       return NextResponse.redirect(url, 303);
     }
-    if (decision !== "approve") fail(ctx, "invalid_request");
+    if (decision !== "approve") fail("invalid_request");
 
     const grant = await createGrant({
       clientId: request.client.clientId,
@@ -262,6 +230,6 @@ export const POST = handle(async (req: NextRequest) => {
     url.searchParams.set("state", request.state);
     return NextResponse.redirect(url, 303);
   } catch (err) {
-    return failureResponse(toFailure(err, ctx));
+    return failureResponse(err);
   }
 });

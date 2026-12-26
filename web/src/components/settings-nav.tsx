@@ -8,7 +8,7 @@ const SECTIONS = [
   { id: "builds-heading", label: "Where Builds Run" },
   { id: "connection-heading", label: "Git Connection" },
   { id: "env-heading", label: "Environment Variables" },
-  { id: "members-heading", label: "Members" },
+  { id: "members-heading", label: "Organization" },
   { id: "move-heading", label: "Move Project" },
   { id: "hook-heading", label: "Deploy Hook" },
   { id: "jobs-heading", label: "Scheduled Jobs" },

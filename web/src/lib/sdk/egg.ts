@@ -2174,7 +2174,7 @@ export class Egg {
     projectId: string,
     key: string,
     target: EnvTarget,
-    input: { secret: boolean },
+    input: { secret: boolean; value?: string },
   ): Promise<{ env: { key: string; target: EnvTarget; secret: boolean } }> {
     return this.request(
       "PATCH",

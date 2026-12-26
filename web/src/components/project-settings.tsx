@@ -38,7 +38,6 @@ import { ScorePreviewCard } from "@/components/score-preview-card";
 import { SecurityChecksCard } from "@/components/security-checks-card";
 import { AlertRulesCard } from "@/components/alert-rules-card";
 import { MoveProjectCard } from "@/components/move-project";
-import { ProjectMembersCard } from "@/components/project-members-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import { serverAddress } from "@/lib/site";
@@ -334,8 +333,6 @@ export function ProjectSettings({
     }, 180);
   }
 
-  /** Counts moves, so the member list reloads: a move can remove people's project roles. */
-  const [moves, setMoves] = useState(0);
 
   // ---- danger zone
   const [confirm, setConfirm] = useState("");
@@ -778,8 +775,7 @@ export function ProjectSettings({
             </SettingsGroup>
           </Section>
 
-          <Section id="members-heading" title="Members">
-            <ProjectMembersCard key={moves} projectId={project.id} />
+          <Section id="members-heading" title="Organization">
             <MoveProjectCard
               projectId={project.id}
               projectName={project.name}
@@ -789,7 +785,6 @@ export function ProjectSettings({
                   router.push("/projects");
                   return;
                 }
-                setMoves((n) => n + 1);
                 router.refresh();
               }}
             />

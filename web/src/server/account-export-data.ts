@@ -174,12 +174,9 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
     }).from(schema.projects).where(eq(schema.projects.userId, userId)),
     db.select({
       projectId: schema.projectMembers.projectId,
-      slug: schema.projects.slug,
-      name: schema.projects.name,
       role: schema.projectMembers.role,
       createdAt: schema.projectMembers.createdAt,
     }).from(schema.projectMembers)
-      .innerJoin(schema.projects, eq(schema.projects.id, schema.projectMembers.projectId))
       .where(eq(schema.projectMembers.userId, userId)),
     db.select({
       projectId: schema.envVars.projectId,

@@ -6,8 +6,7 @@ const orgId = z.string().min(1).max(64).nullable().describe("Organization id, or
 const level = z.enum(["admin", "edit", "view", "none"]);
 const destination = z.object({ orgId, name: z.string() });
 const accessChange = z.object({
-  userId: z.string(), name: z.string(), before: level, after: level, via: z.enum(["org", "project"]),
-});
+  userId: z.string(), name: z.string(), before: level, after: level,});
 const digest = z.string().regex(/^[0-9a-f]{64}$/).describe("The digest returned by preview_project_move.");
 
 export const PROJECT_MOVE_ENDPOINTS: Endpoint[] = [
@@ -38,7 +37,7 @@ export const PROJECT_MOVE_ENDPOINTS: Endpoint[] = [
     body: { toOrgId: orgId },
     response: z.object({ preview: z.object({
       projectId: z.string(), fromOrgId: orgId, toOrgId: orgId, digest,
-      losing: z.array(accessChange), gaining: z.array(accessChange), removedRoles: z.array(z.string()),
+      losing: z.array(accessChange), gaining: z.array(accessChange),
       backups: z.array(z.object({ id: z.string(), name: z.string() })),
     }) }),
     errors: [400, 404, 409],
@@ -52,7 +51,7 @@ export const PROJECT_MOVE_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Projects",
     summary: "Confirm a previewed project move",
-    description: "Move the project using the digest and destination from preview_project_move. A move can revoke access or delete project roles. Egg recomputes the preview and rejects a stale digest with 409.",
+    description: "Move the project using the digest and destination from preview_project_move. A move can revoke access. Egg recomputes the preview and rejects a stale digest with 409.",
     pathParams: { projectId: projectIdInput },
     body: { toOrgId: orgId, digest },
     response: z.object({ move: z.object({ fromOrgId: orgId, toOrgId: orgId, actorAccess: level }) }),

@@ -220,8 +220,9 @@ export const servers = sqliteTable(
     uniqueIndex("servers_user_nest_idx").on(t.userId, t.nestUsername),
     // One Nest account per instance: a server's whole namespace (systemd units,
     // containers, ~/.egg folder, images) lives in that account's home, so two
-    // Egg accounts must never point at the same host login.
-    uniqueIndex("servers_nest_host_idx").on(t.host, t.nestUsername),
+    // Egg accounts must never point at the same host login. Only a server that has
+    // connected holds the name; an unconfirmed one proves nothing about who owns it.
+    uniqueIndex("servers_nest_host_idx").on(t.host, t.nestUsername).where(sql`${t.hostKeyFingerprint} IS NOT NULL`),
   ]
 );
 
@@ -503,7 +504,7 @@ export const projects = sqliteTable(
 export const PROJECT_ROLES = ["admin", "member", "viewer"] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
-/** Per-project access for people who are not the project owner or an org owner/admin. */
+/** Old per-project roles. They grant no access; the rows are kept, not read for permissions. */
 export const projectMembers = sqliteTable(
   "project_members",
   {

@@ -10,7 +10,8 @@ import {
   verifyAssertion,
 } from "@/server/auth/passkey";
 import { safeNextPath } from "@/server/auth/redirect";
-import { SESSION_COOKIE, markFreshAuth } from "@/server/auth/session";
+import { markFreshAuth } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { HttpError, authed, handle, readJson } from "@/server/http";
 import { enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
 
@@ -19,7 +20,7 @@ const input = z.object({ response: authenticationResponse, next: z.string().max(
 /** Mark this session as freshly confirmed, once one of the account's own passkeys signs its challenge. */
 export const POST = handle(async (req) => {
   const user = await authed();
-  const token = req.cookies.get(SESSION_COOKIE)?.value ?? "";
+  const token = readSessionToken(req.cookies) ?? "";
   const rateKey = `passkey-reauth:${user.id}`;
   enforceRateLimit("signIn", rateKey);
   await enforcePersistentRateLimit("signIn", rateKey);

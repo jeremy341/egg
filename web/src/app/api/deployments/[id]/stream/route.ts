@@ -1,7 +1,8 @@
 import { authed, handle } from "@/server/http";
 import { getDb, schema } from "@/server/db";
 import { deploymentLogs, readableDeployment } from "@/server/projects";
-import { SESSION_COOKIE, userForSessionToken } from "@/server/auth/session";
+import { userForSessionToken } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { takeDeploymentStream } from "@/server/deployment-streams";
 import { and, eq, sql } from "drizzle-orm";
 
@@ -25,7 +26,7 @@ export const GET = handle<Ctx>(async (req, { params }) => {
     releaseStream();
   };
   try {
-    const token = req.cookies.get(SESSION_COOKIE)?.value;
+    const token = readSessionToken(req.cookies);
     let after = Math.max(0, Number(req.nextUrl.searchParams.get("after") ?? 0) || 0);
     const encoder = new TextEncoder();
     const deadline = Date.now() + MAX_AGE_MS;

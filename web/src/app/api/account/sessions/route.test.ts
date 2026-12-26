@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import { SESSION_COOKIE, createSession, upsertUser, userForSessionToken } from "@/server/auth/session";
+import { sessionCookieName } from "@/server/auth/session-cookie";
+import { createSession, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { authed } from "@/server/http";
 import { resetConfigForTests } from "@/server/config";
 import { schema } from "@/server/db";
@@ -43,7 +44,7 @@ function request(path: string, method: string, token: string) {
   return new NextRequest(`https://egg.example.com${path}`, {
     method,
     headers: {
-      cookie: `${SESSION_COOKIE}=${token}`,
+      cookie: `${sessionCookieName()}=${token}`,
       ...(method === "GET" ? {} : { origin: "https://egg.example.com" }),
     },
   });

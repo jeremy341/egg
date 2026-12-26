@@ -213,6 +213,18 @@ export async function getClient(clientId: string): Promise<ClientRow | undefined
   return db.select().from(schema.oauthClients).where(eq(schema.oauthClients.clientId, clientId)).get();
 }
 
+/** A client registered with a secret is confidential: it has to present it to get or revoke tokens. */
+export function assertClientSecret(client: ClientRow, secret: string | undefined): void {
+  if (!secret) throw bad("This client must authenticate with its client secret.", "invalid_client");
+  if (!safeEqual(hashToken(secret), client.clientSecretHash)) throw bad("Invalid client secret.", "invalid_client");
+}
+
+/** For the HTTP endpoints. An unknown client id is left for the grant itself to refuse. */
+export async function authenticateClient(clientId: string, secret: string | undefined): Promise<void> {
+  const client = await getClient(clientId);
+  if (client) assertClientSecret(client, secret);
+}
+
 export type RegisterClientInput = {
   userId: string;
   name: string;

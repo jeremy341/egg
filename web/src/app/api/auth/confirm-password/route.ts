@@ -3,7 +3,8 @@ import { audit } from "@/server/audit";
 import { decoyPasswordHash, passwordCredential } from "@/server/auth/password-signin";
 import { localCredential } from "@/server/auth/local-credential";
 import { verifyLocalPassword } from "@/server/auth/local-password";
-import { SESSION_COOKIE, markFreshAuth, userForSessionToken } from "@/server/auth/session";
+import { markFreshAuth, userForSessionToken } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { safeNextPath } from "@/server/auth/redirect";
 import { config } from "@/server/config";
 import { HttpError, handle } from "@/server/http";
@@ -21,7 +22,7 @@ function again(next: string, error: string, headers?: Record<string, string>) {
 export const POST = handle(async (req: NextRequest) => {
   const form = new URLSearchParams(await readTextLimited(req, 2048));
   const next = safeNextPath(form.get("next"));
-  const token = req.cookies.get(SESSION_COOKIE)?.value;
+  const token = readSessionToken(req.cookies);
   const user = token ? await userForSessionToken(token) : null;
   if (!token || !user) return NextResponse.redirect(new URL("/login", config().APP_URL), 303);
   try {

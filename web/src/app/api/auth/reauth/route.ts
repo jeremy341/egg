@@ -3,7 +3,8 @@ import { createAuthRequest } from "@/server/auth/hackclub";
 import { createOidcAuthRequest } from "@/server/auth/oidc";
 import { hasPasskey, passkeysAvailable } from "@/server/auth/passkey";
 import { reauthMethod } from "@/server/auth/reauth";
-import { SESSION_COOKIE, markFreshAuth, userForSessionToken } from "@/server/auth/session";
+import { markFreshAuth, userForSessionToken } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { oauthCookieOptions, oauthStateCookieName } from "@/server/auth/oauth-cookie";
 import { safeNextPath } from "@/server/auth/redirect";
 import { sha256Hex } from "@/server/crypto";
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
   const throttled = throttleSignIn(req);
   if (throttled) return throttled;
   const home = config().APP_URL;
-  const token = req.cookies.get(SESSION_COOKIE)?.value;
+  const token = readSessionToken(req.cookies);
   const user = token ? await userForSessionToken(token) : null;
   if (!token || !user) return NextResponse.redirect(new URL("/login", home), 303);
   // Only same-site relative paths, so this cannot send people elsewhere.

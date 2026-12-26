@@ -114,11 +114,11 @@ describe("replacing a departed member's connection", () => {
 });
 
 describe("who may replace it", () => {
-  it("refuses an organization owner and a project admin with 403, and a stranger with 404", async () => {
+  it("refuses an organization admin with 403, and an old project role or a stranger with 404", async () => {
     const id = await project();
     await ctx.db.insert(schema.projectMembers).values({ projectId: id, userId: "member", role: "admin", createdAt: t0 });
     const mine = await connect("orgAdmin", "owner-token");
-    for (const [user, status] of [["orgAdmin", 403], ["member", 403], ["stranger", 404]] as const) {
+    for (const [user, status] of [["orgAdmin", 403], ["member", 404], ["stranger", 404]] as const) {
       await expect(replaceProjectConnection(user, id, mine, deps)).rejects.toMatchObject({ status });
       // Nor may they list the owner's connections.
       await expect(getProjectConnection(user, id)).rejects.toMatchObject({ status });

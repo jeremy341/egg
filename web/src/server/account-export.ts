@@ -272,7 +272,7 @@ export function buildAccountExport(input: AccountExportInput): AccountExportDocu
     })),
     projects,
     projectMemberships: input.projectMemberships.map((value) => ({
-      ...pick(value, ["projectId", "slug", "name", "role", "createdAt"]),
+      ...pick(value, ["projectId", "role", "createdAt"]),
       createdAt: iso(row(value).createdAt),
     })),
     environmentVariables: input.environmentVariables.map((value) => ({

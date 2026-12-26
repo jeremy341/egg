@@ -3,7 +3,8 @@ import { z } from "zod";
 import { emailCodeAvailable, signInWithEmailCode } from "@/server/auth/email-code";
 import { normalizeEmail } from "@/server/auth/password-signin";
 import { safeNextPath } from "@/server/auth/redirect";
-import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/auth/session";
+import { createSession } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { emailCodeSigninEnabled } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, notFound, readJson } from "@/server/http";
@@ -48,10 +49,10 @@ export const POST = handle(async (req: NextRequest) => {
     }
     throw error;
   }
-  const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
+  const oldToken = readSessionToken(req.cookies);
   const session = await createSession(userId, req.headers.get("user-agent"), oldToken, { freshAuth: true });
   emitSecurityEvent({ type: "signin.succeeded", userId });
   const res = NextResponse.json({ signedIn: true, next: safeNextPath(body.next, "/projects") });
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(res, session);
   return res;
 });
