@@ -87,7 +87,7 @@ export function NavList({
             label={labels[gi] ?? `Group ${gi + 1}`}
             count={group.length}
             locked={holdsCurrent}
-            className={gi === 0 ? "mt-0" : undefined}
+            className={gi === 0 ? "mt-0" : "mt-2"}
           >
             <div className="flex flex-col gap-0.5">
               {group.map((item) => {

@@ -60,15 +60,15 @@ export function DeploymentRow({
   return (
     <li
       className={cn(
-        "density-row relative grid grid-cols-[auto_auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 min-[1400px]:gap-x-4 min-[1400px]:gap-y-3",
+        "density-row relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 px-4 py-3 @min-[60rem]:gap-x-3 @min-[60rem]:gap-y-3",
         selectable && "pl-12",
         selected && "bg-[var(--ds-gray-alpha-100)]",
         (!demo || live) &&
           "row-focus transition-colors duration-(--dur-fast) hover:bg-[var(--ds-gray-alpha-100)]",
         showProject
-          ? "min-[1400px]:grid-cols-[150px_minmax(0,1fr)_110px_120px_272px_88px_32px]"
-          : "min-[1400px]:grid-cols-[minmax(0,1fr)_110px_120px_272px_88px_32px]",
-        "min-[1400px]:items-center"
+          ? "@min-[60rem]:grid-cols-[150px_minmax(0,1.6fr)_110px_120px_minmax(0,1fr)_88px_32px]"
+          : "@min-[60rem]:grid-cols-[minmax(0,1.6fr)_110px_120px_minmax(0,1fr)_88px_32px]",
+        "@min-[60rem]:items-center"
       )}
     >
       {selectable ? (
@@ -84,7 +84,7 @@ export function DeploymentRow({
       ) : null}
 
       {showProject ? (
-        <p className="relative z-10 hidden min-w-0 min-[1400px]:block">
+        <p className="relative z-10 hidden min-w-0 @min-[60rem]:block">
           <Link
             href={`/projects/${deployment.projectSlug}`}
             className="truncate font-medium tracking-[-0.02em] text-foreground underline-offset-4 hover:underline focus-visible:underline"
@@ -94,10 +94,9 @@ export function DeploymentRow({
         </p>
       ) : null}
 
-      <div className="contents">
-        <p className="min-w-0 truncate max-[1399px]:col-span-3">
+      <p className="col-start-1 row-start-1 min-w-0 self-center truncate @min-[60rem]:col-auto @min-[60rem]:row-auto">
           {showProject ? (
-            <span className="mr-2 font-medium tracking-[-0.02em] min-[1400px]:hidden">
+            <span className="mr-2 font-medium tracking-[-0.02em] max-sm:block @min-[60rem]:hidden">
               {deployment.projectName}
             </span>
           ) : null}
@@ -118,41 +117,39 @@ export function DeploymentRow({
               {title}
             </Link>
           )}
-        </p>
+      </p>
+
+      {/* Under the title in a narrow list; its own columns in a wide one. */}
+      <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 @min-[60rem]:contents">
         <StatusDot
           state={deployment.state}
-          className={cn("shrink-0 max-sm:col-span-3", deployment.state === "ready" && "font-normal text-muted-foreground")}
+          className={cn("shrink-0", deployment.state === "ready" && "font-normal text-muted-foreground")}
         />
-      </div>
-
-      <div className="contents">
-        <div className="contents">
-          <span>
-            <EnvPill deployment={deployment} />
+        <span>
+          <EnvPill deployment={deployment} />
+        </span>
+        <p className="flex min-w-0 items-center gap-3 overflow-hidden font-mono text-[13px] text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1">
+            <GitCommitIcon aria-hidden="true" className="size-4 shrink-0" />
+            {deployment.sha ? (
+              <CommitLink repo={deployment.repo} sha={deployment.sha} link={!demo || live} />
+            ) : (
+              deployment.id.slice(0, 7)
+            )}
           </span>
-          <p className="flex min-w-0 items-center gap-2 overflow-hidden font-mono text-[13px] text-muted-foreground max-[1399px]:order-1 max-[1399px]:col-span-3 min-[1400px]:gap-3">
-            <span className="flex shrink-0 items-center gap-1 max-[1399px]:hidden">
-              <GitCommitIcon aria-hidden="true" className="size-4 shrink-0" />
-              {deployment.sha ? (
-                <CommitLink repo={deployment.repo} sha={deployment.sha} link={!demo || live} />
-              ) : (
-                deployment.id.slice(0, 7)
-              )}
+          <span className="flex min-w-0 items-center gap-1">
+            <GitBranchIcon aria-hidden="true" className="size-4 shrink-0" />
+            <span className="truncate" title={deployment.branch}>
+              {deployment.branch}
             </span>
-            <span className="flex min-w-[12ch] items-center gap-1 max-[1399px]:flex-1 max-[1399px]:min-w-0">
-              <GitBranchIcon aria-hidden="true" className="size-4 shrink-0" />
-              <span className="min-w-[12ch] truncate max-[1399px]:min-w-0" title={deployment.branch}>
-                {deployment.branch}
-              </span>
+          </span>
+          {deployment.pr ? (
+            <span className="shrink-0 rounded-sm bg-[var(--ds-gray-100)] px-1.5 py-0.5 text-[11px] leading-none text-foreground">
+              PR #{deployment.pr}
             </span>
-            {deployment.pr ? (
-              <span className="shrink-0 rounded-sm bg-[var(--ds-gray-100)] px-1.5 py-0.5 text-[11px] leading-none text-foreground">
-                PR #{deployment.pr}
-              </span>
-            ) : null}
-          </p>
-        </div>
-        <p className="flex shrink-0 items-center justify-end gap-2 text-muted-foreground max-[1399px]:min-w-0 max-[1399px]:justify-self-end max-sm:col-start-3">
+          ) : null}
+        </p>
+        <p className="ml-auto flex shrink-0 items-center justify-end gap-2 text-muted-foreground">
           <span className="tabular whitespace-nowrap">{deployment.age}</span>
           {live ? (
             deployment.author ? <span className="max-w-[16ch] truncate text-label">{deployment.author}</span> : null
@@ -166,7 +163,7 @@ export function DeploymentRow({
         </p>
       </div>
 
-      <div className="relative z-10 hidden justify-self-end md:block">
+      <div className="relative z-10 col-start-2 row-start-1 hidden justify-self-end md:block @min-[60rem]:col-auto @min-[60rem]:row-auto">
         {demo ? null : <DeploymentActions deployment={deployment} canAct={deployment.canAct ?? true} />}
       </div>
     </li>
