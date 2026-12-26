@@ -1,5 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { finished } from "node:stream/promises";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { assertAccountCanWrite } from "@/server/account-standing";
 import { audit } from "@/server/audit";
@@ -38,6 +43,8 @@ import { HttpError, notFound } from "@/server/http";
 import { getServerForUser, withServerSession } from "@/server/servers";
 import { shellQuote, type NestSession } from "@/server/ssh/connection";
 import { serverAddress } from "@/lib/site";
+import { backupStorage } from "@/server/db-backup";
+import { S3Error, downloadFile, listObjects, uploadFile, type S3Config } from "../../scripts/s3-lib.mjs";
 
 /**
  * One-click Postgres and Redis on a server that can run Docker Compose. Egg creates the container,
@@ -55,9 +62,27 @@ export type DatabaseDeps = {
   withSession: <T>(server: ServerRow, fn: (session: Session) => Promise<T>) => Promise<T>;
   /** Defaults to the server's capability probe. */
   composeReady?: (session: Session) => Promise<{ ok: boolean; reason: string | null }>;
+  /** The S3 calls of off-server copies. Defaults to the BACKUP_S3_* storage; tests swap them. */
+  offsite?: Partial<OffsiteDeps>;
+};
+
+/** The storage calls behind off-server copies. */
+export type OffsiteDeps = {
+  storage: () => S3Config;
+  upload: (config: S3Config, name: string, file: string) => Promise<unknown>;
+  download: (config: S3Config, name: string, destination: string) => Promise<void>;
+  list: (config: S3Config) => Promise<{ key: string; size: number; modified: string }[]>;
 };
 
 const defaultDeps: DatabaseDeps = { withSession: (server, fn) => withServerSession(server, fn) };
+const defaultOffsite: OffsiteDeps = { storage: () => backupStorage(process.env), upload: uploadFile, download: downloadFile, list: listObjects };
+const offsiteOf = (deps: DatabaseDeps): OffsiteDeps => ({ ...defaultOffsite, ...deps.offsite });
+/** One object per dump, under the database's own folder. Only Egg reads or writes these keys. */
+const offsiteKey = (databaseId: string, file: string) => `databases/${databaseId}/${file}`;
+const errorText = (err: unknown) => (err instanceof Error ? err.message.slice(0, 600) : "The copy failed.");
+
+export type OffsiteResult = { copied: string[]; failed: { file: string; error: string }[] };
+export type OffsiteCopy = { file: string; sizeBytes: number; createdAt: string };
 
 const DEFAULT_ENV: Record<DatabaseEngine, string> = { postgres: "DATABASE_URL", redis: "REDIS_URL" };
 /** Loopback ports are taken from here up, per engine, skipping any app's or database's port on the server. */
@@ -88,6 +113,8 @@ export const createDatabaseInput = z.object({
   /** Hour (UTC) of the daily dump; null turns scheduled dumps off. Defaults to 3. */
   backupHour: backupHour.optional(),
   backupKeep: backupKeep.optional(),
+  /** Also copy each verified dump to the S3 storage. Needs the BACKUP_S3_* settings. Off by default. */
+  offsiteBackups: z.boolean().optional(),
 }).strict();
 
 export const updateDatabaseInput = z.object({
@@ -95,11 +122,14 @@ export const updateDatabaseInput = z.object({
   envName: envName.optional(),
   backupHour: backupHour.optional(),
   backupKeep: backupKeep.optional(),
+  offsiteBackups: z.boolean().optional(),
 }).strict().refine((v) => Object.values(v).some((x) => x !== undefined), "Send at least one setting to change.");
 
 const restoreDatabaseInput = z.object({
   file: z.string().trim().min(1).max(64),
   confirmName: z.string().max(64),
+  /** "offsite" downloads the copy from S3 and puts it back on the server first. */
+  source: z.enum(["server", "offsite"]).optional(),
 }).strict();
 
 const deleteDatabaseInput = z.object({
@@ -127,6 +157,8 @@ export type DatabaseView = {
   stoppedAt: string | null;
   backupHour: number | null;
   backupKeep: number;
+  /** Each verified dump is also copied to S3, when the server has S3 storage set up. */
+  offsiteBackups: boolean;
   /** The container, volume and folder on the server, so they can be found by hand. */
   container: string;
   volume: string;
@@ -160,6 +192,7 @@ function viewOf(row: DatabaseRow, server: Pick<ServerRow, "host" | "nestUsername
     stoppedAt: row.stoppedAt?.toISOString() ?? null,
     backupHour: row.backupHour,
     backupKeep: row.backupKeep,
+    offsiteBackups: row.offsiteBackups,
     container: stack,
     volume: databaseVolume(stack),
     folder: databaseDir(home, row.name),
@@ -292,6 +325,8 @@ export async function createDatabase(userId: string, raw: unknown, deps: Databas
   if (!DATABASE_NAME.test(name)) throw new HttpError(400, "Give the database a name of lowercase letters, digits and hyphens.", "validation");
   const env = input.envName ?? DEFAULT_ENV[input.engine];
   if (project) await assertEnvNameFree(project.id, env);
+  // Refuse before anything is created on the server, when the copies cannot be made.
+  if (input.offsiteBackups) offsiteOf(deps).storage();
 
   const db = await getDb();
   const id = newId();
@@ -304,6 +339,7 @@ export async function createDatabase(userId: string, raw: unknown, deps: Databas
       id, userId, serverId: server.id, projectId: project?.id ?? null, name, engine: input.engine, version,
       passwordEnc: seal(password, passwordContext(id)), hostPort, envName: env,
       backupHour: input.backupHour === undefined ? 3 : input.backupHour, backupKeep: input.backupKeep ?? 7,
+      offsiteBackups: input.offsiteBackups ?? false,
       state: "creating" as const, lastError: null, stoppedAt: null, createdAt: now, updatedAt: now,
     };
     await tx.insert(schema.databases).values(values).catch((err: unknown) => {
@@ -407,6 +443,7 @@ export async function updateDatabase(userId: string, id: string, raw: unknown, d
   if (projectId && projectId !== row.projectId) await linkableProject(userId, projectId, row.serverId);
   const env = input.envName ?? row.envName;
   if (projectId && (projectId !== row.projectId || env !== row.envName)) await assertEnvNameFree(projectId, env, row.id);
+  if (input.offsiteBackups && !row.offsiteBackups) offsiteOf(deps).storage();
   const scheduleChanged = (input.backupHour !== undefined && input.backupHour !== row.backupHour) || (input.backupKeep !== undefined && input.backupKeep !== row.backupKeep);
   const next = { ...row, backupHour: input.backupHour === undefined ? row.backupHour : input.backupHour, backupKeep: input.backupKeep ?? row.backupKeep };
   if (scheduleChanged) {
@@ -418,13 +455,14 @@ export async function updateDatabase(userId: string, id: string, raw: unknown, d
   }
   const db = await getDb();
   await db.update(schema.databases)
-    .set({ projectId, envName: env, backupHour: next.backupHour, backupKeep: next.backupKeep, updatedAt: new Date() })
+    .set({ projectId, envName: env, backupHour: next.backupHour, backupKeep: next.backupKeep, offsiteBackups: input.offsiteBackups ?? row.offsiteBackups, updatedAt: new Date() })
     .where(eq(schema.databases.id, row.id));
   await audit(userId, "database.update", projectId ?? row.projectId, {
     name: row.name,
     ...(input.projectId !== undefined ? { linked: projectId !== null } : {}),
     ...(input.envName !== undefined ? { envName: env } : {}),
     ...(scheduleChanged ? { backupHour: next.backupHour, backupKeep: next.backupKeep } : {}),
+    ...(input.offsiteBackups !== undefined ? { offsiteBackups: input.offsiteBackups } : {}),
   });
   return getDatabase(userId, id);
 }
@@ -436,15 +474,17 @@ export async function listDatabaseBackups(userId: string, id: string, deps: Data
 }
 
 /** Dump the database now, with the same script the daily timer runs. Returns the new dump's file name. */
-export async function backupDatabase(userId: string, id: string, deps: DatabaseDeps = defaultDeps): Promise<{ file: string }> {
+export async function backupDatabase(userId: string, id: string, deps: DatabaseDeps = defaultDeps): Promise<{ file: string; offsite: OffsiteResult | null }> {
   await assertAccountCanWrite(userId);
   const row = await ownedRow(userId, id);
   const out = await withDatabaseSession(row, deps, (session, target) =>
     run(session, `exec /bin/bash ${shellQuote(`${databaseDir(target.home, target.name)}/backup.sh`)}\n`, "The dump failed", RESTORE_TIMEOUT_MS));
   const file = out.trim().split(/\r?\n/).pop() ?? "";
   if (!BACKUP_FILE.test(file)) throw new HttpError(502, "The dump finished but did not report its file name.", "ssh");
+  // The dump is verified and stays on the server whatever happens to its copy.
+  const offsite = row.offsiteBackups ? await offsiteAfterDump(row, file, deps) : null;
   await audit(userId, "database.backup", row.projectId, { name: row.name, file });
-  return { file };
+  return { file, offsite };
 }
 
 /**
@@ -452,18 +492,212 @@ export async function backupDatabase(userId: string, id: string, deps: DatabaseD
  * current data is dumped first (the restore script refuses to go on if that fails), so a restore
  * can be undone by restoring that dump.
  */
-export async function restoreDatabase(userId: string, id: string, raw: unknown, deps: DatabaseDeps = defaultDeps): Promise<{ restored: string; safetyDump: string | null }> {
+export async function restoreDatabase(
+  userId: string,
+  id: string,
+  raw: unknown,
+  deps: DatabaseDeps = defaultDeps
+): Promise<{ restored: string; safetyDump: string | null; source: "server" | "offsite" }> {
   const input = restoreDatabaseInput.parse(raw);
   await assertAccountCanWrite(userId);
   const row = await ownedRow(userId, id);
   if (input.confirmName !== row.name) throw new HttpError(400, "Confirmation must exactly match the database name.", "confirmation_failed");
   if (!BACKUP_FILE.test(input.file) || !input.file.startsWith(`${row.engine}-`)) throw new HttpError(400, "Choose one of this database's dumps.", "validation");
   if (row.stoppedAt) throw new HttpError(409, "The database is stopped. Start it first; a restore never starts it for you.", "conflict");
-  const out = await withDatabaseSession(row, deps, (session, target) =>
-    run(session, `exec /bin/bash ${shellQuote(`${databaseDir(target.home, target.name)}/restore.sh`)} ${shellQuote(input.file)}\n`, "The restore failed", RESTORE_TIMEOUT_MS));
-  const safety = /Saved the current data as (\S+)/.exec(out)?.[1] ?? null;
-  await audit(userId, "database.restore", row.projectId, { name: row.name, file: input.file, safetyDump: safety });
-  return { restored: input.file, safetyDump: safety };
+  const source = input.source ?? "server";
+  // The S3 copy is read in full before the server is touched, so a failed download changes nothing.
+  const fetched = source === "offsite" ? await fetchOffsiteDump(row.id, input.file, deps) : null;
+  try {
+    const out = await withDatabaseSession(row, deps, async (session, target) => {
+      if (fetched) await stageDump(session, target, input.file, fetched.file);
+      return run(session, `exec /bin/bash ${shellQuote(`${databaseDir(target.home, target.name)}/restore.sh`)} ${shellQuote(input.file)}\n`, "The restore failed", RESTORE_TIMEOUT_MS);
+    });
+    const safety = /Saved the current data as (\S+)/.exec(out)?.[1] ?? null;
+    await audit(userId, "database.restore", row.projectId, { name: row.name, file: input.file, source, safetyDump: safety });
+    return { restored: input.file, safetyDump: safety, source };
+  } finally {
+    if (fetched) await rm(fetched.dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/* ---------- Off-server copies ----------
+ * Each verified dump can be copied to the S3 storage the BACKUP_S3_* settings name. The bytes pass
+ * through Egg: the server's `cat` streams into a temporary file here, and the upload is signed here.
+ * Nothing is written to the server that could reach the storage, so the storage keys never leave Egg.
+ * A copy is keyed by its database and dump name, and only the owner's requests reach that folder.
+ */
+
+/** Put one S3 copy back on the server, with its original time, so the server's newest-first pruning stays right. */
+async function stageDump(session: Session, target: DatabaseTarget, file: string, local: string): Promise<void> {
+  const folder = `${databaseDir(target.home, target.name)}/backups`;
+  const partial = `.offsite-${file}.partial`;
+  const stamp = /-(\d{8})-(\d{2})(\d{2})(\d{2})\./.exec(file);
+  if (!stamp) throw new HttpError(400, "Choose one of this database's dumps.", "validation");
+  const when = `${stamp[1]}${stamp[2]}${stamp[3]}.${stamp[4]}`;
+  const abort = new AbortController();
+  const source = createReadStream(local);
+  source.once("error", () => abort.abort());
+  const res = await session.exec(
+    `umask 077 && mkdir -p ${shellQuote(folder)} && cd ${shellQuote(folder)} && { cat > ${shellQuote(partial)} && TZ=UTC touch -t ${when} ${shellQuote(partial)} && mv -f ${shellQuote(partial)} ${shellQuote(file)}; } || { rm -f ${shellQuote(partial)}; exit 1; }`,
+    { stdinStream: source, signal: abort.signal, timeoutMs: RESTORE_TIMEOUT_MS }
+  );
+  if (res.code !== 0) throw new HttpError(502, "The copy could not be put back on the server, so nothing was restored.", "ssh");
+}
+
+/** Download one S3 copy into a new temporary folder. The caller removes `dir`. */
+async function fetchOffsiteDump(databaseId: string, file: string, deps: DatabaseDeps): Promise<{ dir: string; file: string }> {
+  const o = offsiteOf(deps);
+  const storage = o.storage();
+  const dir = await mkdtemp(path.join(tmpdir(), "egg-dbrestore-"));
+  const local = path.join(dir, file);
+  try {
+    await o.download(storage, offsiteKey(databaseId, file), local);
+    return { dir, file: local };
+  } catch (err) {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (err instanceof S3Error && err.status === 404) throw notFound("That copy is not in S3.");
+    throw new HttpError(502, `The copy could not be read: ${errorText(err)}`, "backup_failed");
+  }
+}
+
+/** The copies this database has in S3, newest first. Reads only the database's own folder. */
+async function offsiteCopiesOf(storage: S3Config, o: OffsiteDeps, databaseId: string): Promise<OffsiteCopy[]> {
+  const folder = `${storage.prefix}databases/${databaseId}/`;
+  const objects = await o.list({ ...storage, prefix: folder });
+  return objects
+    .filter((object) => object.key.startsWith(folder) && BACKUP_FILE.test(object.key.slice(folder.length)))
+    .map((object) => ({ file: object.key.slice(folder.length), sizeBytes: object.size, createdAt: object.modified }))
+    .sort((a, b) => (a.file < b.file ? 1 : a.file > b.file ? -1 : 0));
+}
+
+/** Copy one dump: stream it off the server to a temporary file, check its size, then upload it. */
+async function copyOneDump(
+  session: Session,
+  target: DatabaseTarget,
+  databaseId: string,
+  storage: S3Config,
+  o: OffsiteDeps,
+  dump: { file: string; sizeBytes: number }
+): Promise<void> {
+  const dir = await mkdtemp(path.join(tmpdir(), "egg-dbcopy-"));
+  const local = path.join(dir, dump.file);
+  const sink = createWriteStream(local, { flags: "wx", mode: 0o600 });
+  try {
+    const abort = new AbortController();
+    sink.once("error", () => abort.abort());
+    const res = await session.exec(`cat ${shellQuote(`${databaseDir(target.home, target.name)}/backups/${dump.file}`)}`, {
+      stdoutSink: sink,
+      signal: abort.signal,
+      timeoutMs: RESTORE_TIMEOUT_MS,
+    });
+    sink.end();
+    await finished(sink);
+    if (res.code !== 0) throw new Error("The dump could not be read from the server.");
+    const { size } = await stat(local);
+    if (size !== dump.sizeBytes) throw new Error("The dump changed while it was being copied, so nothing was stored.");
+    await o.upload(storage, offsiteKey(databaseId, dump.file), local);
+  } finally {
+    sink.destroy();
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Copy the server's dumps that are not in S3 yet (or only those named in `only`). A failed copy is reported, and its dump stays on the server. */
+async function copyToOffsite(
+  session: Session,
+  target: DatabaseTarget,
+  databaseId: string,
+  storage: S3Config,
+  o: OffsiteDeps,
+  only?: readonly string[]
+): Promise<OffsiteResult> {
+  const listing = parseBackupListing(await run(session, databaseBackupsScript(target), "The dumps could not be listed", 60_000));
+  const have = new Set((await offsiteCopiesOf(storage, o, databaseId)).map((copy) => copy.file));
+  const result: OffsiteResult = { copied: [], failed: [] };
+  for (const dump of listing.backups) {
+    if (have.has(dump.file) || (only && !only.includes(dump.file))) continue;
+    try {
+      await copyOneDump(session, target, databaseId, storage, o, dump);
+      result.copied.push(dump.file);
+    } catch (err) {
+      result.failed.push({ file: dump.file, error: errorText(err) });
+    }
+  }
+  return result;
+}
+
+/** After a dump: copy that dump. A storage or SSH problem is reported with the dump, never thrown past it. */
+async function offsiteAfterDump(row: DatabaseRow, file: string, deps: DatabaseDeps): Promise<OffsiteResult> {
+  const o = offsiteOf(deps);
+  try {
+    const storage = o.storage();
+    return await withDatabaseSession(row, deps, (session, target) => copyToOffsite(session, target, row.id, storage, o, [file]));
+  } catch (err) {
+    return { copied: [], failed: [{ file, error: errorText(err) }] };
+  }
+}
+
+/** The copies this database has in S3. `problem` says why there are none when the storage is not set up. */
+export async function listOffsiteCopies(
+  userId: string,
+  id: string,
+  deps: DatabaseDeps = defaultDeps
+): Promise<{ enabled: boolean; configured: boolean; problem: string | null; copies: OffsiteCopy[] }> {
+  const row = await ownedRow(userId, id);
+  const o = offsiteOf(deps);
+  let storage: S3Config;
+  try {
+    storage = o.storage();
+  } catch (err) {
+    return { enabled: row.offsiteBackups, configured: false, problem: errorText(err), copies: [] };
+  }
+  return { enabled: row.offsiteBackups, configured: true, problem: null, copies: await offsiteCopiesOf(storage, o, row.id) };
+}
+
+/** Copy the server's dumps to S3 now. Needs off-server copies turned on for this database. */
+export async function copyDatabaseOffsite(userId: string, id: string, deps: DatabaseDeps = defaultDeps): Promise<OffsiteResult> {
+  await assertAccountCanWrite(userId);
+  const row = await ownedRow(userId, id);
+  if (!row.offsiteBackups) throw new HttpError(409, "Off-server copies are off for this database. Turn them on first.", "conflict");
+  const o = offsiteOf(deps);
+  const storage = o.storage();
+  const result = await withDatabaseSession(row, deps, (session, target) => copyToOffsite(session, target, row.id, storage, o));
+  await audit(userId, "database.offsite_copy", row.projectId, { name: row.name, copied: result.copied.length, failed: result.failed.length });
+  return result;
+}
+
+/**
+ * Scheduled: copy the dumps of every running database with off-server copies on, that are not in
+ * S3 yet. Each database is tried on its own, so one that cannot be reached does not hold up the rest.
+ */
+export async function runScheduledDatabaseOffsiteCopies(deps: DatabaseDeps = defaultDeps): Promise<{ databaseId: string; status: "completed" | "failed"; error?: string }[]> {
+  const db = await getDb();
+  const rows = await db
+    .select()
+    .from(schema.databases)
+    .where(and(eq(schema.databases.offsiteBackups, true), eq(schema.databases.state, "running"), isNull(schema.databases.stoppedAt)));
+  if (rows.length === 0) return [];
+  const o = offsiteOf(deps);
+  let storage: S3Config;
+  try {
+    storage = o.storage();
+  } catch (err) {
+    console.warn(`Off-server database copies were skipped: ${errorText(err)}`);
+    return [];
+  }
+  const results: { databaseId: string; status: "completed" | "failed"; error?: string }[] = [];
+  for (const row of rows) {
+    try {
+      const result = await withDatabaseSession(row, deps, (session, target) => copyToOffsite(session, target, row.id, storage, o));
+      for (const failure of result.failed) console.warn(`Off-server copy of ${failure.file} for database ${row.id} failed: ${failure.error}`);
+      results.push(result.failed.length ? { databaseId: row.id, status: "failed", error: result.failed[0].error } : { databaseId: row.id, status: "completed" });
+    } catch (err) {
+      const message = errorText(err);
+      console.warn(`Off-server copies for database ${row.id} failed: ${message}`);
+      results.push({ databaseId: row.id, status: "failed", error: message });
+    }
+  }
+  return results;
 }
 
 /**

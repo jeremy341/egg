@@ -516,6 +516,7 @@ const SSH_IDS = [
   "update_deployment_resources",
   "update_job",
   "backup_database",
+  "copy_database_offsite",
   "create_database",
   "delete_database",
   "list_database_backups",

@@ -571,6 +571,7 @@ export type Database = {
   stoppedAt: string | null;
   backupHour: number | null;
   backupKeep: number;
+  offsiteBackups: boolean;
   container: string;
   volume: string;
   folder: string;
@@ -589,6 +590,7 @@ export type CreateDatabaseInput = {
   hostPort?: number;
   backupHour?: number | null;
   backupKeep?: number;
+  offsiteBackups?: boolean;
 };
 
 export type UpdateDatabaseInput = {
@@ -596,12 +598,26 @@ export type UpdateDatabaseInput = {
   envName?: string;
   backupHour?: number | null;
   backupKeep?: number;
+  offsiteBackups?: boolean;
 };
 
 export type DatabaseBackups = {
   containerState: string;
   last: { at: string; result: "ok" | "failed" | "skipped"; message: string } | null;
   backups: { file: string; sizeBytes: number; createdAt: string }[];
+};
+
+/** The result of copying dumps to S3: what was copied, and what failed (those dumps stay on the server). */
+export type DatabaseOffsiteResult = {
+  copied: string[];
+  failed: { file: string; error: string }[];
+};
+
+export type DatabaseOffsiteCopies = {
+  enabled: boolean;
+  configured: boolean;
+  problem: string | null;
+  copies: { file: string; sizeBytes: number; createdAt: string }[];
 };
 
 export type SecurityFinding = {
@@ -1649,14 +1665,27 @@ export class Egg {
     return this.request("GET", `/databases/${seg(databaseId)}/backups`);
   }
 
-  /** Dump the database now. Returns the new dump's file name. */
-  backupDatabase(databaseId: string): Promise<{ file: string }> {
+  /** Dump the database now. Returns the new dump's file name, and its S3 copy when off-server copies are on. */
+  backupDatabase(databaseId: string): Promise<{ file: string; offsite: DatabaseOffsiteResult | null }> {
     return this.request("POST", `/databases/${seg(databaseId)}/backups`, {}, undefined, DATABASE_DUMP_TIMEOUT_MS);
   }
 
-  /** Replace the data with a dump. The current data is dumped first. `confirmName` must match the database name. */
-  restoreDatabase(databaseId: string, input: { file: string; confirmName: string }): Promise<{ restored: string; safetyDump: string | null }> {
+  /** Replace the data with a dump, from the server (default) or from its S3 copy. The current data is dumped first. `confirmName` must match the database name. */
+  restoreDatabase(
+    databaseId: string,
+    input: { file: string; confirmName: string; source?: "server" | "offsite" }
+  ): Promise<{ restored: string; safetyDump: string | null; source: "server" | "offsite" }> {
     return this.request("POST", `/databases/${seg(databaseId)}/restore`, {}, input, DATABASE_DUMP_TIMEOUT_MS);
+  }
+
+  /** The dumps copied to S3 for this database, newest first. Needs `projects:read`. */
+  listDatabaseOffsiteCopies(databaseId: string): Promise<DatabaseOffsiteCopies> {
+    return this.request("GET", `/databases/${seg(databaseId)}/offsite-copies`);
+  }
+
+  /** Copy every dump on the server that is not in S3 yet. Needs off-server copies on. Needs `projects:write`. */
+  copyDatabaseOffsite(databaseId: string): Promise<DatabaseOffsiteResult> {
+    return this.request("POST", `/databases/${seg(databaseId)}/offsite-copies`, {}, undefined, DATABASE_DUMP_TIMEOUT_MS);
   }
 
   /** Delete a database. The data volume and dumps are kept unless `deleteData` is true. */

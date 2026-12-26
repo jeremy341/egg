@@ -151,6 +151,8 @@ export const TOOLSET_OF: Record<string, Toolset> = {
   start_database: "projects",
   stop_database: "projects",
   list_database_backups: "projects",
+  list_database_offsite_copies: "projects",
+  copy_database_offsite: "projects",
   backup_database: "projects",
   restore_database: "projects",
   delete_database: "projects",

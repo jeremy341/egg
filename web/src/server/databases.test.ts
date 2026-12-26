@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
+import { readFile, writeFile } from "node:fs/promises";
+import type { Readable, Writable } from "node:stream";
 import { upsertUser } from "@/server/auth/session";
 import type { Principal } from "@/server/api-tokens";
 import { DATABASE_ENDPOINTS } from "@/server/api-v1-databases";
@@ -7,18 +9,23 @@ import { newId } from "@/server/crypto";
 import { schema } from "@/server/db";
 import {
   backupDatabase,
+  copyDatabaseOffsite,
   createDatabase,
   deleteDatabase,
   getDatabase,
   linkedDatabaseEnv,
   listDatabaseBackups,
+  listOffsiteCopies,
   restoreDatabase,
+  runScheduledDatabaseOffsiteCopies,
   startDatabase,
   stopDatabase,
   updateDatabase,
   type DatabaseDeps,
+  type OffsiteDeps,
 } from "@/server/databases";
 import { HttpError } from "@/server/http";
+import { S3Error } from "../../scripts/s3-lib.mjs";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -260,7 +267,7 @@ describe("dumps", () => {
   it("dumps now with the timer's script and reports the file it wrote", async () => {
     const view = await createDatabase(userId, { serverId, engine: "postgres", name: "dumped" }, fake().deps);
     const { deps, scripts } = fake(() => ({ code: 0, stdout: "Dumping\npostgres-20261226-120000.dump\n" }));
-    expect(await backupDatabase(userId, view.id, deps)).toEqual({ file: "postgres-20261226-120000.dump" });
+    expect(await backupDatabase(userId, view.id, deps)).toEqual({ file: "postgres-20261226-120000.dump", offsite: null });
     expect(scripts).toHaveLength(1);
     expect(scripts[0]).toContain("/dumped/backup.sh'");
 
@@ -289,7 +296,7 @@ describe("restore and delete", () => {
     expect(await status(restoreDatabase(userId, view.id, { file: "../x.dump", confirmName: "restorable" }, fake().deps))).toBe(400);
 
     const { deps, scripts } = fake(() => ({ code: 0, stdout: "Saved the current data as postgres-20261225-101500.dump\nRestored x\n" }));
-    expect(await restoreDatabase(userId, view.id, { file, confirmName: "restorable" }, deps)).toEqual({ restored: file, safetyDump: "postgres-20261225-101500.dump" });
+    expect(await restoreDatabase(userId, view.id, { file, confirmName: "restorable" }, deps)).toEqual({ restored: file, safetyDump: "postgres-20261225-101500.dump", source: "server" });
     expect(scripts[0]).toContain(`/restore.sh' '${file}'`);
 
     await stopDatabase(userId, view.id, fake().deps);
@@ -354,5 +361,185 @@ describe("project-scoped tokens", () => {
     expect(listed.databases.map((d) => d.id)).toEqual([view.id]);
     expect(await status(Promise.resolve().then(() => ep("get_database").run(scoped, { databaseId: other.id } as never)))).toBe(404);
     expect(await ep("get_database").run(scoped, { databaseId: view.id } as never)).toMatchObject({ database: { name: "scoped-db" } });
+  });
+});
+
+describe("off-server copies", () => {
+  const storage = { endpoint: new URL("https://s3.example.test"), bucket: "eggs", region: "us-east-1", accessKeyId: "AKIAEXAMPLE", secretAccessKey: "not-a-real-key", prefix: "egg/" };
+  const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+
+  /** An S3 stand-in: objects by full key. `flags.failUploads` makes every upload refused. */
+  function bucket() {
+    const objects = new Map<string, Buffer>();
+    const flags = { failUploads: false };
+    const offsite: Partial<OffsiteDeps> = {
+      storage: () => storage,
+      upload: async (config, name, file) => {
+        if (flags.failUploads) throw new S3Error("S3 answered HTTP 503 (SlowDown)", 503, "SlowDown");
+        objects.set(config.prefix + name, await readFile(file));
+        return { key: config.prefix + name };
+      },
+      download: async (config, name, destination) => {
+        const bytes = objects.get(config.prefix + name);
+        if (!bytes) throw new S3Error("S3 answered HTTP 404 (NoSuchKey)", 404, "NoSuchKey");
+        await writeFile(destination, bytes);
+      },
+      list: async (config) => [...objects.entries()]
+        .filter(([key]) => key.startsWith(config.prefix))
+        .map(([key, bytes]) => ({ key, size: bytes.length, modified: "2026-12-26T03:00:00.000Z" })),
+    };
+    return { objects, flags, offsite };
+  }
+
+  /**
+   * A server that answers like Egg's scripts: backup.sh prints `newFile`, the listing shows `dumps`,
+   * `cat` streams a dump into the sink, and a staged upload is kept. Every step is recorded in order.
+   */
+  function server(dumps: Record<string, Buffer>, newFile = "postgres-20261226-120000.dump") {
+    const events: string[] = [];
+    const commands: string[] = [];
+    const scripts: string[] = [];
+    const staged = new Map<string, Buffer>();
+    const listing = Object.entries(dumps).map(([file, bytes]) => `file ${file} ${bytes.length} 1798167600`).join("\n");
+    const session = {
+      exec: async (command: string, opts: { stdoutSink?: Writable; stdinStream?: Readable } = {}) => {
+        const cat = /^cat '.*\/backups\/([^']+)'$/.exec(command);
+        if (cat) {
+          events.push(`cat ${cat[1]}`);
+          const bytes = dumps[cat[1]];
+          if (!bytes) return { code: 1, stdout: "", stderr: "no such file" };
+          opts.stdoutSink!.write(bytes);
+          return ok();
+        }
+        const stage = /cat > '\.offsite-([^']+)\.partial'/.exec(command);
+        if (stage) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of opts.stdinStream!) chunks.push(Buffer.from(chunk));
+          staged.set(stage[1], Buffer.concat(chunks));
+          events.push(`stage ${stage[1]}`);
+          commands.push(command);
+          return ok();
+        }
+        return ok("/home/nest");
+      },
+      script: async (script: string) => {
+        scripts.push(script);
+        if (script.startsWith("exec /bin/bash") && script.includes("backup.sh")) return ok(`${newFile}\n`);
+        if (script.startsWith("exec /bin/bash") && script.includes("restore.sh")) {
+          events.push("restore");
+          return ok("Saved the current data as postgres-20261226-101500.dump\n");
+        }
+        if (script.includes("for f in postgres-*.dump")) return ok(listing);
+        return ok();
+      },
+    };
+    return { session, events, commands, scripts, staged };
+  }
+
+  const depsWith = (session: unknown, offsite: Partial<OffsiteDeps>): DatabaseDeps => ({
+    withSession: async (_server, fn) => fn(session as never),
+    composeReady: async () => ({ ok: true, reason: null }),
+    offsite,
+  });
+
+  it("copies each new dump to S3 under its database's own folder, and keeps the dump on the server", async () => {
+    const bytes = Buffer.from("PGDMP-first-dump");
+    const { objects, offsite } = bucket();
+    const s = server({ "postgres-20261226-120000.dump": bytes });
+    const deps = depsWith(s.session, offsite);
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "copied", offsiteBackups: true }, deps);
+    expect(view.offsiteBackups).toBe(true);
+    expect(await backupDatabase(userId, view.id, deps)).toEqual({
+      file: "postgres-20261226-120000.dump",
+      offsite: { copied: ["postgres-20261226-120000.dump"], failed: [] },
+    });
+    expect([...objects.keys()]).toEqual([`egg/databases/${view.id}/postgres-20261226-120000.dump`]);
+    expect(objects.get(`egg/databases/${view.id}/postgres-20261226-120000.dump`)).toEqual(bytes);
+    expect(s.events).toEqual(["cat postgres-20261226-120000.dump"]);
+  });
+
+  it("reports a failed upload with its dump, which stays on the server, and copies it by hand once S3 answers", async () => {
+    const { objects, flags, offsite } = bucket();
+    const s = server({ "postgres-20261226-120000.dump": Buffer.from("dump") });
+    const deps = depsWith(s.session, offsite);
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "copy-fails", offsiteBackups: true }, deps);
+    flags.failUploads = true;
+    expect(await backupDatabase(userId, view.id, deps)).toEqual({
+      file: "postgres-20261226-120000.dump",
+      offsite: { copied: [], failed: [{ file: "postgres-20261226-120000.dump", error: "S3 answered HTTP 503 (SlowDown)" }] },
+    });
+    expect(objects.size).toBe(0);
+    flags.failUploads = false;
+    expect(await copyDatabaseOffsite(userId, view.id, deps)).toEqual({ copied: ["postgres-20261226-120000.dump"], failed: [] });
+    expect(objects.size).toBe(1);
+
+    const off = await createDatabase(userId, { serverId, engine: "postgres", name: "copy-off" }, deps);
+    expect(await status(copyDatabaseOffsite(userId, off.id, deps))).toBe(409);
+  });
+
+  it("restores from an S3 copy: puts it back with its own time, then restores after the safety dump", async () => {
+    const file = "postgres-20261224-030000.dump";
+    const bytes = Buffer.from("PGDMP-older");
+    const { objects, offsite } = bucket();
+    const s = server({});
+    const deps = depsWith(s.session, offsite);
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "from-s3" }, deps);
+    objects.set(`egg/databases/${view.id}/${file}`, bytes);
+
+    expect(await restoreDatabase(userId, view.id, { file, confirmName: "from-s3", source: "offsite" }, deps)).toEqual({
+      restored: file,
+      safetyDump: "postgres-20261226-101500.dump",
+      source: "offsite",
+    });
+    expect(s.staged.get(file)).toEqual(bytes);
+    expect(s.commands[0]).toContain("TZ=UTC touch -t 202612240300.00");
+    expect(s.events).toEqual([`stage ${file}`, "restore"]);
+
+    // A copy that is not in S3 changes nothing on the server.
+    const before = s.scripts.length;
+    expect(await status(restoreDatabase(userId, view.id, { file: "postgres-20261201-030000.dump", confirmName: "from-s3", source: "offsite" }, deps))).toBe(404);
+    expect(s.scripts).toHaveLength(before);
+  });
+
+  it("lists only this database's copies, says why there are none when S3 is not set up, and refuses copies without it", async () => {
+    const { objects, offsite } = bucket();
+    const deps = depsWith(server({}).session, offsite);
+    const a = await createDatabase(userId, { serverId, engine: "redis", name: "list-a" }, deps);
+    const b = await createDatabase(userId, { serverId, engine: "redis", name: "list-b" }, deps);
+    objects.set(`egg/databases/${a.id}/redis-20261224-030000.rdb`, Buffer.from("rdb"));
+    objects.set(`egg/databases/${b.id}/redis-20261225-030000.rdb`, Buffer.from("rdb2"));
+    objects.set(`egg/databases/${a.id}/notes.txt`, Buffer.from("x"));
+    expect(await listOffsiteCopies(userId, a.id, deps)).toEqual({
+      enabled: false,
+      configured: true,
+      problem: null,
+      copies: [{ file: "redis-20261224-030000.rdb", sizeBytes: 3, createdAt: "2026-12-26T03:00:00.000Z" }],
+    });
+
+    const unset: DatabaseDeps = depsWith(server({}).session, {
+      storage: () => {
+        throw new HttpError(400, "Database copies go to the S3 storage Egg's own backups use. Ask whoever runs Egg to set the BACKUP_S3_* settings.", "storage_missing");
+      },
+    });
+    expect(await listOffsiteCopies(userId, a.id, unset)).toMatchObject({ configured: false, copies: [] });
+    expect(await status(updateDatabase(userId, a.id, { offsiteBackups: true }, unset))).toBe(400);
+    expect(await status(createDatabase(userId, { serverId, engine: "redis", name: "no-storage", offsiteBackups: true }, unset))).toBe(400);
+    expect(await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "no-storage"))).toHaveLength(0);
+  });
+
+  it("the hourly sweep copies new dumps of running databases that have copies on, and skips the others", async () => {
+    const { objects, offsite } = bucket();
+    const s = server({ "postgres-20261226-120000.dump": Buffer.from("swept") });
+    const deps = depsWith(s.session, offsite);
+    const on = await createDatabase(userId, { serverId, engine: "postgres", name: "sweep-on", offsiteBackups: true }, deps);
+    const off = await createDatabase(userId, { serverId, engine: "postgres", name: "sweep-off" }, deps);
+    const stopped = await createDatabase(userId, { serverId, engine: "postgres", name: "sweep-stopped", offsiteBackups: true }, deps);
+    await stopDatabase(userId, stopped.id, deps);
+
+    const results = await runScheduledDatabaseOffsiteCopies(deps);
+    expect(results.find((r) => r.databaseId === on.id)).toEqual({ databaseId: on.id, status: "completed" });
+    expect(results.some((r) => r.databaseId === off.id || r.databaseId === stopped.id)).toBe(false);
+    expect(objects.has(`egg/databases/${on.id}/postgres-20261226-120000.dump`)).toBe(true);
+    expect([...objects.keys()].some((key) => key.includes(off.id) || key.includes(stopped.id))).toBe(false);
   });
 });
