@@ -21,15 +21,15 @@ Counted from the tables below (a row can be a group of closely related features)
 | Area | Have | Part | Gap | N/A | Egg+ |
 | --- | --- | --- | --- | --- | --- |
 | 1. Deploy and build | 17 | 3 | 1 | 4 | 3 |
-| 2. Run and configure | 12 | 8 | 1 | 4 | 1 |
+| 2. Run and configure | 14 | 5 | 2 | 4 | 1 |
 | 3. Databases | 0 | 2 | 0 | 0 | 0 |
 | 4. Observe and secure | 9 | 3 | 0 | 2 | 2 |
 | 5. Teams and identity | 8 | 2 | 2 | 0 | 0 |
-| 6. AI and agents | 14 | 1 | 2 | 0 | 1 |
-| 7. Interfaces and extensions | 7 | 4 | 1 | 0 | 0 |
-| 8. Your account | 7 | 2 | 2 | 0 | 0 |
-| 9. Self-hosting and operations | 11 | 8 | 3 | 5 | 0 |
-| **Total** | **85** | **33** | **12** | **15** | **7** |
+| 6. AI and agents | 15 | 0 | 2 | 0 | 1 |
+| 7. Interfaces and extensions | 9 | 2 | 1 | 0 | 0 |
+| 8. Your account | 8 | 1 | 2 | 0 | 0 |
+| 9. Self-hosting and operations | 16 | 4 | 3 | 5 | 0 |
+| **Total** | **96** | **22** | **13** | **15** | **7** |
 
 **The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in used to work only through Hack Club (it now also has a generic OpenID Connect provider and password accounts, see section 9), (2) there is no one-command host install, and (3) nothing has been proven on a real container.
 
@@ -54,7 +54,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Fast builder (Firecracker microVMs) | **N/A** | Egg builds on the target under `systemd-run` with a memory cap. |
 | Private submodules | **Have** | Checked against the code on 2026-12-26: Project setting; fetched from the repository's own host only. |
 | Compose stacks (each service its own app) | **Part** | A validated subset: one primary Egg service plus supporting services. Not one app per service. |
-| Templates (Orchard: more than 90) | **Part** | `server/templates.ts` and `/api/v1/templates` create a project from a template repo. The built-in set is small, and no page offers them. |
+| Templates (Orchard: more than 90) | **Part** | Checked against the code on 2026-12-26: `server/templates.ts` and `/api/v1/templates` create a project from a template repo, and the `/templates` page offers them. The built-in set is small (six). |
 | Publish templates to a community registry | **Gap** | Not found. |
 | `score.yaml` | **Have** | Checked against the code on 2026-12-26: Imported, then re-checked on each deploy. Changes in the file are not applied. |
 | Game servers (TCP/UDP, world storage) | **N/A** | Egg's model is a web or worker service with one HTTP-oriented port. |
@@ -91,7 +91,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Domain ownership proof | **Have** | TXT `domain-verification=` or CNAME check (`server/domains.ts`). |
 | Redirect a domain | **Have** | Checked against the code on 2026-12-26: `server/domain-redirect.ts`. |
 | Wildcard certificates | **N/A** | |
-| Protect an app (sign-in, password) | **Part** | Checked against the code on 2026-12-26: `server/access-protection.ts` has the settings. Enforcement on a real host was not checked. |
+| Protect an app (sign-in, password) | **Gap** | Checked against the code on 2026-12-26: `server/access-protection.ts` can store a mode, but nothing checks a visitor. The project card says so and only offers to remove an old setting. |
 | Private apps over Tailscale | **Gap** | No integration. |
 | Raw TCP/UDP ports | **N/A** | |
 | Internal service addresses between apps | **Part** | Compose services share a network. Across projects, a native app can take another app's address on the same server with `${project:<id>}` (see the row above). Container apps cannot reach it yet, and there is no private DNS name. |
@@ -195,7 +195,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
-| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, any OpenID Connect provider (`web/src/server/auth/oidc.ts`), password accounts with email and password (`web/src/app/api/auth/register/route.ts`, `PASSWORD_ACCOUNTS`), the local owner password, and an optional second password on an existing account. Email code sign-in (`EMAIL_CODE_SIGNIN`, `web/src/server/auth/email-code.ts`) is built. **No passkey and no one-time link.** See `docs/selfhost/INDEPENDENCE.md`. |
+| Sign-in methods: email code, passkey, identity provider, password, one-time link | **Have** | Checked against the code on 2026-12-26: Hack Club, OpenID Connect, password accounts, email codes, passkeys (`server/auth/passkey.ts`) and a single-use sign-in link an operator prints with `pnpm run admin -- login-link` (`docs/selfhost/INDEPENDENCE.md`). A person cannot email themselves a link. |
 | Passkeys (WebAuthn) | **Have** | Checked against the code on 2026-12-26: `server/auth/passkey.ts`. |
 | Device and session list, sign out one or all | **Have** | `/api/account/sessions`; sign out others. |
 | API tokens: scopes, expiry, project scoping, rename, revoke | **Have** | `api_tokens` with scopes and `project_ids`. |
@@ -218,7 +218,7 @@ This is where the two products differ most, and where the user asked for the lar
 | Try it on a laptop | **Have** | `pnpm quickstart`, local mode. |
 | Installer modes: public, tunnel, lan | **Gap** | Egg has "try without a domain" docs only. |
 | Claim the instance (first admin) | **Have** | Setup token (`SETUP_TOKEN`, or derived from `APP_SECRET` and printed at start-up), claimed at `/setup`: `web/src/server/setup-claim.ts`, `web/src/app/(app)/setup/page.tsx`, `web/src/app/api/setup/claim/route.ts`. Refused when `SECURITY_REPORT_ADMIN_ID` is set or an administrator exists. |
-| Signup modes: open, invite only, closed | **Part** | `SIGNUP_MODE=open` or `closed` (environment) and the `signups_enabled` admin switch, both enforced by `assertSignupsEnabled` in `web/src/server/instance-flags.ts`. An unclaimed instance always allows an account. **No invite-only mode for instance accounts.** |
+| Signup modes: open, invite only, closed | **Have** | Checked against the code on 2026-12-26: `SIGNUP_MODE=open`, `invite_only` or `closed`, and the `signups_enabled` admin switch, enforced by `web/src/server/instance-flags.ts`. An unclaimed instance always allows an account. |
 | Instance identity: Hack Club, generic OIDC, none | **Have** | Hack Club (`HACKCLUB_*`), any OpenID Connect provider (`AUTH_OIDC_*`), password accounts (`PASSWORD_ACCOUNTS`) or the local owner (`LOCAL_MODE`), chosen in `web/src/server/config.ts` (`signInMethods()`). See `docs/selfhost/INDEPENDENCE.md`. |
 | Email (SMTP) for invitations and sign-in codes | **Have** | Checked against the code on 2026-12-26: the SMTP server saved with `PUT /api/v1/smtp` sends sign-in codes, alerts and, when no `EMAIL_WEBHOOK_URL` is set, organisation invitations (`server/invitations.ts`). Tested with a stubbed transport, not a real mail server. No settings page for SMTP. |
 | Set-up checklist on the admin overview | **Have** | Checked against the code on 2026-12-26: `server/setup-checklist.ts`. |
@@ -276,4 +276,5 @@ These were found while writing this file and have been fixed in the files named.
 - `08-roadmap-status.md` (the 2026-12-14 update) listed "organizations and project roles" as a real gap. It is not.
 - Row "Move a project to another organization" said **Part** with no move flow. The flow exists (`project-move.ts`, API and CLI) and is now **Have**. Corrected 2026-12-26.
 - Row "`orchard api search/describe` in the CLI" said **Part** and "not confirmed". `egg api search` and `egg api describe` exist and are now **Have**, with the flag differences named in the row. Corrected 2026-12-26.
+- Rows for the command palette, doctor, shell completion, health check timing, stop and start, templates, app protection, sign-in methods, signup modes and SMTP were out of date or incomplete. Each now says what the code does; app protection moved from **Part** to **Gap**. The scoreboard was recounted from the tables. Corrected 2026-12-26.
 - `server/project-roles.ts` still says collaboration "has been removed" (not re-checked in this pass). `selfhost/README.md` said each shared instance is "Hack Club only"; that sentence is corrected now, and the README points to `docs/selfhost/INDEPENDENCE.md` for the other sign-in methods.
