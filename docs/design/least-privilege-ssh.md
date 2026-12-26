@@ -77,7 +77,6 @@ Line numbers are from the checkout on 2026-12-19.
 | `remote.ts:692-701` `dockerComposeUpScript` | `docker compose up -d` (`:697`) | Docker | Docker. |
 | `remote.ts:704-719` `dockerComposeConfigScript` | `docker compose config` (`:712-713`), writes resolved files (`chmod 600`) | Docker (read) | Docker. |
 | `remote.ts:723-730` `dockerAuthConfigScript` | Writes a `umask 077` Docker config for registry credentials | File | Yes. |
-| `remote.ts:733-741` `dockerDiscardRelease` | `docker rm -f`, `docker rmi` (`:738-739`) | Docker | Docker. |
 | `remote.ts:744-756` `dockerTeardownLines` | `docker ps`, `docker rm -f`, `docker images`, `docker rmi`, `docker network rm` (`:749-752`). Volumes are kept. | Docker | Docker. |
 
 ### Lifecycle and recovery
