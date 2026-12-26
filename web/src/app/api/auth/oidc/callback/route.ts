@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
       user.id,
       req.headers.get("user-agent"),
       readSessionToken(req.cookies),
-      { freshAuth: true }
+      { freshAuth: true, viaOidc: true }
     );
     emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
     const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);

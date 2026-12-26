@@ -101,6 +101,18 @@ A local issuer can use `http://localhost`. Any other issuer must use `https`. Eg
 - The ID token's signature, issuer, audience, expiry and nonce are checked before Egg believes any claim.
 - Accounts are keyed by the issuer and the provider's `sub`. They are never merged by email. If a person's email changes at the provider, they keep the same Egg account. A different provider cannot take over an account, even with the same email.
 
+### Require SSO for an organization
+
+An organization's admin claims an email domain it controls. They publish the TXT record `_egg-verify.<domain>` with the value Egg shows, then check it. A domain can be verified by one organization only. Public mail providers such as `gmail.com` cannot be claimed.
+
+Once a domain is verified, an owner who is signed in through this provider can turn on **Require SSO**. While it is on, members whose email is on that domain can sign in only through this provider. Password, email code, passkey, Hack Club and one-time link sign-in are refused for them, and their sessions from those methods end. Instance administrators are never held to it. The rule does nothing while OpenID Connect is not configured. Egg also refuses to turn it on when `AUTH_OIDC_ALLOWED_DOMAINS` would refuse the verified domain.
+
+Things to know before you turn it on:
+
+- An OpenID Connect sign-in is its own Egg account, keyed by the provider's identity. It is not linked to an existing password or Hack Club account. Add members by the sign-in they will use.
+- To switch it off from the host, run `pnpm run admin -- require-sso-off <organization-id-or-slug>` from `web/`. It is recorded in the audit log as `host.require_sso_off`.
+- To stop enforcing it everywhere without changing the stored settings, set `EGG_DISABLE_REQUIRE_SSO=1` in the environment and restart Egg. Remove it to enforce again.
+
 ## Password accounts
 
 Password accounts let people create an account with an email address, a name and a password. No outside provider is needed.
@@ -159,7 +171,7 @@ Claiming is a single database step. Two people claiming at the same time cannot 
 
 ## Recover access from the host
 
-If nobody can sign in, an operator with shell access can run `pnpm run admin -- list-users` from `web/`, then use `grant-admin <email-or-id>`, `set-password <email-or-id>` or `revoke-sessions <email-or-id>`. The tool reads `DATABASE_URL` from `web/.env.local`, defaulting to `file:./data/egg.db`; pass `--db <path>` for another database file. Passwords come from `EGG_NEW_PASSWORD` or a hidden terminal prompt, and setting one ends that account's sessions. Every change is recorded in the audit log as `host-cli`. `revoke-admin` protects the configured `SECURITY_REPORT_ADMIN_ID` and the last administrator unless you pass `--force`.
+If nobody can sign in, an operator with shell access can run `pnpm run admin -- list-users` from `web/`, then use `grant-admin <email-or-id>`, `set-password <email-or-id>`, `revoke-sessions <email-or-id>` or `require-sso-off <organization-id-or-slug>`. The tool reads `DATABASE_URL` from `web/.env.local`, defaulting to `file:./data/egg.db`; pass `--db <path>` for another database file. Passwords come from `EGG_NEW_PASSWORD` or a hidden terminal prompt, and setting one ends that account's sessions. Every change is recorded in the audit log as `host-cli`. `revoke-admin` protects the configured `SECURITY_REPORT_ADMIN_ID` and the last administrator unless you pass `--force`.
 
 ## Sign in with a one-time link
 

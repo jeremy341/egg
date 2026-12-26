@@ -631,6 +631,13 @@
       "when": 1797002300000,
       "tag": "0099_org_scim_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1797002400000,
+      "tag": "0100_org_domains_require_sso",
+      "breakpoints": true
     }
   ]
 }
