@@ -46,7 +46,7 @@ UNIT_DIR=<printed by pnpm fake-nest>
 
 ## Shared project environment values
 
-The owner-only `GET`, `POST`, and `DELETE /api/projects/:id/shared-env` endpoints manage encrypted values in the existing environment vault. Pass `environment=all`, `production`, or `preview` to list or delete values; POST accepts `{ "environment": "production", "key": "API_TOKEN", "value": "..." }`. Listing returns decrypted values, so keep responses private. Values are authenticated with the project, key, and environment as encryption context and are used by deployments for that same environment.
+The owner-only `POST` and `DELETE /api/projects/:id/shared-env` endpoints manage encrypted values in the existing environment vault. Pass `environment=all`, `production`, or `preview` to delete values; POST accepts `{ "environment": "production", "key": "API_TOKEN", "value": "..." }`. No route reads values back. Values are authenticated with the project, key, and environment as encryption context and are used by deployments for that same environment.
 
 Builds stop after 15 minutes. That cap is a constant in the code, not a setting.
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { readJsonLimited } from "@/server/body-limit";
 import { authed, handle, ok } from "@/server/http";
-import { deleteSharedEnv, listSharedEnv, setSharedEnv } from "@/server/shared-env";
+import { deleteSharedEnv, setSharedEnv } from "@/server/shared-env";
 
 type Ctx = { params: Promise<{ id: string }> };
 const environment = z.enum(["all", "production", "preview"]);
@@ -9,14 +9,6 @@ const setInput = z.object({
   environment,
   key: z.string(),
   value: z.string(),
-});
-
-export const GET = handle<Ctx>(async (req, { params }) => {
-  const user = await authed();
-  const { id } = await params;
-  const parsed = environment.safeParse(new URL(req.url).searchParams.get("environment"));
-  if (!parsed.success) return ok({ error: "Environment must be all, production, or preview." }, 400);
-  return ok({ env: await listSharedEnv(user.id, id, parsed.data) });
 });
 
 export const POST = handle<Ctx>(async (req, { params }) => {

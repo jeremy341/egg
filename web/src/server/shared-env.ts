@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
-import { assertOwned, deleteEnvVar, listEnvVars, revealEnvVar, setEnvVar } from "@/server/projects";
+import { assertOwned, deleteEnvVar, setEnvVar } from "@/server/projects";
 import { HttpError } from "@/server/http";
 
 export type SharedEnvironment = "all" | "production" | "preview";
@@ -9,19 +9,6 @@ function validateEnvironment(value: unknown): asserts value is SharedEnvironment
   if (value !== "all" && value !== "production" && value !== "preview") {
     throw new HttpError(400, "Environment must be all, production, or preview.", "invalid_environment");
   }
-}
-
-/** Return decrypted shared values to the project owner only. */
-export async function listSharedEnv(userId: string, projectId: string, environment: SharedEnvironment) {
-  validateEnvironment(environment);
-  const project = await assertOwned(userId, projectId);
-  const entries = await listEnvVars(userId, project.id);
-  const scoped = entries.filter((entry) => entry.target === environment);
-  return Promise.all(scoped.map(async ({ key, target }) => ({
-    key,
-    value: await revealEnvVar(project.id, key, target),
-    environment: target,
-  })));
 }
 
 /** Store one encrypted value in the existing environment-variable vault. */
