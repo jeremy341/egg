@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { afterConfirm } from "@/components/after-confirm";
 import { api } from "@/components/api";
 import { Card, Label } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -73,6 +75,13 @@ export function AlertRulesCard({ project }: { project: ProjectView }) {
     }
   }
 
+  /** Throws on failure, so the confirm dialog can show why. */
+  async function remove(id: string) {
+    setError(null);
+    await api(`/api/projects/${project.id}/alert-rules/${id}`, { method: "DELETE" });
+    afterConfirm(() => void run(async () => {}), "rule-metric");
+  }
+
   return (
     <Card
       id="alert-rules-heading"
@@ -99,9 +108,22 @@ export function AlertRulesCard({ project }: { project: ProjectView }) {
                 <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => api(`/api/projects/${project.id}/alert-rules/${r.id}`, { method: "PATCH", body: { paused: !r.paused } }))}>
                   {r.paused ? "Resume" : "Pause"}
                 </Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(() => api(`/api/projects/${project.id}/alert-rules/${r.id}`, { method: "DELETE" }))}>
-                  Delete
-                </Button>
+                <ConfirmDialog
+                  trigger={
+                    <Button variant="ghost" size="sm" disabled={busy}>
+                      Delete
+                      <span className="sr-only">
+                        {" "}rule: {r.metricLabel} {r.comparison} {r.threshold}
+                      </span>
+                    </Button>
+                  }
+                  tone="destructive"
+                  title="Delete this alert rule?"
+                  description={`${r.metricLabel} ${r.comparison} ${r.threshold} for ${r.durationMinutes} min stops being checked and sends no more alerts. To get it back you have to add it again.`}
+                  confirmLabel="Delete"
+                  pendingLabel="Deleting…"
+                  onConfirm={() => remove(r.id)}
+                />
               </span>
             </li>
           ))}
