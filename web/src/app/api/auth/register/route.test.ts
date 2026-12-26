@@ -89,6 +89,22 @@ describe("register with an email and a password", () => {
     expect(await users()).toHaveLength(0);
   });
 
+  it("refuses without a passing Turnstile token when the keys are set, before any account is made", async () => {
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-value");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-value");
+    resetConfigForTests();
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const res = await register(good());
+      expect(errorOf(res)).toBe("bot_check_failed");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(await users()).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("refuses a short password with password_weak", async () => {
     const res = await register(good({ password: "short", confirmPassword: "short" }));
     expect(errorOf(res)).toBe("password_weak");

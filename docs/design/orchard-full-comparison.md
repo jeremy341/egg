@@ -232,7 +232,7 @@ This is where the two products differ most, and where the user asked for the lar
 | Host commands (`orchardctl login`, `password set`, `config`) | **Gap** | A host-side way to get in without email or Hack Club. |
 | Anonymous telemetry, off by default, fully documented | **Have, by absence** | Egg sends none. It should say so on a page (Orchard's page is the model). |
 | List of every outbound connection | **Gap** | Should be written. Egg's list is short: the Git hosts, GitHub, SMTP, notification URLs, the deploy target over SSH. |
-| Bot protection (Turnstile) | **Gap** | |
+| Bot protection (Turnstile) | **Part** | Server side only, off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are both set. Password sign-up (`/api/auth/register`) and email-code requests (`/api/auth/email-code/request`) need a token that Cloudflare verifies, and fail closed (`web/src/server/bot-protection.ts`). Not done: the widget in the sign-in page, which must send the `cf-turnstile-response` field; the CSP for `challenges.cloudflare.com` in `web/next.config.ts`. Email-code verify is not gated: it needs a code from the inbox. OAuth callbacks are not gated. With both keys set, the current forms are refused until the widget exists. |
 | Production checklist | **Gap** | Scattered across `FINISHING-SETUP.md` and `TROUBLESHOOTING.md`. |
 | Small-server guidance | **Gap** | |
 | Licenses page | **Gap** | |

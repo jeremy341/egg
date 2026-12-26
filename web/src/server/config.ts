@@ -79,6 +79,10 @@ const schema = z
     PASSWORD_ACCOUNTS: bool,
     /** Allow email-code accounts (`em:`); requires the email webhook or instance SMTP settings. */
     EMAIL_CODE_SIGNIN: bool,
+    /** Cloudflare Turnstile site key, public, for the sign-up widget. Set together with the secret key, or neither. */
+    TURNSTILE_SITE_KEY: z.preprocess(blankIsUnset, z.string().trim().min(1).optional()),
+    /** Cloudflare Turnstile secret key, server only. When both keys are set, account creation and email-code requests need a passing token. */
+    TURNSTILE_SECRET_KEY: z.preprocess(blankIsUnset, z.string().trim().min(1).optional()),
     /** Configure an OIDC issuer, client id and secret together; accounts use the `oidc:` prefix. */
     AUTH_OIDC_ISSUER: z.preprocess(blankIsUnset, z.string().trim().url().optional()),
     AUTH_OIDC_CLIENT_ID: z.preprocess(blankIsUnset, z.string().trim().optional()),
@@ -150,6 +154,13 @@ const schema = z
           "LOCAL_MODE cannot be combined with Hack Club credentials. " +
           "Unset HACKCLUB_CLIENT_ID and HACKCLUB_CLIENT_SECRET, or turn LOCAL_MODE off, " +
           "so local sign-in cannot drift into OAuth.",
+      });
+    }
+    if (Boolean(c.TURNSTILE_SITE_KEY) !== Boolean(c.TURNSTILE_SECRET_KEY)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["TURNSTILE_SECRET_KEY"],
+        message: "Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY together, or neither.",
       });
     }
     const oidc = [c.AUTH_OIDC_ISSUER, c.AUTH_OIDC_CLIENT_ID, c.AUTH_OIDC_CLIENT_SECRET].filter(Boolean).length;
