@@ -15,11 +15,13 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { timeAgo } from "@/lib/status";
+import { useServerForm, useServerValue } from "@/components/kept-page-state";
+import { afterConfirm } from "@/components/after-confirm";
 import type { ProjectView } from "@/server/queries";
 
 export function DeployHookCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [active, setActive] = useState(project.hookActive);
+  const [active, setActive] = useServerValue(project.hookActive);
   /** Only set right after creating: the URL cannot be shown again. */
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<"create" | "revoke" | null>(null);
@@ -135,10 +137,12 @@ export function DeployHookCard({ project }: { project: ProjectView }) {
 
 export function NotificationsCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [saved, setSaved] = useState(project.notify);
+  const [saved, setSaved] = useServerValue(project.notify);
   const [url, setUrl] = useState("");
-  const [on, setOn] = useState<"all" | "failures">(project.notify?.on ?? "all");
-  const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
+  const send = useServerForm<{ on: "all" | "failures" }>({ on: project.notify?.on ?? "all" });
+  const on = send.form.on;
+  const setOn = (next: "all" | "failures") => send.setForm({ on: next });
+  const [busy, setBusy] = useState<"save" | "test" | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
 
@@ -154,8 +158,10 @@ export function NotificationsCard({ project }: { project: ProjectView }) {
     try {
       const res = await api<{ notify: NonNullable<ProjectView["notify"]> }>(
         `/api/projects/${project.id}/notify`,
-        { method: "PUT", body: { url, on } }
+        // Replacing only the URL must not undo a Send choice saved since this page was loaded.
+        { method: "PUT", body: { url, ...(!saved || on !== send.base.on ? { on } : {}) } }
       );
+      send.markSaved({ on });
       setSaved(res.notify);
       setUrl("");
       setMsg({ ok: true, text: "Saved. Send a test message to check it." });
@@ -180,18 +186,14 @@ export function NotificationsCard({ project }: { project: ProjectView }) {
     }
   }
 
+  /** Throws on failure, so the confirm dialog can show why. */
   async function remove() {
-    setBusy("remove");
     setMsg(null);
-    try {
-      await api(`/api/projects/${project.id}/notify`, { method: "DELETE" });
+    await api(`/api/projects/${project.id}/notify`, { method: "DELETE" });
+    afterConfirm(() => {
       setSaved(null);
       router.refresh();
-    } catch (err) {
-      setMsg({ ok: false, text: err instanceof Error ? err.message : "Could not remove" });
-    } finally {
-      setBusy(null);
-    }
+    }, "notify-url");
   }
 
   return (
@@ -273,15 +275,19 @@ export function NotificationsCard({ project }: { project: ProjectView }) {
           >
             {busy === "test" ? "Sending…" : "Send test message"}
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void remove()}
-            loading={busy === "remove"}
-            disabled={busy !== null}
-          >
-            {busy === "remove" ? "Removing…" : "Remove"}
-          </Button>
+          <ConfirmDialog
+            trigger={
+              <Button type="button" variant="outline" disabled={busy !== null}>
+                Remove
+              </Button>
+            }
+            tone="destructive"
+            title="Remove this webhook?"
+            description="Deployment messages and alerts stop. The webhook URL is deleted and cannot be shown again, so to turn them back on you need to paste it again."
+            confirmLabel="Remove"
+            pendingLabel="Removing…"
+            onConfirm={remove}
+          />
         </div>
       ) : null}
     </Card>
@@ -291,30 +297,35 @@ export function NotificationsCard({ project }: { project: ProjectView }) {
 /** Publish or unpublish the project's public status page. */
 export function StatusPageCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [url, setUrl] = useState(project.statusUrl);
+  const [url, setUrl] = useServerValue(project.statusUrl);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function toggle() {
+  async function publish() {
     setBusy(true);
     setError(null);
     try {
-      if (url) {
-        await api(`/api/projects/${project.id}/status-page`, { method: "DELETE" });
-        setUrl(null);
-      } else {
-        const res = await api<{ url: string }>(`/api/projects/${project.id}/status-page`, {
-          method: "POST",
-          body: {},
-        });
-        setUrl(res.url);
-      }
+      const res = await api<{ url: string }>(`/api/projects/${project.id}/status-page`, {
+        method: "POST",
+        body: {},
+      });
+      setUrl(res.url);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change the status page");
+      setError(err instanceof Error ? err.message : "Could not publish the status page");
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Throws on failure, so the confirm dialog can show why. */
+  async function unpublish() {
+    setError(null);
+    await api(`/api/projects/${project.id}/status-page`, { method: "DELETE" });
+    afterConfirm(() => {
+      setUrl(null);
+      router.refresh();
+    }, "status-publish");
   }
 
   return (
@@ -337,14 +348,25 @@ export function StatusPageCard({ project }: { project: ProjectView }) {
         </Alert>
       ) : null}
       <div className="mt-4">
-        <Button
-          type="button"
-          variant={url ? "outline" : "default"}
-          onClick={() => void toggle()}
-          loading={busy}
-        >
-          {busy ? (url ? "Unpublishing…" : "Publishing…") : url ? "Unpublish" : "Publish status page"}
-        </Button>
+        {url ? (
+          <ConfirmDialog
+            trigger={
+              <Button type="button" variant="outline">
+                Unpublish
+              </Button>
+            }
+            tone="destructive"
+            title="Unpublish the status page?"
+            description="The page goes offline at once and its URL stops working. Publishing again gives a new URL, so every link to the old one has to be replaced."
+            confirmLabel="Unpublish"
+            pendingLabel="Unpublishing…"
+            onConfirm={unpublish}
+          />
+        ) : (
+          <Button id="status-publish" type="button" onClick={() => void publish()} loading={busy}>
+            {busy ? "Publishing…" : "Publish status page"}
+          </Button>
+        )}
       </div>
     </Card>
   );

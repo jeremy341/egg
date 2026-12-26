@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { afterConfirm } from "@/components/after-confirm";
 import { api } from "@/components/api";
 import { CopyField } from "@/components/copy-field";
 import { Card } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { useServerValue } from "@/components/kept-page-state";
 
 /** Turn analytics on or off and show the line to paste into the site. */
 export function AnalyticsSetup({
@@ -18,30 +21,35 @@ export function AnalyticsSetup({
   initialSnippet: string | null;
 }) {
   const router = useRouter();
-  const [snippet, setSnippet] = useState(initialSnippet);
+  const [snippet, setSnippet] = useServerValue(initialSnippet);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function toggle() {
+  async function turnOn() {
     setBusy(true);
     setError(null);
     try {
-      if (snippet) {
-        await api(`/api/projects/${projectId}/analytics`, { method: "DELETE" });
-        setSnippet(null);
-      } else {
-        const res = await api<{ snippet: string }>(`/api/projects/${projectId}/analytics`, {
-          method: "POST",
-          body: {},
-        });
-        setSnippet(res.snippet);
-      }
+      const res = await api<{ snippet: string }>(`/api/projects/${projectId}/analytics`, {
+        method: "POST",
+        body: {},
+      });
+      setSnippet(res.snippet);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change analytics");
+      setError(err instanceof Error ? err.message : "Could not turn analytics on");
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Throws on failure, so the confirm dialog can show why. */
+  async function turnOff() {
+    setError(null);
+    await api(`/api/projects/${projectId}/analytics`, { method: "DELETE" });
+    afterConfirm(() => {
+      setSnippet(null);
+      router.refresh();
+    }, "analytics-on");
   }
 
   return (
@@ -71,20 +79,25 @@ export function AnalyticsSetup({
         </Alert>
       ) : null}
       <div className="mt-4">
-        <Button
-          type="button"
-          variant={snippet ? "outline" : "default"}
-          onClick={() => void toggle()}
-          loading={busy}
-        >
-          {busy
-            ? snippet
-              ? "Turning off…"
-              : "Turning on…"
-            : snippet
-              ? "Turn off"
-              : "Turn on analytics"}
-        </Button>
+        {snippet ? (
+          <ConfirmDialog
+            trigger={
+              <Button type="button" variant="outline">
+                Turn off
+              </Button>
+            }
+            tone="destructive"
+            title="Turn off analytics?"
+            description="Visits stop being counted. The key in your snippet stops working for good: turning analytics on again gives a new key, so you would have to paste the new snippet into your site and redeploy."
+            confirmLabel="Turn off"
+            pendingLabel="Turning off…"
+            onConfirm={turnOff}
+          />
+        ) : (
+          <Button id="analytics-on" type="button" onClick={() => void turnOn()} loading={busy}>
+            {busy ? "Turning on…" : "Turn on analytics"}
+          </Button>
+        )}
       </div>
     </Card>
   );

@@ -29,8 +29,9 @@ export const registryUpdateInput = z
   .refine((v) => v.username !== undefined || v.password !== undefined, "Nothing to change");
 
 export const imageSourceInput = z.object({
-  imageRef: z.string().trim().min(1).max(255),
-  /** The login to pull with, or null for a public image. */
+  /** Left out to keep the stored image. */
+  imageRef: z.string().trim().min(1).max(255).optional(),
+  /** The login to pull with, or null for a public image. Left out to keep the stored one. */
   registryCredentialId: z.string().min(1).max(64).nullable().optional(),
   pullPolicy: z.enum(["auto", "always", "cached"]).optional(),
 });
@@ -179,10 +180,11 @@ export async function updateImageSource(userId: string, projectId: string, raw: 
   if (!project) throw notFound("Project not found");
   if (project.deploymentMode !== "image") throw new HttpError(400, "Only an image app has an image to update.", "validation");
 
-  const imageRef = checkImageRef(input.imageRef);
+  const imageRef = checkImageRef(input.imageRef ?? project.imageRef ?? "");
   const parsed = parseImageRef(imageRef);
   if (!parsed.ok) throw new HttpError(400, parsed.reason, "validation");
-  const credentialId = input.registryCredentialId ? await imageLoginFor(userId, input.registryCredentialId, imageRef) : null;
+  const login = input.registryCredentialId !== undefined ? input.registryCredentialId : project.registryCredentialId;
+  const credentialId = login ? await imageLoginFor(userId, login, imageRef) : null;
 
   await db
     .update(schema.projects)

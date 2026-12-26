@@ -25,7 +25,8 @@ export type PreviewState =
   | { status: "error"; message: string }
   | { status: "ready"; data: FileContent };
 
-export type EditState = { path: string; draft: string; original: string };
+/** `draft` and `original` hold LF line endings; `crlf` says the file itself uses CRLF. */
+export type EditState = { path: string; draft: string; original: string; crlf?: boolean };
 
 type Props = {
   entry: FileEntry | null;

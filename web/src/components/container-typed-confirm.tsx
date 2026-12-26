@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -43,16 +43,8 @@ export function TypedConfirmDialog({
   const [typed, setTyped] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mounted = useRef(true);
   const fieldId = useId();
   const matches = typed === expected;
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   function handleOpenChange(next: boolean) {
     if (!next && pending) return;
@@ -67,15 +59,14 @@ export function TypedConfirmDialog({
     if (!matches || pending) return;
     setPending(true);
     setError(null);
+    // Recorded even while the page is hidden: a kept page is shown again, not rebuilt.
     try {
       await onConfirm();
-      if (mounted.current) setOpen(false);
+      setOpen(false);
     } catch (e) {
-      if (mounted.current) {
-        setError(e instanceof Error && e.message ? e.message : "Something went wrong. Try again.");
-      }
+      setError(e instanceof Error && e.message ? e.message : "Something went wrong. Try again.");
     } finally {
-      if (mounted.current) setPending(false);
+      setPending(false);
     }
   }
 

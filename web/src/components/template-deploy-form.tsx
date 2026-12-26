@@ -41,12 +41,15 @@ export function TemplateDeployForm({
   projects,
   busy,
   onBusyChange,
+  onDeployed,
 }: {
   template: TemplateCard;
   servers: TemplateServer[];
   projects: ExistingProject[];
   busy: boolean;
   onBusyChange: (busy: boolean) => void;
+  /** The deploy started and the page is about to move to it. */
+  onDeployed?: () => void;
 }) {
   const router = useRouter();
   const [serverId, setServerId] = useState(servers[0]?.id ?? "");
@@ -120,6 +123,7 @@ export function TemplateDeployForm({
         body: {},
       });
       // Stays busy until the deployment page replaces this one.
+      onDeployed?.();
       router.push(`/projects/${project.slug}/deployments/${deployment.id}`);
     } catch (e) {
       const message = e instanceof Error ? e.message : "Something went wrong.";

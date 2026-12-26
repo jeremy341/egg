@@ -237,6 +237,28 @@ describe("operations", () => {
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("abc");
   });
 
+  it("holds only a few downloads at once, until each one has been sent", async () => {
+    // Bigger than one piece of the body, so an unread response is still holding its file.
+    const data = Buffer.alloc(200 * 1024, 1);
+    reply = () => ({ code: 0, stdout: `${data.length}\n${data.toString("base64")}` });
+    const fetchIt = () => download(get("download", { path: "shared/big.bin" }), ctxFor(projectId));
+
+    const first = await fetchIt();
+    const second = await fetchIt();
+    const third = await fetchIt();
+    expect([first.status, second.status, third.status]).toEqual([200, 200, 429]);
+    expect((await third.json()).error.code).toBe("download_busy");
+
+    expect((await first.arrayBuffer()).byteLength).toBe(data.length);
+    const fourth = await fetchIt();
+    expect(fourth.status).toBe(200);
+    await Promise.all([second.body!.cancel(), fourth.body!.cancel()]);
+
+    // A download that fails on the container gives its slot back too.
+    reply = () => ({ code: 30 });
+    for (let i = 0; i < 3; i++) expect((await fetchIt()).status).toBe(404);
+  });
+
   it("keeps a backslash in a file name from escaping the quoted file name in the header", async () => {
     reply = () => ({ code: 0, stdout: `1
 ${Buffer.from("a").toString("base64")}` });

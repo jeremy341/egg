@@ -16,6 +16,8 @@ import {
   breadcrumbs,
   dialogRequest,
   fileHref,
+  forEditor,
+  forFile,
   formatBytes,
   isFolderLike,
   pageHref,
@@ -268,7 +270,8 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
     if (changesOff) return;
     if (previewState.status !== "ready" || previewState.data.content === null || !selectedPath) return;
     setSaveError(null);
-    setEdit({ path: selectedPath, draft: previewState.data.content, original: previewState.data.content });
+    const { text, crlf } = forEditor(previewState.data.content);
+    setEdit({ path: selectedPath, draft: text, original: text, crlf });
   }
 
   function leaveEdit() {
@@ -279,11 +282,11 @@ export function FileManager({ projectId, slug, projectName, initialPath, fileWri
 
   async function save() {
     if (!edit || saving) return;
-    const { path: savedPath, draft } = edit;
+    const { path: savedPath, draft, crlf = false } = edit;
     setSaving(true);
     setSaveError(null);
     try {
-      await fileSaveText(base, savedPath, draft);
+      await fileSaveText(base, savedPath, forFile(draft, crlf));
       toast.success("Saved");
       // Another file may be in the editor by now; its draft stays.
       const now = editRef.current;

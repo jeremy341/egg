@@ -15,6 +15,7 @@ import {
 } from "@/components/appearance";
 import { CustomThemesSection } from "@/components/custom-themes";
 import { DisplaySettings } from "@/components/display-settings";
+import { useServerForm } from "@/components/kept-page-state";
 import { Segmented } from "@/components/segmented";
 import { Card } from "@/components/settings-ui";
 import { CharacterAvatar } from "@/components/ui/character-avatar";
@@ -163,15 +164,19 @@ export function SettingsForm({
   const router = useRouter();
   const { setTheme } = useTheme();
   const [, startTransition] = useTransition();
-  const [prefs, setPrefs] = useState<Preferences>(initial);
+  // This page is kept while hidden, so choices follow newer props and each save sends only what changed.
+  const stored = useServerForm<Preferences>(initial);
+  const { form: prefs, setForm: setPrefs } = stored;
   const [themes, setThemes] = useState<readonly CustomThemeView[]>(customThemes);
   // The page needs the colours of every theme that could be picked, to apply it and to write the cookie.
   useEffect(() => rememberCustomThemes(themes), [themes]);
   const lightList: PresetDef[] = [...LIGHT_PRESETS, ...themes.filter((t) => t.scheme === "light").map(customDef)];
   const darkList: PresetDef[] = [...DARK_PRESETS, ...themes.filter((t) => t.scheme === "dark").map(customDef)];
   const [message, setMessage] = useState<Message | null>(null);
-  const [nameDraft, setNameDraft] = useState(initial.displayName ?? "");
-  const [branchDraft, setBranchDraft] = useState(initial.defaultBranch ?? "");
+  const drafts = useServerForm({ name: initial.displayName ?? "", branch: initial.defaultBranch ?? "" });
+  const { name: nameDraft, branch: branchDraft } = drafts.form;
+  const setNameDraft = (name: string) => drafts.setForm((d) => ({ ...d, name }));
+  const setBranchDraft = (branch: string) => drafts.setForm((d) => ({ ...d, branch }));
   const [nameError, setNameError] = useState<string | null>(null);
   const [branchError, setBranchError] = useState<string | null>(null);
   const saving = useRef(0);
@@ -181,7 +186,13 @@ export function SettingsForm({
   /** Save one or more fields. The look is applied before the answer comes back. */
   async function change(group: Group, patch: Partial<Preferences>, opts: { refresh?: boolean } = {}) {
     const before = prefs;
-    setPrefs((p) => ({ ...p, ...patch }));
+    /** The analytics switches are merged one by one, here as on the server, so a patch names only one. */
+    const merge = (p: Preferences): Preferences => ({
+      ...p,
+      ...patch,
+      analyticsDefaults: { ...p.analyticsDefaults, ...patch.analyticsDefaults },
+    });
+    setPrefs(merge);
     const look: Partial<Appearance> = {};
     for (const key of APPEARANCE_KEYS) if (patch[key] !== undefined) Object.assign(look, { [key]: patch[key] });
     if (Object.keys(look).length > 0) {
@@ -195,6 +206,7 @@ export function SettingsForm({
       const saved = await savePreferences(patch);
       if (ticket === saving.current) {
         setPrefs((p) => ({ ...p, ...saved }));
+        stored.markSaved(saved);
         const at = new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
         setMessage({ group, tone: "saved", text: `Saved at ${at}` });
       }
@@ -239,7 +251,8 @@ export function SettingsForm({
     setNameError(null);
     if (next === (prefs.displayName ?? "")) return;
     const ok = await change("profile", { displayName: next === "" ? null : next }, { refresh: true });
-    if (!ok) setNameError("That name was not accepted.");
+    if (ok) drafts.markSaved({ name: nameDraft });
+    else setNameError("That name was not accepted.");
   }
 
   async function commitBranch() {
@@ -251,7 +264,8 @@ export function SettingsForm({
     setBranchError(null);
     if (next === (prefs.defaultBranch ?? "")) return;
     const ok = await change("deploys", { defaultBranch: next === "" ? null : next });
-    if (!ok) setBranchError("That branch name was not accepted.");
+    if (ok) drafts.markSaved({ branch: branchDraft });
+    else setBranchError("That branch name was not accepted.");
   }
 
   /** After a custom theme is saved, changed or deleted: take the choice the account now holds and show it. */
@@ -264,6 +278,7 @@ export function SettingsForm({
         preset: preferences.preset,
       };
       setPrefs((p) => ({ ...p, ...choice }));
+      stored.markSaved(choice);
       const appearance = storeAppearance(choice);
       applyAppearance(appearance);
       setTheme(themeMode(appearance, currentCustomThemes()));
@@ -585,7 +600,7 @@ export function SettingsForm({
                     className="mt-1"
                     checked={prefs.analyticsDefaults[key] === true}
                     onChange={(e) =>
-                      void change("analytics", { analyticsDefaults: { ...prefs.analyticsDefaults, [key]: e.target.checked } })
+                      void change("analytics", { analyticsDefaults: { [key]: e.target.checked } })
                     }
                   />
                   <span className="min-w-0">

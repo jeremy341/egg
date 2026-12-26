@@ -7,6 +7,7 @@ import { Card, Label } from "@/components/settings-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
+import { changedFields, useServerForm } from "@/components/kept-page-state";
 import { parseImageRef } from "@/server/deploy/image-ref";
 
 type Login = { id: string; host: string; username: string };
@@ -17,9 +18,16 @@ export function ImageSourceCard({ project }: {
   project: { id: string; imageRef: string | null; pullPolicy: PullPolicy; registryCredentialId: string | null };
 }) {
   const router = useRouter();
-  const [image, setImage] = useState(project.imageRef ?? "");
-  const [loginId, setLoginId] = useState(project.registryCredentialId ?? "");
-  const [pullPolicy, setPullPolicy] = useState<PullPolicy>(project.pullPolicy);
+  // This card is kept while its page is hidden, so it follows newer props and saves only what changed.
+  const { form, base, setForm, markSaved } = useServerForm({
+    image: project.imageRef ?? "",
+    loginId: project.registryCredentialId ?? "",
+    pullPolicy: project.pullPolicy,
+  });
+  const { image, loginId, pullPolicy } = form;
+  const setImage = (next: string) => setForm((f) => ({ ...f, image: next }));
+  const setLoginId = (next: string) => setForm((f) => ({ ...f, loginId: next }));
+  const setPullPolicy = (next: PullPolicy) => setForm((f) => ({ ...f, pullPolicy: next }));
   const [logins, setLogins] = useState<Login[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -33,16 +41,23 @@ export function ImageSourceCard({ project }: {
   const parsed = image.trim() ? parseImageRef(image) : null;
   const host = parsed?.ok ? parsed.ref.host : null;
   const usable = logins.filter((l) => l.host === host || l.id === loginId);
-  const changed = image.trim() !== (project.imageRef ?? "") || loginId !== (project.registryCredentialId ?? "") || pullPolicy !== project.pullPolicy;
+  const changes = changedFields({ ...base, image: base.image.trim() }, { ...form, image: image.trim() });
+  const changed = Object.keys(changes).length > 0;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setMsg(null);
     try {
+      // A login is checked against the image's host, so the two are always sent together.
+      const source = changes.image !== undefined || changes.loginId !== undefined;
       await api(`/api/projects/${project.id}/image`, {
-        body: { imageRef: image.trim(), registryCredentialId: loginId || null, pullPolicy },
+        body: {
+          ...(source ? { imageRef: image.trim(), registryCredentialId: loginId || null } : {}),
+          ...(changes.pullPolicy !== undefined ? { pullPolicy } : {}),
+        },
       });
+      markSaved(form);
       setMsg({ ok: true, text: "Saved. Deploy to run this image." });
       router.refresh();
     } catch (err) {

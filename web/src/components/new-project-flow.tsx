@@ -24,6 +24,7 @@ import { AdvancedSection } from "@/components/ui/advanced-section";
 import { BuildLocationChoice } from "@/components/build-location-choice";
 import { ProjectConflicts } from "@/components/project-conflicts";
 import { HostingOptions, RUNTIME_OPTIONS, StartCommandHelp, runtimeHint, runtimeLabel, workloadForRuntime, type DeploymentMode, type TargetCapabilities, type WorkloadKind } from "@/components/hosting-options";
+import { useResetAfterLeaving } from "@/components/kept-page-state";
 import { NewImageApp } from "@/components/new-image-app";
 import { ProviderConnections } from "@/components/provider-connections";
 import { SOURCE_PROVIDERS, providerLabel, repositoryUrl, type SourceProvider } from "@/components/repository-source";
@@ -229,10 +230,13 @@ export function Configure({
   source,
   servers,
   onBack,
+  onDone,
 }: {
   source: Source;
   servers: Server[];
   onBack: () => void;
+  /** The project is made and the page is about to move on. */
+  onDone?: () => void;
 }) {
   const router = useRouter();
   const repoName = (source.repoFullName ?? source.repoUrl).split("/").pop()?.replace(/\.git$/, "") ?? "project";
@@ -477,12 +481,14 @@ export function Configure({
         }
       }
       if (importInstead) {
+        onDone?.();
         router.push(`/container/${serverId}/import?project=${encodeURIComponent(project.slug)}`);
         return;
       }
       if (buildsOnGithub) {
         // A GitHub Actions build waits for a release that only the workflow can send, and the workflow is not
         // there yet. Go to the guided setup instead of starting a deployment that would wait for nothing.
+        onDone?.();
         router.push(`/projects/${project.slug}/settings#builds-heading`);
         return;
       }
@@ -490,6 +496,7 @@ export function Configure({
         `/api/projects/${project.id}/deploy`,
         { body: {} }
       );
+      onDone?.();
       router.push(`/projects/${project.slug}/deployments/${dep.deployment.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
@@ -997,6 +1004,17 @@ export function NewProjectFlow({
   const [urlError, setUrlError] = useState<string | null>(null);
   const [returned, setReturned] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  /** Counts finished projects, so the next visit starts with empty forms. */
+  const [visit, setVisit] = useState(0);
+  // This page is kept after a project is made: coming back must offer a new one, not the last one.
+  const leaving = useResetAfterLeaving(() => {
+    setSource(null);
+    setImageApp(startWithImage);
+    setUrl("");
+    setQuery("");
+    setReturned(false);
+    setVisit((n) => n + 1);
+  });
 
   // Coming back from the configure step: focus the title, not the void.
   useEffect(() => {
@@ -1006,7 +1024,9 @@ export function NewProjectFlow({
   if (imageApp) {
     return (
       <NewImageApp
+        key={visit}
         servers={servers}
+        onDone={leaving}
         onBack={() => {
           setReturned(true);
           setImageApp(false);
@@ -1018,8 +1038,10 @@ export function NewProjectFlow({
   if (source) {
     return (
       <Configure
+        key={visit}
         source={source}
         servers={servers}
+        onDone={leaving}
         onBack={() => {
           setReturned(true);
           setSource(null);
