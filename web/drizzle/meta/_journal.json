@@ -635,19 +635,26 @@
     {
       "idx": 90,
       "version": "6",
+      "when": 1797002600000,
+      "tag": "0102_build_secrets_email_prefs_org_registry",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "6",
       "when": 1797002800000,
       "tag": "0103_project_release_command",
       "breakpoints": true
     },
     {
-      "idx": 91,
+      "idx": 92,
       "version": "6",
       "when": 1797003000000,
       "tag": "0105_database_offsite_copies",
       "breakpoints": true
     },
     {
-      "idx": 92,
+      "idx": 93,
       "version": "6",
       "when": 1797003100000,
       "tag": "0106_project_score_file",

@@ -57,6 +57,7 @@ import { buildCpuRange, reportedCpus, reportedMemoryMb } from "@/lib/build-memor
 import { providerClientForUser, publicProviderClient } from "@/server/providers/connections";
 import { buildProviderSource } from "@/server/providers/source";
 import { registryAuthKey, registryCredentialsForDeploy, registryDockerConfigJson } from "@/server/registry-credentials";
+import { buildSecretEnv, buildSecretsForDeploy, receivesBuildSecrets } from "@/server/build-secrets";
 import { registryLoginFor } from "@/server/registry";
 import { linkedDatabaseEnv } from "@/server/databases";
 import { resourceLimitsFor } from "@/server/project-limits";
@@ -823,8 +824,14 @@ export async function runDeployJob(
     // app's runtime env file, and their values are masked in the log like
     // every other secret.
     const buildArgs = project.deploymentMode === "dockerfile" ? await buildArgsForDeployment(project) : {};
-    const buildEnv = { ...env, ...buildArgs };
-    log.setSecrets([...Object.values(env), ...Object.values(buildArgs), token ?? ""]);
+    // Build secrets go to production builds only, as BuildKit `--secret`s: a preview build, which may come
+    // from an untrusted pull request, never receives them. Like build args they stay out of the runtime env.
+    const buildSecrets = receivesBuildSecrets(project.deploymentMode, dep.env)
+      ? await buildSecretsForDeploy(project.id)
+      : [];
+    const buildSecretValues = buildSecretEnv(buildSecrets);
+    const buildEnv = { ...env, ...buildArgs, ...buildSecretValues };
+    log.setSecrets([...Object.values(env), ...Object.values(buildArgs), ...Object.values(buildSecretValues), token ?? ""]);
 
     // ---- source (on this machine). Egg only clones and packs the source here; the install and build
     // run later on the Nest container, under a memory and CPU cap. No project is built on Egg's machine.
@@ -978,7 +985,7 @@ export async function runDeployJob(
     // The registry config embeds the pull secrets; mask them like every other
     // secret in case anything ever echoes the prepare script or pull output.
     if (registryAuth.length > 0) {
-      log.setSecrets([...Object.values(env), ...Object.values(buildArgs), token ?? "", registryDockerConfigJson(registryAuth)]);
+      log.setSecrets([...Object.values(env), ...Object.values(buildArgs), ...Object.values(buildSecretValues), token ?? "", registryDockerConfigJson(registryAuth)]);
     }
     // The aux services of the resolved Compose form, and the main service's named volumes, are
     // read from the resolved output after the unpack; they steer activation below.
@@ -1044,6 +1051,13 @@ export async function runDeployJob(
     if (dockerMode) {
       const dockerThere = await session.exec("command -v docker >/dev/null 2>&1");
       if (dockerThere.code !== 0) throw new DeployError("Docker is not available on this container, so this project cannot deploy in a container mode. Switch it to native.");
+      // A build secret needs BuildKit; refuse here, before anything is uploaded or created on the container.
+      if (buildSecrets.length > 0) {
+        const buildx = await session.exec("docker buildx version >/dev/null 2>&1");
+        if (buildx.code !== 0) {
+          throw new DeployError("This project has build secrets, but Docker on this container cannot build with them: it needs the buildx plugin (Docker 23 or newer, or the docker-buildx-plugin package). Install it, or remove the build secrets, then deploy again. Nothing was changed on your container.");
+        }
+      }
     }
     const preflight = deps.preflight ? deps.preflight(session) : sessionPreflight(session);
     // Look at the container before anything is uploaded or created: one fix line, nothing changed.
@@ -1085,6 +1099,7 @@ export async function runDeployJob(
                 // An empty value is not exported by the build env file, so it
                 // must not set the flag either: the Dockerfile default stands.
                 buildArgNames: Object.keys(buildArgs).filter((k) => buildArgs[k] !== ""),
+                buildSecretNames: buildSecrets.map((s) => s.name),
               }),
             ],
           }

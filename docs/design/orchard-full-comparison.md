@@ -85,7 +85,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Pull variables to a local file | **Have** | `egg env pull`. |
 | Reference a database or another app's connection details | **Part** | A one-click database linked to an app hands it `DATABASE_URL` or `REDIS_URL` at each production deploy, and container apps join its network. Another app on the same server is referenced with `${project:<id>}` in an env value, which becomes that app's `127.0.0.1:<port>` at production deploy. Only a native app can use it, because a container cannot reach the server's loopback, and such a deploy fails with the reason. Previews get an empty value. The owner must be able to view the other app, and a deploy fails if it is stopped, on another server, or has no live release. Nothing is set automatically per link: the owner writes the reference. [databases.ts](../../web/src/server/databases.ts), [project-references.ts](../../web/src/server/project-references.ts) |
 | Extra environments beyond production | **Part** | Production and preview only. No staging environment. |
-| Build-only secrets | **Part** | Build credentials and sealed build args exist (`build_credentials`); separate build-only secrets are not confirmed. |
+| Build-only secrets | **Have** | `project_build_secrets`: write-only, sealed, names only in the API. A production Dockerfile build gets them as BuildKit `--secret` (`env=` source, never a build arg or a runtime variable); preview builds get none. Refused clearly when the container has no buildx. Not `build_credentials`, which are upload tokens, and not build args, which go through `--build-arg` and so can stay in image history. [build-secrets.ts](../../web/src/server/build-secrets.ts), [api-v1-build-secrets.ts](../../web/src/server/api-v1-build-secrets.ts) |
 | Cron and on-demand multi-step jobs | **Have** | `scheduled_jobs`, `scheduled_job_runs`; systemd timers, ordered steps, IANA time zones, run now, pause. |
 | Generated HTTPS URL, custom domains, DNS check | **Part** | Records domains and checks DNS and the app. Certificates come from Nest or the host's own proxy. Egg does not issue them. |
 | Domain ownership proof | **Have** | TXT `domain-verification=` or CNAME check (`server/domains.ts`). |
@@ -121,7 +121,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Kubernetes events | **N/A** | |
 | Alert rules on metrics | **Have** | `alert_rules`, `alert_events`; down, memory, CPU, disk, deploy results. |
 | Notifications: Slack, Discord, email, signed webhook | **Have** | `notification_destinations` kinds `discord`, `slack`, `webhook`, `email`; rules; delivery history and replay. |
-| Personal notification settings | **Part** | Per-project routes; no per-person inbox. |
+| Personal notification settings | **Part** | Per-project routes, and a person can choose alert and deployment events by email for the projects they own (`user_event_emails`, off by default, sent to a verified address through the mail transport; `notification-emails.ts`, API `get_notification_email_prefs` and `set_notification_email_prefs`, CLI `notify email`). Sign-in, invitation and security mail cannot be switched off. No per-person inbox, and no email choice for other kinds. |
 | Public status pages | **Have** | Per-project, plus collections (`status_page_collections`). |
 | Uptime monitoring | **Have** | `status_probes`. |
 | Configuration security findings | **Have** | `config_security_findings`. |
@@ -147,7 +147,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. It is one provider per instance, not per organization, and SAML is not built. Per-organization SSO and SAML remain gaps. See `docs/selfhost/INDEPENDENCE.md`. |
 | Require SSO, domain verification, group mapping | **Gap** | |
 | SCIM | **Gap** | |
-| Registry credentials shared across projects | **Part** | `registry_credentials` and `project_registry_credentials`. |
+| Registry credentials shared across projects | **Have** | Organization logins: `org_registry_credentials`, one per registry host, sealed, written and removed by owners and admins only, never returned. A project of the organization pulls with them (Compose images and Dockerfile base-image logins); its own login for the same host wins, and a project moved out of the organization stops using them at its next deploy. API `list_org_registry_credentials`, `set_org_registry_credential`, `delete_org_registry_credential`; CLI `orgs shared-registry`. Account logins (`registry_credentials`) and project logins (`project_registry_credentials`) are unchanged. [registry-credentials.ts](../../web/src/server/registry-credentials.ts) |
 
 ## 6. AI and agents
 

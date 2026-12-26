@@ -1638,6 +1638,46 @@ export class Egg {
     return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
   }
 
+  /** Names and timestamps of a Dockerfile project's build-only secrets. Values are never returned. Needs `env:read`. */
+  listBuildSecrets(projectId: string): Promise<{ names: Array<{ name: string; createdAt: string; updatedAt: string }> }> {
+    return this.request("GET", `/projects/${seg(projectId)}/build-secrets`);
+  }
+
+  /** Store a write-only build secret, passed to production Dockerfile builds as BuildKit `--secret`. Needs `env:write`. */
+  setBuildSecret(projectId: string, name: string, input: { value: string }): Promise<{ saved: { name: string; createdAt: string; updatedAt: string } }> {
+    return this.request("PUT", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`, {}, input);
+  }
+
+  /** The token owner's email choices for alerts and deployments, for projects they own. Needs `notifications:read`. */
+  getNotificationEmailPrefs(): Promise<{ alerts: boolean; deployments: boolean }> {
+    return this.request("GET", "/me/notification-emails");
+  }
+
+  /** Turn email for alerts and/or deployments on or off for oneself. Needs `notifications:write`. */
+  setNotificationEmailPrefs(input: { alerts?: boolean; deployments?: boolean }): Promise<{ alerts: boolean; deployments: boolean }> {
+    return this.request("PUT", "/me/notification-emails", {}, input);
+  }
+
+  /** The organization's shared registry logins: registry, username and timestamps, never the secret. Owners and admins, account-wide token, needs `orgs:manage`. */
+  listOrgRegistryCredentials(orgId: string): Promise<{ logins: Array<{ registry: string; username: string; createdAt: string; updatedAt: string }> }> {
+    return this.request("GET", `/organizations/${seg(orgId)}/registry-credentials`);
+  }
+
+  /** Store the organization's write-only login for one registry host. Needs `orgs:manage`, owners and admins. */
+  setOrgRegistryCredential(orgId: string, registry: string, input: { username: string; secret: string }): Promise<{ saved: { registry: string; username: string; createdAt: string; updatedAt: string } }> {
+    return this.request("PUT", `/organizations/${seg(orgId)}/registry-credentials/${seg(registry)}`, {}, input);
+  }
+
+  /** Remove the organization's login for one registry host. Needs `orgs:manage`, owners and admins. */
+  deleteOrgRegistryCredential(orgId: string, registry: string): Promise<{ deleted: boolean; registry: string }> {
+    return this.request("DELETE", `/organizations/${seg(orgId)}/registry-credentials/${seg(registry)}`);
+  }
+
+  /** Remove one build-only secret. Needs `env:write`. */
+    deleteBuildSecret(projectId: string, name: string): Promise<{ deleted: boolean; name: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`);
+  }
+
   /** Your one-click databases, optionally only those linked to one app. Needs `projects:read`. */
   listDatabases(query: { projectId?: string } = {}): Promise<{ databases: Database[] }> {
     return this.request("GET", "/databases", query);

@@ -814,6 +814,28 @@ export const buildCredentials = sqliteTable(
   ]
 );
 
+/**
+ * Secrets only a Dockerfile build can read: passed to `docker build` as BuildKit `--secret`, so they
+ * never become build args, image layers or runtime environment. Only production deploys receive them;
+ * a preview build, which may come from an untrusted pull request, gets none. Values are sealed and
+ * never returned; the API lists names only. At most 20 per project.
+ */
+export const projectBuildSecrets = sqliteTable(
+  "project_build_secrets",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** The secret's id in the Dockerfile (`RUN --mount=type=secret,id=NAME`). */
+    name: text("name").notNull(),
+    valueEnc: text("value_enc").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("project_build_secrets_project_name_idx").on(t.projectId, t.name)]
+);
+
 export const deploymentLogs = sqliteTable(
   "deployment_logs",
   {
@@ -1491,6 +1513,24 @@ export const notificationDeliveries = sqliteTable(
   ]
 );
 
+/**
+ * A person's choice to get one event kind by email at their own verified address, for the projects they
+ * own. No row means off, which is how every account starts, so nothing changes until someone opts in.
+ * Sign-in, invitation and security mail never read this table and cannot be switched off.
+ */
+export const userEventEmails = sqliteTable(
+  "user_event_emails",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    event: text("event", { enum: NOTIFICATION_EVENTS }).notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.event] })]
+);
+
 // --- outbound webhooks (webhooks-anchor) ---
 
 export const WEBHOOK_EVENTS = [
@@ -2019,6 +2059,29 @@ export const projectRegistryCredentials = sqliteTable(
 );
 
 export type ProjectRegistryCredentialRow = typeof projectRegistryCredentials.$inferSelect;
+
+/**
+ * A registry login shared by every project of one organization. Its secret is sealed like the project
+ * and user logins, and no endpoint returns it. Only owners and admins of the organization manage it.
+ * A project uses it only while the project is in that organization, and a login of its own for the
+ * same registry wins (see registryCredentialsForDeploy).
+ */
+export const orgRegistryCredentials = sqliteTable(
+  "org_registry_credentials",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    /** The registry host, lowercased, with optional port, as for project logins. */
+    registry: text("registry").notNull(),
+    username: text("username").notNull(),
+    secretEnc: text("secret_enc").notNull(),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("org_registry_credentials_org_registry_idx").on(t.orgId, t.registry)]
+);
 
 export const CONFIG_FINDING_KINDS = ["plaintext_secret", "public_exposure", "cache_privacy", "mutable_image_tag"] as const;
 export type ConfigFindingKind = (typeof CONFIG_FINDING_KINDS)[number];
