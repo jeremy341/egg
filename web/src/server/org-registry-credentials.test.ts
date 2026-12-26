@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
-import { createApiToken, type Scope } from "@/server/api-tokens";
+import { createApiToken, SCOPE_LABEL, type Scope } from "@/server/api-tokens";
 import { open } from "@/server/crypto";
 import { schema } from "@/server/db";
 import { upsertUser } from "@/server/auth/session";
@@ -185,5 +185,12 @@ describe("organization registry logins: which project uses them", () => {
     const out = await previewProjectMove(owner.id, projectId, null);
     await confirmProjectMove(owner.id, projectId, null, out.digest);
     expect(await registryCredentialsForDeploy(projectId)).toEqual([{ registry: "ghcr.io", username: "own-bot", secret: OWN_SECRET }]);
+  });
+});
+
+describe("what granting orgs:manage says", () => {
+  it("names the shared registry logins, not only member budgets", () => {
+    expect(SCOPE_LABEL["orgs:manage"]).toMatch(/budgets/);
+    expect(SCOPE_LABEL["orgs:manage"]).toMatch(/registry logins/);
   });
 });
