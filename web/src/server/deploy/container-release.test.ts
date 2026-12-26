@@ -57,7 +57,7 @@ describe.skipIf(!linuxTestHostAvailable())("switching a container release", { ti
     const create = dockerCreateCommand({
       container: "egg-game",
       image: "egg-game:11111111",
-      envFile: "/tmp/none.env",
+      env: {},
       hostPort: null,
       containerPort: null,
     });

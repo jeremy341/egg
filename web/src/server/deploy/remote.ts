@@ -1,6 +1,7 @@
 import { shellQuote } from "@/server/ssh/connection";
 import { removeManagedDownloadCache } from "@/server/deploy/download-cache";
 import { APP_OOM_SCORE_ADJUST } from "@/server/deploy/container-build";
+import { ENV_KEY } from "@/server/deploy/runtime";
 import {
   FOLDER_MARKER,
   RELEASE_ID,
@@ -635,11 +636,35 @@ export function dockerUnitFile(args: { slug: string; description: string; contai
   );
 }
 
+/** A multiline value is handed to the Docker CLI in its environment, where these names would change the CLI or bash. */
+const HOST_SENSITIVE_ENV = /^(?:DOCKER_.*|LD_.*|PATH|HOME|UID|EUID|PPID|BASHOPTS|SHELLOPTS|BASH_VERSINFO)$/;
+
+/**
+ * How each variable reaches the container unchanged. `docker create --env-file` takes a line literally
+ * (quotes, backslashes, `$`, `#` and spaces included) but cannot hold a line break, so a multiline value
+ * is set for the CLI only and named with `-e`. Throws when a value cannot be passed at all.
+ */
+export function dockerEnv(env: Record<string, string>) {
+  const lines: string[] = [];
+  const inherited: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (!ENV_KEY.test(key)) throw new Error(`Invalid environment variable name: ${key}`);
+    if (value === "") continue;
+    if (value.includes("\0")) throw new Error(`The environment variable ${key} contains a NUL character.`);
+    if (!/[\r\n]/.test(value)) lines.push(`${key}=${value}`);
+    else if (HOST_SENSITIVE_ENV.test(key)) {
+      throw new Error(`The environment variable ${key} has more than one line, which Egg cannot pass to a Docker container under that name.`);
+    } else inherited.push([key, value]);
+  }
+  return { lines, inherited };
+}
+
 /** A fully quoted `docker create` command for one release. The image is built from this release's source. */
 export function dockerCreateCommand(a: {
   container: string;
   image: string;
-  envFile: string;
+  /** The release's variables, with their exact values. */
+  env: Record<string, string>;
   hostPort: number | null;
   containerPort: number | null;
   portMappings?: Array<{ hostPort: number; containerPort: number; protocol: "TCP" | "UDP" }>;
@@ -667,6 +692,7 @@ export function dockerCreateCommand(a: {
     }
   }
   const primaryContainerPort = portMappings[0]?.containerPort ?? a.containerPort;
+  const { lines, inherited } = dockerEnv(a.env);
   const limits = [
     ...(Number.isFinite(a.memoryMb) && Number(a.memoryMb) > 0 ? [`--memory=${Math.floor(Number(a.memoryMb))}m`] : []),
     ...(Number.isFinite(a.cpus) && Number(a.cpus) > 0 ? [`--cpus=${Math.max(0.1, Number(Number(a.cpus).toFixed(2)))}`] : []),
@@ -683,7 +709,7 @@ export function dockerCreateCommand(a: {
       `127.0.0.1:${mapping.hostPort}:${mapping.containerPort}${mapping.protocol === "UDP" ? "/udp" : ""}`,
     ]),
     ...(primaryContainerPort != null ? ["-e", `PORT=${primaryContainerPort}`, "-e", "HOST=0.0.0.0"] : []),
-    "--env-file", a.envFile,
+    ...inherited.flatMap(([key]) => ["-e", key]),
     ...(a.volumes ?? []).flatMap((v) => ["-v", v]),
     ...(a.network ? ["--network", a.network] : []),
     "--name", a.container,
@@ -691,7 +717,11 @@ export function dockerCreateCommand(a: {
     a.image,
     ...(a.shellCommand === undefined ? [] : ["-lc", a.shellCommand]),
   ];
-  return args.map(shellQuote).join(" ");
+  // bash's own printf and assignments: no value appears in a process's arguments or in a new file.
+  const assignments = inherited.map(([key, value]) => `${key}=${shellQuote(value)} `).join("");
+  const envFile = lines.length > 0 ? ` --env-file <(printf '%s\\n' ${lines.map(shellQuote).join(" ")})` : "";
+  const [docker, create, ...rest] = args.map(shellQuote);
+  return `${assignments}${docker} ${create}${envFile} ${rest.join(" ")}`;
 }
 
 /** Update the runtime limits of a running container without recreating it. */

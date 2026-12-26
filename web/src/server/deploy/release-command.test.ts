@@ -51,7 +51,7 @@ describe("release command scripts", () => {
     const script = dockerReleaseCommandScript({
       container: "egg-shop-release",
       image: "egg-shop:abc",
-      envFile: "/home/nest/.egg/shop/env/abc.env",
+      env: { TOKEN: "abc" },
       command: "./migrate.sh",
       volumes: ["egg-shop_data:/data"],
       networks: ["egg-shop_default", "eggdb-main-x_default"],
@@ -60,7 +60,7 @@ describe("release command scripts", () => {
       pidsLimit: 512,
     });
     expect(script).toContain(`'--entrypoint' 'sh' 'egg-shop:abc' '-lc' './migrate.sh'`);
-    expect(script).toContain(`'--env-file' '/home/nest/.egg/shop/env/abc.env'`);
+    expect(script).toContain(`--env-file <(printf '%s\\n' 'TOKEN=abc')`);
     expect(script).toContain(`'-v' 'egg-shop_data:/data'`);
     expect(script).toContain(`'--memory=256m'`);
     expect(script).toContain(`docker network connect 'eggdb-main-x_default' 'egg-shop-release'`);
