@@ -3548,7 +3548,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       </P>
       <H3 id="notifications-replay" />
       <P>
-        The API can replay recent failed deployment and alert deliveries to an enabled destination with{" "}
+        The API can replay failed deployment and alert deliveries, oldest first, to an enabled destination with{" "}
         <C>POST /api/v1/notification-destinations/&#123;destinationId&#125;/replay</C>. Each message title starts
         with <C>Replay:</C>. The response reports <C>replayed</C>, <C>skipped</C> and <C>failures</C>; a token needs{" "}
         <C>notifications:write</C>. The endpoint sends up to 25 messages per call.

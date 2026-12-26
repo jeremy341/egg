@@ -2744,7 +2744,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         },
         {
           title: "Give each write a key",
-          body: "Send Idempotency-Key with a fresh value on every write. Use a new UUID for each action you want to happen once. The key belongs to your token, and Egg keeps the answer for 24 hours. A repeat with the same key and the same request returns the kept answer with Idempotent-Replayed: true. A different request with that key gets 422.",
+          body: "Send Idempotency-Key with a fresh value on every write. Use a new UUID for each action you want to happen once. The key belongs to your token, and Egg keeps the answer for 24 hours. A repeat with the same key and the same request returns the kept answer with Idempotent-Replayed: true. A different request with that key gets 422. A 409, 429 or 5xx answer is not kept, so retry it with the same key.",
           code: { label: "Terminal", code: `curl -X POST -H "Authorization: Bearer $NEST_TOKEN" \\\n  -H "Idempotency-Key: 7f1c2e6a-4b5d-4c8e-9a1f-3d2b0e5c7a90" \\\n  https://your-egg/api/v1/projects/PROJECT_ID/deployments` },
         },
         {
@@ -2792,8 +2792,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           },
         },
       ])}
-      <Callout tone="note" title="Egg holds idempotency keys in memory">
-        A restart of Egg forgets them. Treat the key as protection against a lost connection, not as a long-term record.
+      <Callout tone="note" title="Idempotency keys last 24 hours">
+        Egg stores them in its database, so a restart does not forget them. Treat the key as protection against a lost
+        connection, not as a long-term record.
       </Callout>
 
       <H2 id="api-addresses" />
