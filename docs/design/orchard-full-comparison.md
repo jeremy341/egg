@@ -226,7 +226,7 @@ This is where the two products differ most, and where the user asked for the lar
 | Upgrades with a script | **Have** | `deploy/upgrade.sh`. |
 | Backup script | **Have** | `deploy/backup.sh` (sqlite3 `.backup`, or copy from the container). |
 | Backup restore check | **Part** | `web/scripts/verify-backup.mjs` (`pnpm verify-backup <file>`) checks integrity, migrations and that `APP_SECRET` can unseal a stored value. It does not restore into a running app, and it has not been run on a real production backup. |
-| Off-server backups (S3) | **Gap** | |
+| Off-server backups (S3) | **Have** | With `BACKUP_S3_*` set, each new backup is uploaded to S3-compatible storage: by `deploy/backup.sh` after the local copy (`web/scripts/backup-s3.mjs put`), and by Egg's own scheduled or "Back up now" backup (`web/src/server/backups.ts`). Requests are signed with SigV4 in `web/scripts/s3-lib.mjs` (no SDK; https except localhost). `backup-s3.mjs list` and `get` fetch a copy back for a restore. Only the database file is sent, never `APP_SECRET`. Not yet run against a real bucket. [Copies in S3 storage](../selfhost/README.md#copies-in-s3-storage) |
 | Instance admin area (users, admins, flags, grafts) | **Have** | `/admin`, `/admin/users`, `/admin/grafts`, `instance_flags`. |
 | Instance settings in the database, env wins | **Part** | `instance_settings`, `instance_flags`, `smtp_settings`. No single configuration page with "Set by the environment" markers. |
 | Host commands (`orchardctl login`, `password set`, `config`) | **Gap** | A host-side way to get in without email or Hack Club. |

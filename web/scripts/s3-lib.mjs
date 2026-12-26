@@ -29,7 +29,6 @@ export const S3_ENV_NAMES = [
   "BACKUP_S3_ACCESS_KEY_ID",
   "BACKUP_S3_SECRET_ACCESS_KEY",
   "BACKUP_S3_PREFIX",
-  "BACKUP_S3_ALLOW_HTTP",
 ];
 
 /** Setting any of these means off-server copies are wanted, so a missing one is a mistake to report. */
@@ -83,9 +82,8 @@ export function readS3Config(env) {
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
     return { ok: false, problem: "BACKUP_S3_ENDPOINT must be an address only, without a name, password or query" };
   }
-  const allowHttp = ["1", "true"].includes(value("BACKUP_S3_ALLOW_HTTP").toLowerCase());
-  if (endpoint.protocol === "http:" && !allowHttp && !loopback(endpoint.hostname)) {
-    return { ok: false, problem: "BACKUP_S3_ENDPOINT uses http. Use https, or set BACKUP_S3_ALLOW_HTTP=1 for a store on your own network" };
+  if (endpoint.protocol === "http:" && !loopback(endpoint.hostname)) {
+    return { ok: false, problem: "BACKUP_S3_ENDPOINT must use https://. http:// is accepted only for localhost" };
   }
 
   const bucket = value("BACKUP_S3_BUCKET");

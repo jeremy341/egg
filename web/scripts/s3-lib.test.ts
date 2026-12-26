@@ -82,10 +82,12 @@ describe("settings", () => {
     expect(half).toEqual({ ok: false, problem: "Not set: BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID" });
   });
 
-  it("requires https away from this machine, and refuses a password in the address", () => {
+  it("requires https except on localhost, and refuses a password in the address", () => {
     const base = fake.env();
     expect(readS3Config({ ...base, BACKUP_S3_ENDPOINT: "http://store.example.test" })).toMatchObject({ ok: false, problem: expect.stringContaining("https") });
-    expect(readS3Config({ ...base, BACKUP_S3_ENDPOINT: "http://store.example.test", BACKUP_S3_ALLOW_HTTP: "1" })).toMatchObject({ ok: true });
+    expect(readS3Config({ ...base, BACKUP_S3_ENDPOINT: "http://store.example.test", BACKUP_S3_ALLOW_HTTP: "1" })).toMatchObject({ ok: false });
+    expect(readS3Config({ ...base, BACKUP_S3_ENDPOINT: "http://localhost:9000" })).toMatchObject({ ok: true });
+    expect(readS3Config({ ...base, BACKUP_S3_ENDPOINT: "http://[::1]:9000" })).toMatchObject({ ok: true });
     for (const bad of ["https://user:hunter2@store.example.test", "ftp://store.example.test", "store"]) {
       const settings = readS3Config({ ...base, BACKUP_S3_ENDPOINT: bad });
       expect(settings).toMatchObject({ ok: false });
