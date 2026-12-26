@@ -75,7 +75,8 @@ describe("a live row on the page", () => {
   it("shows the owner public name as text, and never a Hack Club name or an email", () => {
     const out = html({ by: "Someone" });
     expect(out).toContain("Someone");
-    expect(out).not.toMatch(/@|hack club/i);
+    // Class names hold an "@" of their own (container queries), so only what a reader gets is checked.
+    expect(out.replace(/ class="[^"]*"/g, "")).not.toMatch(/@|hack club/i);
   });
 
   it("shows no author and no actions menu", () => {

@@ -25,6 +25,8 @@ export function ConnectionAlert({
   className?: string;
 }) {
   const view = describeConnectionError(message);
+  // Some messages name the Connect page without being a lost connection, such as an unconfirmed host key.
+  const link = view.connection ? "Check your connection settings" : message.includes("Connect page") ? "Open Connect" : null;
   return (
     <Alert tone="error" role="alert" title={view.summary} className={className}>
       {view.connection ? (
@@ -38,9 +40,9 @@ export function ConnectionAlert({
           <ArrowClockwiseIcon aria-hidden="true" />
           Try again
         </Button>
-        {view.connection ? (
+        {link ? (
           <Link href="/connect" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "px-2.5")}>
-            Check your connection settings
+            {link}
           </Link>
         ) : null}
       </div>

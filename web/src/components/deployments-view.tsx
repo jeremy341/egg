@@ -40,7 +40,8 @@ import {
 import type { DeploymentView } from "@/server/queries";
 import { cn } from "@/lib/utils";
 
-const LIST = "hairline-y overflow-hidden rounded-lg bg-card shadow-border-small";
+// A container, so each row lays itself out by the width of the list and not of the window.
+const LIST = "@container hairline-y overflow-hidden rounded-lg bg-card shadow-border-small";
 const PAGE = 25;
 
 const WIDE = "(min-width: 640px)";
