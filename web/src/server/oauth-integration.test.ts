@@ -702,3 +702,17 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
     expect(doc.bearer_methods_supported).toEqual(["header"]);
   });
 });
+
+describe("public registration without a known address", () => {
+  it("is still rate limited", async () => {
+    const { POST } = await import("@/app/api/oauth/register/route");
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      statuses.push((await POST(new NextRequest(`${APP}/api/oauth/register`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client_name: `Flood ${i}`, redirect_uris: [REDIRECT_URI] }),
+      }), undefined)).status);
+    }
+    expect(statuses.at(-1)).toBe(429);
+  });
+});
