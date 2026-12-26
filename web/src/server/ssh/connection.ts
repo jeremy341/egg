@@ -376,8 +376,12 @@ export class NestSession {
   async writeFile(remotePath: string, content: string, mode = "644", opts: { signal?: AbortSignal } = {}) {
     // The mode goes into the command line, so it must be octal digits and nothing else.
     if (!/^[0-7]{3,4}$/.test(mode)) throw new SshError("Invalid file mode", "exec");
+    // Written beside the file and renamed over it, so nothing ever reads or keeps half a file. A dropped
+    // connection ends `cat` like a complete upload does, hence the size check before the rename.
+    const file = shellQuote(remotePath);
     const result = await this.exec(
-      `umask 077 && cat > ${shellQuote(remotePath)} && chmod ${mode} ${shellQuote(remotePath)}`,
+      `umask 077 && [ ! -d ${file} ] && tmp=$(mktemp ${shellQuote(`${remotePath}.egg-XXXXXX`)}) && ` +
+        `{ cat > "$tmp" && [ "$(wc -c < "$tmp")" -eq ${Buffer.byteLength(content, "utf8")} ] && chmod ${mode} "$tmp" && mv -f "$tmp" ${file} || { rm -f "$tmp"; exit 1; }; }`,
       { stdin: content, signal: opts.signal }
     );
     if (result.code !== 0) {
