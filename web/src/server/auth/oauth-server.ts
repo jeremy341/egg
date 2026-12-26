@@ -177,14 +177,6 @@ export type AuthorizeCheck =
     }
   | { ok: false; error: string };
 
-/** Every answer to the client, granted or refused, carries our issuer (RFC 9207). */
-function answerUrl(redirectUri: string, extra: Record<string, string>): URL {
-  const url = new URL(redirectUri);
-  for (const [key, value] of Object.entries(extra)) url.searchParams.set(key, value);
-  url.searchParams.set("iss", baseUrl());
-  return url;
-}
-
 /** Validate an authorize request's query parameters. */
 export async function checkAuthorize(params: URLSearchParams): Promise<AuthorizeCheck> {
   const clientId = params.get("client_id") ?? "";
