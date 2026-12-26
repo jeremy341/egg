@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { assertAccountCanWrite } from "@/server/account-standing";
 import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { getDb, schema, withLockRetry, type Db } from "@/server/db";
-import type { OrgRole, ProjectRole } from "@/server/db/schema";
+import type { OrgRole } from "@/server/db/schema";
 import { HttpError, notFound } from "@/server/http";
 import { assertOrgRole, orgRoleAtLeast } from "@/server/organizations";
 import { projectAccess, type ProjectAccess } from "@/server/permissions";
@@ -23,8 +23,6 @@ export type AccessChange = {
   name: string;
   before: LevelName;
   after: LevelName;
-  /** Where the larger of the two levels comes from: an organization role or a project role. */
-  via: "org" | "project";
 };
 
 /** Most people named in one audit entry; the counts always cover everyone. */
@@ -38,8 +36,6 @@ export type MovePreview = {
   losing: AccessChange[];
   /** People whose access would grow: the admins of the organization the project joins. */
   gaining: AccessChange[];
-  /** People whose project role is deleted, so it cannot come back to life after a later move. */
-  removedRoles: string[];
   /** Backups that would stop. This codebase has no backup feature yet, so this is always empty. */
   backups: { id: string; name: string }[];
   digest: string;
@@ -71,7 +67,6 @@ type Source = {
   orgId: string | null;
   /** Everyone in the project's current organization. Empty for a personal project. */
   roles: Map<string, OrgRole>;
-  projectRoles: Map<string, ProjectRole>;
 };
 
 /** Load the project and refuse anyone who may not take it out of where it is now. */
@@ -83,31 +78,17 @@ async function assertMayMoveOut(db: Reader, actorId: string, projectId: string):
     .get();
   if (!project) throw notFound("Project not found");
   const roles = await orgRoles(db, project.orgId);
-  const projectRoles = new Map(
-    (
-      await db
-        .select({ userId: schema.projectMembers.userId, role: schema.projectMembers.role })
-        .from(schema.projectMembers)
-        .where(eq(schema.projectMembers.projectId, projectId))
-    ).map((row) => [row.userId, row.role])
-  );
 
-  const access = projectAccess({
-    isOwner: actorId === project.owner,
-    hasOrg: project.orgId !== null,
-    orgRole: roles.get(actorId) ?? null,
-    projectRole: projectRoles.get(actorId) ?? null,
-  });
+  const access = projectAccess({ isOwner: actorId === project.owner, orgRole: roles.get(actorId) ?? null });
   // Someone who cannot see the project learns nothing about it, not even where it is.
   if (!access.view) throw notFound("Project not found");
   if (actorId !== project.owner) {
     if (project.orgId === null) throw new HttpError(403, "Only the owner can move a personal project.", "forbidden");
-    // A project admin role is not enough: the move takes the project away from the whole organization.
     if (!orgRoleAtLeast(roles.get(actorId) ?? null, "admin")) {
       throw new HttpError(403, "Only the project owner, or an owner or admin of its organization, can move this project.", "forbidden");
     }
   }
-  return { owner: project.owner, orgId: project.orgId, roles, projectRoles };
+  return { owner: project.owner, orgId: project.orgId, roles };
 }
 
 /** Refuse a destination the actor does not run, or that the project's owner does not belong to. */
@@ -137,15 +118,8 @@ async function computeMove(db: Reader, actorId: string, projectId: string, toOrg
   const targetRoles = await orgRoles(db, toOrgId);
   if (toOrgId !== null) assertMayMoveIn(actorId, source.owner, targetRoles);
 
-  // A project role only survives when it works now and still works after the move. One that is
-  // already dormant (its holder is outside the current organization) must not wake up.
-  const removedRoles = [...source.projectRoles.keys()]
-    .filter((id) => (fromOrgId !== null && !source.roles.has(id)) || (toOrgId !== null && !targetRoles.has(id)))
-    .sort();
-  const dropped = new Set(removedRoles);
-
   const admins = (roles: Map<string, OrgRole>) => [...roles].filter(([, role]) => orgRoleAtLeast(role, "admin")).map(([id]) => id);
-  const candidates = new Set([...source.projectRoles.keys(), ...admins(source.roles), ...admins(targetRoles)]);
+  const candidates = new Set([...admins(source.roles), ...admins(targetRoles)]);
   candidates.delete(source.owner);
 
   const names = new Map<string, string>();
@@ -160,43 +134,22 @@ async function computeMove(db: Reader, actorId: string, projectId: string, toOrg
   const losing: AccessChange[] = [];
   const gaining: AccessChange[] = [];
   for (const userId of [...candidates].sort()) {
-    const projectRole = source.projectRoles.get(userId) ?? null;
-    const roleBefore = source.roles.get(userId) ?? null;
-    const roleAfter = targetRoles.get(userId) ?? null;
-    const before = levelOf(projectAccess({ isOwner: false, hasOrg: fromOrgId !== null, orgRole: roleBefore, projectRole }));
-    const after = levelOf(
-      projectAccess({ isOwner: false, hasOrg: toOrgId !== null, orgRole: roleAfter, projectRole: dropped.has(userId) ? null : projectRole })
-    );
+    const before = levelOf(projectAccess({ isOwner: false, orgRole: source.roles.get(userId) ?? null }));
+    const after = levelOf(projectAccess({ isOwner: false, orgRole: targetRoles.get(userId) ?? null }));
     if (RANK[after] === RANK[before]) continue;
     const shrinks = RANK[after] < RANK[before];
-    (shrinks ? losing : gaining).push({
-      userId,
-      name: names.get(userId) ?? "Unknown",
-      before,
-      after,
-      via: orgRoleAtLeast(shrinks ? roleBefore : roleAfter, "admin") ? "org" : "project",
-    });
+    (shrinks ? losing : gaining).push({ userId, name: names.get(userId) ?? "Unknown", before, after });
   }
 
   const backups: { id: string; name: string }[] = [];
   // Names are for display only: someone renaming themselves does not make a plan stale.
-  const facts = (list: AccessChange[]) => list.map(({ userId, before, after, via }) => ({ userId, before, after, via }));
+  const facts = (list: AccessChange[]) => list.map(({ userId, before, after }) => ({ userId, before, after }));
   // The owner is part of the plan: a handover in between changes who the destination has to trust.
   const digest = createHash("sha256")
-    .update(JSON.stringify({ projectId, owner: source.owner, fromOrgId, toOrgId, losing: facts(losing), gaining: facts(gaining), removedRoles, backups }))
+    .update(JSON.stringify({ projectId, owner: source.owner, fromOrgId, toOrgId, losing: facts(losing), gaining: facts(gaining), backups }))
     .digest("hex");
-  const actorAfter =
-    actorId === source.owner
-      ? "admin"
-      : levelOf(
-          projectAccess({
-            isOwner: false,
-            hasOrg: toOrgId !== null,
-            orgRole: targetRoles.get(actorId) ?? null,
-            projectRole: dropped.has(actorId) ? null : (source.projectRoles.get(actorId) ?? null),
-          })
-        );
-  return { projectId, fromOrgId, toOrgId, losing, gaining, removedRoles, backups, digest, owner: source.owner, actorAfter };
+  const actorAfter = levelOf(projectAccess({ isOwner: actorId === source.owner, orgRole: targetRoles.get(actorId) ?? null }));
+  return { projectId, fromOrgId, toOrgId, losing, gaining, backups, digest, owner: source.owner, actorAfter };
 }
 
 /** Compute the preview. Pure reads; nothing is changed. */
@@ -269,7 +222,7 @@ export type MoveResult = {
 /**
  * Apply the move, but only if the preview still matches. A changed digest means
  * someone's access or the org set changed since the preview was shown. The checks,
- * the move, the role clean-up and the audit entries are one write transaction.
+ * the move and the audit entries are one write transaction.
  */
 export async function confirmProjectMove(
   actorId: string,
@@ -289,11 +242,6 @@ export async function confirmProjectMove(
       await assertCleanupAllowsWork(tx, move.owner, projectId);
 
       await tx.update(schema.projects).set({ orgId: toOrgId, updatedAt: now }).where(eq(schema.projects.id, projectId));
-      if (move.removedRoles.length > 0) {
-        await tx
-          .delete(schema.projectMembers)
-          .where(and(eq(schema.projectMembers.projectId, projectId), inArray(schema.projectMembers.userId, move.removedRoles)));
-      }
 
       const { fromOrgId } = move;
       const entry = {
@@ -304,7 +252,6 @@ export async function confirmProjectMove(
           to: toOrgId ?? "personal",
           losing: move.losing.length,
           gaining: move.gaining.length,
-          rolesRemoved: move.removedRoles.length,
           // Who, not just how many, so the log answers "who could suddenly see this?" later.
           gained: move.gaining.slice(0, AUDIT_NAMES_MAX).map((c) => c.userId),
           lost: move.losing.slice(0, AUDIT_NAMES_MAX).map((c) => c.userId),

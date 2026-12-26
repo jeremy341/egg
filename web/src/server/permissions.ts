@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
-import type { OrgRole, ProjectRole } from "@/server/db/schema";
+import type { OrgRole } from "@/server/db/schema";
 import { HttpError, notFound } from "@/server/http";
 
 /** Default-off server switches gate terminal, file writes, and orphan removal; enabling terminal/file access requires fresh sign-in.
@@ -82,7 +82,9 @@ export async function setPermissions(
   return getPermissions(userId, serverId);
 }
 
-/** Owners/org admins get full access; project admin/member/viewer roles grant admin/edit/view while org membership remains.
+/**
+ * A project has one owner. The owners and admins of its organization can also manage it. Nobody else
+ * has any access: per-project roles were removed, and rows left in `project_members` grant nothing.
  * Return 404 without view access to avoid revealing private projects.
  */
 export type ProjectLevel = "view" | "edit" | "admin";
@@ -92,36 +94,15 @@ export type ProjectAccess = Record<ProjectLevel, boolean>;
 export type ProjectAccessInput = {
   /** True when the user is the project's owner. */
   isOwner: boolean;
-  /** Whether the project belongs to an organization. */
-  hasOrg: boolean;
   /** The user's organization role in the project's org, or null when not a member. */
   orgRole: OrgRole | null;
-  /** The user's project role, or null when they have none. */
-  projectRole: ProjectRole | null;
 };
 
 const NONE: ProjectAccess = { view: false, edit: false, admin: false };
 const ALL: ProjectAccess = { view: true, edit: true, admin: true };
-const EDIT: ProjectAccess = { view: true, edit: true, admin: false };
-const VIEW: ProjectAccess = { view: true, edit: false, admin: false };
 
-export function projectAccess(input: ProjectAccessInput): ProjectAccess {
-  if (input.isOwner) return ALL;
-  if (input.hasOrg) {
-    if (input.orgRole === "owner" || input.orgRole === "admin") return ALL;
-    // Members and guests need a project role, and only while they stay in the org.
-    if (input.orgRole === null) return NONE;
-  }
-  switch (input.projectRole) {
-    case "admin":
-      return ALL;
-    case "member":
-      return EDIT;
-    case "viewer":
-      return VIEW;
-    default:
-      return NONE;
-  }
+export function projectAccess({ isOwner, orgRole }: ProjectAccessInput): ProjectAccess {
+  return isOwner || orgRole === "owner" || orgRole === "admin" ? ALL : NONE;
 }
 
 export const canViewProject = (access: ProjectAccess) => access.view;
@@ -144,21 +125,8 @@ export async function resolveProjectAccess(userId: string, projectId: string): P
           .get()
       )?.role ?? null
     : null;
-  const projectRole =
-    (
-      await db
-        .select({ role: schema.projectMembers.role })
-        .from(schema.projectMembers)
-        .where(and(eq(schema.projectMembers.projectId, projectId), eq(schema.projectMembers.userId, userId)))
-        .get()
-    )?.role ?? null;
 
-  return projectAccess({
-    isOwner: project.owner === userId,
-    hasOrg: project.orgId !== null,
-    orgRole,
-    projectRole,
-  });
+  return projectAccess({ isOwner: project.owner === userId, orgRole });
 }
 
 /** No view returns 404; insufficient viewable access returns 403. */

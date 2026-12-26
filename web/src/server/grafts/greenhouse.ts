@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { assertProjectAccess } from "@/server/permissions";
+import { assertProjectAccess, resolveProjectAccess } from "@/server/permissions";
 import { newId } from "@/server/crypto";
 import { getDb, schema } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
@@ -90,7 +90,9 @@ export async function listUserWorkspaces(userId: string): Promise<GreenhouseWork
     .where(eq(schema.graftGreenhouseWorkspaces.userId, userId))
     .orderBy(desc(schema.graftGreenhouseWorkspaces.updatedAt))
     .limit(100);
-  return rows.map(toWorkspaceView);
+  // A workspace outlives its author's access to the project, so the project is checked again.
+  const access = await Promise.all(rows.map((row) => resolveProjectAccess(userId, row.projectId)));
+  return rows.filter((_, i) => access[i].view).map(toWorkspaceView);
 }
 
 /** Select only the project fields needed by the workspace picker. */

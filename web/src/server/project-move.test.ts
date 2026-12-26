@@ -51,9 +51,9 @@ beforeAll(async () => {
 afterAll(async () => ctx.cleanup());
 
 describe("who may preview or move", () => {
-  it("a project member without admin cannot move the project", async () => {
-    await expect(previewProjectMove("memberA", "p", "orgB")).rejects.toMatchObject({ status: 403 });
-    await expect(previewProjectMove("viewerA", "p", "orgB")).rejects.toMatchObject({ status: 403 });
+  it("an old project role gives no way to move, or even see, the project", async () => {
+    await expect(previewProjectMove("memberA", "p", "orgB")).rejects.toMatchObject({ status: 404 });
+    await expect(previewProjectMove("viewerA", "p", "orgB")).rejects.toMatchObject({ status: 404 });
   });
 
   it("a stranger gets not found", async () => {
@@ -82,12 +82,10 @@ describe("preview", () => {
     const preview = await previewProjectMove("owner", "p", "orgB");
     const byUser = Object.fromEntries(preview.losing.map((c) => [c.userId, c]));
     // Org admin of orgA is not in orgB: admin access goes entirely.
-    expect(byUser.adminA).toEqual({ userId: "adminA", name: "adminA", before: "admin", after: "none", via: "org" });
-    // Project member and viewer of orgA are not in orgB.
-    expect(byUser.memberA).toEqual({ userId: "memberA", name: "memberA", before: "edit", after: "none", via: "project" });
-    expect(byUser.viewerA).toEqual({ userId: "viewerA", name: "viewerA", before: "view", after: "none", via: "project" });
-    // In both orgs with the same project role: nothing changes, so not listed.
-    expect(byUser.bothMember).toBeUndefined();
+    expect(byUser.adminA).toEqual({ userId: "adminA", name: "adminA", before: "admin", after: "none" });
+    // Old project roles grant nothing, so their holders have nothing to lose.
+    expect(byUser.memberA).toBeUndefined();
+    expect(byUser.viewerA).toBeUndefined();
     // The owner keeps everything, so is never listed.
     expect(byUser.owner).toBeUndefined();
   });
@@ -103,21 +101,20 @@ describe("preview", () => {
   });
 
   it("moving out of an org to personal: an org admin can do it, and only the org admins lose access", async () => {
-    // A personal project honours project roles directly, so the project members keep theirs.
     const preview = await previewProjectMove("adminA", "p", null);
     expect(preview.losing.map((c) => c.userId)).toEqual(["adminA", "both"]);
-    expect(preview.losing[0]).toMatchObject({ before: "admin", after: "none", via: "org" });
+    expect(preview.losing[0]).toMatchObject({ before: "admin", after: "none" });
   });
 });
 
 describe("confirm", () => {
   it("refuses a stale digest and changes nothing", async () => {
     const preview = await previewProjectMove("owner", "lonely", "orgB");
-    // Something changes after the preview: someone is added to the project.
-    await ctx.db.insert(schema.projectMembers).values({ projectId: "lonely", userId: "stranger", role: "viewer", createdAt: t0 });
+    // Something changes after the preview: an admin joins the destination.
+    await ctx.db.insert(schema.orgMembers).values({ orgId: "orgB", userId: "stranger", role: "admin", createdAt: t0 });
     await expect(confirmProjectMove("owner", "lonely", "orgB", preview.digest)).rejects.toMatchObject({ status: 409 });
     expect(await orgOf("lonely")).toBeNull();
-    await ctx.db.delete(schema.projectMembers).where(eq(schema.projectMembers.userId, "stranger"));
+    await ctx.db.delete(schema.orgMembers).where(eq(schema.orgMembers.userId, "stranger"));
   });
 
   it("applies the move when the digest matches the current preview", async () => {
@@ -162,16 +159,11 @@ describe("secrets stay with the people who should have them", () => {
     await expect(listMoveDestinations("stranger", "p")).rejects.toMatchObject({ status: 404 });
   });
 
-  it("only the owner can take a project out of their personal space, not a project admin", async () => {
+  it("an old project admin role cannot take a project anywhere", async () => {
     const id = await project(null, [["adminB", "admin"]]);
-    await expect(previewProjectMove("adminB", id, "orgB")).rejects.toMatchObject({ status: 403 });
-    await expect(listMoveDestinations("adminB", id)).rejects.toMatchObject({ status: 403 });
+    await expect(previewProjectMove("adminB", id, "orgB")).rejects.toMatchObject({ status: 404 });
+    await expect(listMoveDestinations("adminB", id)).rejects.toMatchObject({ status: 404 });
     expect(await orgOf(id)).toBeNull();
-  });
-
-  it("a project admin who does not run the organization cannot move its project", async () => {
-    const id = await project("orgA", [["memberA", "admin"]]);
-    await expect(previewProjectMove("memberA", id, null)).rejects.toMatchObject({ status: 403 });
   });
 
   it("an admin of both organizations cannot move someone's project into one its owner is not in", async () => {
@@ -184,9 +176,9 @@ describe("secrets stay with the people who should have them", () => {
   it("lists who gains access, and gives it to nobody else", async () => {
     const id = await project(null);
     const preview = await previewProjectMove("owner", id, "orgB");
-    expect(preview.gaining.map((c) => [c.userId, c.before, c.after, c.via])).toEqual([
-      ["adminB", "none", "admin", "org"],
-      ["both", "none", "admin", "org"],
+    expect(preview.gaining.map((c) => [c.userId, c.before, c.after])).toEqual([
+      ["adminB", "none", "admin"],
+      ["both", "none", "admin"],
     ]);
     await confirmProjectMove("owner", id, "orgB", preview.digest);
     expect(await resolveProjectAccess("adminB", id)).toMatchObject({ admin: true });
@@ -212,24 +204,13 @@ describe("secrets stay with the people who should have them", () => {
     expect(await orgOf(id)).toBe("orgA");
   });
 
-  it("deletes roles of people outside the destination, so a later move does not bring them back", async () => {
+  it("keeps old project role rows, which grant nothing wherever the project goes", async () => {
     const id = await project("orgA", [["memberA", "member"], ["bothMember", "viewer"]]);
     await move("owner", id, "orgB");
-    expect(await rolesOn(id)).toEqual(["bothMember"]);
     await move("owner", id, null);
+    expect(await rolesOn(id)).toEqual(["bothMember", "memberA"]);
     expect(await resolveProjectAccess("memberA", id)).toMatchObject({ view: false });
-    expect(await resolveProjectAccess("bothMember", id)).toMatchObject({ view: true, edit: false });
-  });
-
-  it("does not wake a dormant role when a project becomes personal", async () => {
-    // The role gives nothing while its holder is outside orgA; a personal project would honour it.
-    const id = await project("orgA", [["memberB", "admin"]]);
-    expect(await resolveProjectAccess("memberB", id)).toMatchObject({ view: false });
-    const preview = await previewProjectMove("owner", id, null);
-    expect(preview.removedRoles).toEqual(["memberB"]);
-    expect(preview.gaining).toEqual([]);
-    await confirmProjectMove("owner", id, null, preview.digest);
-    expect(await resolveProjectAccess("memberB", id)).toMatchObject({ view: false });
+    expect(await resolveProjectAccess("bothMember", id)).toMatchObject({ view: false });
   });
 
   it("refuses a suspended actor whose grace period is over, and leaves the project alone", async () => {
@@ -275,10 +256,10 @@ describe("secrets stay with the people who should have them", () => {
     await move("owner", id, "orgB");
     const entry = (await ctx.db.select().from(schema.auditLog).where(and(eq(schema.auditLog.target, id), eq(schema.auditLog.action, "project.move"))))[0];
     const meta = JSON.parse(entry.meta!);
-    expect(meta).toMatchObject({ from: "orgA", to: "orgB", rolesRemoved: 1 });
+    expect(meta).toMatchObject({ from: "orgA", to: "orgB" });
     // "both" runs both organizations, so nothing changes for them.
     expect(meta.gained).toEqual(["adminB"]);
-    expect([...meta.lost].sort()).toEqual(["adminA", "memberA"]);
+    expect([...meta.lost].sort()).toEqual(["adminA"]);
     // Names and e-mail addresses are not copied into the log.
     expect(JSON.stringify(meta)).not.toContain("@");
   });

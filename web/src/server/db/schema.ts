@@ -504,7 +504,7 @@ export const projects = sqliteTable(
 export const PROJECT_ROLES = ["admin", "member", "viewer"] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
-/** Per-project access for people who are not the project owner or an org owner/admin. */
+/** Old per-project roles. They grant no access; the rows are kept, not read for permissions. */
 export const projectMembers = sqliteTable(
   "project_members",
   {

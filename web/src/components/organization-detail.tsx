@@ -154,7 +154,7 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
                       }
                       tone="destructive"
                       title={`Remove ${m.name} from ${orgName}?`}
-                      description="They lose access to the organization and any project roles they have in it. To come back, they need a new invitation."
+                      description="They lose access to the organization and its projects. To come back, they need a new invitation."
                       confirmLabel="Remove"
                       pendingLabel="Removing…"
                       onConfirm={async () => {
@@ -251,7 +251,7 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
             }
             tone="destructive"
             title={`Leave ${orgName}?`}
-            description="You lose access to the organization and your project roles in it. To come back, someone has to invite you again."
+            description="You lose access to the organization and its projects. To come back, someone has to invite you again."
             confirmLabel="Leave"
             pendingLabel="Leaving…"
             onConfirm={async () => {

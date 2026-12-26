@@ -225,7 +225,7 @@
     "egg": null,
     "endpoint": null,
     "orchardTool": null,
-    "reason": "managed in the dashboard; the API does not manage accounts, tokens or permissions",
+    "reason": "a project has one owner; Egg has no per-project members",
     "spec": {
       "summary": "List members and their project roles for the configured project.",
       "args": [],
@@ -241,7 +241,7 @@
     "egg": null,
     "endpoint": null,
     "orchardTool": null,
-    "reason": "managed in the dashboard; the API does not manage accounts, tokens or permissions",
+    "reason": "a project has one owner; Egg has no per-project members",
     "spec": {
       "summary": "Add an organization member to the configured project with an optional role, inviting them if needed.",
       "args": ["email"],
@@ -259,7 +259,7 @@
     "egg": null,
     "endpoint": null,
     "orchardTool": null,
-    "reason": "managed in the dashboard; the API does not manage accounts, tokens or permissions",
+    "reason": "a project has one owner; Egg has no per-project members",
     "spec": {
       "summary": "Remove the selected member from the configured project after an exact identity check.",
       "args": ["member-id"],
@@ -277,7 +277,7 @@
     "egg": null,
     "endpoint": null,
     "orchardTool": null,
-    "reason": "managed in the dashboard; the API does not manage accounts, tokens or permissions",
+    "reason": "a project has one owner; Egg has no per-project members",
     "spec": {
       "summary": "Change the selected project member's role to admin, member, or viewer.",
       "args": ["member-id", "role"],

@@ -21,7 +21,6 @@ import { POST as declineRoute } from "@/app/api/transfers/[id]/decline/route";
 import { POST as cancelRoute } from "@/app/api/transfers/[id]/cancel/route";
 import { POST as previewRoute } from "@/app/api/projects/[id]/move/preview/route";
 import { POST as confirmRoute } from "@/app/api/projects/[id]/move/route";
-import { removeProjectMember } from "@/server/project-members";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 const t0 = new Date("2026-11-01T12:00:00Z");
@@ -227,10 +226,10 @@ describe("accept, decline and cancel", () => {
 });
 
 describe("project move: preview, then confirm", () => {
-  it("a project member without admin cannot preview a move, with 403", async () => {
+  it("an old project role cannot preview a move, with 404", async () => {
     const p = await project("orgA", [["recipient", "member"]]);
     as("recipient");
-    expect((await previewRoute(req("POST", { toOrgId: "orgB" }), idCtx(p))).status).toBe(403);
+    expect((await previewRoute(req("POST", { toOrgId: "orgB" }), idCtx(p))).status).toBe(404);
   });
 
   it("a stranger gets 404", async () => {
@@ -268,7 +267,7 @@ describe("project move: preview, then confirm", () => {
     as("owner");
     const preview = (await (await previewRoute(req("POST", { toOrgId: "orgB" }), idCtx(p))).json()).preview;
     const losing = preview.losing.map((l: { userId: string }) => l.userId).sort();
-    expect(losing).toEqual(["orgAdminA", "other", "recipient"].sort());
+    expect(losing).toEqual(["orgAdminA"]);
     expect(preview.backups).toEqual([]);
 
     // A wrong digest is refused and changes nothing.
@@ -281,13 +280,14 @@ describe("project move: preview, then confirm", () => {
     expect(await ctx.db.select({ orgId: schema.projects.orgId }).from(schema.projects).where(eq(schema.projects.id, p)).get()).toMatchObject({ orgId: "orgB" });
   });
 
-  it("refuses a confirm whose preview is stale (a member was removed in between), with 409", async () => {
+  it("refuses a confirm whose preview is stale (an organization admin joined in between), with 409", async () => {
     const p = await project("orgA", [["recipient", "member"], ["other", "viewer"]]);
     as("owner");
     const preview = (await (await previewRoute(req("POST", { toOrgId: "orgB" }), idCtx(p))).json()).preview;
-    await removeProjectMember("owner", p, "other");
+    await ctx.db.insert(schema.orgMembers).values({ orgId: "orgB", userId: "stranger", role: "admin", createdAt: t0 });
     const res = await confirmRoute(req("POST", { toOrgId: "orgB", digest: preview.digest }), idCtx(p));
     expect(res.status).toBe(409);
+    await ctx.db.delete(schema.orgMembers).where(and(eq(schema.orgMembers.orgId, "orgB"), eq(schema.orgMembers.userId, "stranger")));
   });
 
   it("refuses a confirm without a well-formed digest, with 400", async () => {

@@ -9,7 +9,7 @@ import { OrgProjects } from "@/components/org-projects";
 
 const text = (node: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(node).replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 const summary = (preview: Partial<MovePreviewView>) =>
-  text(createElement(MoveSummary, { destination: "Orchard", preview: { toOrgId: "o", losing: [], gaining: [], digest: "", ...preview } }));
+  text(createElement(MoveSummary, { preview: { toOrgId: "o", losing: [], gaining: [], digest: "", ...preview } }));
 
 describe("the move review", () => {
   it("names who gains and who loses access, and what full access means for variables", () => {
@@ -20,12 +20,6 @@ describe("the move review", () => {
     expect(out).toContain("Ada: no access to full access");
     expect(out).toContain("Sam: can edit to no access");
     expect(out).toContain("reading variables that are not marked secret");
-    expect(out).toContain("people outside Orchard are removed for good");
-  });
-
-  it("counts the project roles that are deleted, so nobody finds out later", () => {
-    expect(summary({ removedRoles: ["a", "b"] })).toContain("2 project roles held by people outside Orchard are removed for good.");
-    expect(summary({ removedRoles: ["a"] })).toContain("1 project role held by people outside Orchard is removed for good.");
   });
 
 });

@@ -3,61 +3,16 @@ import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
 import { assertProjectAccess, projectAccess, resolveProjectAccess } from "@/server/permissions";
 
-/**
- * Expected access, written out by hand from the rules in permissions.ts rather
- * than computed by the same code. Columns are project roles (none, admin,
- * member, viewer); rows are organization roles.
- *   A = view, edit and admin   E = view and edit   V = view only   - = nothing
- */
-const ORG_TABLE: Record<string, [string, string, string, string]> = {
-  owner: ["A", "A", "A", "A"],
-  admin: ["A", "A", "A", "A"],
-  member: ["-", "A", "E", "V"],
-  guest: ["-", "A", "E", "V"],
-  none: ["-", "-", "-", "-"],
-};
-const PERSONAL_TABLE: [string, string, string, string] = ["-", "A", "E", "V"];
-const PROJECT_ROLES = [null, "admin", "member", "viewer"] as const;
-const CODE: Record<string, { view: boolean; edit: boolean; admin: boolean }> = {
-  A: { view: true, edit: true, admin: true },
-  E: { view: true, edit: true, admin: false },
-  V: { view: true, edit: false, admin: false },
-  "-": { view: false, edit: false, admin: false },
-};
+const ALL = { view: true, edit: true, admin: true };
+const NONE = { view: false, edit: false, admin: false };
 
-describe("projectAccess: every role combination", () => {
-  it("gives the project owner everything, with or without an organization", () => {
-    for (const hasOrg of [true, false]) {
-      for (const orgRole of hasOrg ? (["owner", "admin", "member", "guest", null] as const) : ([null] as const)) {
-        for (const projectRole of PROJECT_ROLES) {
-          const access = projectAccess({ isOwner: true, hasOrg, orgRole, projectRole });
-          expect(access).toEqual(CODE.A);
-        }
-      }
+describe("projectAccess", () => {
+  it("gives everything to the owner and to organization owners and admins, and nothing to anyone else", () => {
+    for (const orgRole of ["owner", "admin", "member", "guest", null] as const) {
+      expect(projectAccess({ isOwner: true, orgRole })).toEqual(ALL);
+      expect(projectAccess({ isOwner: false, orgRole })).toEqual(orgRole === "owner" || orgRole === "admin" ? ALL : NONE);
     }
   });
-
-  it.each(
-    Object.entries(ORG_TABLE).flatMap(([orgRole, row]) =>
-      PROJECT_ROLES.map((projectRole, col) => [orgRole, projectRole, row[col]] as const)
-    )
-  )("organization role %s with project role %s, in an org project, is %s", (orgRole, projectRole, code) => {
-    const access = projectAccess({
-      isOwner: false,
-      hasOrg: true,
-      orgRole: orgRole === "none" ? null : (orgRole as "owner"),
-      projectRole,
-    });
-    expect(access).toEqual(CODE[code]);
-  });
-
-  it.each(PROJECT_ROLES.map((projectRole, col) => [projectRole, PERSONAL_TABLE[col]] as const))(
-    "personal project, project role %s, is %s",
-    (projectRole, code) => {
-      expect(projectAccess({ isOwner: false, hasOrg: false, orgRole: null, projectRole })).toEqual(CODE[code]);
-    }
-  );
-
 });
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
@@ -90,34 +45,24 @@ beforeAll(async () => {
 afterAll(async () => ctx.cleanup());
 
 describe("resolveProjectAccess against the database", () => {
-  it("org owner and admin see and manage every org project without a project row", async () => {
-    expect(await resolveProjectAccess("owner", "orgProject")).toEqual(CODE.A);
-    expect(await resolveProjectAccess("orgAdmin", "orgProject")).toEqual(CODE.A);
+  it("org owner and admin see and manage every org project", async () => {
+    expect(await resolveProjectAccess("owner", "orgProject")).toEqual(ALL);
+    expect(await resolveProjectAccess("orgAdmin", "orgProject")).toEqual(ALL);
   });
 
-  it("an org member with a project role gets exactly that role", async () => {
-    expect(await resolveProjectAccess("member", "orgProject")).toEqual(CODE.E);
-    expect(await resolveProjectAccess("viewer", "orgProject")).toEqual(CODE.V);
-  });
-
-  it("a project role does not survive removal from the organization", async () => {
-    // "removed" holds an admin project row but is not in the org.
-    expect(await resolveProjectAccess("removed", "orgProject")).toEqual(CODE["-"]);
-  });
-
-  it("a personal project honours a project role directly", async () => {
-    expect(await resolveProjectAccess("viewer", "personal")).toEqual(CODE.V);
+  it("an old project role grants nothing, with or without an organization", async () => {
+    for (const [user, project] of [["member", "orgProject"], ["viewer", "orgProject"], ["removed", "orgProject"], ["viewer", "personal"]]) {
+      expect(await resolveProjectAccess(user, project)).toEqual(NONE);
+    }
   });
 
   it("an unknown project and a stranger get nothing", async () => {
-    expect(await resolveProjectAccess("stranger", "orgProject")).toEqual(CODE["-"]);
-    expect(await resolveProjectAccess("owner", "missing")).toEqual(CODE["-"]);
+    expect(await resolveProjectAccess("stranger", "orgProject")).toEqual(NONE);
+    expect(await resolveProjectAccess("owner", "missing")).toEqual(NONE);
   });
 
-  it("assertProjectAccess answers 404 for no view and 403 for a missing level", async () => {
-    await expect(assertProjectAccess("stranger", "orgProject", "view")).rejects.toMatchObject({ status: 404 });
-    await expect(assertProjectAccess("viewer", "orgProject", "edit")).rejects.toMatchObject({ status: 403 });
-    await expect(assertProjectAccess("member", "orgProject", "edit")).resolves.toEqual(CODE.E);
-    await expect(assertProjectAccess("member", "orgProject", "admin")).rejects.toMatchObject({ status: 403 });
+  it("assertProjectAccess answers 404 to anyone without access", async () => {
+    await expect(assertProjectAccess("member", "orgProject", "view")).rejects.toMatchObject({ status: 404 });
+    await expect(assertProjectAccess("orgAdmin", "orgProject", "admin")).resolves.toEqual(ALL);
   });
 });

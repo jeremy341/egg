@@ -45,7 +45,8 @@ No public API endpoint or CLI command is removed, but these behaviors change on 
 - **`egg up` leaves out `.env` files.** Pass `--include-env` to upload them.
 - **Email over SMTP with a username needs TLS** (the secure option or STARTTLS). Otherwise sending fails, including email sign-in codes. Check this before upgrading.
 - **A password reset also ends API tokens and app grants**, so CI jobs need a new token.
-- **Email invitations to a project need a verified address**, and an invitation from someone who has since lost access or been suspended is refused.
+- **Per-project roles are removed.** A project has one owner; in an organization, its owners and admins can manage it too. Anyone who held a project Admin, Member or Viewer role can no longer read or change the project, and the Members card and the `/api/projects/{id}/members` routes are gone. Old role rows stay in the database and grant nothing. A former member keeps whatever they already saw, so rotate the deploy hook and any secrets they could reach.
+- **An invitation from someone who has since lost access or been suspended is refused.**
 - **Ownership transfer is refused while the app runs on the current owner's server** or uses their database or registry login, which in practice covers almost every app.
 - **Account cleanup needs the account's databases deleted first**, and an account cannot be deleted when its organization would be left with only guests.
 - **Removing a database is refused while Docker is not answering.** A database on a disconnected server can still be forgotten, keeping its data.
