@@ -433,7 +433,7 @@ async function checkable(serverId: string | null, due?: Date): Promise<ProjectRo
           ))
         : isNull(schema.projects.healthIntervalSeconds),
       sql`exists (select 1 from deployments d where d.project_id = ${schema.projects.id} and d.env = 'production' and d.is_current = 1)`,
-      sql`not exists (select 1 from deployments d where d.project_id = ${schema.projects.id} and d.state in ('queued', 'building', 'deploying'))`));
+      sql`not exists (select 1 from deployments d where d.project_id = ${schema.projects.id} and d.env = 'production' and d.state in ('queued', 'building', 'deploying'))`));
   return projects;
 }
 
