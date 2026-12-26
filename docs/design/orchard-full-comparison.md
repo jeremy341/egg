@@ -184,7 +184,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 | Terminal dashboard (`orchard ui`) | **Part** | `egg ui` exists in the CLI. Coverage of its screens is not verified. |
 | Multiple instances and contexts | **Have** | `egg use`, `~/.egg/context.json`. |
 | JSON output and stable exit codes | **Have** | |
-| Shell completion | **Part** | `egg completion` group not confirmed. |
+| Shell completion | **Have** | Checked against the code on 2026-12-26: `egg completion bash`, `zsh` or `powershell` (`scripts/egg-cli-groups/completion.mjs`) is built from the whole command table, so every command and option completes. No fish script. |
 | Terraform and OpenTofu provider | **Gap** | The API and OpenAPI document are enough to generate one. Orchard's own provider is not on the public registry either. |
 | Grafts (extensions) | **Part** | `graft_installations`, `server/grafts/registry.ts`: three first-party grafts (announcements, forum, greenhouse) compiled in and switched on or off. No third-party install, signing or trust policy. A deliberate safety choice. |
 | The Grove (forum) | **Have** | `/grafts/forum`, threads, replies, votes. |
