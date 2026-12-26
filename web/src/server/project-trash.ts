@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, notExists } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { isUniqueViolation } from "@/server/db/errors";
@@ -46,6 +46,7 @@ export type TrashSnapshot = {
   securityFindings?: Row[];
   workspaces?: Row[];
   workspaceNotes?: Row[];
+  buildCredentials?: Row[];
 };
 
 const DATE_KEY = "__date";
@@ -101,6 +102,8 @@ export async function moveProjectToTrash(tx: Tx, userId: string, project: Projec
     schema.graftGreenhouseNotes.workspaceId,
     tx.select({ id: schema.graftGreenhouseWorkspaces.id }).from(schema.graftGreenhouseWorkspaces).where(eq(schema.graftGreenhouseWorkspaces.projectId, id)),
   ));
+  // The tokens CI uses to upload builds and read variables; without them restoring breaks the workflow.
+  const buildCredentials = await tx.select().from(schema.buildCredentials).where(eq(schema.buildCredentials.projectId, id));
   const databases = await tx.select({ id: schema.databases.id }).from(schema.databases).where(eq(schema.databases.projectId, id));
   const snapshot: TrashSnapshot = {
     project: pack(project),
@@ -122,6 +125,7 @@ export async function moveProjectToTrash(tx: Tx, userId: string, project: Projec
     securityFindings: findings.map(pack),
     workspaces: workspaces.map(pack),
     workspaceNotes: notes.map(pack),
+    buildCredentials: buildCredentials.map(pack),
   };
   await tx.insert(schema.projectTrash).values({
     projectId: project.id,
@@ -240,6 +244,7 @@ async function restoreSettings(tx: Tx, userId: string, snapshot: TrashSnapshot) 
   await inBatches(snapshot.securityFindings ?? [], (b) => tx.insert(schema.configSecurityFindings).values(b as (typeof schema.configSecurityFindings.$inferInsert)[]));
   await inBatches(workspaces, (b) => tx.insert(schema.graftGreenhouseWorkspaces).values(b as (typeof schema.graftGreenhouseWorkspaces.$inferInsert)[]));
   await inBatches(notes, (b) => tx.insert(schema.graftGreenhouseNotes).values(b as (typeof schema.graftGreenhouseNotes.$inferInsert)[]));
+  await inBatches(snapshot.buildCredentials ?? [], (b) => tx.insert(schema.buildCredentials).values(b as (typeof schema.buildCredentials.$inferInsert)[]));
 }
 
 /** A saved login or connection removed while the app was in the trash is left unset. */
@@ -322,13 +327,20 @@ export async function restoreTrashedProject(userId: string, projectId: string): 
 export async function purgeExpiredTrash(now = new Date(), limit = 100): Promise<number> {
   const db = await getDb();
   const due = await db
-    .select({ projectId: schema.projectTrash.projectId, userId: schema.projectTrash.userId, name: schema.projectTrash.name })
+    .select({ projectId: schema.projectTrash.projectId, userId: schema.projectTrash.userId, name: schema.projectTrash.name, serverId: schema.projectTrash.serverId })
     .from(schema.projectTrash)
     .where(lt(schema.projectTrash.purgeAt, now))
     .limit(limit);
   for (const row of due) {
     await db.delete(schema.projectTrash).where(eq(schema.projectTrash.projectId, row.projectId));
     await audit(row.userId, "project.purge", null, { name: row.name });
+    // A disconnected server kept only so this app could be restored goes with it, which frees its Nest login.
+    await db.delete(schema.servers).where(and(
+      eq(schema.servers.id, row.serverId), eq(schema.servers.status, "disconnected"),
+      notExists(db.select().from(schema.projects).where(eq(schema.projects.serverId, row.serverId))),
+      notExists(db.select().from(schema.databases).where(eq(schema.databases.serverId, row.serverId))),
+      notExists(db.select().from(schema.projectTrash).where(eq(schema.projectTrash.serverId, row.serverId))),
+    ));
   }
   return due.length;
 }

@@ -507,6 +507,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
     if (onServer.length > 0) {
       throw new HttpError(409, `A project called "${slug}" already runs on this server. Slugs are unique per server, so choose another name.`, "conflict");
     }
+    await assertNoDeletedAppLeftBehind(tx, input.serverId, slug);
     if (selectedPort != null) await assertPortFree(
       tx,
       input.serverId,
@@ -594,6 +595,21 @@ function uniqueViolationMessage(err: unknown): string {
 }
 
 /** Maps a unique-index violation from the project insert to the matching conflict message. */
+/**
+ * An app deleted without removing it from the server still has its service and folders there, named after its
+ * slug. A new app with that name would take them over, files and data included.
+ */
+async function assertNoDeletedAppLeftBehind(tx: Pick<Db, "select">, serverId: string, slug: string) {
+  const trashed = await tx.select({ payload: schema.projectTrash.payload }).from(schema.projectTrash)
+    .where(and(eq(schema.projectTrash.serverId, serverId), eq(schema.projectTrash.slug, slug)));
+  const onServer = trashed.some(({ payload }) =>
+    (JSON.parse(payload) as { deployments: Array<{ state: string; cleanedUp: boolean; activationStartedAt: unknown }> })
+      .deployments.some((d) => !d.cleanedUp && (d.state === "ready" || d.activationStartedAt)));
+  if (onServer) {
+    throw new HttpError(409, `A deleted app called "${slug}" is still on this server. Choose another name, or restore that app and delete it with removal from the server.`, "conflict");
+  }
+}
+
 function createProjectConflict(err: unknown, slug: string, portMessage: string): HttpError {
   const message = uniqueViolationMessage(err);
   if (/projects_server_slug_idx|projects\.server_id, projects\.slug/.test(message)) {

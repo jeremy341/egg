@@ -6,7 +6,7 @@ import { getDb, schema } from "@/server/db";
 import { createProject, getProjectForUser, listProjects, revealEnvVar, setEnvVar, updateProject } from "@/server/projects";
 import { createRule, listRules } from "@/server/alert-rules";
 import { listTrashedProjects, purgeExpiredTrash, restoreTrashedProject, trashProject, TRASH_KEEP_MS } from "@/server/project-trash";
-import { createServer } from "@/server/servers";
+import { createServer, deleteServer } from "@/server/servers";
 import { createOrganization, leaveOrganization, removeOrgMember } from "@/server/organizations";
 import { useFreshDb } from "@/server/test/db";
 
@@ -295,5 +295,58 @@ describe("restoring configuration", () => {
     });
     await expect(restoreTrashedProject(userId, project.id)).rejects.toMatchObject({ status: 409, code: "cleanup_in_progress" });
     await db.delete(schema.cleanupJobs).where(eq(schema.cleanupJobs.id, "trash-cleanup"));
+  });
+});
+
+describe("what a delete leaves behind", () => {
+  async function owner(id: string) {
+    userId = (await upsertUser({ id, name: id, email: null, slackId: null })).id;
+    return (await createServer(userId, `${id}-srv`)).id;
+  }
+  const serverRow = async (id: string) => ctx.db.select().from(schema.servers).where(eq(schema.servers.id, id)).get();
+
+  it("keeps a server that only trashed apps use, until they are purged", async () => {
+    serverId = await owner("trash-disconnect");
+    const project = await newProject("lonely");
+    await trashProject(userId, project.id);
+    await deleteServer(userId, serverId);
+    expect((await serverRow(serverId))?.status).toBe("disconnected");
+    await restoreTrashedProject(userId, project.id);
+    await trashProject(userId, project.id);
+
+    await purgeExpiredTrash(new Date(Date.now() + TRASH_KEEP_MS + 1000));
+    expect(await serverRow(serverId)).toBeUndefined();
+  });
+
+  it("restores the upload tokens of the app's build workflow", async () => {
+    serverId = await owner("trash-tokens");
+    const project = await newProject("tokens");
+    await ctx.db.insert(schema.buildCredentials).values({
+      id: "bc1", projectId: project.id, scope: "upload_production", tokenHash: "h".repeat(64),
+      createdAt: new Date(), expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    await trashProject(userId, project.id);
+    await restoreTrashedProject(userId, project.id);
+    expect(await ctx.db.select().from(schema.buildCredentials).where(eq(schema.buildCredentials.projectId, project.id))).toHaveLength(1);
+  });
+
+  it("does not let a new app take over the name while the deleted one is still on the server", async () => {
+    serverId = await owner("trash-takeover");
+    const project = await newProject("shop");
+    await ctx.db.insert(schema.deployments).values({
+      id: "takeover-dep", projectId: project.id, env: "production", state: "ready", source: "manual",
+      branch: "main", port: project.port, releaseId: "r1", createdAt: new Date(),
+    });
+    await trashProject(userId, project.id);
+    await expect(newProject("shop")).rejects.toMatchObject({ status: 409 });
+
+    // Removed from the server too, so the name is free.
+    const clean = await newProject("blog");
+    await ctx.db.insert(schema.deployments).values({
+      id: "clean-dep", projectId: clean.id, env: "production", state: "ready", source: "manual",
+      branch: "main", port: clean.port, releaseId: "r2", cleanedUp: true, createdAt: new Date(),
+    });
+    await trashProject(userId, clean.id);
+    await expect(newProject("blog")).resolves.toMatchObject({ slug: "blog" });
   });
 });

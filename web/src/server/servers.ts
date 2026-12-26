@@ -267,7 +267,10 @@ export async function deleteServer(
     // A database's record holds the only saved copy of its password, and its container keeps running.
     const database = await tx.select({ id: schema.databases.id }).from(schema.databases)
       .where(eq(schema.databases.serverId, server.id)).limit(1).get();
-    if (!database && (deleteProjects || projects.length === 0)) {
+    // An app in the trash can only be restored onto the server it was deleted from.
+    const trashed = await tx.select({ id: schema.projectTrash.projectId }).from(schema.projectTrash)
+      .where(eq(schema.projectTrash.serverId, server.id)).limit(1).get();
+    if (!database && !trashed && (deleteProjects || projects.length === 0)) {
       // Foreign keys remove the projects, deployments, logs, domains and samples with it.
       await tx.delete(schema.servers).where(and(eq(schema.servers.id, server.id), eq(schema.servers.userId, userId)));
     } else {
