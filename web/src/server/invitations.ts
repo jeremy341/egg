@@ -7,6 +7,7 @@ import { getDb, schema } from "@/server/db";
 import type { OrgRole } from "@/server/db/schema";
 import { mailConfigured, sendMail } from "@/server/mail";
 import { HttpError, notFound } from "@/server/http";
+import { getSmtpSettings, sendMail as sendSmtpMail, SmtpSendError } from "@/server/smtp";
 import { assertOrgRole, orgRoleAtLeast, orgRoleOf } from "@/server/organizations";
 
 /** Invite links are hashed, expire in seven days, and are spent atomically; acceptance also requires a matching verified email. */
@@ -37,18 +38,29 @@ function normalizeEmail(input: string): string {
   return email;
 }
 
+/** The mail webhook when one is set, otherwise the saved SMTP server. False when neither delivered it. */
+async function send(to: string, subject: string, text: string): Promise<boolean> {
+  if (mailConfigured()) return sendMail({ to, subject, text });
+  try {
+    const settings = await getSmtpSettings();
+    if (!settings) return false;
+    await sendSmtpMail(settings, to, subject, text);
+    return true;
+  } catch (err) {
+    console.warn("invitation email failed", err instanceof SmtpSendError ? err.code : "error");
+    return false;
+  }
+}
+
 /** Email the link when possible; otherwise return it once to the inviter. */
 async function deliver(to: string, orgName: string, token: string): Promise<InvitationDelivery> {
   const link = linkFor(token);
-  if (mailConfigured()) {
-    const sent = await sendMail({
-      to,
-      subject: `You are invited to ${orgName} on Egg`,
-      text: `You have been invited to join ${orgName} on Egg.\n\nAccept within ${INVITATION_DAYS} days by opening this link while signed in with ${to}:\n${link}\n`,
-    });
-    if (sent) return { delivery: "email" };
-  }
-  return { delivery: "link", link };
+  const sent = await send(
+    to,
+    `You are invited to ${orgName} on Egg`,
+    `You have been invited to join ${orgName} on Egg.\n\nAccept within ${INVITATION_DAYS} days by opening this link while signed in with ${to}:\n${link}\n`,
+  );
+  return sent ? { delivery: "email" } : { delivery: "link", link };
 }
 
 async function orgName(orgId: string): Promise<string> {
