@@ -8,7 +8,7 @@ vi.mock("@/components/api", () => ({
   api: async (url: string, init: { method?: string } = {}) => {
     calls.push({ url, ...init });
     if (failDelete && init.method === "DELETE") throw new Error("Server said no.");
-    return { rules: [{ id: "r1", metricLabel: "Memory (MB)", metric: "memory_mb", comparison: "above", threshold: 500, durationMinutes: 5, paused: false, statusLabel: "OK", status: "ok", lastValue: null }] };
+    return { deployment: { id: "d2" }, rules: [{ id: "r1", metricLabel: "Memory (MB)", metric: "memory_mb", comparison: "above", threshold: 500, durationMinutes: 5, paused: false, statusLabel: "OK", status: "ok", lastValue: null }] };
   },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {} }) }));
@@ -33,6 +33,7 @@ vi.mock("@/components/ui/alert-dialog", () => ({
 import { AlertRulesCard } from "@/components/alert-rules-card";
 import { AnalyticsSetup } from "@/components/analytics-setup";
 import { NotificationsCard, StatusPageCard } from "@/components/project-automation";
+import { RollbackButton } from "@/components/rollback-button";
 import { keptPage } from "@/components/test/kept-page";
 import type { ProjectView } from "@/server/queries";
 
@@ -70,6 +71,18 @@ describe.each(cases)("$name", ({ card, trigger, url, warns }) => {
     await page.settle();
     const confirm = page.find((n) => n.getAttribute("data-confirm") === "yes", "confirm");
     await expect((page.props(confirm).onClick as () => Promise<void>)()).rejects.toThrow("Server said no.");
+    await page.unmount();
+  });
+});
+
+describe("rollback", () => {
+  it("asks first, names the release, and rolls back only when confirmed", async () => {
+    const page = await keptPage(createElement(RollbackButton, { targetId: "d0", targetLabel: "Fix the header", projectSlug: "shop" }));
+    expect(page.text()).toContain("Fix the header");
+    expect(page.props(page.find((n) => n.nodeName === "BUTTON" && n.textContent.includes("Instant rollback"), "the trigger")).onClick).toBeUndefined();
+    expect(calls).toEqual([]);
+    await page.click(page.find((n) => n.getAttribute("data-confirm") === "yes", "confirm"));
+    expect(calls.map((c) => c.url)).toEqual(["/api/deployments/d0/rollback"]);
     await page.unmount();
   });
 });

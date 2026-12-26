@@ -175,6 +175,7 @@ export function DatabasesView({
           {check && !check.ok ? (
             <Alert tone="warning" title="Databases need Docker Compose on the server">
               {check.reason ?? "Docker could not be verified on this server."}
+              {check.reason?.includes("Connect page") ? <> <Link href="/connect" className="link">Open Connect</Link></> : null}
             </Alert>
           ) : null}
 

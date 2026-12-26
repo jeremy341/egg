@@ -239,7 +239,7 @@ export function BklitSeries({
   const data = useMemo(() => rows.map((r) => ({ ...r, date: new Date(`${r.day}T00:00:00Z`) })), [rows]);
   const labels = useMemo(() => rows.map((r) => formatDay(r.day)), [rows]);
   const all = [...area, ...line];
-  const margin = { top: 12, right: 12, bottom: 40, left: 58 };
+  const margin = { top: 12, right: 32, bottom: 40, left: 58 };
   const duration = reduced ? 0 : undefined;
   const tooltip = (
     <ChartTooltip
@@ -342,7 +342,7 @@ export function BklitTimeSeries({
     return rows.map((r) => format.format(r.at));
   }, [rows, span]);
   const tipLabels = useMemo(() => rows.map((r) => moment.format(r.at)), [rows]);
-  const margin = compact ? { top: 3, right: 1, bottom: 3, left: 1 } : { top: 12, right: 12, bottom: 36, left: axisWidth };
+  const margin = compact ? { top: 3, right: 1, bottom: 3, left: 1 } : { top: 12, right: 32, bottom: 36, left: axisWidth };
   return (
     <ChartMotion reduced={reduced}>
       <div style={{ height }}>

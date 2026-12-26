@@ -150,7 +150,7 @@ async function ProjectContent({ params }: Props) {
             >
               {project.repoUrl.startsWith("https://github.com/") ? <GithubLogoIcon aria-hidden="true" /> : <GitBranchIcon aria-hidden="true" />}
             </Button>
-            <RollbackButton targetId={rollbackTarget?.id ?? null} projectSlug={slug} disabledReason={project.stoppedAt ? APP_STOPPED_HINT : undefined} />
+            <RollbackButton targetId={rollbackTarget?.id ?? null} targetLabel={rollbackTarget?.commit ?? rollbackTarget?.sha?.slice(0, 7)} projectSlug={slug} disabledReason={project.stoppedAt ? APP_STOPPED_HINT : undefined} />
             <DeployButton
               projectId={project.id}
               projectSlug={slug}

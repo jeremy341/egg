@@ -2,11 +2,7 @@
 
 import { Suspense } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import {
-  ArrowUpRightIcon,
-  BookOpenIcon,
-  ShieldWarningIcon,
   MagnifyingGlassIcon,
 } from "@phosphor-icons/react";
 import { useFind } from "@/components/find-palette";
@@ -15,9 +11,6 @@ import {
   DocsLink,
   NavList,
   NavListSkeleton,
-  navItemClass,
-  navItemCurrent,
-  navItemIdle,
 } from "@/components/nav-list";
 import { ServerSwitcher } from "@/components/server-switcher";
 import { UserMenu } from "@/components/user-menu";
@@ -46,8 +39,6 @@ export function FindButton({ className }: { className?: string }) {
 
 /** Desktop sidebar: 256px, fixed to the viewport, sits left of the page. */
 export function Sidebar() {
-  const pathname = usePathname();
-  const onReport = pathname.startsWith("/security/report");
   return (
     <aside
       aria-label="Sidebar"
@@ -79,28 +70,6 @@ export function Sidebar() {
 
       <div className="flex flex-col gap-0.5 border-t p-2">
         <DocsLink />
-        <a
-          href="https://guides.hackclub.app"
-          target="_blank"
-          rel="noreferrer"
-          className={cn(navItemClass, navItemIdle)}
-        >
-          <BookOpenIcon aria-hidden="true" className="size-4 shrink-0" />
-          Nest guides
-          <ArrowUpRightIcon
-            aria-hidden="true"
-            className="size-3 shrink-0 text-subtle-foreground"
-          />
-          <span className="sr-only">(opens in a new tab)</span>
-        </a>
-        <Link
-          href="/security/report"
-          aria-current={onReport ? "page" : undefined}
-          className={cn(navItemClass, onReport ? navItemCurrent : navItemIdle)}
-        >
-          <ShieldWarningIcon aria-hidden="true" className="size-4 shrink-0" />
-          Report a vulnerability
-        </Link>
         <UserMenu />
       </div>
     </aside>
