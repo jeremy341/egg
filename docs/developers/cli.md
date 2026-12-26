@@ -245,6 +245,8 @@ Most project and service commands accept a slug or id. `egg use <project|org> [-
 | `egg context show` | — | — | Show the saved local default scope. |
 | `egg context clear` | — | — | Clear the saved local default scope. |
 | `egg api` | `<method>` `<path>` | `--body`, `--query`, `--confirm` | Call an Egg API path directly. |
+| `egg api search` | `<words>` | `--json` | Find API operations whose id, summary, path, tag or description contains every word. Read from the server's OpenAPI document. |
+| `egg api describe` | `<operation-id>` | `--json` | Show one API operation: method, path, scope, flags, parameters, body fields and responses. |
 
 #### Local and information
 
@@ -290,11 +292,9 @@ The checklist has **120 entries marked missing**. They include CLI commands not 
 
 **services-compose.json:** `compose deploy`.
 
-**use-claude-api.json:** `api search`, `api describe`.
-
 ### Partial support
 
-The checklist also records limits for commands that do exist. The most important gaps are: alert metric rules, status-page management, webhook deploy, environment pull, observe overview/runtime/capabilities, project build upload (`up`), quota-by-member commands, Compose stack creation, GitHub deployment statuses, enabling auto-deploy with branch/path filters, killed-container entry logs, directory `link`/`unlink`, and `api search`/`api describe` are unavailable. Auto-deploy settings on project create/update do not set branch or path filters.
+The checklist also records limits for commands that do exist. The most important gaps are: alert metric rules, status-page management, webhook deploy, environment pull, observe overview/runtime/capabilities, project build upload (`up`), quota-by-member commands, Compose stack creation, GitHub deployment statuses, enabling auto-deploy with branch/path filters, killed-container entry logs, and directory `link`/`unlink`. `api search` and `api describe` exist but have no `--refresh`, and `describe` takes an operation id only, not a method and path. Auto-deploy settings on project create/update do not set branch or path filters.
 
 Other limits include write-only environment values; project-scoped deployment environment commands; live service limits rather than per-pod requests; volume edits must be made in Compose; only health-check paths and a subset of build settings are supported; jobs run one scheduled command and expose limited run history; domain management does not cover all host/path/TLS routing; GitHub repository listing and contents have argument/pagination limits; observe returns limited Egg metrics/activity rather than a complete runtime stream or request-rate/error-rate/latency view; project create/update only handles deployable source and settings; organization registry credentials support long-form options, and organization lookup has parser limits. Container listing and `top` are project-scoped, not a Kubernetes console.
 

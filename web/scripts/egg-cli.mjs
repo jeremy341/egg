@@ -402,13 +402,17 @@ export function parseCli(argv) {
   const pathWords = spec.name.split(" ");
   const args = words.slice(pathWords.length);
   if (args.length < spec.args.length) return fail(`egg ${spec.name} needs a ${spec.args[args.length].replaceAll("-", " ")}.`);
-  if (args.length > spec.args.length) return fail(`Too many arguments for egg ${spec.name}.`);
+  // A variadic last argument takes every remaining word, so `egg api search deploy env` needs no quotes.
+  if (args.length > spec.args.length && !spec.variadic) return fail(`Too many arguments for egg ${spec.name}.`);
+  const positional = spec.variadic
+    ? [...args.slice(0, spec.args.length - 1), args.slice(spec.args.length - 1).join(" ")]
+    : args;
   for (const name of spec.required ?? []) {
     if (flags[optionKey(name)] === undefined) return fail(`egg ${spec.name} needs --${name}.`);
   }
   if (flags.timeout !== undefined && !flags.wait) return fail("--timeout only works with --wait.");
   if (flags.timeout !== undefined && parseDuration(flags.timeout) === null) return fail("--timeout needs a positive duration such as 30s or 5m.");
-  return { ok: true, command: spec.name, args, flags };
+  return { ok: true, command: spec.name, args: positional, flags };
 }
 
 // --------------------------------------------------------------------- output

@@ -140,7 +140,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Invitations (link and email) | **Have** | `invitations`; `/invite/[token]`; resend. |
 | Invite when the instance has no email (copyable link) | **Have** | The link works without SMTP. |
 | Transfer project ownership | **Have** | `ownership_transfers`. |
-| Move a project to another organization | **Part** | Projects carry `org_id`; a move flow was not found. |
+| Move a project to another organization | **Have** | `web/src/server/project-move.ts` and `api-v1-project-move.ts`: preview lists who gains or loses access and returns a digest; confirm applies only a matching digest, and the actor needs the right to leave the source and join the destination. CLI: `egg projects move destinations, preview, confirm`. Tested in `project-move.test.ts`. |
 | Audit logs (app, organization, instance) | **Have** | `audit_log`, retention setting, activity feed with filters. |
 | Quotas per organization and member | **Part** | Resource quota API exists (`api-v1-resource-quota.ts`). Per-member allowances not confirmed. |
 | Usage by project and workload | **Have** | Usage rollup and usage advisor. |
@@ -163,7 +163,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 | Compact "code mode" endpoint (3 tools for the whole API) | **Have** | `/api/mcp/compact`, `server/mcp-compact.ts`. |
 | `agent-spec.json` and `openapi.json` | **Have** | `/api/v1/agent-spec.json`, `/api/v1/openapi.json`. |
 | `x-destructive` and `x-sensitive` flags in the spec | **Have** | Built: `web/src/server/api-v1-flags.ts` adds both flags to the OpenAPI document and the agent spec, and MCP uses them for `destructiveHint` and the `call_api` confirm step. Unit-tested against the real operation list. |
-| `orchard api search/describe` in the CLI | **Part** | `egg api` exists; search and describe by operation id not confirmed. |
+| `orchard api search/describe` in the CLI | **Have** | `egg api search <words>` and `egg api describe <operation-id>` (`scripts/egg-cli-groups/use-claude-api.mjs`) read the served `/api/v1/openapi.json`. Differences: no `--refresh`, no `--limit` (25 shown; `--json` gives all), and describe takes an operation id, not a method and path. Tested in `egg-cli-use-claude-api.test.ts`. |
 | Long-poll "did the deploy work" (`rollout?wait=1`) | **Have** | `GET /deployments/:id/rollout?wait=1` waits for a result (`web/src/server/api-v1-rollout.ts`, test "waits with wait=1"). The earlier "Gap" here was wrong. |
 | `Idempotency-Key` on creates, rebuilds, rollbacks | **Have** | `server/api-idempotency.ts`, `idempotency_keys`, MCP idempotency. |
 | Docs for agents: `.md` URLs, `llms.txt`, `llms-full.txt` | **Have** | `/llms.txt`, `/llms-full.txt`, `/llms/[section]`, `/docs-md/[slug]`, `/.well-known/llms.txt`, `docs/for-agents`. |
@@ -274,4 +274,6 @@ These were found while writing this file and have been fixed in the files named.
 - `orchard-feature-checklist.md` row "Organizations and project roles" said **Missing**. Egg has organizations, four organization roles, invitations and ownership transfer (`server/organizations.ts`). Per-project roles were removed again on 2026-12-26.
 - The same file's rows "Grafts and extensions" and "Greenhouse agent workspaces" said Egg has no graft loader. Egg has a compiled-in graft registry with three first-party grafts. Greenhouse in Egg is a notes board and does not run agents.
 - `08-roadmap-status.md` (the 2026-12-14 update) listed "organizations and project roles" as a real gap. It is not.
+- Row "Move a project to another organization" said **Part** with no move flow. The flow exists (`project-move.ts`, API and CLI) and is now **Have**. Corrected 2026-12-26.
+- Row "`orchard api search/describe` in the CLI" said **Part** and "not confirmed". `egg api search` and `egg api describe` exist and are now **Have**, with the flag differences named in the row. Corrected 2026-12-26.
 - `server/project-roles.ts` still says collaboration "has been removed" (not re-checked in this pass). `selfhost/README.md` said each shared instance is "Hack Club only"; that sentence is corrected now, and the README points to `docs/selfhost/INDEPENDENCE.md` for the other sign-in methods.
