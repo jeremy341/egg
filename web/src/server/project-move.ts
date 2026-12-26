@@ -7,6 +7,7 @@ import type { OrgRole } from "@/server/db/schema";
 import { HttpError, notFound } from "@/server/http";
 import { assertOrgRole, orgRoleAtLeast } from "@/server/organizations";
 import { projectAccess, type ProjectAccess } from "@/server/permissions";
+import { assertMoveWithinBudget } from "@/server/member-quotas";
 
 /**
  * Moving changes who can reach a project, so it takes rights on both sides, and
@@ -117,6 +118,20 @@ async function computeMove(db: Reader, actorId: string, projectId: string, toOrg
   if (fromOrgId === toOrgId) throw new HttpError(400, "The project is already in that place.", "invalid");
   const targetRoles = await orgRoles(db, toOrgId);
   if (toOrgId !== null) assertMayMoveIn(actorId, source.owner, targetRoles);
+  // The project's ceilings start counting against its owner's budget in the destination, so they must fit there.
+  if (toOrgId !== null) {
+    const stored = await db
+      .select({ cpuCores: schema.projectResourceLimits.cpuCores, memoryLimitMb: schema.projectResourceLimits.memoryLimitMb })
+      .from(schema.projectResourceLimits)
+      .where(eq(schema.projectResourceLimits.projectId, projectId))
+      .get();
+    await assertMoveWithinBudget(db, {
+      projectId,
+      ownerId: source.owner,
+      toOrgId,
+      next: { cpuCores: stored?.cpuCores ?? null, memoryLimitMb: stored?.memoryLimitMb ?? null },
+    });
+  }
 
   const admins = (roles: Map<string, OrgRole>) => [...roles].filter(([, role]) => orgRoleAtLeast(role, "admin")).map(([id]) => id);
   const candidates = new Set([...admins(source.roles), ...admins(targetRoles)]);

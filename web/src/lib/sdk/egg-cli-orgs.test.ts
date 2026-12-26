@@ -152,3 +152,45 @@ describe("registry login commands", () => {
     expect(refusal(r.calls.at(-1)!)).toBeNull();
   });
 });
+
+describe("shared organization registry logins", () => {
+  const logins = [{ registry: "ghcr.io", username: "bot", createdAt: "2026-01-02T03:04:05.000Z", updatedAt: "2026-01-02T03:04:05.000Z" }];
+
+  it("lists an organization's logins without any password", async () => {
+    const r = await egg(["orgs", "shared-registry", "list", "--org", "acme", "--json"], {
+      ...orgRoute,
+      "GET /api/v1/organizations/org_1/registry-credentials": reply(200, { logins }),
+    });
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out)).toEqual(logins);
+    expect(r.out).not.toMatch(/password|secret/i);
+  });
+
+  it("sets the write-only secret on the organization and never prints it", async () => {
+    const secret = "shared-password-secret";
+    const r = await egg(["orgs", "shared-registry", "set", "ghcr.io", "--org", "acme", "--username", "bot", "--password", secret], {
+      ...orgRoute,
+      "PUT /api/v1/organizations/org_1/registry-credentials/ghcr.io": reply(200, { saved: { registry: "ghcr.io", username: "bot" } }),
+    });
+    expect(r.code).toBe(0);
+    expect(r.calls.at(-1)).toMatchObject({
+      method: "PUT",
+      path: "/api/v1/organizations/org_1/registry-credentials/ghcr.io",
+      body: { username: "bot", secret },
+    });
+    expect(r.out).not.toContain(secret);
+  });
+
+  it("removes only after the exact registry host is confirmed", async () => {
+    const refused = await egg(["orgs", "shared-registry", "remove", "ghcr.io", "--org", "acme", "--confirm", "ghcr"], orgRoute);
+    expect(refused.code).not.toBe(0);
+    expect(refused.calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    const removed = await egg(["orgs", "shared-registry", "remove", "ghcr.io", "--org", "acme", "--confirm", "ghcr.io"], {
+      ...orgRoute,
+      "DELETE /api/v1/organizations/org_1/registry-credentials/ghcr.io": reply(200, { deleted: true, registry: "ghcr.io" }),
+    });
+    expect(removed.code).toBe(0);
+    expect(removed.calls.at(-1)).toMatchObject({ method: "DELETE", path: "/api/v1/organizations/org_1/registry-credentials/ghcr.io" });
+  });
+});

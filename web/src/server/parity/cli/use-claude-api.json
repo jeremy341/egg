@@ -190,11 +190,11 @@
   {
     "orchard": "api search",
     "source": "api.go",
-    "status": "missing",
-    "egg": null,
-    "endpoint": "compact:search_api",
+    "status": "partial",
+    "egg": "api search",
+    "endpoint": "get_openapi",
     "orchardTool": "search_api",
-    "reason": "needs an operation catalogue in the SDK",
+    "reason": "Reads the served OpenAPI document on every call, so there is no cache to refresh (no --refresh), and it shows 25 matches (use --json for all of them, no --limit).",
     "spec": {
       "summary": "Search API operation descriptions using one or more terms and optionally refresh the cached specification.",
       "args": ["query..."],
@@ -206,11 +206,11 @@
   {
     "orchard": "api describe",
     "source": "api.go",
-    "status": "missing",
-    "egg": null,
-    "endpoint": "compact:describe_operation",
+    "status": "partial",
+    "egg": "api describe",
+    "endpoint": "get_openapi",
     "orchardTool": "describe_operation",
-    "reason": "needs an operation catalogue in the SDK",
+    "reason": "Takes an operation id only, not a METHOD path, and reads the served document on every call (no --refresh).",
     "spec": {
       "summary": "Show an API operation's parameters, request body, and response shape using its operation id or method and path.",
       "args": ["operationId | METHOD path"],

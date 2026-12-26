@@ -11,7 +11,7 @@ export const commands = [
     name: "orgs registry set",
     args: ["registry"],
     options: ["username", "password", "password-stdin"],
-    description: "Add or replace a private registry login on your account. Egg has no organization-wide logins.",
+    description: "Add or replace a private registry login on your account. For logins shared by an organization's projects, use orgs shared-registry set.",
     runner: "orgsRegistrySet",
   },
   {
@@ -21,6 +21,28 @@ export const commands = [
     options: ["confirm"],
     description: "Remove a registry login after confirming its exact registry host.",
     runner: "orgsRegistryRemove",
+  },
+  {
+    name: "orgs shared-registry list",
+    args: [],
+    options: ["org"],
+    description: "List an organization's registry logins, shared with its projects, without passwords. Owners and admins only.",
+    runner: "orgsSharedRegistryList",
+  },
+  {
+    name: "orgs shared-registry set",
+    args: ["registry"],
+    options: ["org", "username", "password", "password-stdin"],
+    description: "Add or replace an organization's registry login, used by its projects. Owners and admins only; the password is write-only.",
+    runner: "orgsSharedRegistrySet",
+  },
+  {
+    name: "orgs shared-registry remove",
+    args: ["registry"],
+    required: ["confirm"],
+    options: ["org", "confirm"],
+    description: "Remove an organization's registry login after confirming its exact registry host. Owners and admins only.",
+    runner: "orgsSharedRegistryRemove",
   },
 ];
 
@@ -50,6 +72,49 @@ export const runners = {
       `Name  ${kit.dash(kit.clean(visible.name))}`,
       "",
     ].join("\n"), kit);
+  },
+
+  async orgsSharedRegistryList(nest, _args, flags, out, deps, _fail, kit) {
+    const organization = await resolveOrganization(nest, flags.org, kit);
+    const { logins } = await nest.listOrgRegistryCredentials(organization.id);
+    return printSafe(logins, flags, deps, out, (visible) => visible.length === 0
+      ? "No shared registry logins.\n"
+      : kit.table(
+        ["REGISTRY", "USERNAME", "UPDATED"],
+        visible.map((login) => [kit.dash(kit.clean(login.registry)), kit.dash(kit.clean(login.username)), kit.dash(kit.clean(login.updatedAt))])
+      ), kit);
+  },
+
+  async orgsSharedRegistrySet(nest, [registry], flags, out, deps, _fail, kit) {
+    if (flags.password !== undefined && flags.passwordStdin) {
+      throw new kit.UsageError("Use either --password or --password-stdin, not both.");
+    }
+    if (!flags.username) throw new kit.UsageError("orgs shared-registry set needs --username.");
+    const password = flags.passwordStdin ? await readPassword(deps.stdin ?? process.stdin, kit) : flags.password;
+    if (password === undefined || password.length === 0) {
+      throw new kit.UsageError("orgs shared-registry set needs --password or --password-stdin.");
+    }
+    const organization = await resolveOrganization(nest, flags.org, kit);
+    let data;
+    try {
+      data = await nest.setOrgRegistryCredential(organization.id, registry, { username: flags.username, secret: password });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const sanitized = kit.redactSecrets({ password, message }, false);
+      throw new kit.Failure(sanitized.message);
+    }
+    const saved = data?.saved ?? {};
+    return printSafe({ success: true, registry: saved.registry ?? registry, username: saved.username ?? flags.username }, flags, deps, out,
+      (visible) => `Updated the shared registry login for ${kit.clean(visible.registry)}.\n`, kit);
+  },
+
+  async orgsSharedRegistryRemove(nest, [registry], flags, out, deps, _fail, kit) {
+    if (flags.confirm !== registry) {
+      throw new kit.UsageError(`Pass --confirm with the exact registry host: ${kit.clean(registry)}`);
+    }
+    const organization = await resolveOrganization(nest, flags.org, kit);
+    await nest.deleteOrgRegistryCredential(organization.id, registry);
+    return printSafe({ success: true, registry }, flags, deps, out, (visible) => `Removed the shared registry login for ${kit.clean(visible.registry)}.\n`, kit);
   },
 
   async orgsRegistryList(nest, _args, flags, out, deps, _fail, kit) {

@@ -34,9 +34,35 @@ export const commands = [
     description: "List recent delivery attempts for a notification channel.",
     runner: "notifyDeliveries",
   },
+  {
+    name: "notify email show",
+    args: [],
+    description: "Show whether you get alert and deployment events by email, for projects you own.",
+    runner: "notifyEmailShow",
+  },
+  {
+    name: "notify email set",
+    args: ["kind", "state"],
+    description: "Turn email for one event kind, alerts or deployments, on or off. Sign-in, invitation and security mail cannot be changed.",
+    runner: "notifyEmailSet",
+  },
 ];
 
 export const runners = {
+  async notifyEmailShow(nest, _args, flags, out, deps) {
+    const data = await nest.getNotificationEmailPrefs();
+    if (flags.json || !deps.isTTY) return out(`${JSON.stringify(data, null, 2)}\n`);
+    return out(`alerts: ${data.alerts ? "on" : "off"}\ndeployments: ${data.deployments ? "on" : "off"}\n`);
+  },
+
+  async notifyEmailSet(nest, [kind, state], flags, out, deps, _fail, kit) {
+    if (kind !== "alerts" && kind !== "deployments") throw new kit.UsageError("The kind must be alerts or deployments.");
+    if (state !== "on" && state !== "off") throw new kit.UsageError("The state must be on or off.");
+    const data = await nest.setNotificationEmailPrefs({ [kind]: state === "on" });
+    if (flags.json || !deps.isTTY) return out(`${JSON.stringify(data, null, 2)}\n`);
+    return out(`${kind} email is ${data[kind] ? "on" : "off"}.\n`);
+  },
+
   async notifyChannelCreate(nest, _args, flags, out, deps, _fail, kit) {
     const events = parseEvents(flags.events, kit);
     const data = await nest.createNotificationChannel({

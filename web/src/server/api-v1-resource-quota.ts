@@ -1,11 +1,18 @@
 import { and, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { requireScope, type Principal } from "@/server/api-tokens";
+import { assertAccountWideToken, requireScope, type Principal } from "@/server/api-tokens";
 import { endpoint, projectIdInput, type Endpoint, NOT_FOUND_NOTE } from "@/server/api-v1-kit";
 import { getDb, schema } from "@/server/db";
 import { dockerContainerName } from "@/server/deploy/remote";
 import { serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { notFound } from "@/server/http";
+import {
+  MAX_MEMBER_CPU_CORES,
+  MAX_MEMBER_MEMORY_LIMIT_MB,
+  MIN_MEMBER_MEMORY_LIMIT_MB,
+  readMemberBudget,
+  setMemberBudget,
+} from "@/server/member-quotas";
 import { getServerForUser, withServerSession } from "@/server/servers";
 import { SshError, shellQuote } from "@/server/ssh/connection";
 
@@ -143,6 +150,41 @@ export async function apiGetResourceQuota(p: Principal, projectId: string) {
   };
 }
 
+const orgIdInput = z.string().trim().min(1).max(100).describe("The organization's id, from list_organizations.");
+const userIdInput = z.string().trim().min(1).max(100).describe("The member's user id, as shown in the organization's member list.");
+
+const memberBudgetSchema = z.object({
+  cpuCores: z.number().nullable().describe("CPU cores the member's projects there may reserve in total, or null for no budget."),
+  memoryLimitMb: z.number().nullable().describe("Memory in MB the member's projects there may reserve in total, or null for no budget."),
+  updatedAt: z.string().nullable().describe("When the budget was last saved, or null when there is none."),
+});
+
+const memberUsageSchema = z.object({
+  projects: z.number().int().describe("Projects the member owns in the organization."),
+  cpuCores: z.number().describe("CPU cores reserved by their project ceilings, summed."),
+  memoryLimitMb: z.number().describe("Memory in MB reserved by their project ceilings, summed."),
+  projectsWithoutCpuCeiling: z.number().int(),
+  projectsWithoutMemoryCeiling: z.number().int(),
+});
+
+const memberCpuInput = z.number()
+  .finite()
+  .gt(0)
+  .max(MAX_MEMBER_CPU_CORES)
+  .refine((value) => Math.round(value * 100) / 100 === value, "Use at most 2 decimal places.")
+  .nullable()
+  .optional()
+  .describe(`Optional CPU budget in cores, greater than 0 and at most ${MAX_MEMBER_CPU_CORES}. Send null to clear it.`);
+
+const memberMemoryInput = z.number()
+  .finite()
+  .int()
+  .min(MIN_MEMBER_MEMORY_LIMIT_MB)
+  .max(MAX_MEMBER_MEMORY_LIMIT_MB)
+  .nullable()
+  .optional()
+  .describe(`Optional memory budget in whole megabytes, from ${MIN_MEMBER_MEMORY_LIMIT_MB} through ${MAX_MEMBER_MEMORY_LIMIT_MB}. Send null to clear it.`);
+
 export const RESOURCE_QUOTA_ENDPOINTS: Endpoint[] = [
   endpoint({
     id: "get_resource_quota",
@@ -175,4 +217,52 @@ export const RESOURCE_QUOTA_ENDPOINTS: Endpoint[] = [
     errors: [404],
     run: (p, i) => apiGetResourceQuota(p, i.projectId),
   }),
+  endpoint({
+    id: "get_member_resource_quota",
+    method: "GET",
+    path: "/organizations/{orgId}/members/{userId}/resource-quota",
+    scope: "resources:read",
+    bucket: "read",
+    tag: "Resources",
+    summary: "Read a member's resource budget in an organization",
+    description: `Read the CPU and memory budget for one member of an organization, and what their projects there reserve: the sum of their project ceilings, and how many projects have no ceiling for each resource. A null budget field means no budget, so nothing is limited. A member may read their own; owners and admins may read anyone's. Needs an account-wide token. ${NOT_FOUND_NOTE}`,
+    pathParams: { orgId: orgIdInput, userId: userIdInput },
+    response: z.object({ budget: memberBudgetSchema, usage: memberUsageSchema }),
+    errors: [403, 404],
+    run: (p, i) => apiGetMemberResourceQuota(p, i.orgId, i.userId),
+  }),
+  endpoint({
+    id: "set_member_resource_quota",
+    method: "PUT",
+    path: "/organizations/{orgId}/members/{userId}/resource-quota",
+    scope: "orgs:manage",
+    bucket: "write",
+    tag: "Resources",
+    summary: "Set a member's resource budget in an organization",
+    description: `Set or clear the CPU and memory budget for one member of an organization. A budget caps the total that the member's projects there may reserve through their ceilings. Send at least one field; omitted fields keep their value, and clearing both removes the budget. While a budget covers a resource, each of the member's projects there needs a ceiling for it, or it cannot deploy. A budget may not be set below what the member already reserves. Owners and admins of the organization only; needs an account-wide token. CPU is greater than 0, at most ${MAX_MEMBER_CPU_CORES}, with at most 2 decimal places; memory is a whole ${MIN_MEMBER_MEMORY_LIMIT_MB}–${MAX_MEMBER_MEMORY_LIMIT_MB} MB value. ${NOT_FOUND_NOTE}`,
+    pathParams: { orgId: orgIdInput, userId: userIdInput },
+    body: { cpuCores: memberCpuInput, memoryLimitMb: memberMemoryInput },
+    response: z.object({ budget: memberBudgetSchema, usage: memberUsageSchema }),
+    errors: [400, 403, 404, 409],
+    run: (p, i) => apiSetMemberResourceQuota(p, i.orgId, i.userId, { cpuCores: i.cpuCores, memoryLimitMb: i.memoryLimitMb }),
+  }),
 ];
+
+/** Read a member's budget. Needs an account-wide token: an org budget is not something a project-limited token can see. */
+export async function apiGetMemberResourceQuota(p: Principal, orgId: string, userId: string) {
+  requireScope(p, "resources:read");
+  assertAccountWideToken(p);
+  return readMemberBudget(p.userId, orgId, userId);
+}
+
+/** Set or clear a member's budget. Needs an account-wide token, because it is organization-level. */
+export async function apiSetMemberResourceQuota(
+  p: Principal,
+  orgId: string,
+  userId: string,
+  input: { cpuCores?: number | null; memoryLimitMb?: number | null }
+) {
+  requireScope(p, "orgs:manage");
+  assertAccountWideToken(p);
+  return setMemberBudget(p.userId, orgId, userId, input);
+}

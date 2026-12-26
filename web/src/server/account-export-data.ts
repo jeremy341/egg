@@ -139,6 +139,7 @@ export async function loadAccountExportInput(userId: string): Promise<AccountExp
       installCommand: schema.projects.installCommand,
       buildCommand: schema.projects.buildCommand,
       startCommand: schema.projects.startCommand,
+      releaseCommand: schema.projects.releaseCommand,
       outputDir: schema.projects.outputDir,
       buildLocation: schema.projects.buildLocation,
       port: schema.projects.port,

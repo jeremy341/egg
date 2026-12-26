@@ -70,6 +70,9 @@ import { INSTANCE_FLAG_ENDPOINTS } from "@/server/api-v1-instance-flags";
 import { CRASH_EVENT_ENDPOINTS } from "@/server/api-v1-crash-events";
 import { INSTANCE_STATUS_ENDPOINTS } from "@/server/api-v1-instance-status";
 import { REGISTRY_CREDENTIAL_ENDPOINTS } from "@/server/api-v1-registry-credentials";
+import { BUILD_SECRET_ENDPOINTS } from "@/server/api-v1-build-secrets";
+import { NOTIFICATION_EMAIL_ENDPOINTS } from "@/server/api-v1-notification-emails";
+import { ORG_REGISTRY_CREDENTIAL_ENDPOINTS } from "@/server/api-v1-org-registry-credentials";
 import { DATABASE_ENDPOINTS } from "@/server/api-v1-databases";
 import { CONFIG_SECURITY_ENDPOINTS } from "@/server/api-v1-config-security";
 import { ALERT_RULE_ENDPOINTS } from "@/server/api-v1-alert-rules";
@@ -521,6 +524,9 @@ export const ENDPOINTS: Endpoint[] = [
   ...STATUS_COLLECTION_ENDPOINTS,
   ...INSTANCE_FLAG_ENDPOINTS,
   ...REGISTRY_CREDENTIAL_ENDPOINTS,
+  ...BUILD_SECRET_ENDPOINTS,
+  ...NOTIFICATION_EMAIL_ENDPOINTS,
+  ...ORG_REGISTRY_CREDENTIAL_ENDPOINTS,
   ...CONFIG_SECURITY_ENDPOINTS,
   ...ALERT_RULE_ENDPOINTS,
   ...NOTIFICATION_DESTINATION_ENDPOINTS,

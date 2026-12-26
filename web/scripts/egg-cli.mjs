@@ -180,6 +180,9 @@ const BASE_COMMANDS = [
   { name: "env names", args: ["project"], description: "Alias for env list.", runner: "envList" },
   { name: "env set", args: ["project", "key", "value"], options: ["target"], description: "Create or replace one environment variable.", runner: "envSet" },
   { name: "env unset", args: ["project", "key"], options: ["target"], description: "Remove an environment variable.", runner: "envUnset" },
+  { name: "env build-secrets", args: ["project"], description: "List build-only secret names; values are write-only. Production Dockerfile builds receive them as BuildKit secrets.", runner: "buildSecretsList" },
+  { name: "env build-secret set", args: ["project", "name", "value"], description: "Create or replace one build-only secret. Preview builds never receive it.", runner: "buildSecretSet" },
+  { name: "env build-secret unset", args: ["project", "name"], required: ["confirm"], options: ["confirm"], description: "Remove one build-only secret after confirming its name.", runner: "buildSecretUnset" },
   { name: "env add", args: ["project", "json-file"], options: ["target"], description: "Merge variables from a JSON file; omitted names are left alone.", runner: "envAdd" },
   { name: "env replace", args: ["project", "json-file"], required: ["confirm"], options: ["confirm"], description: "Replace every variable from a JSON file after confirming the project name.", runner: "envReplace" },
   { name: "env delete", args: ["project", "json-file"], required: ["confirm"], options: ["confirm", "target"], description: "Delete named variables from a JSON file after confirming the project name.", runner: "envDelete" },
@@ -402,13 +405,17 @@ export function parseCli(argv) {
   const pathWords = spec.name.split(" ");
   const args = words.slice(pathWords.length);
   if (args.length < spec.args.length) return fail(`egg ${spec.name} needs a ${spec.args[args.length].replaceAll("-", " ")}.`);
-  if (args.length > spec.args.length) return fail(`Too many arguments for egg ${spec.name}.`);
+  // A variadic last argument takes every remaining word, so `egg api search deploy env` needs no quotes.
+  if (args.length > spec.args.length && !spec.variadic) return fail(`Too many arguments for egg ${spec.name}.`);
+  const positional = spec.variadic
+    ? [...args.slice(0, spec.args.length - 1), args.slice(spec.args.length - 1).join(" ")]
+    : args;
   for (const name of spec.required ?? []) {
     if (flags[optionKey(name)] === undefined) return fail(`egg ${spec.name} needs --${name}.`);
   }
   if (flags.timeout !== undefined && !flags.wait) return fail("--timeout only works with --wait.");
   if (flags.timeout !== undefined && parseDuration(flags.timeout) === null) return fail("--timeout needs a positive duration such as 30s or 5m.");
-  return { ok: true, command: spec.name, args, flags };
+  return { ok: true, command: spec.name, args: positional, flags };
 }
 
 // --------------------------------------------------------------------- output
@@ -1104,6 +1111,25 @@ const BASE_COMMAND_RUNNERS = {
     const entries = envEntriesFromFile(path);
     const data = await nest.setEnvVars(await projectId(nest, slug), { envVars: entries, confirmName: flags.confirm });
     return printData(data, flags, deps, out, (visible) => `Replaced the environment with ${visible.env.length} entr${visible.env.length === 1 ? "y" : "ies"}; removed ${visible.deleted.length}.\n`);
+  },
+
+  async buildSecretsList(nest, [slug], flags, out, deps) {
+    const data = await nest.listBuildSecrets(await projectId(nest, slug));
+    return printData(data, flags, deps, out, (visible) => visible.names.length === 0
+      ? "No build secrets.\n"
+      : table(["NAME", "UPDATED"], visible.names.map((item) => [item.name, item.updatedAt])));
+  },
+
+  async buildSecretSet(nest, [slug, name, value], flags, out, deps) {
+    const id = await projectId(nest, slug);
+    const data = await hidingValue(value, () => nest.setBuildSecret(id, name, { value }));
+    return printData(data, flags, deps, out, (visible) => `Set build secret ${visible.saved.name}.\n`);
+  },
+
+  async buildSecretUnset(nest, [slug, name], flags, out, deps) {
+    if (flags.confirm !== name) throw new UsageError(`--confirm must exactly match the build secret name "${clean(name)}".`);
+    const data = await nest.deleteBuildSecret(await projectId(nest, slug), name);
+    return printData(data, flags, deps, out, (visible) => `Removed build secret ${clean(visible.name)}.\n`);
   },
 
   async envDelete(nest, [slug, path], flags, out, deps) {

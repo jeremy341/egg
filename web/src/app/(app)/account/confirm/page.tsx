@@ -23,7 +23,7 @@ const MESSAGES: Record<string, string> = {
 function EmailCodeConfirm({ email, next }: { email: string; next: string }) {
   return (
     <Card id="confirm-code-heading" title="Email me a code">
-      <EmailCodeForm next={next} email={email} emailLocked />
+      <EmailCodeForm next={next} email={email} emailLocked turnstileSiteKey={config().TURNSTILE_SITE_KEY} />
     </Card>
   );
 }

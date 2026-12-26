@@ -80,6 +80,8 @@ export type Project = {
   workloadKind: "web" | "worker";
   deploymentMode: "native" | "dockerfile" | "compose";
   startCommand: string | null;
+  /** Shell line run once per production deploy before the new release goes live, or null for none. */
+  releaseCommand: string | null;
   healthPath: string | null;
   /** Seconds one health check request may take. */
   healthTimeoutSeconds: number;
@@ -571,6 +573,7 @@ export type Database = {
   stoppedAt: string | null;
   backupHour: number | null;
   backupKeep: number;
+  offsiteBackups: boolean;
   container: string;
   volume: string;
   folder: string;
@@ -589,6 +592,7 @@ export type CreateDatabaseInput = {
   hostPort?: number;
   backupHour?: number | null;
   backupKeep?: number;
+  offsiteBackups?: boolean;
 };
 
 export type UpdateDatabaseInput = {
@@ -596,12 +600,26 @@ export type UpdateDatabaseInput = {
   envName?: string;
   backupHour?: number | null;
   backupKeep?: number;
+  offsiteBackups?: boolean;
 };
 
 export type DatabaseBackups = {
   containerState: string;
   last: { at: string; result: "ok" | "failed" | "skipped"; message: string } | null;
   backups: { file: string; sizeBytes: number; createdAt: string }[];
+};
+
+/** The result of copying dumps to S3: what was copied, and what failed (those dumps stay on the server). */
+export type DatabaseOffsiteResult = {
+  copied: string[];
+  failed: { file: string; error: string }[];
+};
+
+export type DatabaseOffsiteCopies = {
+  enabled: boolean;
+  configured: boolean;
+  problem: string | null;
+  copies: { file: string; sizeBytes: number; createdAt: string }[];
 };
 
 export type SecurityFinding = {
@@ -654,6 +672,8 @@ export type CreateProjectInput = {
   installCommand?: string | null;
   buildCommand?: string | null;
   startCommand?: string | null;
+  /** Runs once per production deploy after the build and before the new release goes live. Null means none. */
+  releaseCommand?: string | null;
   outputDir?: string | null;
   healthPath?: string;
   autoDeploy?: boolean;
@@ -1618,6 +1638,46 @@ export class Egg {
     return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
   }
 
+  /** Names and timestamps of a Dockerfile project's build-only secrets. Values are never returned. Needs `env:read`. */
+  listBuildSecrets(projectId: string): Promise<{ names: Array<{ name: string; createdAt: string; updatedAt: string }> }> {
+    return this.request("GET", `/projects/${seg(projectId)}/build-secrets`);
+  }
+
+  /** Store a write-only build secret, passed to production Dockerfile builds as BuildKit `--secret`. Needs `env:write`. */
+  setBuildSecret(projectId: string, name: string, input: { value: string }): Promise<{ saved: { name: string; createdAt: string; updatedAt: string } }> {
+    return this.request("PUT", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`, {}, input);
+  }
+
+  /** The token owner's email choices for alerts and deployments, for projects they own. Needs `notifications:read`. */
+  getNotificationEmailPrefs(): Promise<{ alerts: boolean; deployments: boolean }> {
+    return this.request("GET", "/me/notification-emails");
+  }
+
+  /** Turn email for alerts and/or deployments on or off for oneself. Needs `notifications:write`. */
+  setNotificationEmailPrefs(input: { alerts?: boolean; deployments?: boolean }): Promise<{ alerts: boolean; deployments: boolean }> {
+    return this.request("PUT", "/me/notification-emails", {}, input);
+  }
+
+  /** The organization's shared registry logins: registry, username and timestamps, never the secret. Owners and admins, account-wide token, needs `orgs:manage`. */
+  listOrgRegistryCredentials(orgId: string): Promise<{ logins: Array<{ registry: string; username: string; createdAt: string; updatedAt: string }> }> {
+    return this.request("GET", `/organizations/${seg(orgId)}/registry-credentials`);
+  }
+
+  /** Store the organization's write-only login for one registry host. Needs `orgs:manage`, owners and admins. */
+  setOrgRegistryCredential(orgId: string, registry: string, input: { username: string; secret: string }): Promise<{ saved: { registry: string; username: string; createdAt: string; updatedAt: string } }> {
+    return this.request("PUT", `/organizations/${seg(orgId)}/registry-credentials/${seg(registry)}`, {}, input);
+  }
+
+  /** Remove the organization's login for one registry host. Needs `orgs:manage`, owners and admins. */
+  deleteOrgRegistryCredential(orgId: string, registry: string): Promise<{ deleted: boolean; registry: string }> {
+    return this.request("DELETE", `/organizations/${seg(orgId)}/registry-credentials/${seg(registry)}`);
+  }
+
+  /** Remove one build-only secret. Needs `env:write`. */
+    deleteBuildSecret(projectId: string, name: string): Promise<{ deleted: boolean; name: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`);
+  }
+
   /** Your one-click databases, optionally only those linked to one app. Needs `projects:read`. */
   listDatabases(query: { projectId?: string } = {}): Promise<{ databases: Database[] }> {
     return this.request("GET", "/databases", query);
@@ -1649,14 +1709,27 @@ export class Egg {
     return this.request("GET", `/databases/${seg(databaseId)}/backups`);
   }
 
-  /** Dump the database now. Returns the new dump's file name. */
-  backupDatabase(databaseId: string): Promise<{ file: string }> {
+  /** Dump the database now. Returns the new dump's file name, and its S3 copy when off-server copies are on. */
+  backupDatabase(databaseId: string): Promise<{ file: string; offsite: DatabaseOffsiteResult | null }> {
     return this.request("POST", `/databases/${seg(databaseId)}/backups`, {}, undefined, DATABASE_DUMP_TIMEOUT_MS);
   }
 
-  /** Replace the data with a dump. The current data is dumped first. `confirmName` must match the database name. */
-  restoreDatabase(databaseId: string, input: { file: string; confirmName: string }): Promise<{ restored: string; safetyDump: string | null }> {
+  /** Replace the data with a dump, from the server (default) or from its S3 copy. The current data is dumped first. `confirmName` must match the database name. */
+  restoreDatabase(
+    databaseId: string,
+    input: { file: string; confirmName: string; source?: "server" | "offsite" }
+  ): Promise<{ restored: string; safetyDump: string | null; source: "server" | "offsite" }> {
     return this.request("POST", `/databases/${seg(databaseId)}/restore`, {}, input, DATABASE_DUMP_TIMEOUT_MS);
+  }
+
+  /** The dumps copied to S3 for this database, newest first. Needs `projects:read`. */
+  listDatabaseOffsiteCopies(databaseId: string): Promise<DatabaseOffsiteCopies> {
+    return this.request("GET", `/databases/${seg(databaseId)}/offsite-copies`);
+  }
+
+  /** Copy every dump on the server that is not in S3 yet. Needs off-server copies on. Needs `projects:write`. */
+  copyDatabaseOffsite(databaseId: string): Promise<DatabaseOffsiteResult> {
+    return this.request("POST", `/databases/${seg(databaseId)}/offsite-copies`, {}, undefined, DATABASE_DUMP_TIMEOUT_MS);
   }
 
   /** Delete a database. The data volume and dumps are kept unless `deleteData` is true. */
@@ -2362,6 +2435,12 @@ export class Egg {
   redeployComposeStack(projectId: string): Promise<unknown> { return this.request("POST", `/compose-stacks/${seg(projectId)}/redeploy`, {}, {}); }
   listOrganizations(): Promise<unknown> { return this.request("GET", "/organizations"); }
   getOrganization(orgId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}`); }
+  /** A member's CPU and memory budget in an organization, and what their projects reserve. Needs `resources:read`; a member may read their own. */
+  getMemberResourceQuota(orgId: string, userId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}/members/${seg(userId)}/resource-quota`); }
+  /** Set or clear a member's CPU and memory budget in an organization; null clears a field. Needs `orgs:manage`, owners and admins only. */
+  setMemberResourceQuota(orgId: string, userId: string, changes: { cpuCores?: number | null; memoryLimitMb?: number | null }): Promise<unknown> {
+    return this.request("PUT", `/organizations/${seg(orgId)}/members/${seg(userId)}/resource-quota`, {}, changes);
+  }
   getImageHistory(projectId: string): Promise<unknown> { return this.request("GET", `/projects/${seg(projectId)}/image-history`); }
   listBuildRuns(projectId: string): Promise<unknown> { return this.request("GET", `/projects/${seg(projectId)}/build-runs`); }
   getDeployVerdict(deploymentId: string): Promise<unknown> { return this.request("GET", `/deployments/${seg(deploymentId)}/verdict`); }

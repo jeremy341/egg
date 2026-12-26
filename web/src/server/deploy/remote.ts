@@ -653,6 +653,8 @@ export function dockerCreateCommand(a: {
   cpus?: number;
   /** Maximum number of processes the app container may create. */
   pidsLimit?: number;
+  /** A one-off shell command: the image entrypoint is replaced by `sh -lc`, as a job runs in a container. */
+  shellCommand?: string;
 }) {
   if (!DOCKER_NAME.test(a.container)) throw new Error("The container name is not valid.");
   const portMappings = a.portMappings ?? (a.hostPort != null && a.containerPort != null
@@ -685,7 +687,9 @@ export function dockerCreateCommand(a: {
     ...(a.volumes ?? []).flatMap((v) => ["-v", v]),
     ...(a.network ? ["--network", a.network] : []),
     "--name", a.container,
+    ...(a.shellCommand === undefined ? [] : ["--entrypoint", "sh"]),
     a.image,
+    ...(a.shellCommand === undefined ? [] : ["-lc", a.shellCommand]),
   ];
   return args.map(shellQuote).join(" ");
 }

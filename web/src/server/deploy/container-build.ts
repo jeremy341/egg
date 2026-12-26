@@ -20,7 +20,7 @@ import {
   releaseDir,
 } from "@/server/deploy/layout";
 import { ENV_KEY } from "@/server/deploy/runtime";
-import { dockerfileBuildFlags } from "@/server/deploy/docker-target";
+import { buildSecretFlags, dockerfileBuildFlags } from "@/server/deploy/docker-target";
 import { SshError, shellQuote, type NestSession } from "@/server/ssh/connection";
 import type { BuildPullAuthPlan } from "@/server/build-pull-secrets";
 
@@ -148,6 +148,12 @@ export function buildEnvFile(home: string, slug: string, releaseId: string) {
   return `${projectDir(home, slug)}/incoming/${releaseId}.buildenv`;
 }
 
+/** The variables a native release command loads. Written mode 600, removed as soon as the command has read them, and by the discard step. */
+export function releaseEnvFile(home: string, slug: string, releaseId: string) {
+  if (!RELEASE_ID.test(releaseId)) throw new ContainerBuildError("The release id is not valid.");
+  return `${projectDir(home, slug)}/incoming/${releaseId}.releaseenv`;
+}
+
 /** The resolved Compose forms Docker itself produced, kept like the build variables files. */
 export function composeConfigFiles(home: string, slug: string, releaseId: string) {
   if (!RELEASE_ID.test(releaseId)) throw new ContainerBuildError("The release id is not valid.");
@@ -228,12 +234,18 @@ export function dockerfileBuildStep(a: {
   dockerfilePath: string;
   targetStage?: string | null;
   buildArgNames?: string[] | null;
+  /** Build secrets for this build (production only). Their values are exported from the private build env. */
+  buildSecretNames?: string[] | null;
 }): BuildStep {
+  const secrets = buildSecretFlags(a.buildSecretNames);
   return {
     label: "Building the image",
     command: [
+      // `--secret` needs BuildKit. The deploy checks the container has buildx before it gets here.
+      ...(secrets.length > 0 ? ["DOCKER_BUILDKIT=1"] : []),
       "docker build",
       ...dockerfileBuildFlags(a),
+      ...secrets,
       `-t ${shellQuote(a.image)}`,
       `-f ${shellQuote(a.dockerfilePath)} .`,
     ].join(" "),
@@ -473,6 +485,7 @@ export function discardBuildScript(a: { home: string; slug: string; releaseId: s
     SH_MARKER_HELPERS +
     stopBuildScript(a.releaseId) +
     `rm -f ${shellQuote(buildEnvFile(a.home, a.slug, a.releaseId))} ${shellQuote(incomingArchive(a.home, a.slug, a.releaseId))} ${shellQuote(compose.canonical)} ${shellQuote(compose.json)}\n` +
+    `rm -f ${shellQuote(releaseEnvFile(a.home, a.slug, a.releaseId))}\n` +
     `if egg_dir_managed ${shellQuote(p)}; then\n` +
     `  live=$(readlink ${shellQuote(currentLink(a.home, a.slug))} 2>/dev/null || true)\n` +
     `  if [ "$live" != ${shellQuote(dir)} ]; then rm -rf ${shellQuote(dir)} ${shellQuote(`${dir}.out`)} ${shellQuote(envFileOf(a.home, a.slug, a.releaseId))}; fi\n` +

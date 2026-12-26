@@ -155,4 +155,25 @@ describe("Egg alert and notification commands", () => {
     }]);
     expect(JSON.parse(r.out)).toEqual({ deliveries: deliveries.slice(0, 2) });
   });
+
+  it("shows and changes only the requested event email choice", async () => {
+    const shown = await egg(["notify", "email", "show", "--json"], {
+      "GET /api/v1/me/notification-emails": reply(200, { alerts: false, deployments: false }),
+    });
+    expect(shown.code).toBe(0);
+    expect(JSON.parse(shown.out)).toEqual({ alerts: false, deployments: false });
+
+    const set = await egg(["notify", "email", "set", "alerts", "on"], {
+      "PUT /api/v1/me/notification-emails": reply(200, { alerts: true, deployments: false }),
+    });
+    expect(set.code).toBe(0);
+    expect(set.calls[0]).toMatchObject({ method: "PUT", path: "/api/v1/me/notification-emails", body: { alerts: true } });
+    expect(set.out).toContain("alerts email is on");
+  });
+
+  it("refuses to name a kind other than alerts or deployments, so security mail is not an option", async () => {
+    const r = await egg(["notify", "email", "set", "security", "off"]);
+    expect(r.code).not.toBe(0);
+    expect(r.calls).toHaveLength(0);
+  });
 });

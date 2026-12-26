@@ -8,14 +8,18 @@ import { receiveGithubRelease } from "@/server/builds/release";
 import { GithubBuildError, discardUpload } from "@/server/builds/uploads";
 import { config, githubConfigured } from "@/server/config";
 import { resolveEnvReferences } from "@/server/env-refs";
+import { resolveProjectReferences } from "@/server/project-references";
 import { installationToken } from "@/server/github/app";
 import { scanProjectImage } from "@/server/image-scans";
 import { getDb, schema } from "@/server/db";
 import { APP_STOPPED_MESSAGE, isAppStopped, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
 import { defaultSourceBuilder, resolveInside, type Builder } from "@/server/deploy/build";
+import { scoreFileProblemsInCheckout } from "@/server/deploy/score-file";
 import { BuildLockError } from "@/server/deploy/build-lock";
 import { reportCommitStatus } from "@/server/deploy/commit-status";
-import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, dockerfileBuildStep, runContainerBuild } from "@/server/deploy/container-build";
+import { RELEASE_COMMAND_TIMEOUT_SECONDS } from "@/lib/release-command";
+import { dockerReleaseCommandScript, nativeReleaseCommandScript, releaseCommandFailure, renderReleaseEnv } from "@/server/deploy/release-command";
+import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, dockerfileBuildStep, releaseEnvFile, runContainerBuild } from "@/server/deploy/container-build";
 import { composeMainImage, composeMainVolumes, validateResolvedCompose } from "@/server/deploy/docker-target";
 import { preflightNeeds, sessionPreflight, type PreflightRunner } from "@/server/deploy/container-probe";
 import {
@@ -53,6 +57,7 @@ import { buildCpuRange, reportedCpus, reportedMemoryMb } from "@/lib/build-memor
 import { providerClientForUser, publicProviderClient } from "@/server/providers/connections";
 import { buildProviderSource } from "@/server/providers/source";
 import { registryAuthKey, registryCredentialsForDeploy, registryDockerConfigJson } from "@/server/registry-credentials";
+import { buildSecretEnv, buildSecretsForDeploy, receivesBuildSecrets } from "@/server/build-secrets";
 import { registryLoginFor } from "@/server/registry";
 import { linkedDatabaseEnv } from "@/server/databases";
 import { resourceLimitsFor } from "@/server/project-limits";
@@ -388,6 +393,18 @@ async function runRemoteScript(
     throw new DeployError(`${label} failed (exit ${result.code}).`);
   }
   return result;
+}
+
+/** Run a project's release command, streaming its output to the deploy log. Any failure stops the deploy before the switch. */
+async function runReleaseCommand(session: NestSession, log: DeploymentLogger, script: string, signal: AbortSignal) {
+  const result = await session.script(script, {
+    // The command's own timeout fires first; this is only the backstop for a lost connection.
+    timeoutMs: (RELEASE_COMMAND_TIMEOUT_SECONDS + 60) * 1000,
+    signal,
+    outputTailBytes: 65536,
+    onLine: (l, stream) => (stream === "stderr" ? log.warn(l) : log.info(l)),
+  });
+  if (result.code !== 0) throw new DeployError(releaseCommandFailure(result.code));
 }
 
 async function getProbe(session: NestSession, server: ServerRow): Promise<NestProbe> {
@@ -794,6 +811,11 @@ export async function runDeployJob(
     const linked = dep.env === "production" ? await linkedDatabaseEnv(project) : { env: {}, networks: [], notes: [] };
     for (const note of linked.notes) log.info(note);
     Object.assign(env, linked.env);
+    // A `${project:<id>}` reference becomes another app's address on this server. Checked again on every deploy.
+    const references = await resolveProjectReferences(project, env, dep.env);
+    for (const note of references.notes) log.info(note);
+    if (references.problems.length > 0) throw new DeployError(references.problems.join(" "));
+    Object.assign(env, references.env);
     const token =
       !githubBuild && !prebuiltImage && project.installationId && deps.installationToken
         ? await deps.installationToken(project.installationId)
@@ -802,8 +824,14 @@ export async function runDeployJob(
     // app's runtime env file, and their values are masked in the log like
     // every other secret.
     const buildArgs = project.deploymentMode === "dockerfile" ? await buildArgsForDeployment(project) : {};
-    const buildEnv = { ...env, ...buildArgs };
-    log.setSecrets([...Object.values(env), ...Object.values(buildArgs), token ?? ""]);
+    // Build secrets go to production builds only, as BuildKit `--secret`s: a preview build, which may come
+    // from an untrusted pull request, never receives them. Like build args they stay out of the runtime env.
+    const buildSecrets = receivesBuildSecrets(project.deploymentMode, dep.env)
+      ? await buildSecretsForDeploy(project.id)
+      : [];
+    const buildSecretValues = buildSecretEnv(buildSecrets);
+    const buildEnv = { ...env, ...buildArgs, ...buildSecretValues };
+    log.setSecrets([...Object.values(env), ...Object.values(buildArgs), ...Object.values(buildSecretValues), token ?? ""]);
 
     // ---- source (on this machine). Egg only clones and packs the source here; the install and build
     // run later on the Nest container, under a memory and CPU cap. No project is built on Egg's machine.
@@ -906,6 +934,18 @@ export async function runDeployJob(
       })
       .where(eq(schema.deployments.id, deploymentId));
 
+    // A Score-created project: score.yaml at the deployed commit must still describe it, or the deploy stops before
+    // anything reaches the server. Previews run the same check, so they never accept what production would refuse.
+    if (project.scoreFile) {
+      const problems = await scoreFileProblemsInCheckout(
+        path.join(built.workDir, "src"),
+        project.rootDir,
+        { composeService: project.composeService, containerPort: project.containerPort, port: project.port, workloadKind: project.workloadKind },
+        new Set(Object.keys(env)),
+      );
+      if (problems.length > 0) throw new DeployError(`score.yaml does not match this project. ${problems.join(" ")} Fix the file or the project settings, then deploy again.`);
+    }
+
     // ---- release on Nest
     // The deployment stays "building" until the build has finished on the container.
     log.info("Connecting to your Nest container");
@@ -945,7 +985,7 @@ export async function runDeployJob(
     // The registry config embeds the pull secrets; mask them like every other
     // secret in case anything ever echoes the prepare script or pull output.
     if (registryAuth.length > 0) {
-      log.setSecrets([...Object.values(env), ...Object.values(buildArgs), token ?? "", registryDockerConfigJson(registryAuth)]);
+      log.setSecrets([...Object.values(env), ...Object.values(buildArgs), ...Object.values(buildSecretValues), token ?? "", registryDockerConfigJson(registryAuth)]);
     }
     // The aux services of the resolved Compose form, and the main service's named volumes, are
     // read from the resolved output after the unpack; they steer activation below.
@@ -1011,6 +1051,13 @@ export async function runDeployJob(
     if (dockerMode) {
       const dockerThere = await session.exec("command -v docker >/dev/null 2>&1");
       if (dockerThere.code !== 0) throw new DeployError("Docker is not available on this container, so this project cannot deploy in a container mode. Switch it to native.");
+      // A build secret needs BuildKit; refuse here, before anything is uploaded or created on the container.
+      if (buildSecrets.length > 0) {
+        const buildx = await session.exec("docker buildx version >/dev/null 2>&1");
+        if (buildx.code !== 0) {
+          throw new DeployError("This project has build secrets, but Docker on this container cannot build with them: it needs the buildx plugin (Docker 23 or newer, or the docker-buildx-plugin package). Install it, or remove the build secrets, then deploy again. Nothing was changed on your container.");
+        }
+      }
     }
     const preflight = deps.preflight ? deps.preflight(session) : sessionPreflight(session);
     // Look at the container before anything is uploaded or created: one fix line, nothing changed.
@@ -1052,6 +1099,7 @@ export async function runDeployJob(
                 // An empty value is not exported by the build env file, so it
                 // must not set the flag either: the Dockerfile default stands.
                 buildArgNames: Object.keys(buildArgs).filter((k) => buildArgs[k] !== ""),
+                buildSecretNames: buildSecrets.map((s) => s.name),
               }),
             ],
           }
@@ -1161,6 +1209,38 @@ export async function runDeployJob(
       !dockerMode && project.runtime === "python" && (built.files.hasRequirements || built.files.hasPyproject)
         ? `${unitInfo.workDir}/.venv/bin`
         : undefined;
+    // ---- release command: after the build, before anything is switched. A failure here fails the deploy
+    // while the current release keeps serving; the catch block removes this unbuilt-to-live release folder.
+    if (project.releaseCommand && dep.env === "preview") {
+      log.info("The release command does not run for pull request previews.");
+    }
+    if (project.releaseCommand && dep.env === "production") {
+      log.info(`Running the release command: ${project.releaseCommand}`);
+      const limits = containerLimits(probe, server, projectLimits);
+      if (dockerMode) {
+        await runReleaseCommand(session!, log, dockerReleaseCommandScript({
+          container: `${dockerContainer}-release`,
+          image: dockerImage,
+          envFile: envFileOf(home, project.slug, dep.releaseId),
+          command: project.releaseCommand,
+          volumes: composeVolumes,
+          networks: [...(composeMode ? [`${composeProject}_default`] : []), ...linked.networks],
+          ...limits,
+        }), signal);
+      } else {
+        await session!.writeFile(releaseEnvFile(home, project.slug, dep.releaseId), renderReleaseEnv(env, dep.port || null), "600", { signal });
+        await runReleaseCommand(session!, log, nativeReleaseCommandScript({
+          home,
+          slug: project.slug,
+          releaseId: dep.releaseId,
+          command: project.releaseCommand,
+          pathPrefix: venv ? `${releaseDir(home, project.slug, dep.releaseId)}/.venv/bin` : undefined,
+          memoryMb: limits.memoryMb,
+          cpus: limits.cpus,
+        }), signal);
+      }
+      throwIfCanceled(signal);
+    }
     const unitFile = dockerMode
       ? remote.dockerUnitFile({
           slug: project.slug,

@@ -21,6 +21,23 @@ export function dockerfileBuildFlags(o: {
   return flags;
 }
 
+/** A build secret's name, which is also its id in the Dockerfile: the same shape as a variable name. */
+export const BUILD_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The shell variable a build secret's value is exported as, for the docker CLI to read with `env=`. */
+export const BUILD_SECRET_ENV_PREFIX = "EGG_BUILD_SECRET_";
+
+/** BuildKit `--secret` flags. The value is read by the docker CLI from an environment variable (`env=`),
+ * so no file is written and the value never appears in the command line. A name that fails the check
+ * throws rather than building without the secret. */
+export function buildSecretFlags(names: string[] | null | undefined): string[] {
+  const flags: string[] = [];
+  for (const key of [...new Set(names ?? [])].sort()) {
+    if (!BUILD_SECRET_NAME.test(key)) throw new Error(`Invalid build secret name: ${key}`);
+    flags.push("--secret", `id=${key},env=${BUILD_SECRET_ENV_PREFIX}${key}`);
+  }
+  return flags;
+}
+
 /** Read build-argument names from the sealed project blob; malformed data yields no names. */
 export function buildArgNames(blob: unknown): string[] {
   let args: unknown = blob;

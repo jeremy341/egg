@@ -500,6 +500,37 @@ describe("egg env names", () => {
   });
 });
 
+describe("egg env build-secret", () => {
+  const secretValue = "npm_cli-build-secret-value-41c7";
+
+  it("lists names and timestamps only", async () => {
+    const names = [{ name: "NPM_TOKEN", createdAt: "2026-01-02T03:04:05.000Z", updatedAt: "2026-01-02T03:04:05.000Z" }];
+    const r = await egg(["env", "build-secrets", "my-app"], { ...PROJECTS, "GET /api/v1/projects/p_1/build-secrets": reply(200, { names }) });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("NPM_TOKEN");
+    expect(r.out).not.toContain(secretValue);
+  });
+
+  it("sends the value once in the body and never prints it back", async () => {
+    const r = await egg(["env", "build-secret", "set", "my-app", "NPM_TOKEN", secretValue], {
+      ...PROJECTS,
+      "PUT /api/v1/projects/p_1/build-secrets/NPM_TOKEN": reply(200, { saved: { name: "NPM_TOKEN", createdAt: "x", updatedAt: "x" } }),
+    });
+    expect(r.code).toBe(0);
+    expect(r.calls.find((c) => c.path.endsWith("/build-secrets/NPM_TOKEN"))?.body).toEqual({ value: secretValue });
+    expect(r.out).not.toContain(secretValue);
+    expect(r.err).not.toContain(secretValue);
+  });
+
+  it("refuses to remove a build secret unless --confirm repeats its name", async () => {
+    const r = await egg(["env", "build-secret", "unset", "my-app", "NPM_TOKEN", "--confirm", "OTHER"], {
+      ...PROJECTS,
+    });
+    expect(r.code).not.toBe(0);
+    expect(r.calls.some((c) => c.path.endsWith("/build-secrets/NPM_TOKEN"))).toBe(false);
+  });
+});
+
 describe("egg env pull", () => {
   // The server can repeat a key across targets; the file gets one line per key.
   const EXPORT = {

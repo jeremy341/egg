@@ -43,6 +43,8 @@ export const ACCOUNT_EXPORT_EXCLUDED_USER_ID_TABLES = {
   oauthGrants: { table: "oauth_grants", reason: "Single-use OAuth authorization-code hashes and PKCE challenges are credential material." },
   loginLinks: { table: "login_links", reason: "Single-use sign-in-link hashes are credentials and expire independently." },
   passkeyChallenges: { table: "passkey_challenges", reason: "Single-use WebAuthn challenges expire within minutes and are not account content." },
+  orgMemberResourceQuotas: { table: "org_member_resource_quotas", reason: "A budget is set by the organization's owners and admins, not written by the member. The member reads their own through the API." },
+  userEventEmails: { table: "user_event_emails", reason: "Per-kind choices to receive event emails at the account's own address. The owner reads and changes them through the notification email settings endpoints, and they are deleted with the account." },
 } as const;
 
 export type AccountExportInput = {
@@ -107,6 +109,7 @@ const PROJECT_SETTINGS = [
   "installCommand",
   "buildCommand",
   "startCommand",
+  "releaseCommand",
   "outputDir",
   "buildLocation",
   "port",

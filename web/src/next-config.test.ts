@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 import nextConfig from "../next.config";
+import { proxy } from "@/proxy";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -45,6 +47,20 @@ describe("security headers", () => {
   it("keeps 'unsafe-inline' for scripts: the prerendered shell cannot carry a request nonce", async () => {
     vi.stubEnv("NODE_ENV", "production");
     expect((await headersFor())["content-security-policy"]).toContain("script-src 'self' 'unsafe-inline'");
+  });
+
+  it("lets the proxy add Cloudflare's widget to the page policy only when both Turnstile keys are set", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const csp = () => proxy(new NextRequest("http://localhost/login")).headers.get("content-security-policy");
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-value");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "");
+    expect(csp()).toBeNull();
+    expect((await headersFor())["content-security-policy"]).not.toContain("challenges.cloudflare.com");
+
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-value");
+    expect(csp()).toContain("script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com");
+    expect(csp()).toContain("frame-src 'self' https://challenges.cloudflare.com");
+    expect(csp()).toContain("frame-ancestors 'none'");
   });
 
   it("sends HSTS in production only", async () => {

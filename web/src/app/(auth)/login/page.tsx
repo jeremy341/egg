@@ -17,6 +17,7 @@ import { PasskeyButton } from "@/components/passkey-button";
 import { cn } from "@/lib/utils";
 import { PasswordResetForm } from "@/components/password-reset-form";
 import { EmailCodeForm } from "@/components/email-code-form";
+import { TurnstileSubmit } from "@/components/turnstile";
 
 export const metadata = { title: "Log in" };
 
@@ -93,6 +94,8 @@ async function LoginContent({
   const localReset = local && localHasPassword && localFlow === "reset";
   // A passkey belongs to an existing account, so the first local setup has nothing to offer it for.
   const passkey = passkeysAvailable() && !(local && !localHasPassword);
+  // Unset unless bot protection is on; then the sign-up and email-code forms carry the widget.
+  const turnstileSiteKey = config().TURNSTILE_SITE_KEY;
   const dev = config().DEV_LOGIN && process.env.NODE_ENV !== "production";
   // When sign-in is not set up, the note below already says so.
   const showError = error && !(error === "not_configured" && !hackClub && !oidc && !passwordAccounts && !local && !emailCode);
@@ -130,7 +133,7 @@ async function LoginContent({
           {passwordView === "reset" ? (
             <PasswordResetForm />
           ) : emailCodeView ? (
-            <EmailCodeForm />
+            <EmailCodeForm turnstileSiteKey={turnstileSiteKey} />
           ) : passwordView === "register" ? (
             <form action="/api/auth/register" method="post">
               <label htmlFor="register-name" className="mb-1.5 block text-[13px] text-muted-foreground">Name</label>
@@ -141,7 +144,11 @@ async function LoginContent({
               <Input id="register-password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required className="mb-3" />
               <label htmlFor="register-confirm" className="mb-1.5 block text-[13px] text-muted-foreground">Confirm password</label>
               <Input id="register-confirm" name="confirmPassword" type="password" autoComplete="new-password" minLength={12} maxLength={256} required className="mb-3" />
-              <Button type="submit" size="lg" className="w-full">Create account</Button>
+              {turnstileSiteKey ? (
+                <TurnstileSubmit siteKey={turnstileSiteKey}>Create account</TurnstileSubmit>
+              ) : (
+                <Button type="submit" size="lg" className="w-full">Create account</Button>
+              )}
               <p className="mt-3 text-[13px] text-muted-foreground">
                 You will get a recovery key once. It is the only way back in if you forget the password.
               </p>
