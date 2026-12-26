@@ -27,6 +27,7 @@ import { runPostDeployChecks } from "@/server/deploy-regression-job";
 import { evaluateRules, RULE_METRIC_LABEL as THRESHOLD_LABEL } from "@/server/alert-rules";
 import { captureCrashFromStatus } from "@/server/service-status";
 import { evaluateJobFailureAlerts } from "@/server/monitor-job-alerts";
+import { syncServerJobRuns } from "@/server/scheduled-jobs";
 import { durationText } from "@/lib/status";
 
 /**
@@ -465,6 +466,8 @@ async function checkServer(
         if (p) results.set(p.id, parseServiceStatus(parts[i + 1], now));
       }
     }, onError, 2);
+    // Only the regular pass: job history does not have to be fresher than that.
+    if (!due) await syncServerJobRuns(s, server.id, onError);
     return { probe, results };
   });
 
