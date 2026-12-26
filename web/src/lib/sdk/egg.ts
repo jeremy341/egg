@@ -1638,6 +1638,21 @@ export class Egg {
     return this.request("PUT", "/me/notification-emails", {}, input);
   }
 
+  /** The organization's shared registry logins: registry, username and timestamps, never the secret. Owners and admins, account-wide token, needs `orgs:manage`. */
+  listOrgRegistryCredentials(orgId: string): Promise<{ logins: Array<{ registry: string; username: string; createdAt: string; updatedAt: string }> }> {
+    return this.request("GET", `/organizations/${seg(orgId)}/registry-credentials`);
+  }
+
+  /** Store the organization's write-only login for one registry host. Needs `orgs:manage`, owners and admins. */
+  setOrgRegistryCredential(orgId: string, registry: string, input: { username: string; secret: string }): Promise<{ saved: { registry: string; username: string; createdAt: string; updatedAt: string } }> {
+    return this.request("PUT", `/organizations/${seg(orgId)}/registry-credentials/${seg(registry)}`, {}, input);
+  }
+
+  /** Remove the organization's login for one registry host. Needs `orgs:manage`, owners and admins. */
+  deleteOrgRegistryCredential(orgId: string, registry: string): Promise<{ deleted: boolean; registry: string }> {
+    return this.request("DELETE", `/organizations/${seg(orgId)}/registry-credentials/${seg(registry)}`);
+  }
+
   /** Remove one build-only secret. Needs `env:write`. */
     deleteBuildSecret(projectId: string, name: string): Promise<{ deleted: boolean; name: string }> {
     return this.request("DELETE", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`);

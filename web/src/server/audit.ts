@@ -139,6 +139,8 @@ export const LABELS: Record<string, string> = {
   "org.scim.rotate": "Rotated the SCIM provisioning token for an organization",
   "org.scim.revoke": "Revoked the SCIM provisioning token for an organization",
   "org.scim.provision": "Provisioned a user over SCIM",
+  "org.registry.set": "Saved a registry login for the organization",
+  "org.registry.delete": "Removed a registry login from the organization",
   "project.move": "Moved",
   "project.receive": "Brought into an organization:",
   "project.connection": "Replaced the Git connection of",
