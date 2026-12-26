@@ -53,6 +53,12 @@ describe("resolveEnvReferences", () => {
     expect(resolveEnvReferences({ A: "${B}", B: "${A}" })).toEqual({ A: "${A}", B: "${B}" });
   });
 
+  it("leaves project references literal for the project resolver to replace", () => {
+    expect(resolveEnvReferences({ API_URL: "http://${project:7f3a-api}/v1" })).toEqual({
+      API_URL: "http://${project:7f3a-api}/v1",
+    });
+  });
+
   it("leaves self-references literal instead of growing them", () => {
     expect(resolveEnvReferences({ A: "${A}${A}" })).toEqual({ A: "${A}${A}" });
   });
