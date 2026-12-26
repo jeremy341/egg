@@ -129,7 +129,7 @@ const TERMINAL_PROBLEMS: [string, ReactNode][] = [
   ],
   [
     "A terminal is already open for this project. Resume or close it first.",
-    "409. Only one terminal per project and person. Press Resume terminal, or Close it, then open a new one.",
+    "409. Press Resume terminal or Close it, then open a new one. The browser allows three per project; an access token gets one.",
   ],
   [
     "You can have 5 terminals open at once. Close one first.",
@@ -1471,12 +1471,15 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         </li>
         <li>
           Leaving the page keeps the terminal open until it times out. Come back and press <B>Resume terminal</B>,
-          which replays the last 64 KB of output, or <B>Close it</B>.
+          which replays the last 64 KB of output, or <B>Close it</B>. If the connection drops, the page
+          reconnects and adds what you missed; after several failures press <B>Reconnect</B>.
         </li>
         <li>
           The terminal takes every key while it has focus, including Tab. Press Escape, then Tab, to move focus to
-          Close terminal. Copy with Ctrl+Shift+C and paste with Ctrl+V.
+          Close terminal. Copy with Ctrl+Shift+C, paste with Ctrl+V and search the output with Ctrl+Shift+F.
         </li>
+        <li><B>New terminal</B> opens up to three in tabs. Under the screen are buttons for search, text size and full
+          screen; touch screens also get Esc, Tab, Ctrl, arrows and other keys.</li>
         <li>Only the opening and closing are recorded, with the duration and the reason. Keystrokes and output never are.</li>
       </List>
       <Table
@@ -1539,7 +1542,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       {limits("container-limits", [
         ["Terminal idle", "10 minutes", "“Terminal closed after a pause”. Anything running in it was stopped.", "server/terminal.ts (TERMINAL_LIMITS.idleMs)"],
         ["Terminal total", "60 minutes", "“Terminal reached its time limit”.", "server/terminal.ts (TERMINAL_LIMITS.maxAgeMs)"],
-        ["Terminals open", "1 per project per person, 5 per account, 50 on the server", "“A terminal is already open for this project. Resume or close it first.”, “You can have 5 terminals open at once. Close one first.” or “Too many terminals are open right now. Try again soon.”", "server/terminal.ts (TERMINAL_LIMITS.maxSessionsPerUser, maxSessions)"],
+        ["Terminals open", "3 per project in the browser (1 through an access token), 5 per account, 50 on the server", "“A terminal is already open for this project. Resume or close it first.”, “You can have 5 terminals open at once. Close one first.” or “Too many terminals are open right now. Try again soon.”", "server/terminal.ts (TERMINAL_LIMITS.maxSessionsPerProject, maxSessionsPerUser, maxSessions)"],
         ["Terminal input", "8 KB a request, 300 requests a minute", "“Send at most 8192 bytes at a time.” or “Too many requests for terminal input.” Wait and retry.", "server/terminal.ts (inputBytes), server/rate-limit.ts (RATE_LIMITS.terminalInput)"],
         ["Terminal size", "20 to 400 columns, 5 to 200 rows", "“The terminal size must be 20 to 400 columns and 5 to 200 rows.”", "server/terminal.ts (TERMINAL_LIMITS.minCols to maxRows)"],
         ["Terminal output kept", "The last 64 KB", "A reload resumes with that much.", "server/terminal.ts (TERMINAL_LIMITS.bufferBytes)"],

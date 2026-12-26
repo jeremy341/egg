@@ -12,6 +12,7 @@ const DROP_SLOW_READER_BYTES = 2 * 1024 * 1024;
 const encoder = new TextEncoder();
 
 /** SSE sends `ready`, base64 `out` (including a buffered tail), `end`, and 15-second pings.
+ * `?since=<offset>` asks for only the output after that many bytes; `ready` says where the replay starts.
  * Owner-only; terminal bytes are never logged.
  */
 export const GET = handle<Ctx>(async (req: NextRequest, { params }) => {
@@ -20,6 +21,8 @@ export const GET = handle<Ctx>(async (req: NextRequest, { params }) => {
   // The terminal switch is read on every call, so turning it off stops input and output at once.
   await requireProjectFeature(user.id, id, "terminal");
   if (!isSessionId(sessionId)) throw notFound("Terminal session not found");
+  const raw = req.nextUrl.searchParams.get("since");
+  const since = raw !== null && /^\d{1,15}$/.test(raw) ? Number(raw) : undefined;
 
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
   let finished = false;
@@ -59,16 +62,21 @@ export const GET = handle<Ctx>(async (req: NextRequest, { params }) => {
   };
 
   // Subscribing before the Response exists means a missing or foreign session
-  // is a plain 404 JSON error instead of a stream that fails.
-  event("ready", "{}");
-  const sub = terminals().subscribe(user.id, id, sessionId, {
-    onData: (chunk) => event("out", chunk.toString("base64")),
-    onEnd: end,
-  });
+  // is a plain 404 JSON error instead of a stream that fails. Nothing can arrive
+  // while subscribe() runs, so `ready` and the replay are still first.
+  const sub = terminals().subscribe(
+    user.id,
+    id,
+    sessionId,
+    { onData: (chunk) => event("out", chunk.toString("base64")), onEnd: end },
+    since
+  );
   if ("ended" in sub) {
+    event("ready", "{}");
     end(sub.ended);
   } else {
     unsubscribe = sub.unsubscribe;
+    event("ready", JSON.stringify({ from: sub.from, reset: sub.reset, replay: sub.replay.length }));
     if (sub.replay.length > 0) event("out", sub.replay.toString("base64"));
   }
 

@@ -144,7 +144,7 @@ describe("terminal routes", () => {
     // Bob cannot see Alice's open terminal through the status route either.
     const active = await getActive(req("/x", "GET"), ctx("p-alice"));
     expect(active.status).toBe(200);
-    expect(await active.json()).toEqual({ session: null });
+    expect(await active.json()).toEqual({ sessions: [] });
     // And it still works for Alice.
     auth.user = ALICE;
     const ok = await sendInput(req("/x", "POST", { data: "pwd\n" }), ctx("p-alice", s.sessionId));
@@ -231,12 +231,33 @@ describe("terminal routes", () => {
     expect((await resizeTerminal(req("/x", "POST", { cols: 80, rows: 24 }), ctx("p-alice", s.sessionId))).status).toBe(404);
   });
 
-  it("opens only one terminal per project", async () => {
-    await openAsAlice();
-    const again = await openTerminal(req("/x", "POST", {}), ctx("p-alice"));
-    expect(again.status).toBe(409);
-    const active = await getActive(req("/x", "GET"), ctx("p-alice"));
-    expect((await active.json()).session).not.toBeNull();
+  it("opens three terminals per project and lists them", async () => {
+    for (let i = 0; i < 3; i++) await openAsAlice();
+    const fourth = await openTerminal(req("/x", "POST", {}), ctx("p-alice"));
+    expect(fourth.status).toBe(409);
+    const list = await getActive(req("/x", "GET"), ctx("p-alice"));
+    expect((await list.json()).sessions).toHaveLength(3);
+  });
+
+  it("resumes a stream from an offset, and says to clear the screen when it cannot", async () => {
+    const s = await openAsAlice();
+    shells[0].emit("hello world");
+    const read = async (query: string) => {
+      const stop = new AbortController();
+      const res = await streamOutput(
+        new NextRequest(`${ORIGIN}/x${query}`, { signal: stop.signal }),
+        ctx("p-alice", s.sessionId)
+      );
+      stop.abort();
+      return res.text();
+    };
+    const resumed = await read("?since=6");
+    expect(resumed).toContain('data: {"from":6,"reset":false,"replay":5}');
+    expect(resumed).toContain(`event: out\ndata: ${Buffer.from("world").toString("base64")}`);
+    // Past the end, or not a number: the whole buffer, on a clean screen.
+    for (const query of ["", "?since=99", "?since=-1"]) {
+      expect(await read(query)).toContain('data: {"from":0,"reset":true,"replay":11}');
+    }
   });
 
   it("streams buffered then live output as SSE with no-store, and ends when the session closes", async () => {

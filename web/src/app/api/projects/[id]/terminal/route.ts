@@ -28,10 +28,10 @@ export const POST = handle<Ctx>(async (req, { params }) => {
   return ok(session, 201);
 });
 
-/** The signed-in user's open terminal for this project, if any, so the page can offer Resume. */
+/** The signed-in user's open terminals for this project, oldest first, so the page can offer Resume. */
 export const GET = handle<Ctx>(async (_req, { params }) => {
   const user = await authed();
   const { id } = await params;
   await getProjectForUser(user.id, id);
-  return ok({ session: terminals().active(user.id, id) });
+  return ok({ sessions: terminals().list(user.id, id) });
 });
