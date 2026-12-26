@@ -1,7 +1,6 @@
-import { createPrivateKey, createHmac, randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes } from "node:crypto";
 import { importPKCS8, SignJWT } from "jose";
 import { config } from "@/server/config";
-import { safeEqual } from "@/server/crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 
@@ -355,20 +354,6 @@ export async function assertInstallationOwned(userId: string, installationId: nu
     .get();
   if (!row) throw new GithubError("That GitHub installation is not linked to your account.", 403);
   return row;
-}
-
-// ------------------------------------------------------------ webhooks
-
-/** Constant-time check of GitHub's `X-Hub-Signature-256` header. */
-export function verifyWebhookSignature(
-  rawBody: string,
-  signatureHeader: string | null,
-  secret: string
-): boolean {
-  if (!signatureHeader?.startsWith("sha256=")) return false;
-  const expected =
-    "sha256=" + createHmac("sha256", secret).update(rawBody).digest("hex");
-  return safeEqual(expected, signatureHeader);
 }
 
 export function clearTokenCacheForTests() {

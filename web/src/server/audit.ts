@@ -1,4 +1,3 @@
-import { desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { maybePruneAuditLog } from "@/server/audit-retention";
 
@@ -228,53 +227,4 @@ export const LABELS: Record<string, string> = {
 
 export function describeAction(action: string): string {
   return LABELS[action] ?? action;
-}
-
-export type ActivityEntry = {
-  id: number;
-  action: string;
-  label: string;
-  target: string | null;
-  detail: string | null;
-  at: string;
-};
-
-/** The signed-in user's own recent activity, newest first. */
-export async function listActivity(userId: string, limit = 100): Promise<ActivityEntry[]> {
-  const db = await getDb();
-  const rows = await db
-    .select()
-    .from(schema.auditLog)
-    .where(eq(schema.auditLog.userId, userId))
-    .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
-    .limit(Math.min(Math.max(limit, 1), 500));
-
-  // Targets are project ids for most actions; show names instead.
-  const projects = await db
-    .select({ id: schema.projects.id, name: schema.projects.name })
-    .from(schema.projects)
-    .where(eq(schema.projects.userId, userId));
-  const names = new Map(projects.map((p) => [p.id, p.name]));
-
-  return rows.map((r) => {
-    let detail: string | null = null;
-    if (r.meta) {
-      try {
-        const m = JSON.parse(r.meta) as Record<string, unknown>;
-        detail = Object.entries(m)
-          .map(([k, v]) => `${k}: ${String(v)}`)
-          .join(", ");
-      } catch {
-        detail = null;
-      }
-    }
-    return {
-      id: r.id,
-      action: r.action,
-      label: describeAction(r.action),
-      target: r.target ? (names.get(r.target) ?? r.target) : null,
-      detail,
-      at: r.at.toISOString(),
-    };
-  });
 }

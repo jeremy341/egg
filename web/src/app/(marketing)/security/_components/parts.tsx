@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowRightIcon, WarningIcon } from "@phosphor-icons/react/dist/ssr";
+import { WarningIcon } from "@phosphor-icons/react/dist/ssr";
 
 /*
  * The pieces the Security and Privacy pages are made of. Both pages are
@@ -111,19 +111,6 @@ export function TextLink({ href, external, children }: { href: string; external?
     <a href={href} {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})} className={linkClass}>
       {children}
       {external ? <span className="sr-only"> (opens in a new tab)</span> : null}
-    </a>
-  );
-}
-
-/** A link that jumps to a section of the same page, with an arrow so it reads as a way onward and not as a term. */
-export function JumpLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      href={href}
-      className={`touch-target inline-flex items-center gap-1.5 text-[0.9375rem] leading-6 font-medium max-sm:min-h-10 ${linkClass}`}
-    >
-      {children}
-      <ArrowRightIcon aria-hidden="true" className="size-4 shrink-0" />
     </a>
   );
 }

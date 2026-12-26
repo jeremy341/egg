@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   composeMainImage,
   composeMainVolumes,
-  unsafeComposeYaml,
   validateResolvedCompose,
 } from "./docker-target";
 
@@ -63,11 +62,5 @@ describe("Compose deployment isolation", () => {
       volumes: [{ type: "bind", source: "/etc", target: "/etc" }],
     };
     expect(validateResolvedCompose(bind, opts).errors).toHaveLength(1);
-  });
-
-  it("refuses parser-level escape hatches in the canonical YAML", () => {
-    expect(unsafeComposeYaml("web:\n  image: api:latest\n")).toBeNull();
-    expect(unsafeComposeYaml("web:\n  image: !include other.yml\n")).not.toBeNull();
-    expect(unsafeComposeYaml("x-common: &base\n  image: api\nweb:\n  <<: *base\n")).not.toBeNull();
   });
 });

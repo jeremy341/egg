@@ -125,9 +125,3 @@ export function trialUnavailableFeatures(): readonly TrialUnavailableFeature[] {
 export function inspectTrialHost(host: string): TrialHostInfo {
   return isTrialHost(host) ? IS_TRIAL : NOT_TRIAL;
 }
-
-/** Alias for callers that describe this check as "no domain". */
-export const noDomainInfo = inspectTrialHost;
-
-/** Alias for callers that prefer a "detect" verb. */
-export const detectTrialHost = inspectTrialHost;

@@ -49,29 +49,6 @@ export async function assertNoCleanupDeletion(userId: string) {
   if (active) throw new HttpError(409, "Finish the pending cleanup before deleting account records.", "cleanup_in_progress");
 }
 
-export async function assertNoProjectCleanup(userId: string, projectId: string) {
-  const db = await getDb();
-  const active = await db
-    .select({ id: schema.cleanupJobs.id })
-    .from(schema.cleanupJobs)
-    .leftJoin(schema.cleanupItems, eq(schema.cleanupItems.cleanupJobId, schema.cleanupJobs.id))
-    .where(
-      and(
-        eq(schema.cleanupJobs.userId, userId),
-        inArray(schema.cleanupJobs.state, BLOCKING_STATES),
-        // Account jobs have a target row for every project. The scope check also
-        // blocks a project being added while an account job is draining.
-        inArray(schema.cleanupJobs.scope, ["account", "project"]),
-        eq(schema.cleanupItems.projectId, projectId)
-      )
-    )
-    .get();
-  const account = await accountCleanupActive(userId);
-  if (active || account) {
-    throw new HttpError(409, "Cleanup is in progress for this project. Wait for it to finish or retry it before making changes.", "cleanup_in_progress");
-  }
-}
-
 export async function assertNoServerCleanup(userId: string, serverId: string, allowFailed = false) {
   if (allowFailed) {
     const db = await getDb();

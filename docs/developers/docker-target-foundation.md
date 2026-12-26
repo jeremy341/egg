@@ -1,6 +1,6 @@
 # Docker target adapter foundation
 
-Docker is a real, capability-gated deployment mode, not just an internal contract. A project can use `dockerfile` or `compose` mode instead of the default `native` mode. This module defines the target contract and the Compose validator; it never opens a Docker socket itself. All engine access happens on the deploy target over SSH, against that target's local daemon.
+Docker is a real, capability-gated deployment mode. A project can use `dockerfile` or `compose` mode instead of the default `native` mode. `web/src/server/deploy/docker-target.ts` holds the Compose validator; it never opens a Docker socket itself. All engine access happens on the deploy target over SSH, against that target's local daemon.
 
 ## How the mode is exposed
 
@@ -10,11 +10,11 @@ The capability probe (`web/src/server/capabilities.ts`) runs a script on the tar
 - `compose` mode needs all of that plus the Compose CLI.
 - `native` mode needs systemd and `tar`.
 
-Anything unknown, malformed or false hides the mode. The result is returned by `GET /api/servers/:id/capabilities` and drives the hosting-mode choices in the new-project UI. `checkDockerCapabilities()` checks the same facts again before each deploy (engine, nesting, cgroup limits, disk, port mapping, plus Compose for Compose mode); a `null` or `false` capability refuses the deploy rather than guessing. The probe never connects to a remote daemon selected by an environment variable.
+Anything unknown, malformed or false hides the mode. The result is returned by `GET /api/servers/:id/capabilities` and drives the hosting-mode choices in the new-project UI. The probe never connects to a remote daemon selected by an environment variable.
 
-## Target contract
+## Deploy requirements
 
-An implementation must run its checks and operations on the intended target. `deployDockerRelease()` preflights, prepares a candidate, checks it, then activates it; a failed prepare or check discards the candidate. prepare and check must leave the active release and its data untouched. Activation requires an atomic routing switch or a verified restoration of the previous route. If the activation outcome is uncertain, reconcile the target before further cleanup; the orchestration intentionally does not discard it. Candidate cleanup must be project- and release-scoped and must preserve persistent data. Rollback of application code cannot undo database migrations or external writes. A target implementation must additionally provide bounded build and health timeouts, authenticated secret delivery without logs, status/log collection, image retention, port allocation and safe rollback; those live in the integration, not in this contract module.
+A deploy must run its checks and operations on the intended target. It prepares a candidate, checks it, then activates it; a failed prepare or check discards the candidate. Prepare and check must leave the active release and its data untouched. Activation requires an atomic routing switch or a verified restoration of the previous route. If the activation outcome is uncertain, reconcile the target before further cleanup, and do not discard the candidate. Candidate cleanup must be project- and release-scoped and must preserve persistent data. Rollback of application code cannot undo database migrations or external writes. The deploy must additionally provide bounded build and health timeouts, authenticated secret delivery without logs, status/log collection, image retention, port allocation and safe rollback; those live in the deploy pipeline, not in the validator module.
 
 ## Compose validation
 

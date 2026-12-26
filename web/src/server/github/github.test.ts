@@ -1,4 +1,4 @@
-import { createHmac, generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeJwt } from "jose";
 import { eq } from "drizzle-orm";
@@ -13,7 +13,6 @@ import {
   installationsForCode,
   listInstallationRepos,
   saveInstallations,
-  verifyWebhookSignature,
 } from "@/server/github/app";
 import { handleGithubEvent } from "@/server/github/webhook";
 import { createProject } from "@/server/projects";
@@ -156,22 +155,6 @@ describe("linking installations", () => {
     await saveInstallations(other, [{ id: 1, login: "sam-r", type: "User", githubUserId: 51, githubLogin: "kim", ownAccount: false }]);
     expect((await assertInstallationOwned(other, 1)).ownAccount).toBe(false);
     expect((await assertInstallationOwned(userId, 1)).ownAccount).toBe(true);
-  });
-});
-
-describe("webhook signatures", () => {
-  const body = JSON.stringify({ hello: "world" });
-  const sig = "sha256=" + createHmac("sha256", "hook-secret").update(body).digest("hex");
-
-  it("accepts a correct signature", () => {
-    expect(verifyWebhookSignature(body, sig, "hook-secret")).toBe(true);
-  });
-  it("rejects wrong, missing and tampered signatures", () => {
-    expect(verifyWebhookSignature(body, null, "hook-secret")).toBe(false);
-    expect(verifyWebhookSignature(body, "sha256=deadbeef", "hook-secret")).toBe(false);
-    expect(verifyWebhookSignature(body + " ", sig, "hook-secret")).toBe(false);
-    expect(verifyWebhookSignature(body, sig, "other-secret")).toBe(false);
-    expect(verifyWebhookSignature(body, sig.replace("sha256=", "sha1="), "hook-secret")).toBe(false);
   });
 });
 

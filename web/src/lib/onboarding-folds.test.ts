@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { foldsAround, openFolds, reachable, summaryOf, type FoldNode } from "@/lib/onboarding-folds";
 
 function node(tagName: string, children: FoldNode[] = [], open?: boolean): FoldNode {
@@ -8,11 +8,16 @@ function node(tagName: string, children: FoldNode[] = [], open?: boolean): FoldN
 }
 
 describe("targets inside a closed section", () => {
-  const field = node("INPUT");
-  const summary = node("SUMMARY");
-  const inner = node("DETAILS", [node("SUMMARY"), field], false);
-  const outer = node("DETAILS", [summary, inner], false);
-  node("BODY", [outer]);
+  let field: FoldNode, summary: FoldNode, inner: FoldNode, outer: FoldNode;
+
+  // Built for each test: openFolds changes the tree.
+  beforeEach(() => {
+    field = node("INPUT");
+    summary = node("SUMMARY");
+    inner = node("DETAILS", [node("SUMMARY"), field], false);
+    outer = node("DETAILS", [summary, inner], false);
+    node("BODY", [outer]);
+  });
 
   it("finds every closed section around a target, innermost first", () => {
     expect(foldsAround(field)).toEqual([inner, outer]);

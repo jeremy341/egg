@@ -1560,17 +1560,6 @@ export async function assertProjectIdle(tx: Pick<Db, "select">, projectId: strin
   }
 }
 
-/** Delete a project's records (deployments, logs and env vars cascade). */
-export async function deleteProjectRecords(userId: string, projectId: string) {
-  const project = await getProjectAtLevel(userId, projectId, "admin");
-  const db = await getDb();
-  await db.transaction(async (tx) => {
-    await assertCleanupAllowsWork(tx, userId, projectId);
-    await assertProjectIdle(tx, project.id);
-    await tx.delete(schema.projects).where(eq(schema.projects.id, project.id));
-  });
-}
-
 // ------------------------------------------------------------ clone settings
 
 /** A project's own build and run settings (the allow-listed fields only). */

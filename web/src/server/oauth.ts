@@ -59,10 +59,6 @@ export function generateClientSecret(): string {
   return randomToken(32);
 }
 
-export function generateClientCredentials() {
-  return { clientId: generateClientId(), clientSecret: generateClientSecret() };
-}
-
 /** The PKCE S256 challenge for a verifier (base64url, no padding). */
 export function pkceChallenge(verifier: string): string {
   return createHash("sha256").update(verifier, "ascii").digest("base64url");
