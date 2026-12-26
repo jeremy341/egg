@@ -1,18 +1,30 @@
 "use client";
 
 import "@xterm/xterm/css/xterm.css";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ITheme, Terminal } from "@xterm/xterm";
 import {
   ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
+  ArrowsInIcon,
+  ArrowsOutIcon,
   ClipboardTextIcon,
   CopyIcon,
+  MagnifyingGlassIcon,
+  MinusIcon,
+  PlusIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { copyToClipboard, pasteFromClipboard } from "@/components/terminal-clipboard";
+import { cursorKey, withCtrl, type ArrowKey } from "@/components/terminal-keys";
+import { findMatches } from "@/components/terminal-search";
 import { motionReduced } from "@/lib/motion";
+import { cn } from "@/lib/utils";
 
 /**
  * The xterm.js screen for one terminal session. Loaded on the client only
@@ -20,6 +32,10 @@ import { motionReduced } from "@/lib/motion";
  * the output stream (Server-Sent Events, see the stream route), the input
  * queue and the window size. It does not decide when a session starts or
  * ends: it reports what happens through callbacks.
+ *
+ * A screen stays mounted while another tab is shown, so its scrollback is kept,
+ * but only the active one holds a stream open: browsers allow few connections
+ * to one site over HTTP/1.1. On return it asks for what it missed.
  */
 
 export type ScreenEnd =
@@ -29,20 +45,39 @@ export type ScreenEnd =
   | "shell-exit"
   | "connection-lost"
   | "error"
+  | "disabled"
+  | "signed-out"
   | "gone";
+
+export type ScreenStatus =
+  | { kind: "connecting" }
+  | { kind: "live" }
+  | { kind: "reconnecting" }
+  | { kind: "offline" }
+  /** Gave up, or was refused. The shell may still be running. */
+  | { kind: "disconnected"; message: string };
+
+export const FONT_SIZE = { min: 10, max: 24, initial: 13 } as const;
 
 export type TerminalScreenProps = {
   projectId: string;
   sessionId: string;
   label: string;
+  /** Shown now. A hidden screen stops streaming. */
+  active: boolean;
+  /** Opened by resuming an older session, so the replay is history rather than new output. */
+  resumed: boolean;
+  fontSize: number;
+  onFontSize: (size: number) => void;
+  fullScreen: boolean;
+  onFullScreen: (on: boolean) => void;
+  /** Change this number to try the stream again. */
+  retry: number;
   /** The session is over (the server said so, or it no longer exists). */
   onEnd: (reason: ScreenEnd) => void;
-  /** The stream could not be kept up. The session may still be alive on the server. */
-  onFail: (message: string) => void;
+  onStatus: (status: ScreenStatus) => void;
   /** Client-clock time (ms) the session ends if nothing more happens. */
   onDeadline: (at: number) => void;
-  /** The output stream is open (true) or being re-established (false). */
-  onLive: (live: boolean) => void;
   /** Input could not be delivered (message) or went through again (null). */
   onInputProblem: (message: string | null) => void;
   /** Keyboard escape hatch: Escape then Tab. */
@@ -55,8 +90,11 @@ const MIN_ROWS = 5;
 const MAX_ROWS = 200;
 /** Characters per input request; 2000 UTF-16 units are at most 6 KB, under the 8 KB server cap. */
 const INPUT_CHUNK = 2000;
-const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000];
+const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 8000];
+/** The server pings every 15 seconds, so this long without a byte means the connection is dead. */
+const SILENT_STREAM_MS = 40_000;
 const ESCAPE_TAB_WINDOW_MS = 800;
+const SIGNED_OUT = "You are signed out. Reload the page and sign in again.";
 
 const FONT_FAMILY =
   'ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace';
@@ -100,6 +138,7 @@ const ANSI_DARK = {
 };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Resolve a CSS variable to a computed colour string the terminal can parse. */
 function resolveColor(host: HTMLElement, variable: string, fallback: string): string {
@@ -141,17 +180,33 @@ function base64ToBytes(b64: string): Uint8Array {
 
 type Controls = {
   send: (data: string) => void;
+  cursor: (key: ArrowKey, ctrl: boolean) => void;
   copy: () => void;
   paste: () => void;
   focus: () => void;
+  setFontSize: (size: number) => void;
+  /** Start or stop the output stream. */
+  stream: (on: boolean) => void;
+  /** Select the next match going up (-1) or down (1). Returns "3 of 12". */
+  find: (query: string, step: -1 | 1) => string;
 };
 
 export default function TerminalScreen(props: TerminalScreenProps) {
-  const { projectId, sessionId } = props;
+  const { projectId, sessionId, active, fontSize, retry, fullScreen } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const controls = useRef<Controls | null>(null);
+  const ctrlRef = useRef(false);
+  const [ctrl, setCtrlState] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState("");
 
-  // Latest callbacks, read from inside long-lived listeners.
+  const setCtrl = useCallback((on: boolean) => {
+    ctrlRef.current = on;
+    setCtrlState(on);
+  }, []);
+
+  // Latest props, read from inside long-lived listeners.
   const cb = useRef(props);
   useEffect(() => {
     cb.current = props;
@@ -181,6 +236,12 @@ export default function TerminalScreen(props: TerminalScreenProps) {
       }
     };
 
+    const problem = (message: string) => {
+      pending = "";
+      inputBroken = true;
+      cb.current.onInputProblem(message);
+    };
+
     const flush = async () => {
       if (sending || ended || disposed) return;
       sending = true;
@@ -203,6 +264,12 @@ export default function TerminalScreen(props: TerminalScreenProps) {
             pending = "";
             break;
           }
+          if (res.status === 429) {
+            // Refused before it reached the shell (a long paste, say): wait, then send the same text.
+            pending = data + pending;
+            await sleep(clamp(Number(res.headers.get("retry-after")) || 1, 1, 60) * 1000);
+            continue;
+          }
           if (!res.ok) throw new Error(`input ${res.status}`);
           if (inputBroken) {
             inputBroken = false;
@@ -213,9 +280,7 @@ export default function TerminalScreen(props: TerminalScreenProps) {
         }
       } catch {
         if (!disposed && !abort.signal.aborted) {
-          pending = "";
-          inputBroken = true;
-          cb.current.onInputProblem("Your last keys were not delivered. Check your connection.");
+          problem("Your last keys were not delivered. Check your connection.");
         }
       } finally {
         sending = false;
@@ -229,35 +294,78 @@ export default function TerminalScreen(props: TerminalScreenProps) {
 
     // ----- size -----
     let lastSent = "";
+    const postSize = (cols: number, rows: number) =>
+      fetch(`${base}/resize`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cols, rows }),
+        signal: abort.signal,
+      });
     const sendSize = async (cols: number, rows: number) => {
       const key = `${cols}x${rows}`;
       if (key === lastSent || ended) return;
       lastSent = key;
       try {
-        await fetch(`${base}/resize`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ cols, rows }),
-          signal: abort.signal,
-        });
+        await postSize(cols, rows);
+      } catch {
+        lastSent = "";
+      }
+    };
+    // A full-screen program only repaints when the size changes, so change it and change it back.
+    const redraw = async () => {
+      if (!term || ended) return;
+      const { cols, rows } = term;
+      try {
+        await postSize(cols, rows > MIN_ROWS ? rows - 1 : rows + 1);
+        await postSize(cols, rows);
       } catch {
         lastSent = "";
       }
     };
 
     // ----- output stream -----
-    const runStream = async () => {
+    /** Bytes of the session's output already on this screen. Null before the first stream. */
+    let offset: number | null = null;
+    /** Replayed history is being drawn: the terminal's own replies to old queries must not be typed. */
+    let muted = false;
+    let run = 0;
+    let streaming = false;
+    let attemptAbort: AbortController | null = null;
+
+    const finish = (reason: ScreenEnd) => {
+      ended = true;
+      cb.current.onEnd(reason);
+    };
+
+    const runStream = async (mine: number) => {
+      const stale = () => disposed || ended || mine !== run;
       let attempt = 0;
-      while (!disposed && !ended) {
+      cb.current.onStatus({ kind: offset === null ? "connecting" : "reconnecting" });
+      while (!stale()) {
+        const local = new AbortController();
+        attemptAbort = local;
+        let silent: ReturnType<typeof setTimeout> | undefined;
+        const heard = () => {
+          clearTimeout(silent);
+          silent = setTimeout(() => local.abort(), SILENT_STREAM_MS);
+        };
         try {
-          const res = await fetch(`${base}/stream`, {
+          heard();
+          const res = await fetch(`${base}/stream${offset === null ? "" : `?since=${offset}`}`, {
             headers: { accept: "text/event-stream" },
             cache: "no-store",
-            signal: abort.signal,
+            signal: local.signal,
           });
-          if (res.status === 404) {
-            ended = true;
-            cb.current.onEnd("gone");
+          if (stale()) break;
+          if (res.status === 404) return finish("gone");
+          if (res.status === 401 || res.status === 403) {
+            const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+            const said = typeof body.error === "string" ? body.error : null;
+            streaming = false;
+            cb.current.onStatus({
+              kind: "disconnected",
+              message: res.status === 401 ? SIGNED_OUT : (said ?? "The server refused the connection."),
+            });
             return;
           }
           if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
@@ -265,9 +373,12 @@ export default function TerminalScreen(props: TerminalScreenProps) {
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
           let buf = "";
+          let replaying = false;
+          let redrawAfter = false;
           for (;;) {
             const { value, done } = await reader.read();
-            if (done) break;
+            if (done || stale()) break;
+            heard();
             buf += decoder.decode(value, { stream: true });
             let cut: number;
             while ((cut = buf.indexOf("\n\n")) >= 0) {
@@ -281,39 +392,81 @@ export default function TerminalScreen(props: TerminalScreenProps) {
               }
               if (name === "ready") {
                 attempt = 0;
-                // The server replays its buffered tail after this, so start from a clean screen.
-                term?.reset();
-                cb.current.onLive(true);
+                const info = JSON.parse(data || "{}") as { from?: number; reset?: boolean; replay?: number };
+                if (info.reset) {
+                  const history = cb.current.resumed || offset !== null;
+                  // What follows does not continue what is on screen, so start from a clean one.
+                  term?.reset();
+                  replaying = history && !!info.replay;
+                  redrawAfter = history;
+                }
+                if (typeof info.from === "number") offset = info.from;
+                cb.current.onStatus({ kind: "live" });
+                if (redrawAfter && !replaying) void redraw();
               } else if (name === "out" && data) {
-                term?.write(base64ToBytes(data));
+                const bytes = base64ToBytes(data);
+                if (offset !== null) offset += bytes.length;
+                if (replaying) {
+                  replaying = false;
+                  muted = true;
+                  term?.write(bytes, () => {
+                    muted = false;
+                    void redraw();
+                  });
+                } else {
+                  term?.write(bytes);
+                }
               } else if (name === "end") {
-                ended = true;
                 let reason: ScreenEnd = "error";
                 try {
                   reason = (JSON.parse(data) as { reason: ScreenEnd }).reason;
                 } catch {
                   // Keep the generic reason.
                 }
-                cb.current.onEnd(reason);
-                return;
+                return finish(reason);
               }
             }
           }
         } catch {
-          if (disposed || abort.signal.aborted) return;
+          // Dropped, timed out or stopped: the checks below tell them apart.
+        } finally {
+          clearTimeout(silent);
         }
-        if (disposed || ended) return;
+        if (stale()) break;
         // The stream dropped without an end event: try again a few times.
-        cb.current.onLive(false);
+        cb.current.onStatus({ kind: navigator.onLine ? "reconnecting" : "offline" });
         const delay = RECONNECT_DELAYS_MS[attempt];
         if (delay === undefined) {
-          cb.current.onFail("Lost the connection to the terminal. The shell may still be running.");
+          streaming = false;
+          cb.current.onStatus({
+            kind: "disconnected",
+            message: "Lost the connection to the terminal. The shell may still be running.",
+          });
           return;
         }
         attempt += 1;
-        await new Promise((r) => setTimeout(r, delay));
+        await sleep(delay);
       }
     };
+
+    const stream = (on: boolean) => {
+      if (on === streaming || ended || disposed) return;
+      streaming = on;
+      run += 1;
+      attemptAbort?.abort();
+      muted = false;
+      if (on) void runStream(run);
+    };
+
+    // Coming back online or to the tab: do not make the person press Reconnect.
+    const wake = () => {
+      if (document.visibilityState === "visible" && cb.current.active) controls.current?.stream(true);
+    };
+    // A stream over a lost network can sit silent for a long time: drop it now, so the state is honest.
+    const lost = () => attemptAbort?.abort();
+    window.addEventListener("online", wake);
+    window.addEventListener("offline", lost);
+    document.addEventListener("visibilitychange", wake);
 
     // ----- xterm -----
     void (async () => {
@@ -326,7 +479,7 @@ export default function TerminalScreen(props: TerminalScreenProps) {
       const reduceMotion = motionReduced();
       const t = new Terminal({
         fontFamily: FONT_FAMILY,
-        fontSize: 13,
+        fontSize: cb.current.fontSize,
         lineHeight: 1.25,
         cursorBlink: !reduceMotion,
         scrollback: 5000,
@@ -370,6 +523,12 @@ export default function TerminalScreen(props: TerminalScreenProps) {
           cb.current.onLeave();
           return false;
         }
+        // Search: Ctrl+Shift+F or Cmd+F. Plain Ctrl+F belongs to the shell.
+        if (key === "f" && ((e.ctrlKey && e.shiftKey) || e.metaKey)) {
+          e.preventDefault();
+          setSearching(true);
+          return false;
+        }
         // Copy: Ctrl+Shift+C or Ctrl+Insert. Plain Ctrl+C stays an interrupt.
         if ((e.ctrlKey && e.shiftKey && key === "c") || (e.ctrlKey && e.key === "Insert")) {
           void copySelection();
@@ -381,10 +540,20 @@ export default function TerminalScreen(props: TerminalScreenProps) {
         return true;
       });
 
-      t.onData(send);
+      t.onData((data) => {
+        if (muted) return;
+        if (ctrlRef.current && data.length === 1) {
+          setCtrl(false);
+          send(withCtrl(data));
+        } else {
+          send(data);
+        }
+      });
 
       const fitNow = () => {
         if (disposed) return;
+        // A hidden screen has no size to fit; measuring one gives nonsense that would reflow its scrollback.
+        if (!host.clientWidth || !host.clientHeight) return;
         const dims = fit.proposeDimensions();
         if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return;
         const cols = clamp(dims.cols, MIN_COLS, MAX_COLS);
@@ -409,50 +578,172 @@ export default function TerminalScreen(props: TerminalScreenProps) {
         attributeFilter: ["class", "style", "data-theme", "data-theme-preset"],
       });
 
+      /** Where the last search landed, so the next one steps from there. */
+      let at: { query: string; index: number } | null = null;
+
       controls.current = {
         send,
+        cursor: (key, ctrlKey) => send(cursorKey(key, t.modes.applicationCursorKeysMode, ctrlKey)),
         copy: () => {
           void copySelection();
           t.focus();
         },
-        paste: () => { void pasteSelection(); },
+        paste: () => {
+          void pasteSelection();
+        },
         focus: () => t.focus(),
+        setFontSize: (size) => {
+          if (t.options.fontSize === size) return;
+          t.options.fontSize = size;
+          fitNow();
+        },
+        stream: (on) => {
+          if (on && !streaming) {
+            // Another view may have resized the shell while this one was away.
+            lastSent = "";
+            fitNow();
+            void sendSize(t.cols, t.rows);
+          }
+          stream(on);
+        },
+        find: (text, step) => {
+          const matches = findMatches(t.buffer.active, t.cols, text);
+          if (matches.length === 0) {
+            at = null;
+            t.clearSelection();
+            return text ? "No matches" : "";
+          }
+          // A new search starts at the newest match.
+          const index =
+            at?.query === text ? (at.index + step + matches.length) % matches.length : matches.length - 1;
+          at = { query: text, index };
+          const match = matches[index];
+          t.select(match.col, match.row, match.length);
+          t.scrollToLine(Math.max(0, match.row - Math.floor(t.rows / 2)));
+          return `${index + 1} of ${matches.length}`;
+        },
       };
 
       fitNow();
-      void sendSize(t.cols, t.rows);
-      t.focus();
-      void runStream();
+      if (cb.current.active) {
+        controls.current.stream(true);
+        t.focus();
+      }
     })();
 
     return () => {
       disposed = true;
       abort.abort();
+      attemptAbort?.abort();
       clearTimeout(resizeTimer);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("offline", lost);
+      document.removeEventListener("visibilitychange", wake);
       sizeObserver?.disconnect();
       themeObserver?.disconnect();
       controls.current = null;
       term?.dispose();
       term = null;
     };
-  }, [projectId, sessionId]);
+  }, [projectId, sessionId, setCtrl]);
 
-  const key = useCallback((data: string) => controls.current?.send(data), []);
+  useEffect(() => {
+    controls.current?.stream(active);
+    if (active) controls.current?.focus();
+  }, [active]);
+
+  useEffect(() => {
+    if (!retry) return;
+    controls.current?.stream(false);
+    controls.current?.stream(true);
+  }, [retry]);
+
+  useEffect(() => {
+    controls.current?.setFontSize(fontSize);
+  }, [fontSize]);
+
+  const find = (text: string, step: -1 | 1) => setFound(controls.current?.find(text, step) ?? "");
+  const closeSearch = () => {
+    setSearching(false);
+    setFound("");
+    controls.current?.focus();
+  };
+  const press = (data: string) => controls.current?.send(ctrl ? withCtrl(data) : data);
+  const arrow = (key: ArrowKey) => controls.current?.cursor(key, ctrl);
+  const afterKey = (action: () => void) => () => {
+    action();
+    setCtrl(false);
+  };
   const keep = (e: React.MouseEvent) => e.preventDefault(); // keeps the soft keyboard open
+  const touchOnly = "hidden max-sm:inline-flex pointer-coarse:inline-flex";
+
+  const touchKey = (label: string, action: () => void) => (
+    <Button type="button" variant="outline" onMouseDown={keep} onClick={afterKey(action)} className={touchOnly}>
+      {label}
+    </Button>
+  );
+  const iconKey = (label: string, icon: React.ReactNode, action: () => void, className?: string) => (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      aria-label={label}
+      title={label}
+      onMouseDown={keep}
+      onClick={action}
+      className={className}
+    >
+      {icon}
+    </Button>
+  );
 
   return (
-    <div>
+    <div className={cn(fullScreen && "flex min-h-0 flex-1 flex-col")}>
+      {searching ? (
+        <form
+          role="search"
+          className="mb-2 flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            find(query, -1);
+          }}
+        >
+          <Input
+            autoFocus
+            aria-label="Search the terminal"
+            placeholder="Search output"
+            value={query}
+            className="min-w-0 flex-1 sm:max-w-72"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              find(e.target.value, -1);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") closeSearch();
+              else if (e.key === "Enter" && e.shiftKey) {
+                e.preventDefault();
+                find(query, 1);
+              }
+            }}
+          />
+          <span role="status" className="min-w-20 text-sm text-muted-foreground tabular-nums">
+            {found}
+          </span>
+          {iconKey("Previous match", <ArrowUpIcon aria-hidden="true" />, () => find(query, -1))}
+          {iconKey("Next match", <ArrowDownIcon aria-hidden="true" />, () => find(query, 1))}
+          {iconKey("Close search", <XIcon aria-hidden="true" />, closeSearch)}
+        </form>
+      ) : null}
       <div
         ref={hostRef}
         role="group"
         aria-label={props.label}
-        className="h-[clamp(280px,62dvh,720px)] w-full overflow-hidden rounded-lg bg-background shadow-border-small focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring [&_.xterm]:p-2"
+        className={cn(
+          "w-full overflow-hidden rounded-lg bg-background shadow-border-small focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring [&_.xterm]:p-2 [&_.xterm-viewport]:bg-transparent!",
+          fullScreen ? "min-h-0 flex-1" : "h-[clamp(280px,62dvh,720px)]"
+        )}
       />
-      <div
-        role="toolbar"
-        aria-label="Terminal keys"
-        className="mt-2 flex flex-wrap items-center gap-2"
-      >
+      <div role="toolbar" aria-label="Terminal keys" className="mt-2 flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" onMouseDown={keep} onClick={() => controls.current?.copy()}>
           <CopyIcon aria-hidden="true" data-icon="inline-start" />
           Copy
@@ -461,49 +752,52 @@ export default function TerminalScreen(props: TerminalScreenProps) {
           <ClipboardTextIcon aria-hidden="true" data-icon="inline-start" />
           Paste
         </Button>
-        <Button type="button" variant="outline" onMouseDown={keep} onClick={() => key("\x03")}>
+        <Button type="button" variant="outline" onMouseDown={keep} onClick={() => controls.current?.send("\x03")}>
           Ctrl+C
         </Button>
+        {touchKey("Esc", () => press("\x1b"))}
+        {touchKey("Tab", () => press("\t"))}
         <Button
           type="button"
-          variant="outline"
+          variant={ctrl ? "default" : "outline"}
+          aria-pressed={ctrl}
           onMouseDown={keep}
-          onClick={() => key("\t")}
-          className="hidden max-sm:inline-flex pointer-coarse:inline-flex"
+          onClick={() => setCtrl(!ctrl)}
+          className={touchOnly}
         >
-          Tab
+          Ctrl
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          onMouseDown={keep}
-          onClick={() => key("\x1b")}
-          className="hidden max-sm:inline-flex pointer-coarse:inline-flex"
-        >
-          Esc
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label="Arrow up"
-          onMouseDown={keep}
-          onClick={() => key("\x1b[A")}
-          className="hidden max-sm:inline-flex pointer-coarse:inline-flex"
-        >
-          <ArrowUpIcon aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label="Arrow down"
-          onMouseDown={keep}
-          onClick={() => key("\x1b[B")}
-          className="hidden max-sm:inline-flex pointer-coarse:inline-flex"
-        >
-          <ArrowDownIcon aria-hidden="true" />
-        </Button>
+        {iconKey("Arrow left", <ArrowLeftIcon aria-hidden="true" />, afterKey(() => arrow("left")), touchOnly)}
+        {iconKey("Arrow up", <ArrowUpIcon aria-hidden="true" />, afterKey(() => arrow("up")), touchOnly)}
+        {iconKey("Arrow down", <ArrowDownIcon aria-hidden="true" />, afterKey(() => arrow("down")), touchOnly)}
+        {iconKey("Arrow right", <ArrowRightIcon aria-hidden="true" />, afterKey(() => arrow("right")), touchOnly)}
+        {touchKey("Home", () => arrow("home"))}
+        {touchKey("End", () => arrow("end"))}
+        {touchKey("PgUp", () => controls.current?.send("\x1b[5~"))}
+        {touchKey("PgDn", () => controls.current?.send("\x1b[6~"))}
+        {touchKey("|", () => press("|"))}
+        {touchKey("/", () => press("/"))}
+        {touchKey("-", () => press("-"))}
+        {touchKey("~", () => press("~"))}
+        <div className="ml-auto flex items-center gap-2">
+          {iconKey("Search (Ctrl+Shift+F)", <MagnifyingGlassIcon aria-hidden="true" />, () =>
+            searching ? closeSearch() : setSearching(true)
+          )}
+          {iconKey("Smaller text", <MinusIcon aria-hidden="true" />, () =>
+            props.onFontSize(Math.max(FONT_SIZE.min, fontSize - 1))
+          )}
+          <span className="text-sm text-muted-foreground tabular-nums" aria-label={`Text size ${fontSize}`}>
+            {fontSize}
+          </span>
+          {iconKey("Larger text", <PlusIcon aria-hidden="true" />, () =>
+            props.onFontSize(Math.min(FONT_SIZE.max, fontSize + 1))
+          )}
+          {iconKey(
+            fullScreen ? "Exit full screen" : "Full screen",
+            fullScreen ? <ArrowsInIcon aria-hidden="true" /> : <ArrowsOutIcon aria-hidden="true" />,
+            () => props.onFullScreen(!fullScreen)
+          )}
+        </div>
       </div>
     </div>
   );

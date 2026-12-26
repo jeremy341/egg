@@ -37,6 +37,8 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 - **Relative log timestamps**, a new choice in the log timestamps preference.
 - **Clear a server's Docker build cache** from the Container page, after a confirmation. It runs `docker builder prune`, so images, containers and volumes are kept, and each clear is recorded in Activity.
 
+- **A better browser terminal.** Up to three tabs per project, reconnect that keeps what is on screen, search, text size, full screen and more keys on touch screens. API access tokens still get one terminal per project.
+
 ## Breaking changes
 
 No public API endpoint or CLI command is removed, but these behaviors change on upgrade:
