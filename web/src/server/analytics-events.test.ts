@@ -272,4 +272,16 @@ describe("per-project write cap", () => {
     expect(kept).toBe(PROJECT_WRITE_LIMIT);
     expect(await clickRows()).toHaveLength(PROJECT_WRITE_LIMIT);
   });
+
+  it("does not let one address use up the project's budget with sends its own limit refuses", async () => {
+    const minute = new Date(now.getTime() + 200_000);
+    const send = [
+      (ip: string) => recordPageview(key, { p: "/", pt: 1 }, who(ip), minute),
+      (ip: string) => recordHit(key, { e: "click", l: "Buy" }, who(ip), minute),
+    ];
+    for (const [round, record] of send.entries()) {
+      for (let i = 0; i < PROJECT_WRITE_LIMIT * 2; i++) await record(`6.6.${round}.6`);
+      expect(await record(`5.5.${round}.5`), `send ${round}`).toBe(true);
+    }
+  });
 });
