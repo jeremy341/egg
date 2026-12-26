@@ -174,9 +174,12 @@ export function databaseRestoreScript(t: DatabaseTarget): string {
     ? `if ! docker exec -i "$c" pg_restore -U egg -d app --clean --if-exists --no-owner --single-transaction --exit-on-error < "backups/$file"; then\n` +
       `  echo "pg_restore failed, so nothing was changed. The data is as it was before." >&2; exit 1\n` +
       `fi\n`
-    : `docker stop "$c" >/dev/null\n` +
+    // Whatever fails from here on, Redis is not left stopped.
+    : `trap 'docker start "$c" >/dev/null 2>&1 || true' EXIT\n` +
+      `docker stop "$c" >/dev/null\n` +
       `docker cp "backups/$file" "$c:/data/dump.rdb" >/dev/null\n` +
       `docker start "$c" >/dev/null\n` +
+      `trap - EXIT\n` +
       `s=""\nfor _ in $(seq 1 600); do s=$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null || true); [ "$s" = healthy ] && break; sleep 1; done\n` +
       `if [ "$s" != healthy ]; then echo "Redis did not become healthy after loading $file. The data from before the restore is saved as $safety." >&2; exit 1; fi\n`;
   return (
