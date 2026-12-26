@@ -1342,8 +1342,8 @@ export class Egg {
   // -------------------------------------------------------------- deployments
 
   /** Newest first, 1 to 100 (default 20). Needs `deployments:read`. */
-  listDeployments(projectId: string, options: { limit?: number } = {}): Promise<{ deployments: Deployment[] }> {
-    return this.request("GET", `/projects/${seg(projectId)}/deployments`, { limit: options.limit });
+  listDeployments(projectId: string, options: { limit?: number; cursor?: string } = {}): Promise<{ deployments: Deployment[]; nextCursor?: string | null }> {
+    return this.request("GET", `/projects/${seg(projectId)}/deployments`, { limit: options.limit, cursor: options.cursor });
   }
 
   /** Needs `deployments:read`. */
@@ -1701,7 +1701,7 @@ export class Egg {
   }
 
   /** The branches of one repository the installation can read, as "owner/name". Needs `projects:read`. */
-  listGithubBranches(installationId: number, repo: string): Promise<{ branches: GithubBranch[] }> {
+  listGithubBranches(installationId: number, repo: string): Promise<{ branches: GithubBranch[]; truncated?: boolean }> {
     return this.request("GET", `/github/installations/${seg(installationId)}/branches`, { repo });
   }
 

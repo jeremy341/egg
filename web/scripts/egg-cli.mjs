@@ -146,7 +146,7 @@ const BASE_COMMANDS = [
   { name: "services restart", args: ["service"], description: "Restart a service's production process.", runner: "serviceRestart" },
   { name: "services port", args: ["service", "port"], description: "Change the public port for a service.", runner: "servicesPort" },
   { name: "services exposure", args: ["service", "domain", "attach-or-detach"], description: "Attach or detach an owner's domain from a service.", runner: "servicesExposure" },
-  { name: "deploy list", args: ["project"], description: "List a project's deployments.", runner: "deployList" },
+  { name: "deploy list", args: ["project"], options: ["cursor"], description: "List a project's deployments.", runner: "deployList" },
   { name: "deploy show", args: ["deployment-id"], description: "Show one deployment.", runner: "deployShow" },
   {
     name: "deploy create",
@@ -173,7 +173,7 @@ const BASE_COMMANDS = [
   },
   { name: "deploy logs", args: ["deployment-id"], options: ["follow"], description: "Read a deployment's build log.", runner: "deployLogs" },
   { name: "deploy", args: ["project"], options: ["branch", "wait", "timeout"], description: "Alias for deploy create.", runner: "deployCreate" },
-  { name: "deployments list", args: ["project"], description: "Alias for deploy list.", runner: "deployList" },
+  { name: "deployments list", args: ["project"], options: ["cursor"], description: "Alias for deploy list.", runner: "deployList" },
   { name: "logs", args: ["deployment-id"], options: ["follow"], description: "Alias for deploy logs.", runner: "deployLogs" },
   { name: "rollback", args: ["deployment-id"], options: ["wait", "timeout"], description: "Alias for deploy rollback.", runner: "deployRollback" },
   { name: "env list", args: ["project"], description: "List variable names and targets; values are write-only.", runner: "envList" },
@@ -973,10 +973,10 @@ const BASE_COMMAND_RUNNERS = {
   },
 
   async deployList(nest, [slug], flags, out, deps) {
-    const data = await nest.listDeployments(await projectId(nest, slug), { limit: 100 });
+    const data = await nest.listDeployments(await projectId(nest, slug), { limit: 100, cursor: flags.cursor });
     return printData(data, flags, deps, out, (visible) => visible.deployments.length === 0
       ? "No deployments yet.\n"
-      : table(["ID", "STATE", "ENV", "BRANCH", "SHA", "CREATED", "DURATION"], visible.deployments.map((d) => [
+      : `${table(["ID", "STATE", "ENV", "BRANCH", "SHA", "CREATED", "DURATION"], visible.deployments.map((d) => [
         d.id,
         d.state,
         d.env,
@@ -984,7 +984,7 @@ const BASE_COMMAND_RUNNERS = {
         d.sha ? d.sha.slice(0, 7) : "-",
         d.createdAt,
         d.durationMs === null ? "-" : `${Math.round(d.durationMs / 1000)}s`,
-      ])));
+      ]))}${visible.nextCursor ? `Older deployments not shown. Next page: egg deploy list ${slug} --cursor ${visible.nextCursor}\n` : ""}`);
   },
 
   async deployShow(nest, [id], flags, out, deps) {

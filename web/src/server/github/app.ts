@@ -7,6 +7,9 @@ import { getDb, schema } from "@/server/db";
 
 const API = "https://api.github.com";
 
+/** Long enough for a slow GitHub, short enough that a hung connection does not hold a request or a job. */
+export const GITHUB_TIMEOUT_MS = 10_000;
+
 type FetchLike = typeof fetch;
 
 export class GithubError extends Error {
@@ -52,6 +55,16 @@ export async function appJwt(now = Math.floor(Date.now() / 1000)): Promise<strin
 const tokenCache = new Map<number, { token: string; expiresAt: number }>();
 
 /** An installation access token, cached until a minute before it expires. */
+/** A GitHub request that is given up on after GITHUB_TIMEOUT_MS. */
+export async function githubFetch(fetchImpl: FetchLike, url: string, init: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS) });
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") throw new GithubError("GitHub did not answer in time.");
+    throw error;
+  }
+}
+
 export async function installationToken(
   installationId: number,
   fetchImpl: FetchLike = fetch
@@ -59,7 +72,7 @@ export async function installationToken(
   const hit = tokenCache.get(installationId);
   if (hit && hit.expiresAt - 60_000 > Date.now()) return hit.token;
 
-  const res = await fetchImpl(`${API}/app/installations/${installationId}/access_tokens`, {
+  const res = await githubFetch(fetchImpl, `${API}/app/installations/${installationId}/access_tokens`, {
     method: "POST",
     headers: headers(await appJwt()),
   });
@@ -88,14 +101,18 @@ export type RepoSummary = {
   cloneUrl: string;
 };
 
+/** `truncated` is set when the installation has more repositories than the pages read here. */
+export type RepoList = RepoSummary[] & { truncated?: boolean };
+
 export async function listInstallationRepos(
   installationId: number,
   fetchImpl: FetchLike = fetch
-): Promise<RepoSummary[]> {
+): Promise<RepoList> {
   const token = await installationToken(installationId, fetchImpl);
   const out: RepoSummary[] = [];
+  let more = false;
   for (let page = 1; page <= 5; page++) {
-    const res = await fetchImpl(`${API}/installation/repositories?per_page=100&page=${page}`, {
+    const res = await githubFetch(fetchImpl, `${API}/installation/repositories?per_page=100&page=${page}`, {
       headers: headers(token),
     });
     if (!res.ok) throw new GithubError(`Could not list repositories (${res.status}).`, res.status);
@@ -119,9 +136,12 @@ export async function listInstallationRepos(
         cloneUrl: r.clone_url,
       });
     }
+    more = /rel="next"/.test(res.headers?.get("link") ?? "");
     if (body.repositories.length < 100) break;
   }
-  return out.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""));
+  const sorted: RepoList = out.sort((a, b) => (b.pushedAt ?? "").localeCompare(a.pushedAt ?? ""));
+  if (more) sorted.truncated = true;
+  return sorted;
 }
 
 /** Read the default branch of a public or installation-accessible repository. */
@@ -255,7 +275,7 @@ export async function installationsForCode(
   if (!c.GITHUB_APP_CLIENT_ID || !c.GITHUB_APP_CLIENT_SECRET) {
     throw new GithubError("The GitHub App is not configured.");
   }
-  const tokenRes = await fetchImpl("https://github.com/login/oauth/access_token", {
+  const tokenRes = await githubFetch(fetchImpl, "https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", "user-agent": "egg" },
     body: JSON.stringify({
@@ -269,12 +289,12 @@ export async function installationsForCode(
   if (!tokenRes.ok || !token.access_token) {
     throw new GithubError(`GitHub did not accept the authorization (${token.error ?? tokenRes.status}).`);
   }
-  const who = await fetchImpl(`${API}/user`, { headers: headers(token.access_token) });
+  const who = await githubFetch(fetchImpl, `${API}/user`, { headers: headers(token.access_token) });
   if (!who.ok) throw new GithubError(`Could not read your GitHub account (${who.status}).`, who.status);
   const me = (await who.json()) as { id?: number; login?: string };
   const { id: githubUserId, login: githubLogin } = me;
   if (!githubUserId || !githubLogin) throw new GithubError("GitHub did not say which account authorized Egg.");
-  const res = await fetchImpl(`${API}/user/installations?per_page=100`, {
+  const res = await githubFetch(fetchImpl, `${API}/user/installations?per_page=100`, {
     headers: headers(token.access_token),
   });
   if (!res.ok) throw new GithubError(`Could not read your installations (${res.status}).`, res.status);
