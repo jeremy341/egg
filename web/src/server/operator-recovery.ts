@@ -75,7 +75,7 @@ export async function inspectRecovery(userId: string) {
   const adoptions = await db.select({ id: schema.adoptionPlans.id, projectId: schema.adoptionPlans.projectId,
     confirmedAt: schema.adoptionPlans.confirmedAt }).from(schema.adoptionPlans).where(eq(schema.adoptionPlans.state, "executing"));
   return { locks: rows.filter(row => row.holder && (!row.lockAt || Date.now() - row.lockAt.getTime() >= LOCK_STALE_AFTER_MS)), jobs,
-    adoptions: adoptions.map(p => ({ ...p, resolution: "Guard retained: verify the original and Egg services, their ports and all workers manually. App-import guards are never cleared by build-lock recovery." })) };
+    adoptions: adoptions.map(p => ({ ...p, resolution: "Resolving removes the service Egg made and starts the original one again. Do this only when the import is no longer running." })) };
 }
 
 /** Recovery requires the operator to confirm the original worker is stopped; heartbeat age alone is not proof. */
@@ -105,6 +105,10 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
           // A running job may still carry this deployment's recovery fence.
           or(eq(schema.jobs.lockedBy, input.workerId), like(schema.jobs.lockedBy, "recovery:%")))).get();
       const now = Date.now();
+      // An app import is settled by resolving it, which puts the original service back.
+      if (input.workerId.startsWith("adoption:") || row?.job.lockedBy?.startsWith("adoption:")) {
+        throw new HttpError(409, "This is an interrupted app import. Resolve the import instead.", "conflict");
+      }
       if (!row || !row.job.lockedAt || now - row.job.lockedAt.getTime() < JOB_STALE_MS) {
         throw new HttpError(409, "The guard or worker changed, or is not stale. Inspect it again.", "conflict");
       }
