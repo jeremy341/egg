@@ -83,7 +83,7 @@ export function nativeReleaseCommandScript(a: {
 }
 
 /**
- * Docker: a one-off container from the new image, with the app's env file, volumes and limits. Networks
+ * Docker: a one-off container from the new image, with the app's variables, volumes and limits. Networks
  * that exist are joined before it starts (the Compose project's network, and a linked database's). A
  * network that does not exist yet is skipped, so on a first deploy the command cannot reach services
  * the Compose file starts later; the command then fails and the old release keeps running.
@@ -92,7 +92,7 @@ export function dockerReleaseCommandScript(a: {
   /** The release container's name. It is removed whatever happens. */
   container: string;
   image: string;
-  envFile: string;
+  env: Record<string, string>;
   command: string;
   volumes?: string[];
   networks: string[];
@@ -104,7 +104,7 @@ export function dockerReleaseCommandScript(a: {
   const create = dockerCreateCommand({
     container: a.container,
     image: a.image,
-    envFile: a.envFile,
+    env: a.env,
     hostPort: null,
     containerPort: null,
     portMappings: [],
