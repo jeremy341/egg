@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { addDomain } from "@/server/domains";
 import { upsertUser } from "@/server/auth/session";
-import { renderEnvFile } from "@/server/deploy/runtime";
+import { parseEnvFile, renderEnvFile } from "@/server/deploy/runtime";
 import { schema } from "@/server/db";
 import { createProject, updateProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
@@ -65,10 +65,10 @@ describe("changing a project's port", () => {
 });
 
 describe("environment file rendering", () => {
-  it("never writes a bare carriage return, which systemd reads as the end of the line", () => {
-    const file = renderEnvFile({ NOTE: "first\rPATH=/tmp/evil" });
-    // systemd treats both \n and \r as line ends, so a raw \r would start a new KEY=value line.
-    expect(file).not.toContain("\r");
-    expect(file.split("\n").filter(Boolean)).toHaveLength(1);
+  it("keeps line breaks and quotes inside their value, so neither can add a variable", () => {
+    // systemd ends a line at \n or \r only outside quotes; inside double quotes both are part of the value.
+    const value = 'first\rPATH=/tmp/evil\n"\nHOME=/tmp/evil';
+    const file = renderEnvFile({ NOTE: value });
+    expect(parseEnvFile(file)).toEqual({ NOTE: value });
   });
 });
