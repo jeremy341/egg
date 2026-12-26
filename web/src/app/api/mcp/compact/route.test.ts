@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import { eq } from "drizzle-orm";
 import { createApiToken, SCOPES } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
+import { schema } from "@/server/db";
 import { rateLimiter } from "@/server/rate-limit";
+import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 import { DELETE, GET, POST } from "@/app/api/mcp/compact/route";
 
@@ -77,5 +80,40 @@ describe("body cap", () => {
     const res = await send(paddedPing(MAX_BODY_BYTES + 1));
     expect(res.status).toBe(413);
     expect(await res.json()).toMatchObject({ error: { code: "too_large" } });
+  });
+});
+
+describe("Idempotency-Key", () => {
+  it("runs a write once for the header or the idempotencyKey argument, as /api/mcp does", async () => {
+    const serverId = (await createServer(userId, "compact-idem")).id;
+    const create = (name: string, port: number, extra: Record<string, unknown> = {}) => ({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "call_api",
+        arguments: {
+          operationId: "create_project",
+          arguments: { serverId, name, port, runtime: "node", repoUrl: "https://github.com/sam/compact.git", ...extra },
+        },
+      },
+    });
+    const named = async (name: string) => (await ctx.db.select().from(schema.projects).where(eq(schema.projects.name, name))).length;
+
+    for (const [name, port, extra, headers] of [
+      ["By Header", 3970, {}, { "Idempotency-Key": "compact-1" }],
+      ["By Argument", 3971, { idempotencyKey: "compact-2" }, {}],
+    ] as const) {
+      const first = await envelope(await send(create(name, port, extra), fullToken, "", headers));
+      const again = await envelope(await send(create(name, port, extra), fullToken, "", headers));
+      // The same answer; only the random marker around untrusted data differs.
+      const unmarked = (e: Envelope) => JSON.stringify(e.result).replace(/egg-untrusted\|[0-9a-f]+/g, "egg-untrusted");
+      expect(unmarked(again)).toBe(unmarked(first));
+      expect(first.result?.isError).toBeFalsy();
+      expect(await named(name)).toBe(1);
+    }
+    const bad = await envelope(await send(create("Bad Key", 3972), fullToken, "", { "Idempotency-Key": "has space" }));
+    expect(bad.error?.code).toBe(-32602);
+    expect(await named("Bad Key")).toBe(0);
   });
 });
