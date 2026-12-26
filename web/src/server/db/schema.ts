@@ -2403,3 +2403,16 @@ export const databases = sqliteTable(
 );
 
 export type DatabaseRow = typeof databases.$inferSelect;
+
+/**
+ * Deleted databases whose S3 copies are still to be removed. A trigger on `databases` (migration 0110)
+ * adds the row, so cascades are covered; it goes once the database's folder in the bucket is empty.
+ */
+export const databaseOffsitePurges = sqliteTable("database_offsite_purges", {
+  databaseId: text("database_id").primaryKey(),
+  /** Off-server copies were on when the database was deleted. */
+  hadOffsite: integer("had_offsite", { mode: "boolean" }).notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  createdAt: ts("created_at").notNull(),
+});

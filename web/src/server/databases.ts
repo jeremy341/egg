@@ -45,7 +45,7 @@ import { getServerForUser, withServerSession } from "@/server/servers";
 import { shellQuote, type NestSession } from "@/server/ssh/connection";
 import { serverAddress } from "@/lib/site";
 import { backupStorage } from "@/server/db-backup";
-import { S3Error, downloadFile, listObjects, uploadFile, type S3Config } from "../../scripts/s3-lib.mjs";
+import { S3Error, deleteObject, downloadFile, listObjects, uploadFile, type S3Config } from "../../scripts/s3-lib.mjs";
 
 /**
  * One-click Postgres and Redis on a server that can run Docker Compose. Egg creates the container,
@@ -73,13 +73,15 @@ export type OffsiteDeps = {
   upload: (config: S3Config, name: string, file: string) => Promise<unknown>;
   download: (config: S3Config, name: string, destination: string) => Promise<void>;
   list: (config: S3Config) => Promise<{ key: string; size: number; modified: string }[]>;
+  remove: (config: S3Config, name: string) => Promise<void>;
 };
 
 const defaultDeps: DatabaseDeps = { withSession: (server, fn) => withServerSession(server, fn) };
-const defaultOffsite: OffsiteDeps = { storage: () => backupStorage(process.env), upload: uploadFile, download: downloadFile, list: listObjects };
+const defaultOffsite: OffsiteDeps = { storage: () => backupStorage(process.env), upload: uploadFile, download: downloadFile, list: listObjects, remove: deleteObject };
 const offsiteOf = (deps: DatabaseDeps): OffsiteDeps => ({ ...defaultOffsite, ...deps.offsite });
 /** One object per dump, under the database's own folder. Only Egg reads or writes these keys. */
-const offsiteKey = (databaseId: string, file: string) => `databases/${databaseId}/${file}`;
+const offsiteFolder = (databaseId: string) => `databases/${databaseId}/`;
+const offsiteKey = (databaseId: string, file: string) => `${offsiteFolder(databaseId)}${file}`;
 const errorText = (err: unknown) => (err instanceof Error ? err.message.slice(0, 600) : "The copy failed.");
 
 export type OffsiteResult = { copied: string[]; failed: { file: string; error: string }[] };
@@ -563,7 +565,7 @@ async function fetchOffsiteDump(databaseId: string, file: string, deps: Database
 
 /** The copies this database has in S3, newest first. Reads only the database's own folder. */
 async function offsiteCopiesOf(storage: S3Config, o: OffsiteDeps, databaseId: string): Promise<OffsiteCopy[]> {
-  const folder = `${storage.prefix}databases/${databaseId}/`;
+  const folder = `${storage.prefix}${offsiteFolder(databaseId)}`;
   const objects = await o.list({ ...storage, prefix: folder });
   return objects
     .filter((object) => object.key.startsWith(folder) && BACKUP_FILE.test(object.key.slice(folder.length)))
@@ -616,6 +618,10 @@ async function copyOneDump(
     const { size } = await stat(local);
     if (size !== dump.sizeBytes) throw new Error(changed);
     await o.upload(storage, offsiteKey(databaseId, dump.file), local);
+    // The database may have been deleted, and its folder emptied, while this dump was on its way.
+    const db = await getDb();
+    const kept = await db.select({ id: schema.databases.id }).from(schema.databases).where(eq(schema.databases.id, databaseId)).get();
+    if (!kept) await db.insert(schema.databaseOffsitePurges).values({ databaseId, hadOffsite: true, createdAt: new Date() }).onConflictDoNothing();
   } finally {
     sink.destroy();
     await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -687,10 +693,50 @@ export async function copyDatabaseOffsite(userId: string, id: string, deps: Data
 }
 
 /**
+ * Delete the S3 copies of deleted databases (one, or every one still queued), only ever inside that
+ * database's own folder. A failure is logged and stays queued, so the next scheduled pass retries it.
+ */
+export async function purgeDeletedDatabaseCopies(deps: DatabaseDeps = defaultDeps, databaseId?: string): Promise<{ databaseId: string; status: "deleted" | "pending" | "none" }[]> {
+  const db = await getDb();
+  const queued = await db
+    .select()
+    .from(schema.databaseOffsitePurges)
+    .where(databaseId ? eq(schema.databaseOffsitePurges.databaseId, databaseId) : undefined);
+  const results: { databaseId: string; status: "deleted" | "pending" | "none" }[] = [];
+  const o = offsiteOf(deps);
+  for (const row of queued) {
+    const entry = eq(schema.databaseOffsitePurges.databaseId, row.databaseId);
+    let storage: S3Config;
+    try {
+      storage = o.storage();
+    } catch (err) {
+      // Kept for when the storage is set up. A database that never had copies on is not worth a warning.
+      if (row.hadOffsite) console.warn(`S3 copies of deleted database ${row.databaseId} were not removed: ${errorText(err)}`);
+      results.push({ databaseId: row.databaseId, status: row.hadOffsite ? "pending" : "none" });
+      continue;
+    }
+    try {
+      const folder = `${storage.prefix}${offsiteFolder(row.databaseId)}`;
+      const objects = (await o.list({ ...storage, prefix: folder })).filter((object) => object.key.startsWith(folder));
+      for (const object of objects) await o.remove(storage, object.key.slice(storage.prefix.length));
+      await db.delete(schema.databaseOffsitePurges).where(entry);
+      results.push({ databaseId: row.databaseId, status: objects.length > 0 || row.hadOffsite ? "deleted" : "none" });
+    } catch (err) {
+      const message = errorText(err);
+      console.warn(`S3 copies of deleted database ${row.databaseId} could not be removed (attempt ${row.attempts + 1}): ${message}`);
+      await db.update(schema.databaseOffsitePurges).set({ attempts: row.attempts + 1, lastError: message }).where(entry);
+      results.push({ databaseId: row.databaseId, status: "pending" });
+    }
+  }
+  return results;
+}
+
+/**
  * Scheduled: copy the dumps of every running database with off-server copies on, that are not in
  * S3 yet. Each database is tried on its own, so one that cannot be reached does not hold up the rest.
  */
 export async function runScheduledDatabaseOffsiteCopies(deps: DatabaseDeps = defaultDeps): Promise<{ databaseId: string; status: "completed" | "failed"; error?: string }[]> {
+  await purgeDeletedDatabaseCopies(deps);
   const db = await getDb();
   const rows = await db
     .select()
@@ -722,7 +768,9 @@ export async function runScheduledDatabaseOffsiteCopies(deps: DatabaseDeps = def
 
 /**
  * Remove the database from the server and from Egg. The data volume and the dumps are kept unless
- * `deleteData` is true, and either way `confirmName` must be the database's exact name.
+ * `deleteData` is true, and either way `confirmName` must be the database's exact name. Its copies in
+ * S3 are deleted in both cases; if the storage cannot be reached, the record still goes and they are
+ * removed by a later scheduled pass.
  */
 export async function deleteDatabase(userId: string, id: string, raw: unknown, deps: DatabaseDeps = defaultDeps) {
   const input = deleteDatabaseInput.parse(raw);
@@ -741,8 +789,15 @@ export async function deleteDatabase(userId: string, id: string, raw: unknown, d
       run(session, databaseRemoveScript(target, unitDir(), deleteData), "The database could not be removed", 180_000));
   await db.delete(schema.databases).where(eq(schema.databases.id, row.id));
   await audit(userId, "database.delete", row.projectId, { name: row.name, deleteData });
+  const [purge] = await purgeDeletedDatabaseCopies(deps, row.id).catch((err: unknown) => {
+    console.warn(`S3 copies of deleted database ${row.id} are still queued: ${errorText(err)}`);
+    return [{ databaseId: row.id, status: "pending" as const }];
+  });
+  const offsiteCopies = purge?.status ?? "none";
+  const offsiteNote = offsiteCopies === "deleted" ? " Its copies in S3 were deleted."
+    : offsiteCopies === "pending" ? " Its copies in S3 could not be deleted yet. Egg keeps trying, and the reason is in Egg's log." : "";
   const stack = databaseStack(row.name, serverDiscriminator(row.serverId));
-  return { deleted: true, dataDeleted: deleteData, keptVolume: deleteData ? null : databaseVolume(stack), message: out.trim().split(/\r?\n/).pop() ?? "" };
+  return { deleted: true, dataDeleted: deleteData, keptVolume: deleteData ? null : databaseVolume(stack), offsiteCopies, message: `${out.trim().split(/\r?\n/).pop() ?? ""}${offsiteNote}` };
 }
 
 /**

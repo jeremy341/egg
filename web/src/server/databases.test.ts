@@ -17,6 +17,7 @@ import {
   listDatabaseBackups,
   listOffsiteCopies,
   restoreDatabase,
+  purgeDeletedDatabaseCopies,
   runScheduledDatabaseOffsiteCopies,
   startDatabase,
   stopDatabase,
@@ -371,7 +372,7 @@ describe("off-server copies", () => {
   /** An S3 stand-in: objects by full key. `flags.failUploads` makes every upload refused. */
   function bucket() {
     const objects = new Map<string, Buffer>();
-    const flags = { failUploads: false };
+    const flags = { failUploads: false, failRemoves: false };
     const offsite: Partial<OffsiteDeps> = {
       storage: () => storage,
       upload: async (config, name, file) => {
@@ -387,6 +388,10 @@ describe("off-server copies", () => {
       list: async (config) => [...objects.entries()]
         .filter(([key]) => key.startsWith(config.prefix))
         .map(([key, bytes]) => ({ key, size: bytes.length, modified: "2026-12-26T03:00:00.000Z" })),
+      remove: async (config, name) => {
+        if (flags.failRemoves) throw new S3Error("S3 answered HTTP 403 (AccessDenied)", 403, "AccessDenied");
+        objects.delete(config.prefix + name);
+      },
     };
     return { objects, flags, offsite };
   }
@@ -561,5 +566,39 @@ describe("off-server copies", () => {
     expect(results.some((r) => r.databaseId === off.id || r.databaseId === stopped.id)).toBe(false);
     expect(objects.has(`egg/databases/${on.id}/postgres-20261226-120000.dump`)).toBe(true);
     expect([...objects.keys()].some((key) => key.includes(off.id) || key.includes(stopped.id))).toBe(false);
+  });
+
+  const queued = () => ctx.db.select().from(schema.databaseOffsitePurges);
+
+  it("deletes only the deleted database's own copies, and keeps retrying when S3 refuses", async () => {
+    const { objects, flags, offsite } = bucket();
+    const deps = depsWith(server({}).session, offsite);
+    const gone = await createDatabase(userId, { serverId, engine: "redis", name: "purge-gone" }, deps);
+    const kept = await createDatabase(userId, { serverId, engine: "redis", name: "purge-kept" }, deps);
+    objects.set(`egg/databases/${gone.id}/redis-20261224-030000.rdb`, Buffer.from("a"));
+    objects.set(`egg/databases/${kept.id}/redis-20261224-030000.rdb`, Buffer.from("b"));
+    objects.set("egg/egg-backup.db.gz", Buffer.from("c"));
+
+    flags.failRemoves = true;
+    expect(await deleteDatabase(userId, gone.id, { confirmName: "purge-gone" }, deps)).toMatchObject({ deleted: true, offsiteCopies: "pending" });
+    expect((await queued()).find((row) => row.databaseId === gone.id)).toMatchObject({ attempts: 1, lastError: "S3 answered HTTP 403 (AccessDenied)" });
+    expect(objects.size).toBe(3);
+
+    flags.failRemoves = false;
+    await runScheduledDatabaseOffsiteCopies(deps);
+    expect([...objects.keys()].sort()).toEqual([`egg/databases/${kept.id}/redis-20261224-030000.rdb`, "egg/egg-backup.db.gz"].sort());
+    expect((await queued()).some((row) => row.databaseId === gone.id)).toBe(false);
+  });
+
+  it("queues a database removed by a cascade, such as with its account or server record", async () => {
+    const { objects, offsite } = bucket();
+    const deps = depsWith(server({}).session, offsite);
+    const spare = await createServer(userId, "cascade-nest");
+    await ctx.db.update(schema.servers).set({ status: "connected" }).where(eq(schema.servers.id, spare.id));
+    const view = await createDatabase(userId, { serverId: spare.id, engine: "redis", name: "cascaded" }, deps);
+    objects.set(`egg/databases/${view.id}/redis-20261224-030000.rdb`, Buffer.from("a"));
+    await ctx.db.delete(schema.servers).where(eq(schema.servers.id, spare.id));
+    expect(await purgeDeletedDatabaseCopies(deps, view.id)).toEqual([{ databaseId: view.id, status: "deleted" }]);
+    expect(objects.size).toBe(0);
   });
 });

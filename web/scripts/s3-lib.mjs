@@ -317,6 +317,25 @@ export async function downloadFile(config, name, destination, options = {}) {
   await handle.close().catch(() => {});
 }
 
+/**
+ * Delete one object under the configured prefix. A store answers success for a key that is not there.
+ *
+ * @param {S3Config} config
+ * @param {string} name
+ * @param {{ now?: Date, timeoutMs?: number }} [options]
+ */
+export async function deleteObject(config, name, options = {}) {
+  const response = await send(config, {
+    method: "DELETE",
+    url: objectUrl(config, `${config.prefix}${name}`),
+    payloadHash: EMPTY_SHA256,
+    now: options.now ?? new Date(),
+    timeoutMs: options.timeoutMs ?? IDLE_TIMEOUT_MS,
+  });
+  if ((response.statusCode ?? 0) >= 300) throw await refusal(response);
+  response.resume();
+}
+
 /** @param {string} text */
 const unescapeXml = (text) =>
   text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name) => /** @type {Record<string, string>} */ ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[name]);
