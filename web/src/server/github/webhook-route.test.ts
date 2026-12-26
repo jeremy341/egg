@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { webhookBodyReads } from "@/server/body-limit";
@@ -410,8 +410,24 @@ describe("a push that could not be handled", () => {
     enqueueMock.mockResolvedValue({ id: "dep-retry" });
 
     expect((await POST(signed(body, { "x-github-event": "push" }))).status).toBe(500);
+    const db = await getDb();
+    const missed = await db.select().from(schema.deployments)
+      .where(and(eq(schema.deployments.commitSha, "d".repeat(40)), eq(schema.deployments.branch, "main")));
+    expect(missed).toEqual([expect.objectContaining({ state: "error", error: expect.stringContaining("GitHub does not send it again") })]);
     const again = await POST(signed(body, { "x-github-event": "push" }));
     expect(await again.json()).toEqual({ handled: true, deployments: ["dep-retry"] });
+  });
+
+  it("leaves a failed deployment behind when a project's push is refused", async () => {
+    const user = await upsertUser({ id: "urefused", name: "Rex", email: null, slackId: null });
+    const serverId = (await createServer(user.id, "rex-r")).id;
+    const project = await createProject(user.id, { repoUrl: "https://github.com/rex/demo", repoFullName: "rex/demo", serverId, runtime: "node", startCommand: "node server.js", name: "Refused", port: 4309 });
+    enqueueMock.mockRejectedValue(new HttpError(409, "No free preview ports on this server.", "limit"));
+
+    await handleGithubEvent("push", { ref: "refs/heads/feature", after: "9".repeat(40), repository: { full_name: "rex/demo" } });
+
+    const rows = await (await getDb()).select().from(schema.deployments).where(eq(schema.deployments.projectId, project.id));
+    expect(rows).toEqual([expect.objectContaining({ state: "error", env: "preview", error: expect.stringContaining("No free preview ports") })]);
   });
 
   it("leaves a project on another host with the same owner and name alone", async () => {

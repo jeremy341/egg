@@ -2593,6 +2593,10 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           Deploy.
         </li>
         <li>
+          GitHub does not redeliver a failed delivery by itself. A push that arrives during maintenance, or that Egg
+          fails on or refuses, is recorded as a failed deployment, so it can be redeployed.
+        </li>
+        <li>
           If you rename the repository on GitHub, Egg follows the rename: the stored name and the clone address
           change to the new name. That needs the app to receive the Repository event.
         </li>

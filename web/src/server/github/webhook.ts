@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
 import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { assertGitRef, assertGitSha } from "@/server/deploy/build";
@@ -89,6 +90,55 @@ async function recordRefusedPush(
   void notifyDeploymentFinished(id);
 }
 
+/**
+ * A push Egg could not take in at all (maintenance, or an error on our side). GitHub does not redeliver a failed
+ * delivery, so without a record the push is simply gone: each project it would have deployed gets a failed
+ * deployment its owner can redeploy. Never throws, as the caller is already answering with an error.
+ */
+export async function recordMissedPush(payload: unknown, reason: string) {
+  try {
+    const p = payload as PushPayload;
+    const fullName = p.repository?.full_name;
+    if (!fullName || !p.ref?.startsWith("refs/heads/") || p.deleted || !p.after || ZERO_SHA.test(p.after)) return;
+    const branch = p.ref.slice("refs/heads/".length);
+    if (!isSafeBranch(branch) || !isSafeSha(p.after)) return;
+    const db = await getDb();
+    const projects = await db.select().from(schema.projects).where(and(sameRepo(fullName), eq(schema.projects.autoDeploy, true)));
+    const changed = changedPathsFromPush(p.commits);
+    for (const project of projects) {
+      try {
+        const production = branch === project.productionBranch;
+        const rules = watchPathsOf(project);
+        if (production ? project.stoppedAt : !hasPreviews(project)) continue;
+        if (rules && changed && !anyPathWatched(rules, changed)) continue;
+        if ((await installationTrust(project, p.installation?.id, fullName)) === "no") continue;
+        // Already recorded, or this commit got through for this project before the failure.
+        const latest = await db
+          .select({ sha: schema.deployments.commitSha })
+          .from(schema.deployments)
+          .where(and(eq(schema.deployments.projectId, project.id), eq(schema.deployments.branch, branch)))
+          .orderBy(desc(schema.deployments.createdAt))
+          .limit(1)
+          .get();
+        if (latest?.sha === p.after) continue;
+        await assertCleanupAllowsWork(db, project.userId, project.id);
+        await recordRefusedPush(project, pushOf(p, branch, p.after), `${reason} GitHub does not send it again by itself: redeploy this, or redeliver it from GitHub.`);
+      } catch (err) {
+        console.warn("could not record a missed push", project.id, err instanceof Error ? err.message : err);
+      }
+    }
+  } catch (err) {
+    console.warn("could not record a missed push", err instanceof Error ? err.message : err);
+  }
+}
+
+const pushOf = (p: PushPayload, branch: string, commitSha: string) => ({
+  branch,
+  commitSha,
+  commitMessage: p.head_commit?.message?.split("\n")[0]?.slice(0, 300) ?? null,
+  author: p.head_commit?.author?.username ?? p.head_commit?.author?.name ?? p.pusher?.name ?? null,
+});
+
 /** Something broke, or GitHub did not answer, as opposed to Egg refusing this project: sending it again may work. */
 const mayWorkLater = (error: unknown) => !(error instanceof HttpError) || error.status === 502;
 
@@ -124,7 +174,7 @@ export async function claimDelivery(eventHash: string, now = new Date()): Promis
   return inserted.length === 1;
 }
 
-/** Forget a failed request so GitHub can retry the exact signed body. */
+/** Forget a failed request so the exact signed body can be redelivered. */
 export async function releaseDelivery(eventHash: string) {
   const db = await getDb();
   await db.delete(schema.githubWebhookEvents).where(eq(schema.githubWebhookEvents.eventHash, eventHash));
@@ -216,12 +266,7 @@ export async function handleGithubEvent(
     // One project failing releases the delivery, so remember which projects already had their turn.
     const turn = `project:${createHash("sha256").update(project.id).update("\0").update(JSON.stringify(p)).digest("hex")}`;
     let claimed = false;
-    const push = {
-      branch,
-      commitSha: p.after,
-      commitMessage: p.head_commit?.message?.split("\n")[0]?.slice(0, 300) ?? null,
-      author: p.head_commit?.author?.username ?? p.head_commit?.author?.name ?? p.pusher?.name ?? null,
-    };
+    const push = pushOf(p, branch, p.after);
     try {
       // Only trust events for installations the project's owner can use.
       const trust = await installationTrust(project, p.installation?.id, fullName);
@@ -277,8 +322,8 @@ export async function handleGithubEvent(
       created.push(dep.id);
     } catch (err) {
       if (claimed && !(err instanceof RepoAccessRefused)) await releaseDelivery(turn);
-      // Maintenance starting mid-fan-out is a whole-event failure: let the route
-      // release the replay digest and answer 503 so GitHub redelivers.
+      // Maintenance starting mid-fan-out is a whole-event failure: the route answers 503, releases the replay
+      // digest and records the projects that missed it. GitHub does not redeliver by itself.
       if (err instanceof HttpError && err.code === "maintenance") throw err;
       // The unique index caught a racing duplicate of the same commit. Anything
       // else is one project's failure; log it and keep the rest deploying.
@@ -293,11 +338,13 @@ export async function handleGithubEvent(
         continue;
       }
       if (mayWorkLater(err)) failure ??= err;
+      // Refused for this project: redelivering would not be asked for, so say so where its owner looks.
+      else if (claimed && err instanceof HttpError && err.code !== "cleanup_in_progress") await recordRefusedPush(project, push, err.message);
       console.warn("push deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
-  // Thrown only after every project had its turn. The route then forgets the delivery, so it can be sent again;
-  // projects already deployed by it are skipped.
+  // Thrown only after every project had its turn. The route then records the ones that missed out and forgets the
+  // delivery, so it can be redelivered by hand; projects already deployed by it are skipped.
   if (failure) throw failure;
   const notes = [
     ...(skippedByWatchPaths > 0 ? [`skipped ${skippedByWatchPaths} project(s) with no watched path changes`] : []),
@@ -415,12 +462,15 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
       created.push(dep.id);
     } catch (err) {
       // Maintenance starting mid-fan-out must fail the whole event, not just this
-      // project, so the route releases the digest and GitHub can redeliver.
+      // project, so the route releases the digest and it can be redelivered by hand.
       if (err instanceof HttpError && err.code === "maintenance") throw err;
       // The unique index caught a racing duplicate of the same commit. Anything
       // else is one project's failure; log it and keep the rest deploying.
       if (isUniqueViolation(err)) continue;
       if (mayWorkLater(err)) failure ??= err;
+      else if (err instanceof HttpError && err.code !== "cleanup_in_progress") {
+        await recordRefusedPush(project, { branch, commitSha: sha, commitMessage: null, author: null }, err.message);
+      }
       console.warn("pull request deploy failed", project.id, err instanceof Error ? err.message : err);
     }
   }
@@ -451,7 +501,7 @@ async function handleRepository(payload: unknown): Promise<WebhookResult> {
     if ((await installationTrust(project, p.installation?.id, newName)) !== "yes") continue;
     // The dispatcher checked maintenance before this event, and this loop awaits
     // between projects; the window can open mid-fan-out, so re-check before every
-    // rewrite. A throw releases the replay digest and the delivery is redelivered.
+    // rewrite. A throw releases the replay digest, so the delivery can be redelivered by hand.
     if ((await maintenanceState()).active) throw maintenanceError();
     // Keep the clone URL pointing at the same host, with the new path.
     let repoUrl = project.repoUrl;
@@ -477,7 +527,7 @@ async function handleInstallation(payload: unknown): Promise<WebhookResult> {
     const db = await getDb();
     // The dispatcher checked maintenance before this event; check again before
     // each write, as the window can open between them. A throw releases the
-    // replay digest, GitHub redelivers, and the delete re-runs as a no-op.
+    // replay digest, so a redelivery by hand re-runs the delete as a no-op.
     if ((await maintenanceState()).active) throw maintenanceError();
     await db
       .delete(schema.githubInstallations)

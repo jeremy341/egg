@@ -59,7 +59,7 @@ export function MaintenanceNotice() {
         <p className="break-words">
           {state.message || "We are maintaining this Egg instance. You can continue viewing your projects."}
         </p>
-        <p>GitHub events pause. Redeliver failed deliveries after the window. Pushes can still be deployed manually.</p>
+        <p>GitHub events pause. A push shows as a failed deployment: redeploy it after the window. Redeliver other events.</p>
         <p className="text-muted-foreground">
           {state.endsAt && mounted ? `Scheduled to end ${new Date(state.endsAt).toLocaleString()}. ` : ""}
           {admin ? (
