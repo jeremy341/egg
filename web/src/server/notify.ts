@@ -560,9 +560,10 @@ async function deliver(
   type: BuiltInAlert,
   phase: "fire" | "resolve",
   detail: string,
-  fetcher: Fetcher
+  fetcher: Fetcher,
+  title = titleFor(project, type, phase)
 ) {
-  await postProjectWebhook(project, { title: titleFor(project, type, phase), detail, link: appLink(`/projects/${project.slug}`) }, fetcher);
+  await postProjectWebhook(project, { title, detail, link: appLink(`/projects/${project.slug}`) }, fetcher);
 }
 
 /**
@@ -575,7 +576,9 @@ export async function openAlert(
   type: BuiltInAlert,
   message: string,
   now = new Date(),
-  fetcher: Fetcher = fetch
+  fetcher: Fetcher = fetch,
+  /** Said instead of the usual wording for this type. */
+  title = titleFor(project, type, "fire")
 ) {
   const db = await getDb();
   const muted = isMuted(project, now);
@@ -590,9 +593,9 @@ export async function openAlert(
   });
   const channel = type === "down" ? project.alertOnDown : project.alertOnResource;
   if (channel && !muted) {
-    await deliver(project, type, "fire", message, fetcher);
+    await deliver(project, type, "fire", message, fetcher, title);
     await notifyDestinations(project, "alerts", `alert.${type}`, {
-      title: titleFor(project, type, "fire"),
+      title,
       detail: message,
       link: appLink(`/projects/${project.slug}`),
     }, fetcher, {}, { kind: "alert", id: alertEventId });
@@ -609,7 +612,8 @@ export async function resolveAlert(
   type: BuiltInAlert,
   message: string,
   now = new Date(),
-  fetcher: Fetcher = fetch
+  fetcher: Fetcher = fetch,
+  title = titleFor(project, type, "resolve")
 ) {
   const db = await getDb();
   const where = and(
@@ -625,9 +629,9 @@ export async function resolveAlert(
   if (!rows.length) return;
   const channel = type === "down" ? project.alertOnRecovery : project.alertOnResource;
   if (channel && !isMuted(project, now) && !rows.some((r) => r.muted)) {
-    await deliver(project, type, "resolve", message, fetcher);
+    await deliver(project, type, "resolve", message, fetcher, title);
     await notifyDestinations(project, "alerts", `alert.${type}.resolved`, {
-      title: titleFor(project, type, "resolve"),
+      title,
       detail: message,
       link: appLink(`/projects/${project.slug}`),
     }, fetcher, {}, { kind: "alert", id: rows[0].id });

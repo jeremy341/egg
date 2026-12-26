@@ -66,17 +66,20 @@ async function setStoppedAt(projectId: string, stoppedAt: Date | null) {
   await invalidateStatusPage(row?.statusKey ?? null);
 }
 
+/** The audit actions that say what the monitor saw, and so bound an outage or a gap in the checks. */
+export const MONITOR_EVENTS = ["monitor.down", "monitor.up", "monitor.stopped", "monitor.unreachable", "monitor.reachable"] as const;
+
 /** An outage that was open ends here. Without this it reopens on the public status page at the next Start. */
 async function endOutage(projectId: string, userId: string | null) {
   const db = await getDb();
   const last = await db
     .select({ action: schema.auditLog.action })
     .from(schema.auditLog)
-    .where(and(eq(schema.auditLog.target, projectId), inArray(schema.auditLog.action, ["monitor.down", "monitor.up", "monitor.stopped"])))
+    .where(and(eq(schema.auditLog.target, projectId), inArray(schema.auditLog.action, [...MONITOR_EVENTS])))
     .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
     .limit(1)
     .get();
-  if (last?.action === "monitor.down") await audit(userId, "monitor.stopped", projectId);
+  if (last?.action === "monitor.down" || last?.action === "monitor.unreachable") await audit(userId, "monitor.stopped", projectId);
 }
 
 /**

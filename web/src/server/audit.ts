@@ -19,7 +19,9 @@ export async function audit(
   action: string,
   target?: string | null,
   meta?: Record<string, string | number | boolean | null>,
-  scope: AuditScope = { level: "app" }
+  scope: AuditScope = { level: "app" },
+  /** When it happened, if that was before it was noticed. */
+  at = new Date()
 ) {
   try {
     const db = await getDb();
@@ -30,7 +32,7 @@ export async function audit(
       meta: meta ? JSON.stringify(meta) : null,
       level: scope.level,
       orgId: scope.orgId ?? null,
-      at: new Date(),
+      at,
     });
     await maybePruneAuditLog();
   } catch (err) {
@@ -172,6 +174,8 @@ export const LABELS: Record<string, string> = {
   "monitor.down": "Detected downtime on",
   "monitor.up": "Detected recovery of",
   "monitor.stopped": "Ended the recorded downtime of",
+  "monitor.unreachable": "Lost contact with the server of",
+  "monitor.reachable": "Reached the server again for",
   "alert_rule.update": "Changed an alert rule of",
   "alert_rule.delete": "Removed an alert rule from",
   "alert_rule.fire": "Alert rule fired on",

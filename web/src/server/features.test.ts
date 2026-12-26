@@ -126,7 +126,7 @@ describe("status page", () => {
     expect(status?.state).toBe("unknown");
     expect(status?.uptime).toBeNull();
     expect(Object.keys(status ?? {}).sort()).toEqual(
-      ["days", "incidents", "name", "owner", "since", "state", "stopped", "uptime", "windowDays", "workloadKind"].sort()
+      ["days", "incidents", "name", "owner", "since", "state", "stopped", "unreachable", "uptime", "windowDays", "workloadKind"].sort()
     );
     // Each day in the strip is only a date, a state and a count of minutes.
     expect(status?.days.length).toBe(30);

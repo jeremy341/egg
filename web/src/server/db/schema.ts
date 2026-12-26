@@ -214,6 +214,9 @@ export const servers = sqliteTable(
     /** JSON of the last capability probe. */
     probe: text("probe"),
     lastCheckedAt: ts("last_checked_at"),
+    /** Monitor passes in a row that could not connect, and when the first of them ran. */
+    monitorFailures: integer("monitor_failures").notNull().default(0),
+    unreachableSince: ts("unreachable_since"),
     createdAt: ts("created_at").notNull(),
   },
   (t) => [

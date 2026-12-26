@@ -19,7 +19,9 @@ import {
 } from "@/server/notify";
 import { withServerSession } from "@/server/servers";
 import { parseServiceStatus, type ServiceStatus } from "@/server/service-status";
+import { SshError } from "@/server/ssh/connection";
 import { probeSession } from "@/server/ssh/probe";
+import { MONITOR_EVENTS } from "@/server/deploy/app-state";
 import { invalidateStatusPage } from "@/server/status-tags";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
 import { purgeExpiredTrash } from "@/server/project-trash";
@@ -45,6 +47,10 @@ import { durationText } from "@/lib/status";
  */
 
 export const FAILURES_BEFORE_DOWN = 2;
+/** Regular passes in a row that cannot connect before a server's apps count as unknown. */
+export const FAILURES_BEFORE_UNREACHABLE = 3;
+/** How the alert about a server that cannot be reached begins, which is how it is found again. */
+const UNREACHABLE_PREFIX = "Server unreachable.";
 /** How long usage samples are kept. */
 export const SAMPLE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** Bound parallel SSH probes so one slow container does not delay every other one. */
@@ -431,6 +437,86 @@ async function checkable(serverId: string | null, due?: Date): Promise<ProjectRo
   return projects;
 }
 
+/**
+ * A server that cannot be connected to says nothing about its apps, up or down. After a few passes they are
+ * marked unknown, the time since the first failure is recorded as a gap in the checks, and the owner is told.
+ */
+async function recordUnreachable(server: typeof schema.servers.$inferSelect, now: Date) {
+  const db = await getDb();
+  const row = await db
+    .update(schema.servers)
+    .set({
+      monitorFailures: sql`${schema.servers.monitorFailures} + 1`,
+      unreachableSince: sql`coalesce(${schema.servers.unreachableSince}, ${sql.param(now, schema.servers.unreachableSince)})`,
+    })
+    .where(eq(schema.servers.id, server.id))
+    .returning({ failures: schema.servers.monitorFailures, since: schema.servers.unreachableSince })
+    .get();
+  if (!row || row.failures !== FAILURES_BEFORE_UNREACHABLE) return;
+  const since = row.since ?? now;
+  const projects = await db
+    .select()
+    .from(schema.projects)
+    .where(and(
+      eq(schema.projects.serverId, server.id),
+      isNull(schema.projects.stoppedAt),
+      sql`exists (select 1 from deployments d where d.project_id = ${schema.projects.id} and d.env = 'production' and d.is_current = 1)`,
+    ));
+  for (const p of projects) {
+    // An open outage is no longer known to be one. Closed without a word: "back up" would be wrong.
+    await db
+      .update(schema.alertEvents)
+      .set({ resolvedAt: now })
+      .where(and(eq(schema.alertEvents.projectId, p.id), eq(schema.alertEvents.type, "down"), isNull(schema.alertEvents.resolvedAt)));
+    await db
+      .update(schema.projects)
+      .set({ monitorState: "unknown", monitorFailures: 0, monitorSince: since })
+      .where(eq(schema.projects.id, p.id));
+    await audit(p.userId, "monitor.unreachable", p.id, undefined, { level: "app" }, since);
+    await invalidateStatusPage(p.statusKey);
+    await openAlert(
+      p,
+      "down",
+      `${UNREACHABLE_PREFIX} Egg could not connect to ${server.nestUsername} ${row.failures} times in a row, so it does not know whether the app is running.`,
+      now,
+      fetch,
+      `${p.name}: server unreachable`
+    );
+  }
+}
+
+/** The server answered again: end the gap in its apps' checks and say so where it was announced. */
+async function recordReachable(server: typeof schema.servers.$inferSelect, now: Date) {
+  const db = await getDb();
+  // Claimed, so the regular and the health pass do not both announce it.
+  const claimed = await db
+    .update(schema.servers)
+    .set({ monitorFailures: 0, unreachableSince: null })
+    .where(and(eq(schema.servers.id, server.id), isNotNull(schema.servers.unreachableSince)))
+    .returning({ id: schema.servers.id });
+  if (!claimed.length) return;
+  const projects = await db.select().from(schema.projects).where(eq(schema.projects.serverId, server.id));
+  for (const p of projects) {
+    const last = await db
+      .select({ action: schema.auditLog.action })
+      .from(schema.auditLog)
+      .where(and(eq(schema.auditLog.target, p.id), inArray(schema.auditLog.action, [...MONITOR_EVENTS])))
+      .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
+      .limit(1)
+      .get();
+    if (last?.action !== "monitor.unreachable") continue;
+    await audit(p.userId, "monitor.reachable", p.id, undefined, { level: "app" }, now);
+    await db.update(schema.projects).set({ monitorSince: now }).where(eq(schema.projects.id, p.id));
+    await invalidateStatusPage(p.statusKey);
+    const open = await db
+      .select({ message: schema.alertEvents.message })
+      .from(schema.alertEvents)
+      .where(and(eq(schema.alertEvents.projectId, p.id), eq(schema.alertEvents.type, "down"), isNull(schema.alertEvents.resolvedAt)));
+    if (!open.some((event) => event.message.startsWith(UNREACHABLE_PREFIX))) continue;
+    await resolveAlert(p, "down", `Egg can reach ${server.nestUsername} again. Checks of this app have resumed.`, now, fetch, `${p.name}: server reachable again`);
+  }
+}
+
 async function checkServer(
   server: typeof schema.servers.$inferSelect,
   now: Date,
@@ -441,7 +527,7 @@ async function checkServer(
   const db = await getDb();
   const projects = due ?? await checkable(server.id);
 
-  const { probe, results } = await withServerSession(server, async (s) => {
+  const reading = withServerSession(server, async (s) => {
     const probe = await probeSession(s);
     const results = new Map<string, ServiceStatus>();
     // Batch eight app probes per channel; run at most two batches per server.
@@ -470,6 +556,13 @@ async function checkServer(
     if (!due) await syncServerJobRuns(s, server.id, onError);
     return { probe, results };
   });
+  const { probe, results } = await reading.catch(async (error) => {
+    // Only the regular pass counts, so projects with short check intervals do not shorten the wait.
+    if (!due && error instanceof SshError) await recordUnreachable(server, now);
+    throw error;
+  });
+  if (server.unreachableSince) await recordReachable(server, now);
+  else if (server.monitorFailures > 0) await db.update(schema.servers).set({ monitorFailures: 0 }).where(eq(schema.servers.id, server.id));
 
   if (!due) await db.insert(schema.usageSamples).values({
     serverId: server.id,
@@ -636,7 +729,7 @@ async function checkResources(p: ProjectRow, usage: ResourceUsage, now: Date) {
   for (const r of plan.resolve) await resolveAlert(p, r.kind, resourceMessage(r, "resolve"), now);
 }
 
-/** Check every connected server once. A server that cannot be reached is skipped. */
+/** Check every connected server once. A server that cannot be reached is counted, and announced after a few. */
 export async function runMonitorPass(onError?: (err: unknown) => void, now?: Date) {
   await withMaintenanceLease("monitor", () => runOwnedMonitorPass(onError, now));
 }
@@ -670,7 +763,8 @@ async function runOwnedMonitorPass(onError?: (err: unknown) => void, now?: Date)
   const servers = await db
     .select()
     .from(schema.servers)
-    .where(eq(schema.servers.status, "connected"));
+    // "error" is what a failed connection test leaves behind. Still checked, so the recovery is noticed.
+    .where(or(eq(schema.servers.status, "connected"), and(eq(schema.servers.status, "error"), isNotNull(schema.servers.hostKeyFingerprint))));
   // Capture each server's check time as it starts, rather than assigning the
   // beginning of a long monitoring pass to every later sample.
   await monitorServers(servers, (server) => checkServer(server, now ?? new Date(), onError), onError);
