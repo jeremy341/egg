@@ -227,9 +227,9 @@ function sessionCookieKey(headers: Headers): string | null {
   if (!cookie) return null;
   for (const part of cookie.split(";")) {
     const eq = part.indexOf("=");
-    if (eq < 0 || part.slice(0, eq).trim() !== "egg_session") continue;
+    if (eq < 0 || !["egg_session", "__Host-egg_session"].includes(part.slice(0, eq).trim())) continue;
     const token = part.slice(eq + 1).trim();
-    if (token && /^[A-Za-z0-9_-]+$/.test(token)) return `session:${token}`;
+    if (token && /^(h\.)?[A-Za-z0-9_-]+$/.test(token)) return `session:${token}`;
   }
   return null;
 }

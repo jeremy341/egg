@@ -588,7 +588,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           minutes, in the browser that began it.
         </li>
         <li>
-          <B>Session.</B> A random token in an <C>httpOnly</C>, <C>SameSite=Lax</C> cookie called <C>egg_session</C>,
+          <B>Session.</B> A random token in an <C>httpOnly</C>, <C>SameSite=Lax</C> cookie called <C>egg_session</C> (<C>__Host-egg_session</C> over HTTPS),
           marked <C>Secure</C> in production. It lasts 30 days. Only a hash is stored. Signing in again replaces the
           session you were using, so an old cookie does not live on.
         </li>

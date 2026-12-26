@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { audit } from "@/server/audit";
-import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/auth/session";
+import { createSession } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { safeNextPath } from "@/server/auth/redirect";
 import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
@@ -57,13 +58,13 @@ export const POST = handle(async (req: NextRequest) => {
     .get();
   if (!account || account.status === "suspended") return invalidLinkResponse();
 
-  const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
+  const oldToken = readSessionToken(req.cookies);
   const session = await createSession(userId, req.headers.get("user-agent"), oldToken, { freshAuth: hostIssued });
   await audit(userId, "auth.login_link_use", undefined, undefined, { level: "instance" });
 
   const next = safeNextPath(req.nextUrl.searchParams.get("next"), "/projects");
   const response = NextResponse.redirect(new URL(next, config().APP_URL), 303);
   response.headers.set("Cache-Control", "no-store");
-  response.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(response, session);
   return response;
 });

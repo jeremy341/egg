@@ -248,7 +248,7 @@ export default function PrivacyPage() {
 
           <Section id="browser" title={title("browser")}>
             <p className="m-0">
-              The dashboard uses an essential <Code>egg_session</Code> cookie for sign-in. It is HTTP-only, SameSite
+              The dashboard uses an essential <Code>egg_session</Code> cookie for sign-in (named <Code>__Host-egg_session</Code> over HTTPS). It is HTTP-only, SameSite
               Lax, and marked Secure in production. A temporary HTTP-only OAuth state cookie is used during Hack Club
               sign-in and is limited to ten minutes. The dashboard also uses an <Code>egg_prefs</Code> cookie and
               browser local storage for appearance settings. The analytics snippet does not set cookies; local storage

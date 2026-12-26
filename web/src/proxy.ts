@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { expireOauthCookie, oauthCookieName, RETURN_COOKIE } from "@/server/auth/oauth-cookie";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { resumableOauthPath } from "@/server/auth/redirect";
 import { trustProxyEnabled } from "@/server/config";
 import { refusalText, admitRequest, type Admission } from "@/server/rate-limit-core";
@@ -94,12 +95,12 @@ export function proxy(req: NextRequest) {
   // Serve the public Markdown form through its route handler.
   const markdown = /^\/docs\/([^/]+)\.md$/.exec(pathname);
   if (markdown) return NextResponse.rewrite(new URL(`/docs-md/${markdown[1]}`, req.url));
-  if (pathname === "/projects" && req.method === "GET" && req.cookies.has("egg_session")) {
+  if (pathname === "/projects" && req.method === "GET" && readSessionToken(req.cookies)) {
     const resumed = resumeAuthorization(req);
     if (resumed) return resumed;
   }
   if (PUBLIC.some((p) => p.test(pathname))) return NextResponse.next();
-  if (req.cookies.has("egg_session")) return NextResponse.next();
+  if (readSessionToken(req.cookies)) return NextResponse.next();
   if (!DASHBOARD.test(pathname) && !pathname.startsWith("/api/")) return NextResponse.next();
 
   if (pathname.startsWith("/api/")) {

@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { audit } from "@/server/audit";
-import { REAUTH_WINDOW_MS, SESSION_COOKIE, isFreshAuth, sessionCookieOptions } from "@/server/auth/session";
+import { REAUTH_WINDOW_MS, isFreshAuth } from "@/server/auth/session";
+import { readSessionToken, clearSessionCookie } from "@/server/auth/session-cookie";
 import { localPasswordProblem } from "@/server/auth/local-password";
 import {
   PASSWORD_AUTH_ERROR,
@@ -51,7 +52,7 @@ const NO_EMAIL =
 
 /** Enabling password sign-in requires a recent Hack Club sign-in. */
 async function requireFreshSignIn(req: NextRequest, userId: string) {
-  if (!(await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), userId))) {
+  if (!(await isFreshAuth(readSessionToken(req.cookies), Date.now(), userId))) {
     throw new HttpError(
       403,
       `Confirm your sign-in first. Turning on password sign-in needs a sign-in in the last ${Math.round(REAUTH_WINDOW_MS / 60000)} minutes.`,
@@ -141,6 +142,6 @@ export const POST = handle(async (req: NextRequest) => {
   await audit(user.id, "account.password_change");
   emitSecurityEvent({ type: "account.password_changed", userId: user.id });
   const res = NextResponse.json({ changed: true, signedOut: true });
-  res.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(new Date(0)), maxAge: 0 });
+  clearSessionCookie(res);
   return res;
 });
