@@ -628,40 +628,26 @@
     {
       "idx": 89,
       "version": "6",
-      "when": 1797002300000,
-      "tag": "0099_org_scim_tokens",
-      "breakpoints": true
-    },
-    {
-      "idx": 90,
-      "version": "6",
-      "when": 1797002400000,
-      "tag": "0100_org_domains_require_sso",
-      "breakpoints": true
-    },
-    {
-      "idx": 91,
-      "version": "6",
       "when": 1797002500000,
       "tag": "0101_org_member_resource_quotas",
       "breakpoints": true
     },
     {
-      "idx": 92,
+      "idx": 90,
       "version": "6",
       "when": 1797002800000,
       "tag": "0103_project_release_command",
       "breakpoints": true
     },
     {
-      "idx": 93,
+      "idx": 91,
       "version": "6",
       "when": 1797003000000,
       "tag": "0105_database_offsite_copies",
       "breakpoints": true
     },
     {
-      "idx": 94,
+      "idx": 92,
       "version": "6",
       "when": 1797003100000,
       "tag": "0106_project_score_file",
