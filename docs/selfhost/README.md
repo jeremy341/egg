@@ -616,7 +616,7 @@ Do not pass a shell command string: the hook is executed directly, without eval.
 
 Egg can copy each new backup to AWS S3, Cloudflare R2, Backblaze B2, MinIO or any other S3-compatible store. It signs the requests itself, so there is nothing else to install and it works inside the Docker image.
 
-1. Make a private bucket, and a key that may write to it. A separate key that may also list and read is needed only to get a copy back. Off-server copies of one-click databases also need permission to list, read and delete, since Egg removes a database's copies when the database is deleted.
+1. Make a private bucket, and a key that may write to it. A separate key that may also list and read is needed only to get a copy back. Off-server copies of one-click databases also need permission to list, read and delete, since Egg removes a database's copies when the database is deleted together with its data.
 2. Add the settings to **.env** (Docker Compose) or **web/.env.local**, then restart Egg:
 
        BACKUP_S3_ENDPOINT=https://s3.eu-central-1.amazonaws.com

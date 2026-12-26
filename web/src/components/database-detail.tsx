@@ -327,11 +327,11 @@ function DeleteCard({ db }: { db: DatabaseView }) {
       {pending ? (
         <Alert tone="error" role="alert" title="Database deleted">{pending} <Link href="/databases" className="link">Back to databases</Link></Alert>
       ) : null}
-      <p className="mb-2 text-label text-muted-foreground">Any copies of its dumps in S3 are deleted as well.</p>
+      <p className="mb-2 text-label text-muted-foreground">Copies of its dumps in S3 are kept unless you also delete the data.</p>
       {db.serverConnected ? (
         <label htmlFor={checkId} className="flex items-start gap-2 text-label">
           <input id={checkId} type="checkbox" className="mt-0.5 size-4" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} />
-          <span>Also delete the data volume and every dump. This cannot be undone.</span>
+          <span>Also delete the data volume and every dump, including copies in S3. This cannot be undone.</span>
         </label>
       ) : null}
       {db.projectName ? (

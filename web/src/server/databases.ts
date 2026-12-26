@@ -769,8 +769,9 @@ export async function runScheduledDatabaseOffsiteCopies(deps: DatabaseDeps = def
 /**
  * Remove the database from the server and from Egg. The data volume and the dumps are kept unless
  * `deleteData` is true, and either way `confirmName` must be the database's exact name. Its copies in
- * S3 are deleted in both cases; if the storage cannot be reached, the record still goes and they are
- * removed by a later scheduled pass.
+ * S3 follow the data: they are deleted only with `deleteData`, because keeping the data, or forgetting a
+ * disconnected server, must not destroy what may be the only backup. If the storage cannot be reached,
+ * the record still goes and the copies are removed by a later scheduled pass.
  */
 export async function deleteDatabase(userId: string, id: string, raw: unknown, deps: DatabaseDeps = defaultDeps) {
   const input = deleteDatabaseInput.parse(raw);
@@ -787,14 +788,20 @@ export async function deleteDatabase(userId: string, id: string, raw: unknown, d
     ? "Removed Egg's record. Nothing on the server was touched."
     : await withDatabaseSession(row, deps, (session, target) =>
       run(session, databaseRemoveScript(target, unitDir(), deleteData), "The database could not be removed", 180_000));
-  await db.delete(schema.databases).where(eq(schema.databases.id, row.id));
+  // The delete trigger queues every database for removal from S3. Take this one back off, in the same
+  // transaction so no scheduled pass can act on it, when the data is being kept.
+  await db.transaction(async (tx) => {
+    await tx.delete(schema.databases).where(eq(schema.databases.id, row.id));
+    if (!deleteData) await tx.delete(schema.databaseOffsitePurges).where(eq(schema.databaseOffsitePurges.databaseId, row.id));
+  });
   await audit(userId, "database.delete", row.projectId, { name: row.name, deleteData });
   const [purge] = await purgeDeletedDatabaseCopies(deps, row.id).catch((err: unknown) => {
     console.warn(`S3 copies of deleted database ${row.id} are still queued: ${errorText(err)}`);
     return [{ databaseId: row.id, status: "pending" as const }];
   });
-  const offsiteCopies = purge?.status ?? "none";
-  const offsiteNote = offsiteCopies === "deleted" ? " Its copies in S3 were deleted."
+  const offsiteCopies = !deleteData && row.offsiteBackups ? "kept" : purge?.status ?? "none";
+  const offsiteNote = offsiteCopies === "kept" ? " Its copies in S3 were kept."
+    : offsiteCopies === "deleted" ? " Its copies in S3 were deleted."
     : offsiteCopies === "pending" ? " Its copies in S3 could not be deleted yet. Egg keeps trying, and the reason is in Egg's log." : "";
   const stack = databaseStack(row.name, serverDiscriminator(row.serverId));
   return { deleted: true, dataDeleted: deleteData, keptVolume: deleteData ? null : databaseVolume(stack), offsiteCopies, message: `${out.trim().split(/\r?\n/).pop() ?? ""}${offsiteNote}` };
