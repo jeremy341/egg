@@ -161,6 +161,18 @@ describe("SMTP settings", () => {
   });
 });
 
+describe("changing the SMTP host", () => {
+  const withoutPassword = { ...settingsInput, password: undefined };
+
+  it("never carries the saved password to another server", async () => {
+    await saveSmtpSettings(settingsInput);
+    await expect(saveSmtpSettings({ ...withoutPassword, host: "attacker.example" })).rejects.toMatchObject({ status: 400 });
+    expect((await getSmtpSettings())?.host).toBe(settingsInput.host);
+    // Without a username no password is needed, and the old one is dropped.
+    expect((await saveSmtpSettings({ ...withoutPassword, host: "relay.example", username: null })).hasPassword).toBe(false);
+  });
+});
+
 describe("email notification destinations", () => {
   it("accepts one mailto recipient and rejects a bare email address", () => {
     expect(destinationInput.safeParse({ name: "Builds", kind: "email", url: "mailto:builds@example.test" }).success).toBe(true);
