@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/components/api";
 import { LocalDate } from "@/components/local-time";
+import { OrgMemberBudgets } from "@/components/org-member-budgets";
 import { OrgProjects, type OrgProjectView } from "@/components/org-projects";
 import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -169,6 +170,8 @@ export function OrganizationDetail({ orgId, orgName, myId, myRole, members, invi
           })}
         </ul>
       </section>
+
+      <OrgMemberBudgets orgId={orgId} myId={myId} members={members} canManage={canManage} />
 
       {canManage ? <OrgProjects projects={projects} myId={myId} /> : null}
 
