@@ -92,7 +92,7 @@ export function BuildSecretsCard({ projectId, dockerfile }: { projectId: string;
       ) : null}
       <p className="text-label text-muted-foreground">
         Only production builds get them. Pull request previews never do. Read one in your Dockerfile with{" "}
-        <code className="font-mono break-all">RUN --mount=type=secret,id=NAME cat /run/secrets/NAME</code>
+        <code className="mt-1 block font-mono break-words">RUN --mount=type=secret,id=NAME cat /run/secrets/NAME</code>
       </p>
 
       {dockerfile ? (
