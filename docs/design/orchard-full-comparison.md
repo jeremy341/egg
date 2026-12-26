@@ -144,8 +144,8 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Audit logs (app, organization, instance) | **Have** | `audit_log`, retention setting, activity feed with filters. |
 | Quotas per organization and member | **Part** | Resource quota API exists (`api-v1-resource-quota.ts`). Per-member allowances not confirmed. |
 | Usage by project and workload | **Have** | Usage rollup and usage advisor. |
-| SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. It is one provider per instance, not per organization, and SAML is not built. Per-organization SSO and SAML remain gaps. See `docs/selfhost/INDEPENDENCE.md`. |
-| Require SSO, domain verification, group mapping | **Gap** | |
+| SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. Organizations can now verify email domains by DNS TXT record and require SSO for members on them (`web/src/server/org-sso.ts`, `web/src/app/api/orgs/[id]/domains`, `web/src/app/api/orgs/[id]/sso`; every login path checks it in `createSession`). Still open: one OpenID Connect provider per instance rather than per organization, SAML, the UI for domains and SSO, and group mapping. See `docs/selfhost/INDEPENDENCE.md`. |
+| Require SSO, domain verification, group mapping | **Part** | Domain verification and require SSO are built on the backend, without UI. Group mapping from an OIDC claim is not built. |
 | SCIM | **Gap** | |
 | Registry credentials shared across projects | **Part** | `registry_credentials` and `project_registry_credentials`. |
 
