@@ -6,7 +6,7 @@ import type { ProjectView } from "@/server/queries";
 
 const worker: ProjectView = {
   id: "worker-1", branch: "main", runtime: "node", deploymentMode: "native",
-  dockerfilePath: null, composeFilePath: null, composeService: null, containerPort: null, startCommand: null,
+  dockerfilePath: null, composeFilePath: null, composeService: null, containerPort: null, startCommand: null, releaseCommand: null,
   prebuiltImage: null,
   imageRef: null,
   pullPolicy: "auto",

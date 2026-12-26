@@ -80,6 +80,8 @@ export type Project = {
   workloadKind: "web" | "worker";
   deploymentMode: "native" | "dockerfile" | "compose";
   startCommand: string | null;
+  /** Shell line run once per production deploy before the new release goes live, or null for none. */
+  releaseCommand: string | null;
   healthPath: string | null;
   /** Seconds one health check request may take. */
   healthTimeoutSeconds: number;
@@ -670,6 +672,8 @@ export type CreateProjectInput = {
   installCommand?: string | null;
   buildCommand?: string | null;
   startCommand?: string | null;
+  /** Runs once per production deploy after the build and before the new release goes live. Null means none. */
+  releaseCommand?: string | null;
   outputDir?: string | null;
   healthPath?: string;
   autoDeploy?: boolean;

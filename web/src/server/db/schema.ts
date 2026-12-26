@@ -437,6 +437,12 @@ export const projects = sqliteTable(
     installCommand: text("install_command"),
     buildCommand: text("build_command"),
     startCommand: text("start_command"),
+    /**
+     * One shell line run once per production release after the build and before the new release goes live,
+     * for example database migrations. A failure or timeout fails the deploy and keeps the current release running.
+     * Never run for previews or rollbacks.
+     */
+    releaseCommand: text("release_command"),
     /** Folder to ship for static sites, relative to the root directory. */
     outputDir: text("output_dir"),
     /** Where builds run: on the container, or in GitHub Actions. */

@@ -17,7 +17,9 @@ import { defaultSourceBuilder, resolveInside, type Builder } from "@/server/depl
 import { scoreFileProblemsInCheckout } from "@/server/deploy/score-file";
 import { BuildLockError } from "@/server/deploy/build-lock";
 import { reportCommitStatus } from "@/server/deploy/commit-status";
-import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, dockerfileBuildStep, runContainerBuild } from "@/server/deploy/container-build";
+import { RELEASE_COMMAND_TIMEOUT_SECONDS } from "@/lib/release-command";
+import { dockerReleaseCommandScript, nativeReleaseCommandScript, releaseCommandFailure, renderReleaseEnv } from "@/server/deploy/release-command";
+import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, dockerfileBuildStep, releaseEnvFile, runContainerBuild } from "@/server/deploy/container-build";
 import { composeMainImage, composeMainVolumes, validateResolvedCompose } from "@/server/deploy/docker-target";
 import { preflightNeeds, sessionPreflight, type PreflightRunner } from "@/server/deploy/container-probe";
 import {
@@ -390,6 +392,18 @@ async function runRemoteScript(
     throw new DeployError(`${label} failed (exit ${result.code}).`);
   }
   return result;
+}
+
+/** Run a project's release command, streaming its output to the deploy log. Any failure stops the deploy before the switch. */
+async function runReleaseCommand(session: NestSession, log: DeploymentLogger, script: string, signal: AbortSignal) {
+  const result = await session.script(script, {
+    // The command's own timeout fires first; this is only the backstop for a lost connection.
+    timeoutMs: (RELEASE_COMMAND_TIMEOUT_SECONDS + 60) * 1000,
+    signal,
+    outputTailBytes: 65536,
+    onLine: (l, stream) => (stream === "stderr" ? log.warn(l) : log.info(l)),
+  });
+  if (result.code !== 0) throw new DeployError(releaseCommandFailure(result.code));
 }
 
 async function getProbe(session: NestSession, server: ServerRow): Promise<NestProbe> {
@@ -1180,6 +1194,38 @@ export async function runDeployJob(
       !dockerMode && project.runtime === "python" && (built.files.hasRequirements || built.files.hasPyproject)
         ? `${unitInfo.workDir}/.venv/bin`
         : undefined;
+    // ---- release command: after the build, before anything is switched. A failure here fails the deploy
+    // while the current release keeps serving; the catch block removes this unbuilt-to-live release folder.
+    if (project.releaseCommand && dep.env === "preview") {
+      log.info("The release command does not run for pull request previews.");
+    }
+    if (project.releaseCommand && dep.env === "production") {
+      log.info(`Running the release command: ${project.releaseCommand}`);
+      const limits = containerLimits(probe, server, projectLimits);
+      if (dockerMode) {
+        await runReleaseCommand(session!, log, dockerReleaseCommandScript({
+          container: `${dockerContainer}-release`,
+          image: dockerImage,
+          envFile: envFileOf(home, project.slug, dep.releaseId),
+          command: project.releaseCommand,
+          volumes: composeVolumes,
+          networks: [...(composeMode ? [`${composeProject}_default`] : []), ...linked.networks],
+          ...limits,
+        }), signal);
+      } else {
+        await session!.writeFile(releaseEnvFile(home, project.slug, dep.releaseId), renderReleaseEnv(env, dep.port || null), "600", { signal });
+        await runReleaseCommand(session!, log, nativeReleaseCommandScript({
+          home,
+          slug: project.slug,
+          releaseId: dep.releaseId,
+          command: project.releaseCommand,
+          pathPrefix: venv ? `${releaseDir(home, project.slug, dep.releaseId)}/.venv/bin` : undefined,
+          memoryMb: limits.memoryMb,
+          cpus: limits.cpus,
+        }), signal);
+      }
+      throwIfCanceled(signal);
+    }
     const unitFile = dockerMode
       ? remote.dockerUnitFile({
           slug: project.slug,

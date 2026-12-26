@@ -60,6 +60,7 @@ describe("clone sources", () => {
       installCommand: "pip install -r requirements.txt",
       buildCommand: "make",
       startCommand: "python3 app.py",
+      releaseCommand: null,
       outputDir: null,
       rootDir: "services/api",
       healthPath: "/healthz",

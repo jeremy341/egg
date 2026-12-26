@@ -2,6 +2,7 @@ import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
 import { DEPLOY_STATES } from "@/server/db/schema";
+import { RELEASE_COMMAND_NOTE } from "@/lib/release-command";
 import {
   capLogResponse,
   domainIdInput,
@@ -130,6 +131,7 @@ const createBody = {
   installCommand: create.installCommand.describe("Install command, one line, or null for the runtime's default."),
   buildCommand: create.buildCommand.describe("Build command, one line, or null for the runtime's default."),
   startCommand: create.startCommand.describe("Start command, one line, or null for the runtime's default."),
+  releaseCommand: create.releaseCommand.describe(RELEASE_COMMAND_NOTE),
   outputDir: create.outputDir.describe("Folder of built files to serve, for static sites."),
   port: create.port.describe("Port the app listens on, 1024 to 65535, not 20000 to 29999 (previews), and not used by another project on the server."),
   healthPath: create.healthPath.describe("Path the uptime check requests. Defaults to /."),
@@ -153,6 +155,7 @@ const updateBody = {
   installCommand: create.installCommand.describe("Install command, one line. Null restores the runtime's default."),
   buildCommand: create.buildCommand.describe("Build command, one line. Null restores the runtime's default."),
   startCommand: create.startCommand.describe("Start command, one line. Null restores the runtime's default."),
+  releaseCommand: create.releaseCommand.describe(RELEASE_COMMAND_NOTE),
   outputDir: create.outputDir.describe("Folder of built files to serve, for static sites."),
   port: create.port.optional().describe("Port the app listens on."),
   healthPath: create.healthPath.removeDefault().optional().describe("Path the uptime check requests. Set its timing with update_deployment_health_check."),

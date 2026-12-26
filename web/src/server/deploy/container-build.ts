@@ -148,6 +148,12 @@ export function buildEnvFile(home: string, slug: string, releaseId: string) {
   return `${projectDir(home, slug)}/incoming/${releaseId}.buildenv`;
 }
 
+/** The variables a native release command loads. Written mode 600, removed as soon as the command has read them, and by the discard step. */
+export function releaseEnvFile(home: string, slug: string, releaseId: string) {
+  if (!RELEASE_ID.test(releaseId)) throw new ContainerBuildError("The release id is not valid.");
+  return `${projectDir(home, slug)}/incoming/${releaseId}.releaseenv`;
+}
+
 /** The resolved Compose forms Docker itself produced, kept like the build variables files. */
 export function composeConfigFiles(home: string, slug: string, releaseId: string) {
   if (!RELEASE_ID.test(releaseId)) throw new ContainerBuildError("The release id is not valid.");
@@ -473,6 +479,7 @@ export function discardBuildScript(a: { home: string; slug: string; releaseId: s
     SH_MARKER_HELPERS +
     stopBuildScript(a.releaseId) +
     `rm -f ${shellQuote(buildEnvFile(a.home, a.slug, a.releaseId))} ${shellQuote(incomingArchive(a.home, a.slug, a.releaseId))} ${shellQuote(compose.canonical)} ${shellQuote(compose.json)}\n` +
+    `rm -f ${shellQuote(releaseEnvFile(a.home, a.slug, a.releaseId))}\n` +
     `if egg_dir_managed ${shellQuote(p)}; then\n` +
     `  live=$(readlink ${shellQuote(currentLink(a.home, a.slug))} 2>/dev/null || true)\n` +
     `  if [ "$live" != ${shellQuote(dir)} ]; then rm -rf ${shellQuote(dir)} ${shellQuote(`${dir}.out`)} ${shellQuote(envFileOf(a.home, a.slug, a.releaseId))}; fi\n` +

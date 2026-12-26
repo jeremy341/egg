@@ -21,6 +21,7 @@ const base: ConfigScanInput = {
   installCommand: null,
   buildCommand: null,
   startCommand: null,
+  releaseCommand: null,
   prebuiltImage: null,
   statusKey: null,
   homepageFeed: false,

@@ -12,6 +12,7 @@ export const CLONE_FIELDS = [
   "installCommand",
   "buildCommand",
   "startCommand",
+  "releaseCommand",
   "outputDir",
   "rootDir",
   "healthPath",
@@ -22,6 +23,7 @@ export type CloneSettings = {
   installCommand: string | null;
   buildCommand: string | null;
   startCommand: string | null;
+  releaseCommand: string | null;
   outputDir: string | null;
   rootDir: string;
   healthPath: string;

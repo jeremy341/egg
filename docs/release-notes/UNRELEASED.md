@@ -8,6 +8,7 @@ Draft release notes for the work on `feat/selfhost-independent-signin` that is n
 
 - **One-click Postgres and Redis databases** on your own server, with a generated password, daily dumps and restore. There is one copy, and the dumps stay on the same server unless off-server copies are turned on for that database (they go to the S3 storage the `BACKUP_S3_*` settings name). Needs Docker Compose. Not yet run against a real container.
 - **Container image apps.** Run a registry image, including a private one, as an app without a Git repository. Needs Docker Compose. Not yet run against a real container.
+- **Release command** per project, for example database migrations. It runs once per production deploy after the build and before the new release goes live. A failure or a 10-minute timeout fails the deploy and keeps the current release running. Previews and rollbacks never run it. Set it with the API's project settings or `egg deploy build-config set --release-cmd`. Not yet run against a real container.
 - **Passkeys** to sign in and to confirm a recent sign-in. They need `APP_URL` on HTTPS with a domain name, or `localhost`. Resetting a password removes them.
 - **Bitbucket Cloud as a Git source**, with its own signed push webhook for deploy on push. Tested against a mocked Bitbucket API only.
 - **Deploy on push for GitLab, Forgejo and Codeberg.** These projects have the same kind of per-project webhook as Bitbucket. Before, their automatic deploy switch could not be turned on. Tested against sample payloads only.
