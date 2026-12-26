@@ -294,6 +294,20 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
     expect(revert).not.toContain("'--network'");
   });
 
+  it("reverts with the port the previous release was run with, after the port is changed", async () => {
+    const { project, queue, live } = await liveCompose();
+    const recorded = JSON.stringify({ containerPort: 4321, servicePorts: null });
+    await ctx.db.update(schema.deployments).set({ composeService: "web", releasePorts: recorded }).where(eq(schema.deployments.id, live.id));
+    await ctx.db.update(schema.projects).set({ containerPort: 5678 }).where(eq(schema.projects.id, project.id));
+
+    const { scripts, row } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, () => withVolume("data"));
+
+    expect(row.releasePorts).toBe(JSON.stringify({ containerPort: 5678, servicePorts: null }));
+    const [next, revert] = scripts.filter(isSwitch);
+    expect(next).toContain(":5678'");
+    expect(revert).toContain(":4321'");
+  });
+
   it("reverts with the service name the previous release was built with, after the service is renamed", async () => {
     const { project, queue, live } = await liveCompose();
     await ctx.db.update(schema.deployments).set({ composeService: "web" }).where(eq(schema.deployments.id, live.id));

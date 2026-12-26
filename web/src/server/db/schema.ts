@@ -715,6 +715,8 @@ export const deployments = sqliteTable(
     releaseId: text("release_id").notNull(),
     /** The main Compose service the release was built with. Empty: not Compose. Null: built before this was recorded. */
     composeService: text("compose_service"),
+    /** JSON of the containerPort and servicePorts the release was run with. Null: built before this was recorded. */
+    releasePorts: text("release_ports"),
     /** True for the release currently serving the production port. */
     isCurrent: integer("is_current", { mode: "boolean" })
       .notNull()

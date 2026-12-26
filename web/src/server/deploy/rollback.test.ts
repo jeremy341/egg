@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { runRollbackJob, type PipelineDeps } from "@/server/deploy/pipeline";
-import { createProject, enqueueDeployment } from "@/server/projects";
+import { createProject, enqueueDeployment, rollback } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import type { NestSession } from "@/server/ssh/connection";
 import { useFreshDb } from "@/server/test/db";
@@ -64,6 +64,64 @@ describe("rolling back a container release", () => {
     const create = scripts.find((s) => s.includes("'docker' 'create'"));
     expect(create).toContain("'-p' '127.0.0.1:3300:8080'");
     expect(create).toContain("'-p' '127.0.0.1:3301:9000/udp'");
+  });
+});
+
+describe("rolling back after the project's ports changed", () => {
+  const ports = (containerPort: number, extra: number) => JSON.stringify([
+    { containerPort, servicePort: 3500, protocol: "TCP" },
+    { containerPort: extra, servicePort: extra, protocol: "TCP" },
+  ]);
+
+  it("runs the old release, and the restored one, with their own ports", async () => {
+    const userId = (await upsertUser({ id: "u3", name: "Lee", email: null, slackId: null })).id;
+    const server = await createServer(userId, "lee-r");
+    const created = await createProject(userId, {
+      serverId: server.id,
+      name: "Ports",
+      repoUrl: "https://github.com/example/ports",
+      runtime: "node",
+      deploymentMode: "dockerfile",
+      dockerfilePath: "Dockerfile",
+      containerPort: 7000,
+      port: 3500,
+    });
+    const at = (containerPort: number, extra: number) => JSON.stringify({ containerPort, servicePorts: ports(containerPort, extra) });
+    const ready = async (releaseId: string, releasePorts: string | null, isCurrent: boolean) => {
+      const id = crypto.randomUUID();
+      await ctx.db.insert(schema.deployments).values({
+        id, projectId: created.id, env: "production", state: "ready", source: "manual", branch: "main",
+        port: 3500, releaseId, releasePorts, isCurrent, composeService: "", createdAt: new Date(),
+      });
+      return id;
+    };
+    const old = await ready("aaaaaaaa-0000-4000-8000-000000000001", at(8080, 9001), false);
+    await ready("bbbbbbbb-0000-4000-8000-000000000002", at(8181, 9002), true);
+    await ctx.db.update(schema.projects).set({ containerPort: 7000, servicePorts: ports(7000, 9003) })
+      .where(eq(schema.projects.id, created.id));
+
+    const dep = await rollback(userId, old);
+    let creates = 0;
+    const scripts: string[] = [];
+    const session = {
+      // No unit file yet, so the live release is put back as a container.
+      exec: async (command: string) => ({ code: command.startsWith("cat ") ? 1 : 0, stdout: "", stderr: "" }),
+      script: async (script: string) => {
+        scripts.push(script);
+        if (script.includes("'docker' 'create'")) creates += 1;
+        // The older release does not answer its health check, so the live one is put back.
+        const unhealthy = creates === 1 && script.includes("deadline=");
+        return { code: unhealthy ? 1 : 0, stdout: "", stderr: "" };
+      },
+      close: () => {},
+    } as unknown as NestSession;
+    await runRollbackJob(dep.id, { connect: async () => session, healthTimeoutSeconds: 1 } as unknown as PipelineDeps);
+
+    const [target, restored] = scripts.filter((s) => s.includes("'docker' 'create'"));
+    expect(target).toContain("'-p' '127.0.0.1:3500:8080'");
+    expect(target).toContain("'-p' '127.0.0.1:9001:9001'");
+    expect(restored).toContain("'-p' '127.0.0.1:3500:8181'");
+    expect(restored).toContain("'-p' '127.0.0.1:9002:9002'");
   });
 });
 
