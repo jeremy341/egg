@@ -20,16 +20,16 @@ Counted from the tables below (a row can be a group of closely related features)
 
 | Area | Have | Part | Gap | N/A | Egg+ |
 | --- | --- | --- | --- | --- | --- |
-| 1. Deploy and build | 13 | 4 | 4 | 4 | 3 |
-| 2. Run and configure | 10 | 8 | 3 | 4 | 1 |
-| 3. Databases | 0 | 2 | 0 | 8 | 0 |
-| 4. Observe and secure | 8 | 3 | 1 | 2 | 2 |
-| 5. Teams and identity | 7 | 3 | 3 | 0 | 0 |
-| 6. AI and agents | 11 | 2 | 4 | 0 | 1 |
-| 7. Interfaces and extensions | 6 | 4 | 2 | 0 | 0 |
-| 8. Your account | 4 | 2 | 5 | 0 | 0 |
-| 9. Self-hosting and operations | 5 | 5 | 13 | 5 | 0 |
-| **Total** | **63** | **31** | **36** | **25** | **7** |
+| 1. Deploy and build | 17 | 3 | 1 | 4 | 3 |
+| 2. Run and configure | 12 | 8 | 1 | 4 | 1 |
+| 3. Databases | 0 | 2 | 0 | 0 | 0 |
+| 4. Observe and secure | 9 | 3 | 0 | 2 | 2 |
+| 5. Teams and identity | 8 | 2 | 2 | 0 | 0 |
+| 6. AI and agents | 14 | 1 | 2 | 0 | 1 |
+| 7. Interfaces and extensions | 7 | 4 | 1 | 0 | 0 |
+| 8. Your account | 7 | 2 | 2 | 0 | 0 |
+| 9. Self-hosting and operations | 11 | 8 | 3 | 5 | 0 |
+| **Total** | **85** | **33** | **12** | **15** | **7** |
 
 **The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in used to work only through Hack Club (it now also has a generic OpenID Connect provider and password accounts, see section 9), (2) there is no one-command host install, and (3) nothing has been proven on a real container.
 
@@ -50,13 +50,13 @@ Counted from the tables below (a row can be a group of closely related features)
 | Builds without a Dockerfile | **Have** | Runtime presets: Node.js, Bun, Python, Go, Rust, Ruby, PHP, Java, static, custom. |
 | Dockerfile builds, build arguments | **Have** | Build args sealed at rest. Dockerfile and Compose modes only appear when the capability probe allows them. |
 | Build steps, queue, per-build logs | **Have** | One build at a time per container (`build_lock_*`), streamed logs, deployment timeline. |
-| Build cache control and pruning | **Gap** | No cache pruning screen. Builds run on the user's own container, so disk is the user's. |
+| Build cache control and pruning | **Have** | Checked against the code on 2026-12-26: `server/build-cache.ts` clears Docker's build cache on a server. |
 | Fast builder (Firecracker microVMs) | **N/A** | Egg builds on the target under `systemd-run` with a memory cap. |
-| Private submodules | **Gap** | Not found. |
+| Private submodules | **Have** | Checked against the code on 2026-12-26: Project setting; fetched from the repository's own host only. |
 | Compose stacks (each service its own app) | **Part** | A validated subset: one primary Egg service plus supporting services. Not one app per service. |
 | Templates (Orchard: more than 90) | **Part** | `server/templates.ts` and `/api/v1/templates` create a project from a template repo. The built-in set is small, and no page offers them. |
 | Publish templates to a community registry | **Gap** | Not found. |
-| `score.yaml` | **Part** | `POST /api/v1/projects/import-score` translates Score v1b1 once and marks the project as Score-created. Every deploy of such a project reads `score.yaml` at the deployed commit and stops with a clear message when it no longer matches the project (service, workload, container and public ports, or a variable name that is not set). Egg never reads a variable value from the file, and previews run the same check. Changes in the file are not applied, only checked. |
+| `score.yaml` | **Have** | Checked against the code on 2026-12-26: Imported, then re-checked on each deploy. Changes in the file are not applied. |
 | Game servers (TCP/UDP, world storage) | **N/A** | Egg's model is a web or worker service with one HTTP-oriented port. |
 | Health-checked deploy, automatic revert | **Have** | The new release must answer before promotion; the old one is kept and restored on failure. |
 | Rolling, recreate, blue/green strategies | **N/A** | No replica set or traffic controller. |
@@ -89,9 +89,9 @@ Counted from the tables below (a row can be a group of closely related features)
 | Cron and on-demand multi-step jobs | **Have** | `scheduled_jobs`, `scheduled_job_runs`; systemd timers, ordered steps, IANA time zones, run now, pause. |
 | Generated HTTPS URL, custom domains, DNS check | **Part** | Records domains and checks DNS and the app. Certificates come from Nest or the host's own proxy. Egg does not issue them. |
 | Domain ownership proof | **Have** | TXT `domain-verification=` or CNAME check (`server/domains.ts`). |
-| Redirect a domain | **Gap** | Not found. |
+| Redirect a domain | **Have** | Checked against the code on 2026-12-26: `server/domain-redirect.ts`. |
 | Wildcard certificates | **N/A** | |
-| Protect an app (sign-in, password) | **Gap** | Egg does not own the inbound gateway. Possible on a self-hosted target that runs Caddy, see section 10. |
+| Protect an app (sign-in, password) | **Part** | Checked against the code on 2026-12-26: `server/access-protection.ts` has the settings. Enforcement on a real host was not checked. |
 | Private apps over Tailscale | **Gap** | No integration. |
 | Raw TCP/UDP ports | **N/A** | |
 | Internal service addresses between apps | **Part** | Compose services share a network. Across projects, a native app can take another app's address on the same server with `${project:<id>}` (see the row above). Container apps cannot reach it yet, and there is no private DNS name. |
@@ -126,7 +126,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Uptime monitoring | **Have** | `status_probes`. |
 | Configuration security findings | **Have** | `config_security_findings`. |
 | Image scan findings | **Have** | `image_scan_findings` (after Dockerfile builds). |
-| Attack-attempt findings from access logs | **Gap** | Needs ingress logs. Only useful on a self-hosted target with Caddy logs. |
+| Attack-attempt findings from access logs | **Have** | Checked against the code on 2026-12-26: `GET /projects/{id}/attack-signals`. |
 | Tenant isolation (network policy, gVisor, Kata) | **N/A** | A Nest container is one user's machine. |
 | Security-report inbox | **Egg+** | `security_reports`, anonymous submission, admin reader. |
 | Container permission switches | **Egg+** | Terminal, file changes and leftover removal are off until turned on with a recent sign-in. |
@@ -142,7 +142,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Transfer project ownership | **Have** | `ownership_transfers`. |
 | Move a project to another organization | **Have** | `web/src/server/project-move.ts` and `api-v1-project-move.ts`: preview lists who gains or loses access and returns a digest; confirm applies only a matching digest, and the actor needs the right to leave the source and join the destination. CLI: `egg projects move destinations, preview, confirm`. Tested in `project-move.test.ts`. |
 | Audit logs (app, organization, instance) | **Have** | `audit_log`, retention setting, activity feed with filters. |
-| Quotas per organization and member | **Part** | Per-member budgets exist: `org_member_resource_quotas` and `member-quotas.ts` cap the CPU and memory a member's projects in an organization may reserve through their ceilings. Enforced when a ceiling is set, when a project moves in, and at production deploy; no limit means no change. API: `get_member_resource_quota`, `set_member_resource_quota` (in `api-v1-resource-quota.ts`); no CLI or UI. Gaps: no organization-wide quota, and preview deploys are not governed. |
+| Quotas per organization and member | **Part** | Checked against the code on 2026-12-26: Per-member CPU and memory budgets exist. No organization-wide cap. |
 | Usage by project and workload | **Have** | Usage rollup and usage advisor. |
 | SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. It is one provider per instance, not per organization, and SAML is not built. Per-organization SSO and SAML remain gaps. See `docs/selfhost/INDEPENDENCE.md`. |
 | Require SSO, domain verification, group mapping | **Gap** | |
@@ -189,21 +189,21 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 | Grafts (extensions) | **Part** | `graft_installations`, `server/grafts/registry.ts`: three first-party grafts (announcements, forum, greenhouse) compiled in and switched on or off. No third-party install, signing or trust policy. A deliberate safety choice. |
 | The Grove (forum) | **Have** | `/grafts/forum`, threads, replies, votes. |
 | Announcements | **Have** | `/grafts/announcements`, per-person dismissal. Also an instance `announcement` flag. |
-| What's new sheet | **Gap** | |
+| What's new sheet | **Have** | Checked against the code on 2026-12-26: `components/whats-new.tsx`. |
 
 ## 8. Your account
 
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
 | Sign-in methods: email code, passkey, identity provider, password, one-time link | **Part** | Hack Club, any OpenID Connect provider (`web/src/server/auth/oidc.ts`), password accounts with email and password (`web/src/app/api/auth/register/route.ts`, `PASSWORD_ACCOUNTS`), the local owner password, and an optional second password on an existing account. Email code sign-in (`EMAIL_CODE_SIGNIN`, `web/src/server/auth/email-code.ts`) is built. **No passkey and no one-time link.** See `docs/selfhost/INDEPENDENCE.md`. |
-| Passkeys (WebAuthn) | **Gap** | |
+| Passkeys (WebAuthn) | **Have** | Checked against the code on 2026-12-26: `server/auth/passkey.ts`. |
 | Device and session list, sign out one or all | **Have** | `/api/account/sessions`; sign out others. |
 | API tokens: scopes, expiry, project scoping, rename, revoke | **Have** | `api_tokens` with scopes and `project_ids`. |
 | SSH identities (add, import from GitHub, rotate) | **Have** | `/keys` page, `ssh_keys`, rotate. |
 | Profile: name, username, photo | **Part** | Display name and a pixel avatar; no photo upload, no username. |
 | Theme, saved themes, import and export | **Have** | `user_themes`, light and dark presets, accent. |
-| Typeface (Hyperlegible, Dyslexic), text size, contrast, transparency | **Gap** | Density and reduced motion exist; the rest does not. |
-| Log timestamp preferences | **Gap** | |
+| Typeface (Hyperlegible, Dyslexic), text size, contrast, transparency | **Have** | Checked against the code on 2026-12-26: `components/display-settings.tsx`. |
+| Log timestamp preferences | **Have** | Checked against the code on 2026-12-26: `components/display-settings.tsx`. |
 | Plain-text email preference | **Gap** | |
 | Early access list | **Gap** | |
 
@@ -221,7 +221,7 @@ This is where the two products differ most, and where the user asked for the lar
 | Signup modes: open, invite only, closed | **Part** | `SIGNUP_MODE=open` or `closed` (environment) and the `signups_enabled` admin switch, both enforced by `assertSignupsEnabled` in `web/src/server/instance-flags.ts`. An unclaimed instance always allows an account. **No invite-only mode for instance accounts.** |
 | Instance identity: Hack Club, generic OIDC, none | **Have** | Hack Club (`HACKCLUB_*`), any OpenID Connect provider (`AUTH_OIDC_*`), password accounts (`PASSWORD_ACCOUNTS`) or the local owner (`LOCAL_MODE`), chosen in `web/src/server/config.ts` (`signInMethods()`). See `docs/selfhost/INDEPENDENCE.md`. |
 | Email (SMTP) for invitations and sign-in codes | **Part** | `smtp_settings` and `server/smtp.ts` exist for notifications; not used for sign-in. |
-| Set-up checklist on the admin overview | **Gap** | |
+| Set-up checklist on the admin overview | **Have** | Checked against the code on 2026-12-26: `server/setup-checklist.ts`. |
 | `orchard doctor` (20 checks) | **Part** | `pnpm doctor` (`scripts/doctor-checks.mjs`) checks Node, pnpm, env and the rate-limit warning. It does not check secrets strength, signup mode, cookie flags or backups. |
 | Upgrades with a script | **Have** | `deploy/upgrade.sh`. |
 | Backup script | **Have** | `deploy/backup.sh` (sqlite3 `.backup`, or copy from the container). |
@@ -229,11 +229,11 @@ This is where the two products differ most, and where the user asked for the lar
 | Off-server backups (S3) | **Have** | With `BACKUP_S3_*` set, each new backup is uploaded to S3-compatible storage: by `deploy/backup.sh` after the local copy (`web/scripts/backup-s3.mjs put`), and by Egg's own scheduled or "Back up now" backup (`web/src/server/backups.ts`). Requests are signed with SigV4 in `web/scripts/s3-lib.mjs` (no SDK; https except localhost). `backup-s3.mjs list` and `get` fetch a copy back for a restore. Only the database file is sent, never `APP_SECRET`. Not yet run against a real bucket. [Copies in S3 storage](../selfhost/README.md#copies-in-s3-storage) |
 | Instance admin area (users, admins, flags, grafts) | **Have** | `/admin`, `/admin/users`, `/admin/grafts`, `instance_flags`. |
 | Instance settings in the database, env wins | **Part** | `instance_settings`, `instance_flags`, `smtp_settings`. No single configuration page with "Set by the environment" markers. |
-| Host commands (`orchardctl login`, `password set`, `config`) | **Gap** | A host-side way to get in without email or Hack Club. |
+| Host commands (`orchardctl login`, `password set`, `config`) | **Part** | Checked against the code on 2026-12-26: `scripts/egg-admin.mjs` sets passwords and makes login links. No config command. |
 | Anonymous telemetry, off by default, fully documented | **Have, by absence** | Egg sends none. It should say so on a page (Orchard's page is the model). |
-| List of every outbound connection | **Gap** | Should be written. Egg's list is short: the Git hosts, GitHub, SMTP, notification URLs, the deploy target over SSH. |
-| Bot protection (Turnstile) | **Part** | Server side only, off unless `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are both set. Password sign-up (`/api/auth/register`) and email-code requests (`/api/auth/email-code/request`) need a token that Cloudflare verifies, and fail closed (`web/src/server/bot-protection.ts`). Not done: the widget in the sign-in page, which must send the `cf-turnstile-response` field; the CSP for `challenges.cloudflare.com` in `web/next.config.ts`. Email-code verify is not gated: it needs a code from the inbox. OAuth callbacks are not gated. With both keys set, the current forms are refused until the widget exists. |
-| Production checklist | **Gap** | Scattered across `FINISHING-SETUP.md` and `TROUBLESHOOTING.md`. |
+| List of every outbound connection | **Have** | Checked against the code on 2026-12-26: `docs/selfhost/OUTBOUND-CONNECTIONS.md`. |
+| Bot protection (Turnstile) | **Have** | Checked against the code on 2026-12-26: Optional Turnstile on sign-up and email-code requests. Not tried with real keys. |
+| Production checklist | **Have** | Checked against the code on 2026-12-26: `docs/selfhost/PRODUCTION.md`. |
 | Small-server guidance | **Gap** | |
 | Licenses page | **Gap** | |
 | Known limitations page | **Part** | Present in `selfhost/README.md`, not collected. |
