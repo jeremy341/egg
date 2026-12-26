@@ -100,11 +100,11 @@ export const RESOURCE_LIMIT_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Projects",
     summary: "Set project resource limits",
-    description: `Set or clear the project's production CPU and memory ceilings. Send at least one field; omitted fields keep their current value, and null clears that field. If both fields are null, both project ceilings are removed. Preview deployments keep the server's runtime ceilings. CPU must be greater than 0, at most ${MAX_PROJECT_CPU_CORES}, and use at most ${MAX_PROJECT_CPU_DECIMAL_PLACES} decimal places; memory must be a whole ${MIN_PROJECT_MEMORY_LIMIT_MB}–${MAX_PROJECT_MEMORY_LIMIT_MB} MB value. ${NOT_FOUND_NOTE}`,
+    description: `Set or clear the project's production CPU and memory ceilings. Send at least one field; omitted fields keep their current value, and null clears that field. If both fields are null, both project ceilings are removed. Preview deployments keep the server's runtime ceilings. CPU must be greater than 0, at most ${MAX_PROJECT_CPU_CORES}, and use at most ${MAX_PROJECT_CPU_DECIMAL_PLACES} decimal places; memory must be a whole ${MIN_PROJECT_MEMORY_LIMIT_MB}–${MAX_PROJECT_MEMORY_LIMIT_MB} MB value. If the project's owner has a budget for that resource in the project's organization, a change that would take them past it, or that clears a ceiling the budget covers, returns 409 and changes nothing. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId: projectIdInput },
     body: { cpuCores: cpuCoresInput, memoryLimitMb: memoryLimitMbInput },
     response: z.object({ limits: resourceLimitsSchema }),
-    errors: [400, 404],
+    errors: [400, 404, 409],
     run: (p, i) => apiSetResourceLimits(p, i.projectId, { cpuCores: i.cpuCores, memoryLimitMb: i.memoryLimitMb }),
   }),
 ];
