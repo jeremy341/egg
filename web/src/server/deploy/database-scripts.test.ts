@@ -183,7 +183,9 @@ describe("database scripts", () => {
       writeFileSync(`${dir}/backups/redis-20261224-030000.rdb`, "x");
       writeFileSync(`${dir}/backup.sh`, "echo redis-20261225-101500.rdb\n");
       const restore = (health: string) => bashRun(
-        `sleep() { :; }\ndocker() {\n  case "$*" in\n    *State.Running*) echo true ;;\n    *State.Health*) echo ${health} ;;\n  esac\n}\nset -- redis-20261224-030000.rdb`,
+        // Three health checks, not the script's 600: each one forks a subshell, which takes tens of
+        // milliseconds in Git Bash, so the unhealthy run alone came to about 20 seconds.
+        `seq() { echo 1 2 3; }\nsleep() { :; }\ndocker() {\n  case "$*" in\n    *State.Running*) echo true ;;\n    *State.Health*) echo ${health} ;;\n  esac\n}\nset -- redis-20261224-030000.rdb`,
         databaseRestoreScript({ ...redis, home: root }),
       );
 
