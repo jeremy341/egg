@@ -54,7 +54,6 @@ import { COMPOSE_ENDPOINTS, COMPOSE_INSPECTION_ENDPOINTS } from "@/server/api-v1
 import { VERDICT_ENDPOINTS } from "@/server/api-v1-verdict";
 import { IMAGE_ENDPOINTS } from "@/server/api-v1-images";
 import { ORG_ENDPOINTS } from "@/server/api-v1-orgs";
-import { ORG_SCIM_ENDPOINTS } from "@/server/api-v1-org-scim";
 import { RELEASE_ENDPOINTS } from "@/server/api-v1-releases";
 import { QUERY_ENDPOINTS } from "@/server/api-v1-query";
 import { RESOURCE_QUOTA_ENDPOINTS } from "@/server/api-v1-resource-quota";
@@ -508,7 +507,6 @@ export const ENDPOINTS: Endpoint[] = [
   ...VERDICT_ENDPOINTS,
   ...IMAGE_ENDPOINTS,
   ...ORG_ENDPOINTS,
-  ...ORG_SCIM_ENDPOINTS,
   ...RELEASE_ENDPOINTS,
   ...QUERY_ENDPOINTS,
   ...DEPLOY_FROM_URL_ENDPOINTS,

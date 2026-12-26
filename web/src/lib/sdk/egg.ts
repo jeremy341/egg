@@ -2364,12 +2364,6 @@ export class Egg {
   getOrganization(orgId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}`); }
   /** A member's CPU and memory budget in an organization, and what their projects reserve. Needs `resources:read`; a member may read their own. */
   getMemberResourceQuota(orgId: string, userId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}/members/${seg(userId)}/resource-quota`); }
-  /** The organization's active SCIM provisioning token: id, prefix and last use, never the secret. Needs `orgs:manage`. */
-  getOrgScimToken(orgId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}/scim-token`); }
-  /** Create or rotate the organization's SCIM token; the secret is returned once. Needs `orgs:manage`. */
-  setOrgScimToken(orgId: string): Promise<unknown> { return this.request("PUT", `/organizations/${seg(orgId)}/scim-token`, {}, {}); }
-  /** Revoke the organization's SCIM token at once. Needs `orgs:manage`. */
-  revokeOrgScimToken(orgId: string): Promise<unknown> { return this.request("DELETE", `/organizations/${seg(orgId)}/scim-token`); }
   /** Set or clear a member's CPU and memory budget in an organization; null clears a field. Needs `orgs:manage`, owners and admins only. */
   setMemberResourceQuota(orgId: string, userId: string, changes: { cpuCores?: number | null; memoryLimitMb?: number | null }): Promise<unknown> {
     return this.request("PUT", `/organizations/${seg(orgId)}/members/${seg(userId)}/resource-quota`, {}, changes);

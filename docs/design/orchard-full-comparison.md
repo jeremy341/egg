@@ -24,12 +24,12 @@ Counted from the tables below (a row can be a group of closely related features)
 | 2. Run and configure | 10 | 8 | 3 | 4 | 1 |
 | 3. Databases | 0 | 2 | 0 | 8 | 0 |
 | 4. Observe and secure | 8 | 3 | 1 | 2 | 2 |
-| 5. Teams and identity | 7 | 4 | 2 | 0 | 0 |
+| 5. Teams and identity | 7 | 3 | 3 | 0 | 0 |
 | 6. AI and agents | 11 | 2 | 4 | 0 | 1 |
 | 7. Interfaces and extensions | 6 | 4 | 2 | 0 | 0 |
 | 8. Your account | 4 | 2 | 5 | 0 | 0 |
 | 9. Self-hosting and operations | 5 | 5 | 13 | 5 | 0 |
-| **Total** | **63** | **32** | **35** | **25** | **7** |
+| **Total** | **63** | **31** | **36** | **25** | **7** |
 
 **The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in used to work only through Hack Club (it now also has a generic OpenID Connect provider and password accounts, see section 9), (2) there is no one-command host install, and (3) nothing has been proven on a real container.
 
@@ -146,7 +146,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Usage by project and workload | **Have** | Usage rollup and usage advisor. |
 | SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. It is one provider per instance, not per organization, and SAML is not built. Per-organization SSO and SAML remain gaps. See `docs/selfhost/INDEPENDENCE.md`. |
 | Require SSO, domain verification, group mapping | **Gap** | |
-| SCIM | **Part** | Backend only. SCIM 2.0 Users at `web/src/app/api/scim/v2/` (list with `userName eq` filter and paging, get, create, replace, patch `active`, delete) and ServiceProviderConfig. Each organization has one bearer token, created, rotated and revoked by an owner or admin through `set_org_scim_token` and the scope `orgs:manage` (`web/src/server/scim.ts`, `api-v1-org-scim.ts`, migration `0099_org_scim_tokens`). SCIM never creates accounts or attaches an account by email: it sends an invitation, and the person joins by accepting it. SCIM manages members and guests only. Missing: Groups, a settings screen, and any test against a real identity provider. |
+| SCIM | **Gap** | |
 | Registry credentials shared across projects | **Part** | `registry_credentials` and `project_registry_credentials`. |
 
 ## 6. AI and agents

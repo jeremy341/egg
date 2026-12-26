@@ -36,7 +36,6 @@ export const SCOPES = [
   "terminal:use",
   "webhooks:read",
   "webhooks:write",
-  "orgs:manage",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
@@ -65,7 +64,7 @@ export const SCOPE_LABEL: Record<Scope, string> = {
   "terminal:use": "Open and use a shell on the container. Commands run for real",
   "webhooks:read": "Read your webhooks and their recent deliveries (never their secrets)",
   "webhooks:write": "Create, change, delete and test webhooks, and replace a webhook secret",
-  "orgs:manage": "Create, rotate and revoke an organization's SCIM provisioning token, and set its members' resource budgets (owners and admins of that organization only)",
+  "orgs:manage": "Set organization members' resource budgets (owners and admins of that organization only)",
 };
 
 /** Terminal/file scopes need owner opt-in; terminal, file, and saved-job execution scopes expire within seven days. */
@@ -311,7 +310,7 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
 
 export type Principal = { userId: string; tokenId: string; scopes: Scope[]; projectIds?: string[] };
 
-/** Map hierarchical MCP scopes to existing API scopes; only `mcp:exec` grants terminal, file and organization-credential changes. */
+/** Map hierarchical MCP scopes to existing API scopes; only `mcp:exec` grants terminal, file and organization budget changes. */
 const READ_API_SCOPES: readonly Scope[] = SCOPES.filter((s) => s.endsWith(":read"));
 const DEPLOY_API_SCOPES: readonly Scope[] = SCOPES.filter(
   (s) => s.endsWith(":write") && s !== "files:write"
