@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 const SCOPE_DESCRIPTIONS: Record<string, string> = {
   "mcp:read": "See your projects, deployments, logs and settings.",
   "mcp:deploy": "Everything in read, plus deploy, restart and change your projects.",
-  "mcp:exec": "Everything above, plus run commands in your containers, read or write files, and change the member budgets and shared registry logins of organizations you manage.",
+  "mcp:exec": "Everything above, plus run commands in your containers and read or write files.",
 };
 
 /** A detail row in the request summary. */

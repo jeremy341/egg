@@ -2060,12 +2060,8 @@ export const projectRegistryCredentials = sqliteTable(
 
 export type ProjectRegistryCredentialRow = typeof projectRegistryCredentials.$inferSelect;
 
-/**
- * A registry login shared by every project of one organization. Its secret is sealed like the project
- * and user logins, and no endpoint returns it. Only owners and admins of the organization manage it.
- * A project uses it only while the project is in that organization, and a login of its own for the
- * same registry wins (see registryCredentialsForDeploy).
- */
+/** Unused. Organization-wide registry logins were removed (a member who owned a project could read the
+ * password from their own server); the table stays because migration 0102 is already applied. */
 export const orgRegistryCredentials = sqliteTable(
   "org_registry_credentials",
   {

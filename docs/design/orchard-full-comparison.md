@@ -24,12 +24,12 @@ Counted from the tables below (a row can be a group of closely related features)
 | 2. Run and configure | 12 | 8 | 1 | 4 | 1 |
 | 3. Databases | 0 | 2 | 0 | 0 | 0 |
 | 4. Observe and secure | 9 | 3 | 0 | 2 | 2 |
-| 5. Teams and identity | 8 | 2 | 2 | 0 | 0 |
+| 5. Teams and identity | 7 | 3 | 2 | 0 | 0 |
 | 6. AI and agents | 14 | 1 | 2 | 0 | 1 |
 | 7. Interfaces and extensions | 7 | 4 | 1 | 0 | 0 |
 | 8. Your account | 7 | 2 | 2 | 0 | 0 |
 | 9. Self-hosting and operations | 11 | 8 | 3 | 5 | 0 |
-| **Total** | **85** | **33** | **12** | **15** | **7** |
+| **Total** | **84** | **34** | **12** | **15** | **7** |
 
 **The honest summary.** On product features Egg is closer to Orchard than the older checklist said. Teams, roles, grafts, the MCP server and the CLI exist. The biggest differences are not features of the app. They are (1) Egg's multi-user sign-in used to work only through Hack Club (it now also has a generic OpenID Connect provider and password accounts, see section 9), (2) there is no one-command host install, and (3) nothing has been proven on a real container.
 
@@ -147,7 +147,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | SSO: OIDC or SAML per organization | **Part** | Instance-wide OpenID Connect sign-in exists: `web/src/server/auth/oidc.ts`, `web/src/app/api/auth/oidc/`, configured by `AUTH_OIDC_*` in `web/src/server/config.ts`. It is one provider per instance, not per organization, and SAML is not built. Per-organization SSO and SAML remain gaps. See `docs/selfhost/INDEPENDENCE.md`. |
 | Require SSO, domain verification, group mapping | **Gap** | |
 | SCIM | **Gap** | |
-| Registry credentials shared across projects | **Have** | Organization logins: `org_registry_credentials`, one per registry host, sealed, written and removed by owners and admins only, never returned. A project of the organization pulls with them (Compose images and Dockerfile base-image logins); its own login for the same host wins, and a project moved out of the organization stops using them at its next deploy. API `list_org_registry_credentials`, `set_org_registry_credential`, `delete_org_registry_credential`; CLI `orgs shared-registry`. Account logins (`registry_credentials`) and project logins (`project_registry_credentials`) are unchanged. [registry-credentials.ts](../../web/src/server/registry-credentials.ts) |
+| Registry credentials shared across projects | **Part** | `registry_credentials` (account) and `project_registry_credentials`. There is no organization-wide login: a member who owns a project could read it from their own server after a deploy, so it was removed. |
 
 ## 6. AI and agents
 
