@@ -5,6 +5,7 @@ import { shownMonitorState } from "@/server/deploy/app-state";
 import type { BuildLocation, DeployState } from "@/server/db/schema";
 import { isNestName, ownedParentOf } from "@/server/domain-policy";
 import { notFound } from "@/server/http";
+import { projectsThatMayHaveDiverged } from "@/server/reapply";
 import { pageLimit, selectDeploymentPage, type DeploymentFilter } from "@/server/deployment-page";
 import { getServerForUser, listServers, publicServer } from "@/server/servers";
 import { buildArgNames } from "@/server/deploy/docker-target";
@@ -129,6 +130,8 @@ export type DeploymentView = {
   durationMs: number | null;
   port: number;
   isCurrent: boolean;
+  /** The live release, when the server may no longer run it, so it can be applied again. */
+  canReapply?: boolean;
   cleanedUp: boolean;
   error: string | null;
   createdAt: string;
@@ -144,7 +147,8 @@ function toDeploymentView(
   d: DeploymentRow,
   project: { id: string; userId: string; slug: string; name: string; repoFullName: string | null; stoppedAt?: Date | null },
   userId: string,
-  canAct = true
+  canAct = true,
+  diverged: ReadonlySet<string> = new Set()
 ): DeploymentView {
   return {
     id: d.id,
@@ -168,10 +172,21 @@ function toDeploymentView(
     durationMs: d.startedAt && d.finishedAt ? Math.max(0, d.finishedAt.getTime() - d.startedAt.getTime()) : null,
     port: d.port,
     isCurrent: d.isCurrent,
+    canReapply: d.isCurrent && d.env === "production" && diverged.has(d.projectId),
     cleanedUp: d.cleanedUp,
     error: d.error,
     createdAt: d.createdAt.toISOString(),
   };
+}
+
+const liveProduction = (d: DeploymentRow) => d.isCurrent && d.env === "production";
+
+async function viewsOf(
+  rows: Array<{ d: DeploymentRow; p: Parameters<typeof toDeploymentView>[1] }>,
+  userId: string
+): Promise<DeploymentView[]> {
+  const diverged = await projectsThatMayHaveDiverged(rows.map(({ d }) => d).filter(liveProduction));
+  return rows.map(({ d, p }) => toDeploymentView(d, p, userId, true, diverged));
 }
 
 async function loadProjectViews(userId: string): Promise<ProjectView[]> {
@@ -301,7 +316,7 @@ export async function deploymentPage(
     filter: options.filter,
     limit: pageLimit(options.limit),
   });
-  return { rows: rows.map(({ d, p }) => toDeploymentView(d, p, userId)), nextCursor };
+  return { rows: await viewsOf(rows, userId), nextCursor };
 }
 
 /** The newest deployments in one list, 100 unless `limit` says otherwise. */
@@ -313,7 +328,7 @@ export async function deploymentViews(
     projectId: options.projectId,
     limit: Math.max(1, Math.floor(options.limit ?? 100)),
   });
-  return rows.map(({ d, p }) => toDeploymentView(d, p, userId));
+  return viewsOf(rows, userId);
 }
 
 export async function deploymentView(userId: string, deploymentId: string) {
@@ -330,7 +345,7 @@ export async function deploymentView(userId: string, deploymentId: string) {
     .from(schema.domains)
     .where(eq(schema.domains.projectId, row.p.id));
   return {
-    deployment: toDeploymentView(row.d, row.p, userId),
+    deployment: (await viewsOf([row], userId))[0],
     /** The before/after comparison, or null while it is still waiting for 15 minutes of checks. */
     postDeployCheck: parseStoredCheck(row.d.postDeployCheck),
     /** A production deploy that became ready in the last 20 minutes and is not compared yet. */

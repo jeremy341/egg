@@ -14,6 +14,7 @@ import { IMAGE_REF_MAX, parseImageRef } from "@/server/deploy/image-ref";
 import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
+import { projectsThatMayHaveDiverged } from "@/server/reapply";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
 import { assertRepoAccess, RepoAccessRefused } from "@/server/github/access";
 import { GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
@@ -1376,7 +1377,8 @@ export async function rollback(userId: string, deploymentId: string, via: Action
   if (dep.cleanedUp) {
     throw new HttpError(409, "That release was removed from your server to save space.", "gone");
   }
-  if (dep.isCurrent) {
+  // The live release can be applied again only when a later attempt may have left the server different.
+  if (dep.isCurrent && !(await projectsThatMayHaveDiverged([dep])).has(project.id)) {
     throw new HttpError(409, "That deployment is already live.", "conflict");
   }
   await audit(userId, "deploy.rollback", project.id, {

@@ -4,6 +4,7 @@ import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { runRollbackJob, type PipelineDeps } from "@/server/deploy/pipeline";
 import { createProject, enqueueDeployment, rollback } from "@/server/projects";
+import { deploymentView } from "@/server/queries";
 import { createServer } from "@/server/servers";
 import type { NestSession } from "@/server/ssh/connection";
 import { useFreshDb } from "@/server/test/db";
@@ -123,6 +124,31 @@ describe("rolling back after the project's ports changed", () => {
     expect(target).toContain("'-p' '127.0.0.1:9001:9001'");
     expect(restored).toContain("'-p' '127.0.0.1:3500:8181'");
     expect(restored).toContain("'-p' '127.0.0.1:9002:9002'");
+  });
+});
+
+describe("re-applying the live release", () => {
+  it("is refused until a later deploy left the server in doubt", async () => {
+    const userId = (await upsertUser({ id: "u4", name: "Ren", email: null, slackId: null })).id;
+    const server = await createServer(userId, "ren-r");
+    const project = await createProject(userId, { serverId: server.id, name: "Again", repoUrl: "https://github.com/example/again", runtime: "node", port: 3600 });
+    const row = async (state: "ready" | "error", isCurrent: boolean, at: number, activationStartedAt: Date | null) => {
+      const id = crypto.randomUUID();
+      await ctx.db.insert(schema.deployments).values({
+        id, projectId: project.id, env: "production", state, source: "manual", branch: "main",
+        port: 3600, releaseId: crypto.randomUUID(), isCurrent, createdAt: new Date(at), activationStartedAt,
+      });
+      return id;
+    };
+    const live = await row("ready", true, Date.now() - 60_000, new Date());
+    await expect(rollback(userId, live)).rejects.toMatchObject({ status: 409 });
+    await row("error", false, Date.now() - 30_000, null); // failed to build: the server is untouched
+    await expect(rollback(userId, live)).rejects.toMatchObject({ status: 409 });
+    expect((await deploymentView(userId, live)).deployment.canReapply).toBe(false);
+
+    await row("error", false, Date.now() - 10_000, new Date());
+    expect((await deploymentView(userId, live)).deployment.canReapply).toBe(true);
+    expect((await rollback(userId, live)).source).toBe("rollback");
   });
 });
 

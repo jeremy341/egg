@@ -408,7 +408,7 @@ const CORE_ENDPOINTS: Endpoint[] = [
     status: 202,
     tag: "Deployments",
     summary: "Roll back to a deployment",
-    description: `Point production back at an earlier successful production deployment whose release is still on the server. This changes what is live. Fails with 400 if it was a preview or never finished, 409 if it is already live or its release was removed. Returns the queued rollback deployment (202). ${NOT_FOUND_NOTE}`,
+    description: `Point production back at an earlier successful production deployment whose release is still on the server. This changes what is live. Fails with 400 if it was a preview or never finished, 409 if its release was removed, or if it is already live and nothing suggests the server runs something else. The live deployment is accepted after a later production deploy started activating and did not finish, which re-applies it. Returns the queued rollback deployment (202). ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId },
     response: z.object({ deployment: deploymentSchema }),
     errors: [400, 404, 409],
