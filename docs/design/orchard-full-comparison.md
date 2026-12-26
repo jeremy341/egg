@@ -42,7 +42,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Deploy from GitHub, auto-deploy on push, GitHub App | **Have** | `github_installations`, `github_webhook_events`, `pull_request_events`; preview per pull request. |
 | Path filters for auto-deploy | **Have** | Watch paths (commit `930c4240`). |
 | GitLab, Gitea, Forgejo, Codeberg with auto-deploy | **Have** | `server/providers/` (gitlab, gitea, forgejo, codeberg, generic); push webhooks with commit pinning (`4dc10711`). |
-| Bitbucket Cloud | **Gap** | No Bitbucket code found. |
+| Bitbucket Cloud | **Have** | Source through the Bitbucket REST API and Git (`server/providers/bitbucket.ts`, `git-fetch.ts`). Push deploys use a per-project signed `repo:push` webhook (`server/providers/project-webhook.ts`, `/api/hooks/bitbucket/[projectId]`): `X-Hub-Signature` checked, branch updates only, commit pinning, replay guard on `X-Request-UUID`. Watch paths cannot filter these pushes because Bitbucket's payload has no changed-file list. Tested with mocked payloads and a mocked API only. |
 | Replace a departed member's provider link | **Part** | Provider connections are per account (`provider_connections`). No "replace the owner's link" flow found. |
 | Deploy a local folder (`orchard up`) | **Have** | `egg up <project>` (alias `egg upload`), `docs/developers/cli.md`; upload routes and archive deploys. Orchard needs S3; Egg does not. |
 | Import a GitHub repo from the terminal (`orchard import`) | **Have** | `egg projects create`, `egg import` group. |

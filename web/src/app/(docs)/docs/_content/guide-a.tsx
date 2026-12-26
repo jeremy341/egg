@@ -2872,7 +2872,8 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
         <C>POST /api/hooks/push/&#123;token&#125;</C>. GitLab sends{" "}
         <C>X-Gitlab-Event: Push Hook</C> or <C>Push</C>; Gitea sends <C>X-Gitea-Event: push</C>, and Forgejo sends{" "}
         <C>X-Forgejo-Event: push</C>. With no provider event header, Egg accepts the generic JSON shape below.
-        Keep the token private.
+        Keep the token private. Bitbucket Cloud, GitLab, Forgejo and Codeberg projects that have their own push
+        webhook card use that card’s URL and secret instead, described below.
       </P>
       <CodeBlock
         label="Generic push event"
