@@ -61,3 +61,12 @@ describe("project settings", () => {
   });
 
 });
+
+describe("project-level settings", () => {
+  it("shows the saved release command, and build secrets only for a Dockerfile project", () => {
+    const html = render({ releaseCommand: "npm run db:migrate" });
+    expect(html).toContain('value="npm run db:migrate"');
+    expect(html).not.toContain("build-secrets-heading");
+    expect(render({ deploymentMode: "dockerfile" })).toContain("build-secrets-heading");
+  });
+});

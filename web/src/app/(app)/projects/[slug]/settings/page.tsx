@@ -17,11 +17,16 @@ export async function generateMetadata({ params }: Props) {
 async function Content({ params }: Props) {
   const { slug } = await params;
   const user = await requireUser();
-  const project = (await projectViews(user.id)).find((p) => p.slug === slug);
+  const projects = await projectViews(user.id);
+  const project = projects.find((p) => p.slug === slug);
   if (!project) notFound();
 
   const [env, currentDeploymentId] = await Promise.all([listEnvVars(user.id, project.id), currentProductionId(project.id)]);
-  return <ProjectSettings project={project} env={env} currentDeploymentId={currentDeploymentId} />;
+  const referenceTargets = projects
+    .filter((p) => p.serverId === project.serverId && p.id !== project.id)
+    .map(({ id, name }) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return <ProjectSettings project={project} env={env} currentDeploymentId={currentDeploymentId} referenceTargets={referenceTargets} />;
 }
 
 export default function ProjectSettingsPage({ params }: Props) {
