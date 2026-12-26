@@ -548,7 +548,7 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
   });
 
   it("rotates a refresh token through POST /api/oauth/token, narrowing when asked", async () => {
-    const { clientId } = await registerClient({
+    const { clientId, clientSecret } = await registerClient({
       userId: user.id,
       name: "Refresh CLI",
       redirectUris: [REDIRECT_URI],
@@ -578,6 +578,7 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
       grant_type: "refresh_token",
       refresh_token: first.refresh_token,
       client_id: clientId,
+      client_secret: clientSecret,
       scope: "mcp:read",
     });
     expect(narrowed.status).toBe(200);
@@ -586,7 +587,7 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
     expect(issued.refresh_token).toMatch(/^egg_refresh_/);
     expect(issued.expires_in).toBe(TOKEN_EXPIRES_IN);
 
-    const reused = await form({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: clientId });
+    const reused = await form({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: clientId, client_secret: clientSecret });
     expect(reused.status).toBe(400);
     expect((await reused.json()).error).toBe("invalid_grant");
   });
@@ -617,29 +618,61 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
     });
     const issued = await exchangeCode({ code, clientId: owner.clientId, redirectUri: REDIRECT_URI, codeVerifier: verifierValue });
 
-    const revokeAs = (clientId: string) =>
+    const revokeAs = ({ clientId, clientSecret }: { clientId: string; clientSecret: string }) =>
       postRevoke(
         new NextRequest(`${APP}/api/oauth/revoke`, {
           method: "POST",
           headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ token: issued.refresh_token, client_id: clientId }).toString(),
+          body: new URLSearchParams({ token: issued.refresh_token, client_id: clientId, client_secret: clientSecret }).toString(),
         })
       );
 
-    const refused = await revokeAs(other.clientId);
+    const refused = await revokeAs(other);
     expect(refused.status).toBe(400);
     expect((await refused.json()).error).toBe("invalid_client");
 
-    const accepted = await revokeAs(owner.clientId);
+    const accepted = await revokeAs(owner);
     expect(accepted.status).toBe(200);
     const after = await postToken(
       new NextRequest(`${APP}/api/oauth/token`, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: issued.refresh_token, client_id: owner.clientId }).toString(),
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: issued.refresh_token, client_id: owner.clientId, client_secret: owner.clientSecret }).toString(),
       })
     );
     expect(after.status).toBe(400);
+  });
+
+  it("requires a confidential client's secret for both grants and for revocation", async () => {
+    const { clientId, clientSecret } = await registerClient({ userId: user.id, name: "Secret", redirectUris: [REDIRECT_URI], scopes: ["mcp:read"] });
+    const verifierValue = verifier();
+    const { code } = await createGrant({
+      clientId, userId: user.id, redirectUri: REDIRECT_URI, scopes: ["mcp:read"],
+      codeChallenge: pkceChallenge(verifierValue), codeChallengeMethod: "S256",
+    });
+    const send = async (route: typeof postToken, fields: Record<string, string>, headers: Record<string, string> = {}) => {
+      const res = await route(new NextRequest(`${APP}/api/oauth/x`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams(fields).toString(),
+      }));
+      return { status: res.status, body: (await res.json()) as Record<string, string> };
+    };
+    const exchange = { grant_type: "authorization_code", code, client_id: clientId, redirect_uri: REDIRECT_URI, code_verifier: verifierValue };
+    expect((await send(postToken, exchange)).body.error).toBe("invalid_client");
+    const issued = await send(postToken, { ...exchange, client_secret: clientSecret });
+    expect(issued.status).toBe(200);
+    const refresh = { grant_type: "refresh_token", refresh_token: issued.body.refresh_token, client_id: clientId };
+    expect((await send(postToken, refresh)).body.error).toBe("invalid_client");
+
+    for (const fields of [{ token: issued.body.access_token }, { token: issued.body.access_token, client_id: clientId }]) {
+      expect((await send(postRevoke, fields as Record<string, string>)).body.error).toBe("invalid_client");
+    }
+    expect(await principalForOAuthToken(issued.body.access_token)).not.toBeNull();
+    // HTTP Basic counts too.
+    const basic = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+    expect((await send(postRevoke, { token: issued.body.access_token }, { authorization: basic })).status).toBe(200);
+    expect(await principalForOAuthToken(issued.body.access_token)).toBeNull();
   });
 
   it("publishes RFC 9728 protected-resource metadata naming the MCP endpoint and its issuer", async () => {
