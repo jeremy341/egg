@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
@@ -103,19 +103,7 @@ export async function createServer(
   if (mine.some((s) => s.nestUsername.toLowerCase() === username.toLowerCase())) {
     throw new HttpError(409, `${username} is already connected.`, "conflict");
   }
-  // The whole server namespace (units, containers, ~/.egg) lives in the Nest
-  // account's home, so one Egg instance must not connect the same login twice
-  // — it would let two accounts overwrite each other's deployments. A unique
-  // index backs this; the check here gives the clearer message. The caller's
-  // own rows are fine: theirs to reattach.
-  const elsewhere = await db
-    .select({ id: schema.servers.id })
-    .from(schema.servers)
-    .where(and(sql`lower(${schema.servers.nestUsername}) = ${username.toLowerCase()}`, ne(schema.servers.userId, userId)))
-    .get();
-  if (elsewhere) {
-    throw new HttpError(409, `${username} is already connected to this Egg instance.`, "conflict");
-  }
+  await assertNameNotHeld(db, userId, username);
 
   const key = generateServerKey(`egg:${username}`);
   const c = config();
@@ -172,6 +160,28 @@ export async function createServer(
     throw err;
   });
   return getServerForUser(userId, id);
+}
+
+const nameTaken = (username: string) =>
+  new HttpError(409, `${username} is already connected to this Egg instance.`, "conflict");
+
+/**
+ * The whole server namespace (units, containers, ~/.egg) lives in the Nest account's home, so one
+ * Egg instance must not connect the same login twice: two accounts would overwrite each other's
+ * deployments. Only a server that has connected (its host key is pinned) holds a name; typing one
+ * proves nothing. A partial unique index backs this. The caller's own rows are theirs to reattach.
+ */
+async function assertNameNotHeld(db: Db, userId: string, username: string): Promise<void> {
+  const elsewhere = await db
+    .select({ id: schema.servers.id })
+    .from(schema.servers)
+    .where(and(
+      sql`lower(${schema.servers.nestUsername}) = ${username.toLowerCase()}`,
+      ne(schema.servers.userId, userId),
+      isNotNull(schema.servers.hostKeyFingerprint),
+    ))
+    .get();
+  if (elsewhere) throw nameTaken(username);
 }
 
 /** Replace the key. The old one stops working once removed in the dashboard. */
@@ -267,7 +277,10 @@ export async function deleteServer(
     // A database's record holds the only saved copy of its password, and its container keeps running.
     const database = await tx.select({ id: schema.databases.id }).from(schema.databases)
       .where(eq(schema.databases.serverId, server.id)).limit(1).get();
-    if (!database && (deleteProjects || projects.length === 0)) {
+    // An app in the trash can only be restored onto the server it was deleted from.
+    const trashed = await tx.select({ id: schema.projectTrash.projectId }).from(schema.projectTrash)
+      .where(eq(schema.projectTrash.serverId, server.id)).limit(1).get();
+    if (!database && !trashed && (deleteProjects || projects.length === 0)) {
       // Foreign keys remove the projects, deployments, logs, domains and samples with it.
       await tx.delete(schema.servers).where(and(eq(schema.servers.id, server.id), eq(schema.servers.userId, userId)));
     } else {
@@ -381,13 +394,14 @@ export async function connectToServer(
   if (!pinned && session.hostKeyFingerprint) {
     try {
       const db = await getDb();
+      await assertNameNotHeld(db, server.userId, server.nestUsername);
       await db
         .update(schema.servers)
         .set({ hostKeyFingerprint: session.hostKeyFingerprint })
         .where(and(eq(schema.servers.id, server.id), isNull(schema.servers.hostKeyFingerprint)));
     } catch (err) {
       session.close();
-      throw err;
+      throw isUniqueViolation(err) ? nameTaken(server.nestUsername) : err;
     }
   }
   return session;

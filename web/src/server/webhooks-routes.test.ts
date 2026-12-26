@@ -3,6 +3,8 @@ import { NextRequest } from "next/server";
 import { createApiToken, type Scope } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
+import { createProject } from "@/server/projects";
+import { createServer } from "@/server/servers";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
 import { readJsonObject } from "@/server/test/response";
@@ -130,6 +132,23 @@ describe("webhook routes", () => {
     expect(sent.delivery).toMatchObject({ status: "success", attempts: 1, event: "webhook.test" });
     const one = await readJsonObject(await getRoute(call(`/api/v1/webhooks/${id}`, "GET", samKey), idCtx(id)));
     expect(one.deliveries).toHaveLength(1);
+  });
+
+  it("hides an account-wide webhook's deliveries from a token limited to some projects", async () => {
+    const sam = (await upsertUser({ id: "wr1", name: "Sam", email: null, slackId: null })).id;
+    const serverId = (await createServer(sam, "wr-server")).id;
+    const project = await createProject(sam, {
+      serverId, name: "Limited", slug: "limited-app", repoUrl: "https://github.com/sam/limited.git", runtime: "node", port: 3902,
+    });
+    const limited = (
+      await createApiToken(sam, { name: "limited", scopes: ["webhooks:read"], expiresInDays: 30, projectIds: [project.id] })
+    ).secret;
+    const id = (await make()).body.webhook.id;
+    await testRoute(call(`/api/v1/webhooks/${id}/test`, "POST", samKey), idCtx(id));
+
+    const res = await getRoute(call(`/api/v1/webhooks/${id}`, "GET", limited), idCtx(id));
+    expect(res.status).toBe(200);
+    expect((await readJsonObject(res)).deliveries).toEqual([]);
   });
 
   it("uses the existing rate limiter, with the small bucket for test sends", async () => {

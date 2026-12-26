@@ -7,6 +7,7 @@ import { schema } from "@/server/db";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
+import { safePost, WebhookSendError } from "@/server/webhook-net";
 
 // A test send must never leave the machine. The delivery row is still written
 // by the real service, so the list and replay tests exercise the real log.
@@ -312,6 +313,25 @@ describe("channel CRUD", () => {
     expect(rows.filter((row) => row.id === channel.id)).toHaveLength(1);
   });
 
+  it("does not show a limited token the deliveries of an account-wide channel", async () => {
+    const { channel } = await create();
+    await call("test_notification_channel", writer(), { channelId: channel.id });
+    const limited = () => ({ ...reader(), projectIds: [projectId] });
+    await expect(call("list_notification_deliveries", limited(), { channelId: channel.id })).rejects.toMatchObject({
+      status: 403,
+    });
+
+    // A channel bound to one of its projects stays readable.
+    const own = (await call("create_notification_channel", writer(), { url: OTHER_URL, projectId })) as {
+      channel: Channel;
+    };
+    await call("test_notification_channel", writer(), { channelId: own.channel.id });
+    const listed = (await call("list_notification_deliveries", limited(), { channelId: own.channel.id })) as {
+      deliveries: Delivery[];
+    };
+    expect(listed.deliveries).toHaveLength(1);
+  });
+
   it("scopes a channel to one of the owner's projects and refuses someone else's", async () => {
     const scoped = (await call("create_notification_channel", writer(), { url: URL, projectId })) as {
       channel: Channel;
@@ -451,6 +471,18 @@ describe("deliveries, test and replay", () => {
     await expect(
       call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id })
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("says replayed only when the channel accepted the message", async () => {
+    const { channel } = await create();
+    const id = await failedDelivery(channel.id);
+    vi.mocked(safePost).mockRejectedValueOnce(new WebhookSendError("http_410", "The receiver answered 410."));
+    const refused = await call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id });
+    expect(refused).toMatchObject({ replayed: false, delivery: { status: "failed" } });
+    // No longer subscribed, so nothing is sent to it at all.
+    await ctx.db.update(schema.webhooks).set({ events: JSON.stringify(["deployment.succeeded"]) });
+    const unsent = await call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id });
+    expect(unsent).toMatchObject({ replayed: false, delivery: null });
   });
 
   it("does not show an older delivery as the replayed one", async () => {

@@ -588,7 +588,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           minutes, in the browser that began it.
         </li>
         <li>
-          <B>Session.</B> A random token in an <C>httpOnly</C>, <C>SameSite=Lax</C> cookie called <C>egg_session</C>,
+          <B>Session.</B> A random token in an <C>httpOnly</C>, <C>SameSite=Lax</C> cookie called <C>egg_session</C> (<C>__Host-egg_session</C> over HTTPS),
           marked <C>Secure</C> in production. It lasts 30 days. Only a hash is stored. Signing in again replaces the
           session you were using, so an old cookie does not live on.
         </li>
@@ -1077,7 +1077,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       ])}
       <P>
         The account menu has <B>Sign out</B>. It ends this browser’s session and closes every terminal your account
-        has open. Some switches and the data download ask you to confirm with Hack Club again. That is a second
+        has open. Some switches, the data download and deleting your account ask you to confirm with Hack Club again. That is a second
         sign-in that counts for 5 minutes, and it must be the same Hack Club account. A copy of Egg running in local
         mode has no Hack Club account, so it skips the confirmation.
       </P>
@@ -1119,7 +1119,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       {steps("account-delete-steps", "Delete your account", [
         { title: "Open the Delete account card", body: "It is at the bottom of Account." },
         { title: "Type your name", body: "Type your Hack Club name exactly as Profile shows it under Hack Club name. Spaces at the start and end are ignored." },
-        { title: "Press Delete account", body: "Your terminals close first, then your records are deleted." },
+        { title: "Press Delete account", body: "If your last sign-in is more than 5 minutes old, Egg asks you to confirm it first. Then your terminals close and your records are deleted." },
       ])}
       <P>
         This deletes your projects, servers, domains, keys, access tokens, webhooks, sessions and your activity log
@@ -1131,7 +1131,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       {limits("account-limits", [
         ["Session", "30 days by default; 1 to 90", "Sign in again, or after the configured idle timeout.", "server/config.ts (SESSION_MAX_DAYS, SESSION_IDLE_HOURS)"],
         ["Browser sessions per account", "Unlimited by default; 1 to 100", "A new sign-in removes the oldest sessions above the limit.", "server/config.ts (SESSION_MAX_PER_USER)"],
-        ["Fresh sign-in", "5 minutes", "It matters for turning on Terminal, File changes, password sign-in or downloading data.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
+        ["Fresh sign-in", "5 minutes", "It matters for turning on Terminal, File changes, password sign-in, downloading data or deleting your account.", "server/auth/session.ts (REAUTH_WINDOW_MS)"],
         ["Sign-in handshake", "10 minutes", "Start again from the login page, in one browser.", "app/api/auth/login/route.ts (maxAge)"],
         ["Sign-in attempts", "20 a minute per address", "A redirect to the login page. Wait a minute.", "server/rate-limit.ts (RATE_LIMITS.signIn)"],
         ["Servers", "5 per account", "“You can connect up to 5 servers.”", "server/servers.ts (MAX_SERVERS_PER_USER)"],
@@ -2744,7 +2744,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
         },
         {
           title: "Give each write a key",
-          body: "Send Idempotency-Key with a fresh value on every write. Use a new UUID for each action you want to happen once. The key belongs to your token, and Egg keeps the answer for 24 hours. A repeat with the same key and the same request returns the kept answer with Idempotent-Replayed: true. A different request with that key gets 422.",
+          body: "Send Idempotency-Key with a fresh value on every write. Use a new UUID for each action you want to happen once. The key belongs to your token, and Egg keeps the answer for 24 hours. A repeat with the same key and the same request returns the kept answer with Idempotent-Replayed: true. A different request with that key gets 422. A 409, 429 or 5xx answer is not kept, so retry it with the same key.",
           code: { label: "Terminal", code: `curl -X POST -H "Authorization: Bearer $NEST_TOKEN" \\\n  -H "Idempotency-Key: 7f1c2e6a-4b5d-4c8e-9a1f-3d2b0e5c7a90" \\\n  https://your-egg/api/v1/projects/PROJECT_ID/deployments` },
         },
         {
@@ -2792,8 +2792,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           },
         },
       ])}
-      <Callout tone="note" title="Egg holds idempotency keys in memory">
-        A restart of Egg forgets them. Treat the key as protection against a lost connection, not as a long-term record.
+      <Callout tone="note" title="Idempotency keys last 24 hours">
+        Egg stores them in its database, so a restart does not forget them. Treat the key as protection against a lost
+        connection, not as a long-term record.
       </Callout>
 
       <H2 id="api-addresses" />

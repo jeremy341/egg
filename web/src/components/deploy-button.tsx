@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RocketLaunchIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { useResetAfterLeaving } from "@/components/kept-page-state";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -27,6 +28,7 @@ export function DeployButton({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const leaving = useResetAfterLeaving(() => setBusy(false));
   const hintId = useId();
 
   async function deploy() {
@@ -36,6 +38,7 @@ export function DeployButton({
         `/api/projects/${projectId}/deploy`,
         { method: "POST", body: branch ? { branch } : {} }
       );
+      leaving();
       router.push(`/projects/${projectSlug}/deployments/${res.deployment.id}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start the deployment");

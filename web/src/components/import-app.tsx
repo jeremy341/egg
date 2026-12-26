@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckCircleIcon } from "@phosphor-icons/react";
@@ -430,13 +430,9 @@ function SwitchStep({
   const [checked, setChecked] = useState<{ plan: ImportPlan; unit: string; previewId: string } | null>(null);
   const [outcome, setOutcome] = useState<Exclude<SwitchOutcome, { kind: "done" }> | null>(null);
   const [understood, setUnderstood] = useState(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  /** A confirm that returned no result yet: its saved state is read until it says something definite. */
+  const [settling, setSettling] = useState<{ planId: string; answered: boolean; reason: string; deadline: number } | null>(null);
+  const switched = useEffectEvent(onDone);
 
   // A check only counts for the service and the copy it was made for.
   const plan = checked && checked.unit === unit && checked.previewId === previewId ? checked.plan : null;
@@ -462,29 +458,37 @@ function SwitchStep({
     }
   }
 
-  /** Read the saved state until it says something definite. */
-  async function settle(planId: string, serverAnswered: boolean, reason: string) {
-    const deadline = Date.now() + MAX_WAIT_MS;
-    let answered = serverAnswered;
-    while (alive.current) {
+  // An effect, not a loop in the handler: a hidden page stops it, and it starts again when the page is shown.
+  useEffect(() => {
+    if (!settling) return;
+    const { planId, reason, deadline } = settling;
+    let answered = settling.answered;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
       const status = await api<{ plan: ImportPlanStatus }>(`/api/projects/${project.id}/adoption/${planId}`).catch(
         () => null
       );
-      if (!alive.current) return;
+      if (!live) return;
       // An unused plan that has expired can no longer start, so its state is final.
       if (status?.plan.state === "planned" && Date.parse(status.plan.expiresAt) < Date.now()) answered = true;
       const next: SwitchOutcome = status ? switchOutcome(status.plan, answered, reason) : { kind: "waiting" };
       if (next.kind === "done") {
-        onDone();
-        return;
-      }
-      if (next.kind !== "waiting" || Date.now() > deadline) {
+        setSettling(null);
+        switched();
+      } else if (next.kind !== "waiting" || Date.now() > deadline) {
+        setSettling(null);
         setOutcome(next.kind === "waiting" ? { kind: "unknown" } : next);
-        return;
+      } else {
+        timer = setTimeout(() => void read(), POLL_MS);
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
-  }
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [settling, project.id]);
 
   async function confirm(current: ImportPlan) {
     setError(null);
@@ -501,7 +505,12 @@ function SwitchStep({
       // A check is used up by one attempt. An error code means Egg itself answered.
       setChecked(null);
       setOutcome({ kind: "waiting" });
-      void settle(current.id, code !== undefined, code === undefined || code === "internal" ? PUT_BACK : message(err));
+      setSettling({
+        planId: current.id,
+        answered: code !== undefined,
+        reason: code === undefined || code === "internal" ? PUT_BACK : message(err),
+        deadline: Date.now() + MAX_WAIT_MS,
+      });
     }
   }
 

@@ -22,8 +22,6 @@ export type MovePreviewView = {
   toOrgId: string | null;
   losing: Change[];
   gaining: Change[];
-  /** Ids of the people whose project role is deleted. Absent in older replies. */
-  removedRoles?: string[];
   digest: string;
 };
 type MoveReply = { move: { actorAccess: Level } };
@@ -57,9 +55,8 @@ function Changes({ title, list }: { title: string; list: Change[] }) {
 }
 
 /** What the move does to people's access, in words. Shown before anything changes. */
-export function MoveSummary({ preview, destination }: { preview: MovePreviewView; destination: string }) {
+export function MoveSummary({ preview }: { preview: MovePreviewView }) {
   const { losing, gaining } = preview;
-  const removed = preview.removedRoles?.length ?? 0;
   return (
     <div className="mt-4 space-y-3 text-[13px]">
       {gaining.length > 0 ? <Changes title="Gets more access" list={gaining} /> : null}
@@ -70,14 +67,7 @@ export function MoveSummary({ preview, destination }: { preview: MovePreviewView
           Full access includes changing settings and environment variables, and reading variables that are not marked secret.
         </p>
       ) : null}
-      <p className="text-muted-foreground">
-        {preview.toOrgId === null
-          ? "Current members with a role on this project keep it."
-          : removed > 0
-            ? `${removed} project ${removed === 1 ? "role" : "roles"} held by people outside ${destination} ${removed === 1 ? "is" : "are"} removed for good.`
-            : `Project roles held by people outside ${destination} are removed for good.`}{" "}
-        The owner, the server and the running app stay the same.
-      </p>
+      <p className="text-muted-foreground">The owner, the server and the running app stay the same.</p>
     </div>
   );
 }
@@ -234,7 +224,7 @@ export function MoveProjectControl({
             {chosen?.orgId === null ? `Make ${projectName} personal?` : `Move ${projectName} to ${chosen?.name ?? ""}?`}
           </AlertDialogTitle>
           <AlertDialogDescription>Access changes as soon as you confirm.</AlertDialogDescription>
-          {preview && chosen ? <MoveSummary preview={preview} destination={chosen.name} /> : null}
+          {preview && chosen ? <MoveSummary preview={preview} /> : null}
           {dialogError ? (
             <Alert tone="error" role="alert" className="mt-4">
               {dialogError.text}

@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { upsertUser } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
@@ -50,7 +51,9 @@ describe("createProject and GitHub installations", () => {
     // Every derived name on a server (unit, container, ~/.egg folder, image,
     // Compose project) is scoped only by the Nest account's home directory, so
     // a second account must not be able to claim the same Nest user.
-    await createServer(sam, "shared-nest");
+    const { id } = await createServer(sam, "shared-nest");
+    // Only a server that has connected holds the name, and connecting pins the host key.
+    await (await getDb()).update(schema.servers).set({ hostKeyFingerprint: "SHA256:pinned" }).where(eq(schema.servers.id, id));
     await expect(createServer(alex, "shared-nest")).rejects.toMatchObject({ status: 409 });
     // The slug stays per-user as before: a slug used twice is only refused
     // within one account.

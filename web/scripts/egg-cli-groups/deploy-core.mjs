@@ -61,7 +61,8 @@ export const runners = {
 
     const data = await nest.deleteDeployment(deploymentId, project.name);
     if (data?.deleted === false) throw new kit.Failure(`Could not delete deployment ${deploymentId}.`);
-    return kit.printData(data, flags, deps, out, () => `Deleted deployment ${kit.clean(deploymentId)}.\n`);
+    return kit.printData(data, flags, deps, out, () =>
+      `Deleted project ${kit.clean(project.name)}, which held deployment ${kit.clean(deploymentId)}. It can be restored from Recently deleted in the dashboard for 30 days.\n`);
   },
 
   async deployPods(nest, [deploymentId], _flags, out, deps, _fail, kit) {

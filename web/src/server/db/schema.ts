@@ -214,14 +214,18 @@ export const servers = sqliteTable(
     /** JSON of the last capability probe. */
     probe: text("probe"),
     lastCheckedAt: ts("last_checked_at"),
+    /** Monitor passes in a row that could not connect, and when the first of them ran. */
+    monitorFailures: integer("monitor_failures").notNull().default(0),
+    unreachableSince: ts("unreachable_since"),
     createdAt: ts("created_at").notNull(),
   },
   (t) => [
     uniqueIndex("servers_user_nest_idx").on(t.userId, t.nestUsername),
     // One Nest account per instance: a server's whole namespace (systemd units,
     // containers, ~/.egg folder, images) lives in that account's home, so two
-    // Egg accounts must never point at the same host login.
-    uniqueIndex("servers_nest_host_idx").on(t.host, t.nestUsername),
+    // Egg accounts must never point at the same host login. Only a server that has
+    // connected holds the name; an unconfirmed one proves nothing about who owns it.
+    uniqueIndex("servers_nest_host_idx").on(t.host, t.nestUsername).where(sql`${t.hostKeyFingerprint} IS NOT NULL`),
   ]
 );
 
@@ -503,7 +507,7 @@ export const projects = sqliteTable(
 export const PROJECT_ROLES = ["admin", "member", "viewer"] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
-/** Per-project access for people who are not the project owner or an org owner/admin. */
+/** Old per-project roles. They grant no access; the rows are kept, not read for permissions. */
 export const projectMembers = sqliteTable(
   "project_members",
   {
@@ -715,6 +719,8 @@ export const deployments = sqliteTable(
     releaseId: text("release_id").notNull(),
     /** The main Compose service the release was built with. Empty: not Compose. Null: built before this was recorded. */
     composeService: text("compose_service"),
+    /** JSON of the containerPort and servicePorts the release was run with. Null: built before this was recorded. */
+    releasePorts: text("release_ports"),
     /** True for the release currently serving the production port. */
     isCurrent: integer("is_current", { mode: "boolean" })
       .notNull()
@@ -730,6 +736,8 @@ export const deployments = sqliteTable(
     startedAt: ts("started_at"),
     /** Set atomically immediately before production/preview activation; cancellation is refused after this point. */
     activationStartedAt: ts("activation_started_at"),
+    /** Set just before what serves the app is replaced. Without it an interrupted deployment changed nothing that runs. */
+    switchStartedAt: ts("switch_started_at"),
     finishedAt: ts("finished_at"),
     /** Before/after comparison 15 minutes after the deploy became ready. JSON; null until it has run. */
     postDeployCheck: text("post_deploy_check"),

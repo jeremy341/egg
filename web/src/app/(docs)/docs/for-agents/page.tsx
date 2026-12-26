@@ -200,12 +200,13 @@ export default function DocsForAgents() {
           ["Same key, same request", "The kept answer is returned with Idempotent-Replayed: true."],
           ["Same key, different request", "422. The write does not run."],
           ["Same key while the first is still running", "409 with Retry-After: 1. Wait, then try again."],
-          ["A server error (5xx) or a rate limit (429)", "Not kept. Retry with the same key."],
+          ["A server error (5xx), a rate limit (429) or a 409 refusal", "Not kept. Retry with the same key."],
           ["An answer that holds a secret", "Not kept. A repeat is 409. Read the result back instead."],
         ]}
       />
-      <Callout tone="note" title="Keys are held in memory">
-        A restart of Egg forgets them. Treat the key as protection against a lost connection, not as a long-term record.
+      <Callout tone="note" title="Keys last 24 hours">
+        Egg stores them in its database, so a restart does not forget them. Treat the key as protection against a lost
+        connection, not as a long-term record.
       </Callout>
 
       <H3 id="for-agents-rollout" title="Wait for the rollout" />

@@ -4,11 +4,11 @@ import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { getCurrentUser } from "@/server/auth/current";
 import { schema } from "@/server/db";
-import { createProject } from "@/server/projects";
+import { createProject, revealEnvVar } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
-import { GET, POST, DELETE } from "@/app/api/projects/[id]/shared-env/route";
-import { listSharedEnv, setSharedEnv, deleteSharedEnv } from "@/server/shared-env";
+import * as route from "@/app/api/projects/[id]/shared-env/route";
+import { setSharedEnv, deleteSharedEnv } from "@/server/shared-env";
 import { open } from "@/server/crypto";
 
 vi.mock("@/server/auth/current", () => ({ getCurrentUser: vi.fn() }));
@@ -45,21 +45,19 @@ const request = (method: string, url: string, body?: unknown) => new NextRequest
 const routeCtx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 describe("shared project environment variables", () => {
-  it("encrypts values at rest and lists decrypted values only in their selected environment", async () => {
+  it("encrypts values at rest and keeps each environment apart", async () => {
     await setSharedEnv(ownerId, projectId, "production", "API_TOKEN", "only-owner-value");
     await setSharedEnv(ownerId, projectId, "preview", "API_TOKEN", "preview-value");
     const rows = await ctx.db.select().from(schema.envVars).where(eq(schema.envVars.projectId, projectId));
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.valueEnc)).not.toContain("only-owner-value");
     expect(rows[0].valueEnc).toMatch(/^v1\./);
-    expect(await listSharedEnv(ownerId, projectId, "production")).toEqual([
-      { key: "API_TOKEN", value: "only-owner-value", environment: "production" },
-    ]);
+    expect(await revealEnvVar(projectId, "API_TOKEN", "production")).toBe("only-owner-value");
     expect(() => open(rows[0].valueEnc, "wrong-context")).toThrow();
   });
 
   it("refuses non-owners and invalid environment names", async () => {
-    await expect(listSharedEnv(otherId, projectId, "production")).rejects.toMatchObject({ status: 404 });
+    await expect(setSharedEnv(otherId, projectId, "production", "A", "b")).rejects.toMatchObject({ status: 404 });
     await expect(setSharedEnv(ownerId, projectId, "staging" as never, "A", "b")).rejects.toMatchObject({ status: 400 });
   });
 
@@ -67,19 +65,20 @@ describe("shared project environment variables", () => {
     await setSharedEnv(ownerId, projectId, "production", "API_TOKEN", "prod");
     await setSharedEnv(ownerId, projectId, "preview", "API_TOKEN", "preview");
     await deleteSharedEnv(ownerId, projectId, "production", "API_TOKEN");
-    expect(await listSharedEnv(ownerId, projectId, "production")).toEqual([]);
-    expect(await listSharedEnv(ownerId, projectId, "preview")).toHaveLength(1);
+    expect(await revealEnvVar(projectId, "API_TOKEN", "production")).toBeNull();
+    expect(await revealEnvVar(projectId, "API_TOKEN", "preview")).toBe("preview");
     await expect(deleteSharedEnv(ownerId, projectId, "production", "API_TOKEN")).rejects.toMatchObject({ status: 404 });
   });
 
-  it("exposes owner-only list, set and delete routes", async () => {
+  it("exposes owner-only set and delete routes, and no route that reads values back", async () => {
+    expect("GET" in route).toBe(false);
+    const post = () => route.POST(request("POST", "http://localhost/api", { environment: "production", key: "ROUTE_KEY", value: "route-secret" }), routeCtx(projectId));
+    const remove = () => route.DELETE(request("DELETE", "http://localhost/api?environment=production&key=ROUTE_KEY"), routeCtx(projectId));
     vi.mocked(getCurrentUser).mockResolvedValue({ id: ownerId, name: "Owner", email: null, hackClubId: ownerId } as never);
-    expect((await POST(request("POST", "http://localhost/api", { environment: "production", key: "ROUTE_KEY", value: "route-secret" }), routeCtx(projectId))).status).toBe(201);
-    const listed = await GET(request("GET", "http://localhost/api?environment=production"), routeCtx(projectId));
-    expect(await listed.json()).toMatchObject({ env: [{ key: "ROUTE_KEY", value: "route-secret", environment: "production" }] });
+    expect((await post()).status).toBe(201);
     vi.mocked(getCurrentUser).mockResolvedValue({ id: otherId, name: "Other", email: null, hackClubId: otherId } as never);
-    expect((await GET(request("GET", "http://localhost/api?environment=production"), routeCtx(projectId))).status).toBe(404);
+    expect((await remove()).status).toBe(404);
     vi.mocked(getCurrentUser).mockResolvedValue({ id: ownerId, name: "Owner", email: null, hackClubId: ownerId } as never);
-    expect((await DELETE(request("DELETE", "http://localhost/api?environment=production&key=ROUTE_KEY"), routeCtx(projectId))).status).toBe(200);
+    expect((await remove()).status).toBe(200);
   });
 });

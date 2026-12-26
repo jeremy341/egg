@@ -10,8 +10,9 @@
 #   4. docker compose up -d
 # Database migrations run by themselves when the app starts, so there is no separate step.
 # To go back: git checkout the old version, then run this again, and restore the backup
-# (gunzip a file from backups/ over EGG_DATA_DIR/egg.db while the stack is stopped) if the
-# new version already changed the database.
+# if the new version already changed the database: docker compose stop app worker, then
+# sh deploy/restore.sh backups/<file>.db.gz. Do not gunzip a backup over egg.db by hand:
+# the old egg.db-wal, -shm or -journal beside it would corrupt the restored copy.
 
 set -eu
 
@@ -87,7 +88,7 @@ if [ ! -r "$db_path" ]; then
   exit 1
 fi
 
-EGG_SKIP_IF_MISSING=0 EGG_DB="$db_path" EGG_CONTAINER_DB="$container_db" EGG_DATA_MOUNT="$data_mount" sh deploy/backup.sh
+EGG_SKIP_IF_MISSING=0 EGG_DB="$db_path" EGG_CONTAINER_DB="$container_db" sh deploy/backup.sh
 
 if [ -d .git ]; then
   echo "== git pull"

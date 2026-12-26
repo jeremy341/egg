@@ -110,3 +110,14 @@ export function afterSave(edit: EditState | null, savedPath: string, savedDraft:
   if (!edit || edit.path !== savedPath) return edit;
   return edit.draft === savedDraft ? null : { ...edit, original: savedDraft };
 }
+
+/**
+ * A textarea reads CRLF back as LF, so the editor works in LF and the file's own line ending is put
+ * back on save. A file that mixes the two takes the more common one.
+ */
+export function forEditor(content: string): { text: string; crlf: boolean } {
+  const crlf = (content.match(/\r\n/g)?.length ?? 0) * 2 > (content.match(/\n/g)?.length ?? 0);
+  return { text: content.replace(/\r\n?/g, "\n"), crlf };
+}
+
+export const forFile = (text: string, crlf: boolean) => (crlf ? text.replace(/\n/g, "\r\n") : text);

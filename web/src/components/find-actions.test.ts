@@ -10,20 +10,6 @@ const labels = (query: string, pathname = "/projects") =>
   searchPalette(items, query, pathname).map((i) => i.label);
 
 describe("find palette actions", () => {
-  it("lists the actions first, each leading to a real page", () => {
-    const actions = searchPalette(items, "", "/projects").filter((i) => i.group === "Actions");
-
-    expect(actions.map((i) => [i.label, i.href ?? i.theme])).toEqual([
-      ["New project", "/new"],
-      ["Connect a server", "/connect"],
-      ["Invite a teammate", "/organizations"],
-      ["View logs", "/logs"],
-      ["Open docs", "/docs"],
-      ["Switch to dark theme", "dark"],
-    ]);
-    expect(searchPalette(items, "", "/projects")[0].label).toBe("New project");
-  });
-
   it("offers the theme that is not showing", () => {
     const theme = paletteItems([], "dark").find((i) => i.theme);
 

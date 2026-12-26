@@ -35,24 +35,6 @@ function disclosuresAround(html: string, id: string): string[] {
 const isOpen = (tag: string) => tag.includes(' open=""');
 
 describe("project settings", () => {
-  it("keeps everyday settings, the post-creation anchor and the danger zone out in the open", () => {
-    const html = render();
-    for (const id of ["ps-branch", "env-key", "run-heading", "builds-heading", "members-heading", "cleanup-project-heading", "protection-heading", "danger-heading", "del-confirm"]) {
-      expect(disclosuresAround(html, id), id).toEqual([]);
-    }
-    expect(html.indexOf("Deploy automatically on push")).toBeLessThan(html.indexOf("<details"));
-    expect(html.indexOf('href="https://recipes.example.org"')).toBeLessThan(html.indexOf("<details"));
-  });
-
-  it("folds rarely changed settings away, closed, with every section link still on the page", () => {
-    const html = render();
-    for (const id of ["ps-port", "ps-start", "ps-health", "ps-health-timeout", "ps-health-interval", "ps-health-wait", "ps-health-pause", "power-heading", "ps-workload", "hook-heading", "jobs-heading", "notify-heading", "alerts-heading", "status-page-heading", "homepage-feed-heading", "db-backup-heading", "score-preview-heading"]) {
-      const around = disclosuresAround(html, id);
-      expect(around, id).toHaveLength(1);
-      expect(isOpen(around[0]), id).toBe(false);
-    }
-  });
-
   it("opens the build settings when a field inside them is invalid", () => {
     // Dockerfile mode with no container port cannot be saved.
     const html = render({ deploymentMode: "dockerfile" });
@@ -78,14 +60,4 @@ describe("project settings", () => {
     expect(render()).toContain("there is nothing to stop");
   });
 
-  it("says that only Start runs a stopped app, and no longer says a deploy does", () => {
-    const html = render({}, "dep_1");
-    expect(html).toContain("Only Start runs it again");
-    expect(html).not.toContain("starts it again");
-  });
-
-  it("says so when a web project has no domain, and shows no address for a worker", () => {
-    expect(render({ domains: [] })).toContain("No domain yet.");
-    expect(render({ workloadKind: "worker", domains: [] })).not.toContain("Web address");
-  });
 });

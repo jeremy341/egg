@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { randomToken } from "@/server/crypto";
-import { shownMonitorState } from "@/server/deploy/app-state";
+import { MONITOR_EVENTS, shownMonitorState } from "@/server/deploy/app-state";
 import { getDb, schema } from "@/server/db";
 import { publicNameFor } from "@/server/preferences";
 import { getProjectForUser } from "@/server/projects";
@@ -68,16 +68,40 @@ export function incidentsFrom(events: { action: string; at: Date }[]): Incident[
   return out;
 }
 
-/** Share of the window the project was answering, from the recorded outages. */
-export function uptimePercent(incidents: Incident[], windowStart: Date, now: Date): number {
-  const total = now.getTime() - windowStart.getTime();
-  if (total <= 0) return 100;
-  let down = 0;
-  for (const i of incidents) {
-    const from = Math.max(i.from.getTime(), windowStart.getTime());
-    const to = Math.min((i.to ?? now).getTime(), now.getTime());
-    if (to > from) down += to - from;
+/** Stretches where the server could not be reached, from the recorded events, oldest first. Pure. */
+export function gapsFrom(events: { action: string; at: Date }[]): Incident[] {
+  const out: Incident[] = [];
+  let open: Incident | null = null;
+  for (const e of events) {
+    if (e.action === "monitor.unreachable") {
+      if (!open) out.push((open = { from: e.at, to: null }));
+    } else if (open) {
+      open.to = e.at;
+      open = null;
+    }
   }
+  return out;
+}
+
+/** How much of start to end the spans cover, in milliseconds. */
+function covered(spans: Incident[], start: number, end: number, now: Date): number {
+  let total = 0;
+  for (const span of spans) {
+    const from = Math.max(span.from.getTime(), start);
+    const to = Math.min((span.to ?? now).getTime(), end);
+    if (to > from) total += to - from;
+  }
+  return total;
+}
+
+/**
+ * Share of the window the project was answering, from the recorded outages. Time in a gap, where nothing
+ * is known, counts neither way.
+ */
+export function uptimePercent(incidents: Incident[], windowStart: Date, now: Date, gaps: Incident[] = []): number {
+  const total = now.getTime() - windowStart.getTime() - covered(gaps, windowStart.getTime(), now.getTime(), now);
+  if (total <= 0) return 100;
+  const down = covered(incidents, windowStart.getTime(), now.getTime(), now);
   return Math.max(0, Math.min(100, (1 - down / total) * 100));
 }
 
@@ -103,7 +127,8 @@ export function dailyStrip(
   now: Date,
   days = 30,
   hasData = true,
-  firstCheckAt: Date | null = null
+  firstCheckAt: Date | null = null,
+  gaps: Incident[] = []
 ): StripDay[] {
   const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   const out: StripDay[] = [];
@@ -115,13 +140,14 @@ export function dailyStrip(
       out.push({ day, state: "none", downMinutes: 0 });
       continue;
     }
-    let down = 0;
-    for (const inc of incidents) {
-      const from = Math.max(inc.from.getTime(), start);
-      const to = Math.min((inc.to ?? now).getTime(), end);
-      if (to > from) down += to - from;
+    const down = covered(incidents, start, end, now);
+    const unseen = covered(gaps, start, end, now);
+    // The whole day in a gap says nothing, like a day before the first check.
+    if (unseen > 0 && unseen >= end - start) {
+      out.push({ day, state: "none", downMinutes: 0 });
+      continue;
     }
-    const state = down === 0 ? "up" : down * 2 > end - start ? "down" : "partial";
+    const state = down === 0 ? "up" : down * 2 > end - start - unseen ? "down" : "partial";
     out.push({ day, state, downMinutes: Math.round(down / 60_000) });
   }
   return out;
@@ -135,6 +161,8 @@ export type PublicStatus = {
   state: "up" | "down" | "unknown";
   /** The owner stopped the app on purpose. */
   stopped: boolean;
+  /** The app's server cannot be reached, so whether it is answering is not known. */
+  unreachable: boolean;
   since: Date | null;
   uptime: number | null;
   windowDays: number;
@@ -154,54 +182,46 @@ export async function publicStatus(key: string, now = new Date()): Promise<Publi
 
   const windowDays = 30;
   const windowStart = new Date(now.getTime() - windowDays * 86_400_000);
+  // Start a little early so an outage that began before the window still pairs up.
+  const earliest = new Date(windowStart.getTime() - 7 * 86_400_000);
+  const recorded = and(eq(schema.auditLog.target, project.id), inArray(schema.auditLog.action, [...MONITOR_EVENTS]));
   const events = await db
     .select({ action: schema.auditLog.action, at: schema.auditLog.at })
     .from(schema.auditLog)
-    .where(
-      and(
-        eq(schema.auditLog.target, project.id),
-        inArray(schema.auditLog.action, ["monitor.down", "monitor.up", "monitor.stopped"]),
-        // Start a little early so an outage that began before the window still pairs up.
-        gte(schema.auditLog.at, new Date(windowStart.getTime() - 7 * 86_400_000))
-      )
-    )
+    .where(and(recorded, gte(schema.auditLog.at, earliest)))
     .orderBy(schema.auditLog.at, schema.auditLog.id);
-  // An up at the start of this list closes an outage whose down we did not
-  // fetch, so fetch that down and let the pairing see the whole outage.
-  if (events[0] && events[0].action !== "monitor.down") {
-    const started = await db
-      .select({ action: schema.auditLog.action, at: schema.auditLog.at })
-      .from(schema.auditLog)
-      .where(
-        and(
-          eq(schema.auditLog.target, project.id),
-          eq(schema.auditLog.action, "monitor.down"),
-          lt(schema.auditLog.at, events[0].at)
-        )
-      )
-      .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
-      .limit(1);
-    if (started[0]) events.unshift(started[0]);
-  }
-  const incidents = incidentsFrom(events)
-    // An outage that was still open ends when the owner stops the app.
+  // An outage or gap may have begun before that, so take the last event before it too.
+  const [before] = await db
+    .select({ action: schema.auditLog.action, at: schema.auditLog.at })
+    .from(schema.auditLog)
+    .where(and(recorded, lt(schema.auditLog.at, earliest)))
+    .orderBy(desc(schema.auditLog.at), desc(schema.auditLog.id))
+    .limit(1);
+  if (before && (before.action === "monitor.down" || before.action === "monitor.unreachable")) events.unshift(before);
+  // What was still open ends when the owner stops the app.
+  const bounded = (spans: Incident[]) => spans
     .map((i) => (i.to === null && project.stoppedAt ? { ...i, to: project.stoppedAt } : i))
     .filter((i) => (i.to ?? now) >= windowStart);
+  const incidents = bounded(incidentsFrom(events));
+  const gaps = bounded(gapsFrom(events));
+  const unreachable = gaps.some((gap) => gap.to === null);
   const owner = await publicNameFor(project.userId);
 
-  // Without checks there is nothing honest to say about uptime.
-  const hasData = project.monitorState !== "unknown";
+  // Without checks there is nothing honest to say about uptime. A server out of reach leaves the past as it was.
+  const hasData = (project.monitorState !== "unknown" || unreachable) &&
+    covered(gaps, windowStart.getTime(), now.getTime(), now) < now.getTime() - windowStart.getTime();
   return {
     name: project.name,
     owner,
     workloadKind: project.workloadKind,
     state: shownMonitorState(project),
     stopped: project.stoppedAt !== null,
+    unreachable,
     since: project.monitorSince,
-    uptime: hasData ? uptimePercent(incidents, windowStart, now) : null,
+    uptime: hasData ? uptimePercent(incidents, windowStart, now, gaps) : null,
     windowDays,
     incidents: incidents.slice(-10).reverse(),
     // Checks cannot have run before the project existed, so those days are `none`.
-    days: dailyStrip(incidents, now, windowDays, hasData, project.createdAt),
+    days: dailyStrip(incidents, now, windowDays, hasData, project.createdAt, gaps),
   };
 }

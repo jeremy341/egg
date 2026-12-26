@@ -39,30 +39,4 @@ describe("AdminDashboard", async () => {
     expect(text(html)).toContain("No records yet.");
   });
 
-  it("places the server-rendered checklist it is given", () => {
-    const checklist = createElement("p", null, "Checklist goes here");
-    const withChecklist = renderToStaticMarkup(createElement(AdminDashboard, { initial: overview as never, checklist }));
-    expect(text(withChecklist)).toContain("Checklist goes here");
-  });
-});
-
-describe("SecurityReportInbox", async () => {
-  const { SecurityReportInbox } = await import("./security-report-inbox");
-  const rows = [
-    { id: "r1", title: "Open redirect after sign-in", status: "new" as const, createdAt: "2026-11-09T10:00:00.000Z", anonymous: true, evidenceCount: 0 },
-    { id: "r2", title: "Token shown twice", status: "resolved" as const, createdAt: "2026-11-08T10:00:00.000Z", anonymous: false, evidenceCount: 2 },
-  ];
-
-  it("lists each report as a button with its status in words", () => {
-    const html = renderToStaticMarkup(createElement(SecurityReportInbox, { initial: rows }));
-    expect(html.match(/<button type="button"/g)!.length).toBeGreaterThanOrEqual(2);
-    expect(text(html)).toContain("Open redirect after sign-in");
-    expect(text(html)).toContain("New");
-    expect(text(html)).toContain("Resolved");
-    expect(text(html)).toContain("Anonymous");
-    expect(text(html)).toContain("Identity supplied");
-    expect(html).toMatch(/<h2[^>]*>Reports<\/h2>/);
-    expect(text(html)).toContain("Choose a report to read its private details.");
-  });
-
 });

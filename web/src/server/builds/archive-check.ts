@@ -190,6 +190,14 @@ export async function inspectArchive(file: string, limits: ArchiveLimits = {}): 
     if (error instanceof ArchiveError) throw error;
     throw new ArchiveError("The archive could not be read. It may be damaged or not a .tar.gz.");
   }
+  // Unpacking would write such an entry wherever the link leads, so its own path and target would no
+  // longer mean what was checked. Order does not matter, so this waits for the whole listing.
+  for (const key of seen.keys()) {
+    const parts = key.split("/");
+    if (parts.some((_, i) => i > 0 && links.has(parts.slice(0, i).join("/")))) {
+      throw new ArchiveError("The archive has a file inside a symbolic link, so it was refused.");
+    }
+  }
   return summary(count, bytes, links, hard, rootFiles, packageJson);
 }
 

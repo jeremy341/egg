@@ -827,17 +827,6 @@ export function dockerAuthConfigScript(a: { dir: string; configJson: string }) {
   );
 }
 
-/** Remove a release's leftover candidate container and image after a failed build or activation. */
-export function dockerDiscardRelease(a: { container: string; candidate: string; candidateImage?: string }) {
-  if (!DOCKER_NAME.test(a.container)) throw new Error("The container name is not valid.");
-  const images = a.candidateImage ? [a.candidateImage] : [];
-  return (
-    `command -v docker >/dev/null 2>&1 || exit 0\n` +
-    `docker rm -f -- ${shellQuote(a.candidate)} ${shellQuote(a.container)} ${shellQuote(setAsideName(a.container))} >/dev/null 2>&1 || true\n` +
-    images.map((i) => `docker rmi -- ${shellQuote(i)} >/dev/null 2>&1 || true\n`).join("")
-  );
-}
-
 /** Remove a project's containers, images and Compose network. Volumes stay.
  * A name alone does not prove ownership: the live container of a project called `<slug>-<scope>-pv` reads like a
  * preview of `<slug>`. So a container matched by name must also run an image from this project's repository. */

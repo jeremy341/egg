@@ -9,7 +9,8 @@ import {
   takeChallenge,
   verifyAssertion,
 } from "@/server/auth/passkey";
-import { SESSION_COOKIE, createSession, deleteSession, sessionCookieOptions } from "@/server/auth/session";
+import { createSession, deleteSession } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, readJson } from "@/server/http";
 import { clientIp, enforcePersistentRateLimit, enforceRateLimit } from "@/server/rate-limit";
@@ -41,7 +42,7 @@ export const POST = handle(async (req) => {
   const passkey = await verifyAssertion(response, challenge);
   if (!passkey) refused();
 
-  const oldToken = req.cookies.get(SESSION_COOKIE)?.value;
+  const oldToken = readSessionToken(req.cookies);
   const session = await createSession(passkey.userId, req.headers.get("user-agent"), undefined, { freshAuth: true });
   // A removal that landed while we were checking wins.
   if (!(await stillHeld(passkey.userId, passkey.id))) {
@@ -51,7 +52,7 @@ export const POST = handle(async (req) => {
   await deleteSession(oldToken);
   emitSecurityEvent({ type: "signin.succeeded", userId: passkey.userId });
   const res = NextResponse.json({ signedIn: true, next: "/projects" });
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(res, session);
   expireOauthCookie(res, passkeyCookieName());
   return res;
 });

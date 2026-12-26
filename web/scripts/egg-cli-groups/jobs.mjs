@@ -10,14 +10,14 @@ export const commands = [
     name: "job create",
     args: ["project"],
     required: ["name", "steps"],
-    options: ["name", "cron", "description", "timezone", "concurrency", "paused", "steps"],
+    options: ["name", "cron", "paused", "steps"],
     description: "Create a scheduled job from one command step.",
     runner: "jobCreate",
   },
   {
     name: "job update",
     args: ["project", "job-id"],
-    options: ["name", "cron", "description", "concurrency", "paused"],
+    options: ["name", "cron", "paused"],
     description: "Change supported scheduled-job settings.",
     runner: "jobUpdate",
   },
@@ -41,21 +41,19 @@ export const commands = [
     name: "job run",
     args: ["project", "job-id"],
     required: ["confirm"],
-    options: ["allow-concurrent", "wait", "timeout", "confirm"],
+    options: ["confirm"],
     description: "Start a scheduled job after confirming its exact name.",
     runner: "jobRun",
   },
   {
     name: "job runs",
     args: ["project", "job-id"],
-    options: ["limit", "cursor", "all"],
     description: "Show the run status snapshot available for a job.",
     runner: "jobRuns",
   },
   {
     name: "job run get",
     args: ["project", "job-id", "run-id"],
-    options: ["watch"],
     description: "Show one run's status.",
     runner: "jobRunGet",
   },
@@ -70,7 +68,6 @@ export const commands = [
   {
     name: "job run logs",
     args: ["project", "job-id", "run-id"],
-    options: ["step", "follow"],
     description: "Read the logs for one job run.",
     runner: "jobRunLogs",
   },
@@ -78,16 +75,9 @@ export const commands = [
 
 export const optionTypes = {
   cron: "value",
-  description: "value",
-  timezone: "value",
-  concurrency: "value",
   paused: "flag",
   steps: "value",
   file: "value",
-  "allow-concurrent": "flag",
-  all: "flag",
-  watch: "flag",
-  step: "value",
 };
 
 async function resolveProjectId(nest, slugOrId, kit) {
@@ -116,13 +106,6 @@ async function readSteps(file, option, kit) {
   if (!Array.isArray(steps)) throw new kit.UsageError(`--${option} must contain a JSON step list.`);
   if (steps.length === 0) throw new kit.UsageError(`--${option} must contain at least one step.`);
   return steps;
-}
-
-function rejectUnsupported(flags, names, kit) {
-  const requested = names.filter((name) => flags[name] !== undefined && flags[name] !== false);
-  if (requested.length > 0) {
-    throw new kit.UsageError(`Egg does not support --${requested.join(", --")} for this job command.`);
-  }
 }
 
 async function confirmJobName(nest, projectId, jobId, confirm, kit) {
@@ -170,7 +153,6 @@ export const runners = {
   },
 
   async jobCreate(nest, [slug], flags, out, deps, _fail, kit) {
-    rejectUnsupported(flags, ["description", "timezone", "concurrency"], kit);
     if (!flags.cron) throw new kit.UsageError("Egg requires --cron because it cannot create a manual-only job.");
     const steps = await readSteps(flags.steps, "steps", kit);
     if (steps.length !== 1 || typeof steps[0]?.command !== "string" || steps[0].command.length === 0) {
@@ -186,7 +168,6 @@ export const runners = {
   },
 
   async jobUpdate(nest, [slug, jobId], flags, out, deps, _fail, kit) {
-    rejectUnsupported(flags, ["description", "concurrency"], kit);
     const changes = {};
     if (flags.name !== undefined) changes.name = flags.name;
     if (flags.cron !== undefined) changes.schedule = flags.cron;
@@ -213,7 +194,6 @@ export const runners = {
   },
 
   async jobRun(nest, [slug, jobId], flags, out, deps, _fail, kit) {
-    rejectUnsupported(flags, ["allow-concurrent", "wait", "timeout"], kit);
     const projectId = await resolveProjectId(nest, slug, kit);
     await confirmJobName(nest, projectId, jobId, flags.confirm, kit);
     const data = await nest.runJob(projectId, jobId, flags.confirm);
@@ -222,7 +202,6 @@ export const runners = {
   },
 
   async jobRuns(nest, [slug, jobId], flags, out, deps, _fail, kit) {
-    rejectUnsupported(flags, ["limit", "cursor", "all"], kit);
     const data = await nest.listJobRuns(await resolveProjectId(nest, slug, kit), jobId);
     return printData(kit, data, flags, deps, out, (visible) => {
       const runs = visible.runs ?? [];
@@ -237,7 +216,6 @@ export const runners = {
   },
 
   async jobRunGet(nest, [slug, jobId, runId], flags, out, deps, _fail, kit) {
-    rejectUnsupported(flags, ["watch"], kit);
     const data = await nest.getJobRun(await resolveProjectId(nest, slug, kit), jobId, runId);
     return printData(kit, data, flags, deps, out, (visible) => {
       const run = visible.run ?? visible;
@@ -260,7 +238,6 @@ export const runners = {
   },
 
   async jobRunLogs(nest, [slug, jobId, runId], flags, out, deps, _fail, kit) {
-    rejectUnsupported(flags, ["step", "follow"], kit);
     const data = await nest.getJobRunLogs(await resolveProjectId(nest, slug, kit), jobId, runId);
     return printData(kit, data, flags, deps, out, (visible) => {
       const lines = visible.lines ?? [];

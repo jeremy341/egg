@@ -63,19 +63,6 @@ describe("BackupsView", () => {
     expect(view({ status: { ...status, overdue: true }, offsite, runs: [saved] })).toContain("A backup is overdue");
   });
 
-  it("says where copies go and when one last got there", () => {
-    const off = view({ status, offsite, runs: [saved] });
-    expect(off).toContain("Copies to S3 storage are not set up.");
-    const on = view({
-      status,
-      offsite: { configured: true, problem: null, target: "s3.example.test/egg", lastUploadAt: saved.finishedAt, lastUploadFile: saved.file },
-      runs: [{ ...saved, uploadedAt: saved.finishedAt }],
-    });
-    expect(on).toContain("s3.example.test/egg");
-    expect(on).toContain("Last copy to S3:");
-    expect(on).toContain("Copied to S3 on");
-  });
-
   it("shows why the newest backup did not leave the server, and which settings are wrong", () => {
     const error = "S3 upload failed: S3 answered HTTP 403 (AccessDenied)";
     const failed = view({ status, offsite: { ...offsite, configured: true, target: "s3.example.test/egg" }, runs: [{ ...saved, remoteOk: false, error }] });

@@ -357,6 +357,12 @@ async function beginActivation(id: string): Promise<boolean> {
   return moved.length === 1;
 }
 
+/** Recorded just before the running app is touched, so recovery knows whether an interrupted job got that far. */
+async function markSwitch(id: string): Promise<void> {
+  const db = await getDb();
+  await db.update(schema.deployments).set({ switchStartedAt: new Date() }).where(eq(schema.deployments.id, id));
+}
+
 /** Run a remote script and stream output into the deployment log. */
 async function runRemoteScript(
   session: NestSession,
@@ -392,6 +398,13 @@ async function getProbe(session: NestSession, server: ServerRow): Promise<NestPr
     .set({ probe: JSON.stringify(probe), lastCheckedAt: new Date() })
     .where(eq(schema.servers.id, server.id));
   return probe;
+}
+
+/** The project as the release was run: its own container and service ports, not the ones saved since. */
+function withReleasePorts(project: Project, dep: Deployment): Project {
+  if (dep.releasePorts === null) return project; // Built before the ports were recorded.
+  const { containerPort, servicePorts } = JSON.parse(dep.releasePorts) as Pick<Project, "containerPort" | "servicePorts">;
+  return { ...project, containerPort, servicePorts };
 }
 
 /** The ports a release's container publishes. A preview publishes only the first, on its own host port. */
@@ -481,7 +494,8 @@ async function restoreContainerRelease(a: {
   networks: string[];
   limits: ReturnType<typeof containerLimits>;
 }) {
-  const { session, log, project, previous, home, scope } = a;
+  const { session, log, previous, home, scope } = a;
+  const project = withReleasePorts(a.project, previous);
   const composeProject = remote.dockerComposeProjectName(project.slug, scope);
   const files = composeConfigFiles(home, project.slug, previous.releaseId);
   // The release says what it was built as; the project's settings may have changed since. A release from before
@@ -1119,7 +1133,10 @@ export async function runDeployJob(
     }
     throwIfCanceled(signal);
     await db.update(schema.deployments)
-      .set({ composeService: composeMode ? composeService : "" })
+      .set({
+        composeService: composeMode ? composeService : "",
+        releasePorts: JSON.stringify({ containerPort: project.containerPort, servicePorts: project.servicePorts }),
+      })
       .where(eq(schema.deployments.id, deploymentId));
     if (composeMode) {
       // A Compose main service with a named volume must be recreated, never run beside a second copy.
@@ -1195,6 +1212,7 @@ export async function runDeployJob(
             300_000
           );
         }
+        await markSwitch(deploymentId);
         await runRemoteScript(
           session!, log, "Switching the release",
           remote.dockerActivationScript({
@@ -1207,6 +1225,7 @@ export async function runDeployJob(
           })
         );
       } else {
+        await markSwitch(deploymentId);
         await runRemoteScript(
           session!, log, "Switching the release",
           remote.activateProduction({
@@ -1229,6 +1248,7 @@ export async function runDeployJob(
           300_000
         );
       }
+      await markSwitch(deploymentId);
       await runRemoteScript(
         session!, log, "Starting the preview",
         remote.dockerActivationScript({
@@ -1239,6 +1259,7 @@ export async function runDeployJob(
         })
       );
     } else {
+      await markSwitch(deploymentId);
       await runRemoteScript(session!, log, "Starting the preview", remote.startUnit(unitInfo.unit));
     }
     }, recordStage);
@@ -1459,7 +1480,7 @@ export async function runRollbackJob(
     const composeRelease = async (releaseId: string, built: string | null) => {
       const service = built ?? (deploysThroughCompose(project) ? composeServiceOf(project) : "");
       return service
-        ? storedCompose(session!, project, home, composeProject, releaseId, service, signal)
+        ? storedCompose(session!, withReleasePorts(project, dep), home, composeProject, releaseId, service, signal)
         : { aux: [] as string[], extras: {} };
     };
     if (dockerMode) {
@@ -1474,6 +1495,7 @@ export async function runRollbackJob(
         );
       }
       const container = remote.dockerContainerName(project.slug, undefined, scope);
+      await markSwitch(deploymentId);
       await runRemoteScript(
         session,
         log,
@@ -1489,14 +1511,15 @@ export async function runRollbackJob(
             image: remote.dockerImageTag(project.slug, dep.releaseId, false, scope),
             envFile: envFileOf(home, project.slug, dep.releaseId),
             hostPort: dep.port === 0 ? null : dep.port,
-            containerPort: project.containerPort ?? null,
-            portMappings: portMappingsFor(project, dep),
+            containerPort: withReleasePorts(project, dep).containerPort,
+            portMappings: portMappingsFor(withReleasePorts(project, dep), dep),
             ...containerLimits(probe, server, projectLimits),
             ...target.extras,
           }),
         })
       );
     } else {
+      await markSwitch(deploymentId);
       await runRemoteScript(
         session,
         log,

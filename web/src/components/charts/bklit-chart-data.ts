@@ -1,7 +1,7 @@
 import type { Table } from "@/components/charts/bklit-kit";
 
 /**
- * The plain-data rules behind the funnel, gauge, sankey, radar, radial and live-line wrappers, kept
+ * The plain-data rules behind the funnel, gauge, radar, radial and live-line wrappers, kept
  * apart from the components so a page (a server component) can build the text alternative with
  * them and a test can check them without a browser. Nothing here sorts, adds up, smooths or fills
  * in a number the caller did not give; where an input cannot be drawn truthfully it says so
@@ -92,74 +92,6 @@ export function gaugeTable(
       [label, format(value)],
       ...ranges.map((r) => [`${tone[r.tone]} range`, `${format(r.from)} to ${format(r.to)}`] as (string | number)[]),
     ],
-  };
-}
-
-// ------------------------------------------------------------ sankey
-
-export type FlowNode = { id: string; label: string };
-export type Flow = { from: string; to: string; value: number };
-
-/**
- * Why the flows cannot be drawn, or null. A Sankey diagram needs each flow to be above zero and to
- * join two different known nodes, and the flows must not run in a circle (the layout cannot place a loop).
- */
-export function sankeyProblem(nodes: readonly FlowNode[], flows: readonly Flow[]): string | null {
-  if (nodes.length < 2) return "There are fewer than two nodes.";
-  if (flows.length === 0) return "There are no flows.";
-  const ids = new Set(nodes.map((n) => n.id));
-  if (ids.size !== nodes.length) return "Two nodes have the same id.";
-  if (new Set(nodes.map((n) => n.label)).size !== nodes.length) return "Two nodes have the same label.";
-  for (const f of flows) {
-    if (!ids.has(f.from) || !ids.has(f.to)) return `A flow names a node that is not in the list (${f.from} to ${f.to}).`;
-    if (f.from === f.to) return `A flow goes from ${f.from} to itself.`;
-    if (!isFiniteNumber(f.value) || f.value <= 0) return `The flow from ${f.from} to ${f.to} is not above zero.`;
-  }
-  const seen = new Set(flows.map((f) => `${f.from}\u0000${f.to}`));
-  if (seen.size !== flows.length) return "Two flows join the same pair of nodes in the same direction.";
-  // A loop: depth-first search for a node that is reached again on its own path.
-  const next = new Map<string, string[]>();
-  for (const f of flows) next.set(f.from, [...(next.get(f.from) ?? []), f.to]);
-  const state = new Map<string, 1 | 2>();
-  const visit = (id: string): boolean => {
-    state.set(id, 1);
-    for (const to of next.get(id) ?? []) {
-      const s = state.get(to);
-      if (s === 1) return true;
-      if (s === undefined && visit(to)) return true;
-    }
-    state.set(id, 2);
-    return false;
-  };
-  for (const n of nodes) if (state.get(n.id) === undefined && visit(n.id)) return "The flows run in a circle.";
-  return null;
-}
-
-/** What goes into a node and what comes out, from the flows as given. */
-export function nodeTotals(nodes: readonly FlowNode[], flows: readonly Flow[]) {
-  const totals = new Map<string, { into: number; out: number; hasIn: boolean; hasOut: boolean }>();
-  for (const n of nodes) totals.set(n.id, { into: 0, out: 0, hasIn: false, hasOut: false });
-  for (const f of flows) {
-    const a = totals.get(f.from);
-    const b = totals.get(f.to);
-    if (a) {
-      a.out += f.value;
-      a.hasOut = true;
-    }
-    if (b) {
-      b.into += f.value;
-      b.hasIn = true;
-    }
-  }
-  return totals;
-}
-
-export function sankeyTable(nodes: readonly FlowNode[], flows: readonly Flow[], caption: string, valueHeader = "Count"): Table {
-  const label = new Map(nodes.map((n) => [n.id, n.label]));
-  return {
-    caption,
-    headers: ["From", "To", valueHeader],
-    rows: flows.map((f) => [label.get(f.from) ?? f.from, label.get(f.to) ?? f.to, number.format(f.value)]),
   };
 }
 

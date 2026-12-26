@@ -1,5 +1,5 @@
-import { createHmac, generateKeyPairSync } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generateKeyPairSync } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeJwt } from "jose";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
@@ -13,7 +13,6 @@ import {
   installationsForCode,
   listInstallationRepos,
   saveInstallations,
-  verifyWebhookSignature,
 } from "@/server/github/app";
 import { handleGithubEvent } from "@/server/github/webhook";
 import { createProject } from "@/server/projects";
@@ -90,6 +89,49 @@ describe("app authentication", () => {
   });
 });
 
+describe("slow and long answers", () => {
+  const token = () => Response.json({ token: "t", expires_at: new Date(Date.now() + 3600_000).toISOString() });
+
+  it("gives up on a GitHub call that never answers", async () => {
+    clearTokenCacheForTests();
+    // Stands in for the real timer, so the test does not wait ten seconds.
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), 5);
+      return controller.signal;
+    });
+    const hung = ((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      })) as unknown as typeof fetch;
+    try {
+      await expect(installationToken(43, hung)).rejects.toThrow("GitHub did not answer in time.");
+    } finally {
+      timeout.mockRestore();
+    }
+  }, 2000);
+
+  it("says when an installation has more repositories than were read", async () => {
+    clearTokenCacheForTests();
+    let pages = 0;
+    const fake = (async (url: string) => {
+      if (url.includes("access_tokens")) return token();
+      const page = ++pages;
+      return Response.json(
+        {
+          repositories: Array.from({ length: 100 }, (_, i) => ({
+            id: page * 1000 + i, full_name: `sam/r${page}-${i}`, private: false, default_branch: "main", pushed_at: null, clone_url: "",
+          })),
+        },
+        { headers: { link: '<https://api.github.com/installation/repositories?page=next>; rel="next"' } },
+      );
+    }) as unknown as typeof fetch;
+    const repos = await listInstallationRepos(8, fake);
+    expect(repos).toHaveLength(500);
+    expect(repos.truncated).toBe(true);
+  });
+});
+
 describe("linking installations", () => {
   it("keeps only this app's installations and links them to the user", async () => {
     const fake = (async (url: string) => {
@@ -113,22 +155,6 @@ describe("linking installations", () => {
     await saveInstallations(other, [{ id: 1, login: "sam-r", type: "User", githubUserId: 51, githubLogin: "kim", ownAccount: false }]);
     expect((await assertInstallationOwned(other, 1)).ownAccount).toBe(false);
     expect((await assertInstallationOwned(userId, 1)).ownAccount).toBe(true);
-  });
-});
-
-describe("webhook signatures", () => {
-  const body = JSON.stringify({ hello: "world" });
-  const sig = "sha256=" + createHmac("sha256", "hook-secret").update(body).digest("hex");
-
-  it("accepts a correct signature", () => {
-    expect(verifyWebhookSignature(body, sig, "hook-secret")).toBe(true);
-  });
-  it("rejects wrong, missing and tampered signatures", () => {
-    expect(verifyWebhookSignature(body, null, "hook-secret")).toBe(false);
-    expect(verifyWebhookSignature(body, "sha256=deadbeef", "hook-secret")).toBe(false);
-    expect(verifyWebhookSignature(body + " ", sig, "hook-secret")).toBe(false);
-    expect(verifyWebhookSignature(body, sig, "other-secret")).toBe(false);
-    expect(verifyWebhookSignature(body, sig.replace("sha256=", "sha1="), "hook-secret")).toBe(false);
   });
 });
 

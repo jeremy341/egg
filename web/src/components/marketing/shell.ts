@@ -127,20 +127,3 @@ export function cellsPath(cells: Iterable<string>): string {
   }
   return d;
 }
-
-/**
- * A small pixel drawing as cells in the middle of the shell. `rows` is the drawing, one string per row, with
- * a hash sign for a filled cell. It sits a little below the middle, where the egg is widest.
- */
-export function glyphCells(rows: readonly string[]): Set<string> {
-  const width = Math.max(...rows.map((r) => r.length));
-  const left = Math.round((COLS - width) / 2);
-  const top = Math.round(ROWS * 0.56 - rows.length / 2);
-  const cells = new Set<string>();
-  rows.forEach((row, y) => {
-    [...row].forEach((c, x) => {
-      if (c === "#") cells.add(`${left + x},${top + y}`);
-    });
-  });
-  return cells;
-}

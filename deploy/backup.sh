@@ -152,15 +152,18 @@ elif command -v docker >/dev/null 2>&1 \
   && { [ -n "${EGG_CONTAINER_DB:-}" ] || [ "$EGG_DB" = "$(env_value EGG_DATA_DIR)/egg.db" ]; } \
   && [ -n "$(cd "$ROOT" && docker compose ps -q app 2>/dev/null)" ]; then
   # The copy is written into the data folder (which the app container can write to),
-  # compressed from there, and removed again by the container.
+  # read back through the container, and removed again by it. The file belongs to uid
+  # 1000 and is private, so whoever runs this script may not be able to open it here.
   echo "Backing up with VACUUM INTO inside the app container"
   in_tmp=/data/.backup-$runid.tmp
-  raw=${EGG_DATA_MOUNT:-$(dirname "$EGG_DB")}/.backup-$runid.tmp
   (cd "$ROOT" && docker compose exec -T app node -e "$node_vacuum" "${EGG_CONTAINER_DB:-/data/egg.db}" "$in_tmp")
   # SQLite leaves this world-readable (0644) on the shared volume, which also
   # holds sealed keys. Tighten it before compressing it into our private temp.
   (cd "$ROOT" && docker compose exec -T app chmod 600 "$in_tmp")
-  gzip -c "$raw" > "$tmpgz"
+  if ! (cd "$ROOT" && docker compose exec -T app cat "$in_tmp") > "$tmp"; then
+    echo "Could not copy the backup out of the app container, so it was not kept." >&2
+    exit 1
+  fi
   (cd "$ROOT" && docker compose exec -T app rm -f "$in_tmp")
   in_tmp=
 elif command -v node >/dev/null 2>&1 && [ -d "$ROOT/web/node_modules/@libsql" ]; then

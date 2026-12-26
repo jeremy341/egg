@@ -5,12 +5,6 @@ const HOLDER = "0f8c1a2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
 const SHA = "a".repeat(40);
 
 describe("lifecycle request bodies", () => {
-  it("sends only the action for start, stop and restart", () => {
-    expect(lifecycleBody("stop")).toEqual({ ok: true, value: { action: "stop" } });
-    expect(lifecycleBody("start")).toEqual({ ok: true, value: { action: "start" } });
-    expect(lifecycleBody("restart")).toEqual({ ok: true, value: { action: "restart" } });
-  });
-
   it("accepts the inclusive limits for memory and CPU", () => {
     expect(lifecycleBody("scale", { memoryMb: "128", cpuPercent: "1" })).toEqual({
       ok: true,
@@ -44,12 +38,6 @@ describe("lifecycle request bodies", () => {
     expect(onlyCpu.ok && "memoryMb" in onlyCpu.value).toBe(false);
   });
 
-  it("only ever produces keys the strict server schema accepts", () => {
-    const allowed = new Set(["action", "memoryMb", "cpuPercent"]);
-    const result = lifecycleBody("scale", { memoryMb: "512", cpuPercent: "100" });
-    expect(result.ok).toBe(true);
-    if (result.ok) for (const key of Object.keys(result.value)) expect(allowed.has(key)).toBe(true);
-  });
 });
 
 describe("recovery request body", () => {

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { describeSchedule, isTimeZone, nextRun, parseSchedule, parseTimeZone, ScheduleError, TimeZoneError, toOnCalendar } from "@/lib/cron-schedule";
 import { audit } from "@/server/audit";
@@ -419,6 +419,12 @@ async function storeJobRunSnapshot(jobId: string, snapshot: ParsedRunSnapshot) {
     const exitCode = runExitCode(run);
     const exitStatus = run.exitStatus ?? run.currentExitStatus ?? null;
     const id = `${jobId}:${run.invocationId}`;
+    // updatedAt is when the outcome was first seen, which failure alerts go by, so reading the same
+    // journal again must not move it.
+    const kept = old?.state === "cancelled" || runState === "cancelled"
+      ? "cancelled"
+      : old?.state === "succeeded" || old?.state === "failed" ? old.state : runState;
+    const updatedAt = old && kept === old.state ? old.updatedAt : now;
 
     await tx.insert(schema.scheduledJobRuns).values({
       id,
@@ -455,7 +461,7 @@ async function storeJobRunSnapshot(jobId: string, snapshot: ParsedRunSnapshot) {
           when excluded.state in ('succeeded', 'failed') then excluded.exit_status
           else ${schema.scheduledJobRuns.exitStatus}
         end`,
-        updatedAt: now,
+        updatedAt,
       },
     });
     existingByRun.set(run.invocationId, {
@@ -469,7 +475,7 @@ async function storeJobRunSnapshot(jobId: string, snapshot: ParsedRunSnapshot) {
       exitStatus,
       cancelRequestedAt: cancelAt,
       createdAt: old?.createdAt ?? now,
-      updatedAt: now,
+      updatedAt,
     });
   }
 
@@ -511,19 +517,50 @@ async function storedJobRun(jobId: string, runId: string): Promise<JobRunRow | u
     .get();
 }
 
+async function readJobRunSnapshot(session: NestSession, slug: string, jobId: string, scope: string) {
+  const res = await session.script(
+    jobRunEvents({ slug, jobId, unitDir: unitDir(), scope, maxEvents: MAX_JOB_RUN_EVENTS }),
+    { timeoutMs: 30_000, maxOutputBytes: MAX_JOB_RUN_EVENT_OUTPUT_BYTES }
+  );
+  if (res.code !== 0) throw new HttpError(502, "Could not read the scheduled job's run history.", "upstream");
+  return parseJobRunSnapshot(res.stdout);
+}
+
 async function syncJobRunHistory(userId: string, projectId: string, jobId: string) {
   const project = await getProjectForUser(userId, projectId);
   await getJob(project.id, jobId);
-  const snapshot = await onContainer(userId, project.id, async ({ project: p, session, scope }) => {
-    const res = await session.script(
-      jobRunEvents({ slug: p.slug, jobId, unitDir: unitDir(), scope, maxEvents: MAX_JOB_RUN_EVENTS }),
-      { timeoutMs: 30_000, maxOutputBytes: MAX_JOB_RUN_EVENT_OUTPUT_BYTES }
-    );
-    if (res.code !== 0) throw new HttpError(502, "Could not read the scheduled job's run history.", "upstream");
-    return parseJobRunSnapshot(res.stdout);
-  });
+  const snapshot = await onContainer(userId, project.id, ({ project: p, session, scope }) =>
+    readJobRunSnapshot(session, p.slug, jobId, scope)
+  );
   await storeJobRunSnapshot(jobId, snapshot);
   return snapshot;
+}
+
+/**
+ * Store the run history of every job on one server, over a session that is already open. A timer starts a job
+ * with nobody watching, so without this its failure is never recorded and never alerts.
+ */
+export async function syncServerJobRuns(session: NestSession, serverId: string, onError?: (err: unknown) => void) {
+  const db = await getDb();
+  const jobs = await db
+    .select({ id: schema.scheduledJobs.id, slug: schema.projects.slug })
+    .from(schema.scheduledJobs)
+    .innerJoin(schema.projects, eq(schema.scheduledJobs.projectId, schema.projects.id))
+    .where(and(
+      eq(schema.projects.serverId, serverId),
+      // A paused job can still have a run that was started by hand and has not finished yet.
+      or(
+        eq(schema.scheduledJobs.enabled, true),
+        sql`exists (select 1 from scheduled_job_runs r where r.job_id = ${schema.scheduledJobs.id} and r.state in ('running', 'cancelling'))`
+      )
+    ));
+  for (const job of jobs) {
+    try {
+      await storeJobRunSnapshot(job.id, await readJobRunSnapshot(session, job.slug, job.id, serverDiscriminator(serverId)));
+    } catch (err) {
+      onError?.(err);
+    }
+  }
 }
 
 /** Recent real systemd activations, synchronized from the job's bounded journal marker window. */

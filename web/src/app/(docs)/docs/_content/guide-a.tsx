@@ -2593,6 +2593,10 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
           Deploy.
         </li>
         <li>
+          GitHub does not redeliver a failed delivery by itself. A push that arrives during maintenance, or that Egg
+          fails on or refuses, is recorded as a failed deployment, so it can be redeployed.
+        </li>
+        <li>
           If you rename the repository on GitHub, Egg follows the rename: the stored name and the clone address
           change to the new name. That needs the app to receive the Repository event.
         </li>
@@ -3544,7 +3548,7 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       </P>
       <H3 id="notifications-replay" />
       <P>
-        The API can replay recent failed deployment and alert deliveries to an enabled destination with{" "}
+        The API can replay failed deployment and alert deliveries, oldest first, to an enabled destination with{" "}
         <C>POST /api/v1/notification-destinations/&#123;destinationId&#125;/replay</C>. Each message title starts
         with <C>Replay:</C>. The response reports <C>replayed</C>, <C>skipped</C> and <C>failures</C>; a token needs{" "}
         <C>notifications:write</C>. The endpoint sends up to 25 messages per call.

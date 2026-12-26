@@ -8,6 +8,7 @@ import { api } from "@/components/api";
 import { LocalDateTime } from "@/components/local-time";
 import { PageHeader } from "@/components/page-header";
 import { Label } from "@/components/settings-ui";
+import { useServerValue } from "@/components/kept-page-state";
 import { StatusIndicator } from "@/components/status-dot";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -89,16 +90,21 @@ export function AdminDashboard({
   status?: React.ReactNode;
 }) {
   const router = useRouter();
-  const [overview, setOverview] = useState(initial);
-  const [enabled, setEnabled] = useState(initial.maintenance.enabled);
-  const [message, setMessage] = useState(initial.maintenance.message);
+  const [overview, setOverview] = useServerValue(initial);
+  // Only what the person has typed is held here. Everything else shows what is saved now, because this
+  // page is kept while hidden and the window can be changed from elsewhere in the meantime.
+  const [edits, setEdits] = useState<{ enabled?: boolean; message?: string; startsAt?: string; endsAt?: string }>({});
+  const enabled = edits.enabled ?? overview.maintenance.enabled;
+  const message = edits.message ?? overview.maintenance.message;
+  const setEnabled = (enabled: boolean) => setEdits((e) => ({ ...e, enabled }));
+  const setMessage = (message: string) => setEdits((e) => ({ ...e, message }));
   // The fields hold times in the browser's zone, which the server does not know: they are filled once
   // the page is in the browser. Null means the field still shows the saved time.
   const inBrowser = useSyncExternalStore(subscribeNone, () => true, () => false);
-  const [startsEdit, setStartsAt] = useState<string | null>(null);
-  const [endsEdit, setEndsAt] = useState<string | null>(null);
-  const startsAt = startsEdit ?? (inBrowser ? localDate(initial.maintenance.startsAt) : "");
-  const endsAt = endsEdit ?? (inBrowser ? localDate(initial.maintenance.endsAt) : "");
+  const startsAt = edits.startsAt ?? (inBrowser ? localDate(overview.maintenance.startsAt) : "");
+  const endsAt = edits.endsAt ?? (inBrowser ? localDate(overview.maintenance.endsAt) : "");
+  const setStartsAt = (startsAt: string) => setEdits((e) => ({ ...e, startsAt }));
+  const setEndsAt = (endsAt: string) => setEdits((e) => ({ ...e, endsAt }));
   /** Which request is running, so only the button that started it shows the loader. */
   const [pending, setPending] = useState<"refresh" | "save" | null>(null);
   const busy = pending !== null;
@@ -123,20 +129,26 @@ export function AdminDashboard({
     setPending("save");
     setError(null);
     setSaved(false);
+    const sent = edits;
+    const iso = (typed: string | undefined, current: string | null) =>
+      typed === undefined ? current : typed ? new Date(typed).toISOString() : null;
     try {
+      // The API takes the whole window, so whatever was not typed here is read again just before saving.
+      const current = (await api<Overview>("/api/admin/overview")).maintenance;
       const { maintenance } = await api<{ maintenance: MaintenanceState }>("/api/admin/maintenance", {
         method: "PUT",
         body: {
-          enabled: stop ? false : enabled,
-          message,
-          startsAt: stop || !startsAt ? null : new Date(startsAt).toISOString(),
-          endsAt: stop || !endsAt ? null : new Date(endsAt).toISOString(),
+          enabled: stop ? false : (sent.enabled ?? current.enabled),
+          message: sent.message ?? current.message,
+          startsAt: stop ? null : iso(sent.startsAt, current.startsAt),
+          endsAt: stop ? null : iso(sent.endsAt, current.endsAt),
         },
       });
-      setEnabled(maintenance.enabled);
-      setStartsAt(localDate(maintenance.startsAt));
-      setEndsAt(localDate(maintenance.endsAt));
-      setOverview({ ...overview, maintenance });
+      // Anything typed while the request ran is still unsaved.
+      setEdits((now) =>
+        Object.fromEntries(Object.entries(now).filter(([key, value]) => sent[key as keyof typeof sent] !== value)),
+      );
+      setOverview((o) => ({ ...o, maintenance }));
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save maintenance.");
@@ -268,9 +280,9 @@ export function AdminDashboard({
             </p>
             <Alert tone="warning">
               GitHub App events are refused during this window, including pushes, preview cleanup, repository renames,
-              and installation updates. GitHub does not automatically retry failed deliveries. After maintenance,
-              redeliver failed events from GitHub; a missed push can also be deployed manually. This applies to
-              administrator-owned repositories too.
+              and installation updates. GitHub does not automatically retry failed deliveries. A refused push shows as a
+              failed deployment on its project, to redeploy after maintenance; redeliver other events from GitHub. This
+              applies to administrator-owned repositories too.
             </Alert>
             {error ? (
               <Alert tone="error" role="alert">

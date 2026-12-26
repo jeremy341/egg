@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
@@ -9,6 +11,8 @@ import {
   recoverStaleJobs,
   runClaimedJob,
   startWorker,
+  drainWorker,
+  stopWorkerOnSignals,
   type Job,
 } from "@/server/jobs";
 import { clearNotifications, setNotifications } from "@/server/notify";
@@ -304,5 +308,38 @@ describe("worker shutdown support", () => {
       await worker.stop();
     }
     expect(worker.unfinishedJobIds()).toEqual([]);
+  });
+});
+
+describe("shutting the worker down", () => {
+  /** A worker whose one job only ends some time after it is aborted, as a real pipeline cleaning up does. */
+  function slowCleanup() {
+    let cleanedUp = false;
+    let abort!: () => void;
+    const job = new Promise<void>((resolve) => { abort = () => void setTimeout(() => { cleanedUp = true; resolve(); }, 50); });
+    return { worker: { stop: () => job, abort: () => abort(), unfinishedJobIds: () => ["j1"] }, cleanedUp: () => cleanedUp };
+  }
+
+  it("waits for an aborted job to clean up before it returns", async () => {
+    const t = slowCleanup();
+    await drainWorker(t.worker, { graceMs: 1, cleanupMs: 5_000 });
+    expect(t.cleanedUp()).toBe(true);
+  });
+
+  it("lets the embedded worker finish before the handler that exits the web app runs", async () => {
+    const proc = new EventEmitter();
+    const t = slowCleanup();
+    const t0 = { ...t.worker, stop: async () => { t.worker.abort(); await t.worker.stop(); } };
+    let exitedAfterCleanup: boolean | undefined;
+    proc.on("SIGTERM", () => { exitedAfterCleanup = t.cleanedUp(); });
+    stopWorkerOnSignals(t0, proc as unknown as NodeJS.Process);
+    proc.emit("SIGTERM");
+    await vi.waitFor(() => expect(exitedAfterCleanup).toBe(true));
+  });
+
+  it("is given longer than Docker's ten seconds in compose.yaml", () => {
+    const compose = readFileSync(new URL("../../../compose.yaml", import.meta.url), "utf8");
+    const worker = compose.slice(compose.indexOf("\n  worker:"), compose.indexOf("\n  caddy:"));
+    expect(Number(/stop_grace_period: (\d+)s/.exec(worker)?.[1])).toBeGreaterThanOrEqual(60);
   });
 });

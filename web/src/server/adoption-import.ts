@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { and, count, eq, gt, inArray, lte } from "drizzle-orm";
 import { z } from "zod";
+import { isInstanceAdmin } from "@/server/admin-identity";
 import { audit } from "@/server/audit";
 import { repoNameOf } from "@/server/adoption";
 import { open, seal, newId } from "@/server/crypto";
@@ -228,6 +229,9 @@ if [ -L "$dst" ]; then rm -f -- "$dst"; elif [ -e "$dst" ]; then rm -rf -- "$dst
 `;
 }
 
+/** Imports this process is working on. A restart empties it, which is what makes an `executing` plan resolvable. */
+const running = ((globalThis as { eggRunningImports?: Set<string> }).eggRunningImports ??= new Set<string>());
+
 /** Confirming a plan is a one-shot remote mutation, guarded until success or confirmed rollback. */
 export async function confirmImport(userId: string, projectId: string, planId: string, raw: unknown, token: string | undefined,
   connect: (server: ServerRow) => Promise<NestSession> = server => connectToServer(server, { adoptionExecutor: true })): Promise<void> {
@@ -249,6 +253,9 @@ export async function confirmImport(userId: string, projectId: string, planId: s
   const prodUnit = unitName(project.slug, undefined, serverDiscriminator(server.id));
   const unitDir = config().UNIT_DIR;
   await audit(userId, "adoption.confirm_attempt", projectId, { planId });
+  // A second request for a plan that is already running must not clear the first one's mark.
+  const mine = !running.has(planId);
+  running.add(planId);
   try {
     await db.transaction(async tx => {
       const row = await tx.select().from(schema.adoptionPlans).where(and(eq(schema.adoptionPlans.id, planId), eq(schema.adoptionPlans.userId, userId), eq(schema.adoptionPlans.projectId, projectId), eq(schema.adoptionPlans.state, "planned"), gt(schema.adoptionPlans.expiresAt, now))).get();
@@ -380,5 +387,77 @@ ${boundedImportCopy(src, dst, base, IMPORT_MAX_COPY_MB * 1024 * 1024, MIN_FREE_D
     }
     await audit(userId, "adoption.failed", projectId, { planId, guardRetained: !resolved });
     throw error;
-  } finally { session?.close(); }
+  } finally {
+    if (mine) running.delete(planId);
+    session?.close();
+  }
+}
+
+/**
+ * Give up an import that was interrupted (Egg restarted, or its rollback could not be confirmed):
+ * remove the service Egg made, start the original one, and only when that is verified release the guards.
+ * Every step can be repeated, so a failed attempt is simply run again.
+ */
+export async function resolveImport(admin: string, planId: string, raw: unknown,
+  connect: (server: ServerRow) => Promise<NestSession> = server => connectToServer(server, { adoptionExecutor: true })): Promise<void> {
+  if (!(await isInstanceAdmin(admin))) throw new HttpError(403, "Only an instance administrator can resolve imports.", "forbidden");
+  z.object({ confirm: z.literal(true) }).strict().parse(raw);
+  if (running.has(planId)) throw fail("This import is still running. Wait for it to finish.");
+  running.add(planId);
+  let session: NestSession | undefined;
+  try {
+    const db = await getDb();
+    const row = await db.select().from(schema.adoptionPlans).where(and(eq(schema.adoptionPlans.id, planId), eq(schema.adoptionPlans.state, "executing"))).get();
+    if (!row?.confirmedAt) throw fail("That import is not waiting to be resolved.");
+    const plan = JSON.parse(open(row.payloadEnc, `adoption:${planId}`)) as Plan;
+    const project = await db.select().from(schema.projects).where(eq(schema.projects.id, row.projectId)).get();
+    const server = project && await db.select().from(schema.servers).where(eq(schema.servers.id, project.serverId)).get();
+    // The cutover wrote its deployment, guard and plan state with one timestamp.
+    const dep = await db.select().from(schema.deployments).where(and(eq(schema.deployments.projectId, row.projectId), eq(schema.deployments.env, "production"), eq(schema.deployments.createdAt, row.confirmedAt))).get();
+    if (!project || !server || !dep || !RELEASE_ID.test(dep.releaseId)) throw fail("The records of this import are incomplete; it cannot be resolved automatically.");
+    await audit(admin, "admin.recovery.import_attempt", project.id, { planId });
+    session = await connect(server);
+    const scope = serverDiscriminator(server.id);
+    const prodUnit = unitName(project.slug, undefined, scope);
+    const unitPath = `${config().UNIT_DIR}/${prodUnit}`;
+    const { home } = plan.probe;
+    const base = projectDir(home, project.slug);
+    const link = currentLink(home, project.slug);
+    const dst = releaseDir(home, project.slug, dep.releaseId);
+    const runtimeEnv = envFileOf(home, project.slug, dep.releaseId);
+    const removeLink = (path: string, target: string) =>
+      `if [ -L ${shellQuote(path)} ]; then [ "$(readlink ${shellQuote(path)})" = ${shellQuote(target)} ] || exit 63; rm -f -- ${shellQuote(path)}; elif [ -e ${shellQuote(path)} ]; then exit 63; fi\n`;
+    const restore = `set -euo pipefail
+[ "$(systemctl cat ${shellQuote(plan.unit)} | sha256sum | cut -d ' ' -f1)" = ${shellQuote(plan.probe.unitHash)} ] || exit 61
+f=${shellQuote(unitPath)}
+if [ -e "$f" ] || [ -L "$f" ]; then
+  [ -f "$f" ] && [ ! -L "$f" ] && grep -qxF ${shellQuote(`WorkingDirectory=${link}`)} "$f" || exit 62
+  systemctl stop ${shellQuote(prodUnit)} || true
+  s=$(systemctl show ${shellQuote(prodUnit)} -p ActiveState --value)
+  [ "$s" = inactive ] || [ "$s" = failed ]
+  systemctl disable ${shellQuote(prodUnit)} >/dev/null 2>&1 || true
+  rm -f -- "$f"
+fi
+${removeLink(link, dst)}systemctl daemon-reload
+${removeLink(currentEnvLink(home, project.slug), runtimeEnv)}[ ! -L ${shellQuote(`${base}/env`)} ] || exit 63
+rm -f -- ${shellQuote(runtimeEnv)}
+${removePartialCopyScript(base, dst)}${plan.probe.enabled === "enabled" ? `systemctl enable ${shellQuote(plan.unit)}\n` : ""}systemctl start ${shellQuote(plan.unit)}
+`;
+    const back = await session.script(restore, { timeoutMs: 120_000 });
+    if (back.code === 61) throw fail(`${plan.unit} has changed or is gone since the import was planned, so Egg changed nothing. Restore its service file, then try again.`);
+    if (back.code !== 0) throw fail(`Egg could not remove its own service and start ${plan.unit}. The import stays guarded; check the server and try again.`);
+    const health = await session.script(healthCheck({ unit: plan.unit, port: project.port, path: project.healthPath, timeoutSeconds: 45 }), { timeoutMs: 60_000 });
+    const serving = health.code === 0 ? await session.script(servicePortScript(plan.unit, project.port), { timeoutMs: 15_000 }) : null;
+    if (serving?.code !== 0) throw fail(`${plan.unit} was started but does not answer on port ${project.port}. The import stays guarded; fix the service and try again.`);
+    await db.transaction(async tx => {
+      await tx.update(schema.adoptionPlans).set({ state: "failed", error: "The import was interrupted; an administrator restored the original service." }).where(and(eq(schema.adoptionPlans.id, planId), eq(schema.adoptionPlans.state, "executing")));
+      await tx.update(schema.deployments).set({ state: "error", error: "Import did not complete.", finishedAt: new Date() }).where(eq(schema.deployments.id, dep.id));
+      await tx.update(schema.jobs).set({ state: "failed", error: "Import did not complete." }).where(eq(schema.jobs.deploymentId, dep.id));
+      await tx.delete(schema.cleanupOperations).where(and(eq(schema.cleanupOperations.userId, row.userId), eq(schema.cleanupOperations.serverId, server.id), eq(schema.cleanupOperations.openedAt, row.confirmedAt!)));
+    });
+    await audit(admin, "admin.recovery.import_complete", project.id, { planId });
+  } finally {
+    running.delete(planId);
+    session?.close();
+  }
 }

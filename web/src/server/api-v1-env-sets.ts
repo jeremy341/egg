@@ -49,7 +49,7 @@ export async function apiListEnvSets(p: Principal) {
 
 export async function apiCreateEnvSet(p: Principal, input: { name: string; default?: boolean }) {
   requireScope(p, "env:write");
-  const created = await tagAudit(p, "envset.create", () => createEnvSet(p.userId, input));
+  const created = await tagAudit(p, "env.sets.create", () => createEnvSet(p.userId, input));
   return { envSet: created };
 }
 
@@ -58,13 +58,13 @@ export async function apiUpdateEnvSet(p: Principal, setId: string, changes: { na
   const sent = Object.entries(changes).filter(([, v]) => v !== undefined);
   if (sent.length === 0) throw new HttpError(400, "Send at least one setting to change.", "validation");
   return {
-    envSet: await tagAudit(p, "envset.update", () => updateEnvSet(p.userId, setId, Object.fromEntries(sent))),
+    envSet: await tagAudit(p, "env.sets.update", () => updateEnvSet(p.userId, setId, Object.fromEntries(sent))),
   };
 }
 
 export async function apiDeleteEnvSet(p: Principal, setId: string, confirmName: string) {
   requireScope(p, "env:write");
-  await tagAudit(p, "envset.delete", () => deleteEnvSet(p.userId, setId, confirmName));
+  await tagAudit(p, "env.sets.delete", () => deleteEnvSet(p.userId, setId, confirmName));
   return { deleted: true, setId };
 }
 
@@ -75,14 +75,14 @@ export async function apiListEnvSetVars(p: Principal, setId: string) {
 
 export async function apiSetEnvSetVar(p: Principal, setId: string, key: string, value: string, target: "all" | "production" | "preview") {
   requireScope(p, "env:write");
-  await tagAudit(p, "envset.set", () => setEnvSetVar(p.userId, setId, { key, value, target }));
+  await tagAudit(p, "env.sets.variables.set", () => setEnvSetVar(p.userId, setId, { key, value, target }));
   // Only the name and target go back. The value is write-only.
   return { env: { key, target } };
 }
 
 export async function apiDeleteEnvSetVar(p: Principal, setId: string, key: string, target?: "all" | "production" | "preview") {
   requireScope(p, "env:write");
-  const deleted = await tagAudit(p, "envset.unset", () => deleteEnvSetVar(p.userId, setId, key, target));
+  const deleted = await tagAudit(p, "env.sets.variables.delete", () => deleteEnvSetVar(p.userId, setId, key, target));
   return { deleted };
 }
 

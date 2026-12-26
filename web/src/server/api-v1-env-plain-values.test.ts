@@ -81,7 +81,7 @@ describe("get_env_vars", () => {
   });
 
   it("returns a value only after that key and target is explicitly marked non-secret", async () => {
-    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false });
+    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false, value: SECRET_ALPHA });
     const result = await call(owner.id, ["env:read"], "get_env_vars");
     expect(result).toEqual({
       env: [
@@ -127,7 +127,7 @@ describe("get_env_vars", () => {
     let result = await call(owner.id, ["env:read"], "get_env_vars") as { env: { key: string; secret: boolean; value?: string }[] };
     expect(result.env.find((entry) => entry.key === "NEW_KEY")).toEqual({ key: "NEW_KEY", secret: true, target: "preview" });
 
-    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false });
+    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false, value: SECRET_ALPHA });
     await call(owner.id, ["env:write"], "add_env_vars", {
       envVars: [{ key: "ALPHA", value: VALUE_NEW, target: "all" }],
     });
@@ -136,7 +136,7 @@ describe("get_env_vars", () => {
   });
 
   it("keeps the flag when replacing the whole set and defaults newly added rows to secret", async () => {
-    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false });
+    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false, value: SECRET_ALPHA });
     await call(owner.id, ["env:write"], "set_env_vars", {
       confirmName: projectName,
       envVars: [
@@ -152,6 +152,20 @@ describe("get_env_vars", () => {
       ],
     });
     expect(JSON.stringify(result)).not.toContain(SECRET_ZED);
+  });
+
+  it("makes a secret readable only together with a new value, never the stored one", async () => {
+    await expect(call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false }))
+      .rejects.toMatchObject({ status: 400 });
+    let result = await call(owner.id, ["env:read"], "get_env_vars");
+    expect(JSON.stringify(result)).not.toContain(SECRET_ALPHA);
+
+    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false, value: VALUE_NEW });
+    result = await call(owner.id, ["env:read"], "get_env_vars");
+    expect(JSON.stringify(result)).toContain(VALUE_NEW);
+    expect(JSON.stringify(result)).not.toContain(SECRET_ALPHA);
+    // Already readable: repeating the flag needs no value.
+    await call(owner.id, ["env:write"], "set_env_var_secret", { key: "ALPHA", target: "all", secret: false });
   });
 
   it("does not let a caller change the flag on another owner's project", async () => {

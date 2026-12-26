@@ -93,6 +93,7 @@ describe("list_github_repos MCP endpoint", () => {
           pushedAt: "2026-11-23T10:00:00.000Z",
         },
       ],
+      truncated: false,
     });
     expect(JSON.stringify(result)).not.toContain("ghs_hidden");
     expect(listInstallationRepos).toHaveBeenNthCalledWith(1, 1701);
@@ -163,12 +164,29 @@ describe("GITHUB_ENDPOINTS", () => {
         { name: "main", sha: "aaa", protected: true },
         { name: "dev", sha: "bbb", protected: false },
       ],
+      truncated: false,
     });
     expect(fetchMock.mock.calls[0][0]).toBe("https://api.github.com/repos/acme/site/branches?per_page=10");
     expect(JSON.stringify(result)).not.toContain("ghs_hidden");
 
     await expect(callGithub("get_repo_branches", { installation: 2701, repo: "acme/site" })).rejects.toMatchObject({ status: 404 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when branches or repositories were left out", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json(
+      [{ name: "main", commit: { sha: "aaa" }, protected: true }],
+      { headers: { link: '<https://api.github.com/next>; rel="next"' } },
+    )));
+    expect(await callGithub("get_repo_branches", { installation: 1701, repo: "acme/site", limit: 1 })).toMatchObject({ truncated: true });
+    expect(await callGithub("list_github_branches", { installationId: 1701, repo: "acme/site" })).toMatchObject({ truncated: true });
+
+    vi.mocked(listInstallationRepos).mockResolvedValue(Object.assign([], { truncated: true }));
+    expect(await callGithub("list_github_repos", { installation: 1702 })).toEqual({ repos: [], truncated: true });
+  });
+
+  it("leaves no unfilled placeholder in any endpoint description", () => {
+    expect(ENDPOINTS.filter((item) => item.description.includes("${")).map((item) => item.id)).toEqual([]);
   });
 
   it("reads a text file, dropping download URLs and refusing path traversal", async () => {
@@ -244,5 +262,52 @@ describe("GITHUB_ENDPOINTS", () => {
     });
     expect(JSON.stringify(status)).not.toContain("ghs_hidden");
     expect(await callGithub("list_github_deploy_targets", {})).toEqual({ targets: [] });
+  });
+});
+
+describe("a token limited to selected projects", () => {
+  const limited = (): Principal => ({ userId: me.id, tokenId: "token", scopes: ["projects:read"], projectIds: ["limited-project"] });
+  const call = (id: string, input: Record<string, unknown>) =>
+    callEndpoint(limited(), GITHUB_ENDPOINTS.find((e) => e.id === id)!, input);
+
+  beforeAll(async () => {
+    const now = new Date();
+    await ctx.db.insert(schema.servers).values({
+      id: "limited-server", userId: me.id, nestUsername: "limited", host: "hackclub.app", privateKeyEnc: "x", publicKey: "x", keyFingerprint: "x", createdAt: now,
+    });
+    await ctx.db.insert(schema.projects).values({
+      id: "limited-project", userId: me.id, serverId: "limited-server", slug: "linked", name: "Linked",
+      repoUrl: "https://github.com/Acme/linked.git", runtime: "node", port: 3000, createdAt: now, updatedAt: now,
+    });
+  });
+  beforeEach(() => {
+    vi.mocked(installationToken).mockReset();
+    vi.mocked(installationToken).mockResolvedValue("ghs_hidden");
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["get_repo_contents", { path: ".env" }],
+    ["get_repo_branches", {}],
+    ["get_repo_dockerfiles", {}],
+    ["detect_repo_config", {}],
+  ])("cannot use %s on a repository its projects do not use", async (id, extra) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(call(id, { installation: 1701, repo: "acme/private", ...extra })).rejects.toMatchObject({ status: 404 });
+    await expect(call("list_github_branches", { installationId: 1701, repo: "acme/private" })).rejects.toMatchObject({ status: 404 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(installationToken).not.toHaveBeenCalled();
+  });
+
+  it("can still read its projects' repository and only lists that one", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => [] }));
+    await expect(call("get_repo_branches", { installation: 1701, repo: "acme/linked" })).resolves.toMatchObject({ repo: "acme/linked" });
+    const repo = (fullName: string, id: number) => ({ id, fullName, private: true, defaultBranch: "main", pushedAt: null, cloneUrl: "x" });
+    vi.mocked(listInstallationRepos).mockResolvedValue([repo("acme/linked", 1), repo("acme/private", 2)]);
+    for (const [id, input] of [["list_github_repos", { installation: 1701 }], ["list_github_installation_repos", { installationId: 1701 }]] as const) {
+      const result = (await call(id, input)) as { repos: { fullName: string }[] };
+      expect(result.repos.map((r) => r.fullName)).toEqual(["acme/linked"]);
+    }
   });
 });

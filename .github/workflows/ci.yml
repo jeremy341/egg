@@ -66,6 +66,14 @@ jobs:
       - name: Test
         run: pnpm test
 
+      # Catches errors that only a production build reports, such as a route that cannot be
+      # prerendered. Prerendering reads the settings, so the build gets a throwaway secret.
+      - name: Build
+        run: pnpm run build
+        env:
+          APP_SECRET: ci-build-placeholder-not-a-real-secret
+          NEXT_TELEMETRY_DISABLED: "1"
+
       # A high-severity advisory fails the job on Linux. macOS runs the same check
       # but only reports it, so one advisory does not show up as two red jobs.
       - name: Audit production dependencies

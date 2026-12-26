@@ -35,15 +35,15 @@ while read -r unit rest; do
   case "$state" in inactive|failed) ;; *) exit 1;; esac
 done <<< "$listing"
 `;
-/** Stop half-activated services before marking recovery failed; preserve the prior release before activation and never tear down preview-shared Compose services. */
+/** Stop half-activated services before marking recovery failed; leave everything alone before the switch and never tear down preview-shared Compose services. */
 function recoveryStopScript(a: {
   slug: string; unit: string; container: string; composeProject: string;
-  activationBegun: boolean; production: boolean;
+  switchBegun: boolean; production: boolean;
 }) {
   if (!isValidSlug(a.slug)) throw new HttpError(400, "The project name is not valid.", "validation");
   return (
     STOP_SCOPES +
-    (a.activationBegun
+    (a.switchBegun
       ? `systemctl stop ${shellQuote(a.unit)} >/dev/null 2>&1 || true\n` +
         `docker rm -f -- ${shellQuote(a.container)} ${shellQuote(`${a.container}-back`)} >/dev/null 2>&1 || true\n` +
         // Stopped, not removed: after an interrupted switch this can be the only copy of the prior release.
@@ -75,12 +75,12 @@ export async function inspectRecovery(userId: string) {
   const adoptions = await db.select({ id: schema.adoptionPlans.id, projectId: schema.adoptionPlans.projectId,
     confirmedAt: schema.adoptionPlans.confirmedAt }).from(schema.adoptionPlans).where(eq(schema.adoptionPlans.state, "executing"));
   return { locks: rows.filter(row => row.holder && (!row.lockAt || Date.now() - row.lockAt.getTime() >= LOCK_STALE_AFTER_MS)), jobs,
-    adoptions: adoptions.map(p => ({ ...p, resolution: "Guard retained: verify the original and Egg services, their ports and all workers manually. App-import guards are never cleared by build-lock recovery." })) };
+    adoptions: adoptions.map(p => ({ ...p, resolution: "Resolving removes the service Egg made and starts the original one again. Do this only when the import is no longer running." })) };
 }
 
 /** Recovery requires the operator to confirm the original worker is stopped; heartbeat age alone is not proof. */
 export async function recoverBuild(admin: string, serverId: string, raw: unknown,
-  connect: (server: ServerRow) => Promise<NestSession> = connectToServer): Promise<void> {
+  connect: (server: ServerRow) => Promise<NestSession> = connectToServer): Promise<{ message: string }> {
   await adminOnly(admin);
   const input = inputSchema.parse(raw);
   const holder = input.holder.replace(/^recovery:/i, "").toLowerCase();
@@ -105,6 +105,10 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
           // A running job may still carry this deployment's recovery fence.
           or(eq(schema.jobs.lockedBy, input.workerId), like(schema.jobs.lockedBy, "recovery:%")))).get();
       const now = Date.now();
+      // An app import is settled by resolving it, which puts the original service back.
+      if (input.workerId.startsWith("adoption:") || row?.job.lockedBy?.startsWith("adoption:")) {
+        throw new HttpError(409, "This is an interrupted app import. Resolve the import instead.", "conflict");
+      }
       if (!row || !row.job.lockedAt || now - row.job.lockedAt.getTime() < JOB_STALE_MS) {
         throw new HttpError(409, "The guard or worker changed, or is not stale. Inspect it again.", "conflict");
       }
@@ -151,13 +155,20 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
     const scope = serverDiscriminator(snapshot.row.server.id);
     const unit = unitName(snapshot.row.project.slug, preview ? { releaseId: snapshot.row.deployment.releaseId } : undefined, scope);
     const container = remote.dockerContainerName(snapshot.row.project.slug, preview ? { releaseId: snapshot.row.deployment.releaseId } : undefined, scope);
+    // Only a worker that reached the switch can have left the app half changed.
+    const torn = snapshot.row.deployment.switchStartedAt !== null && !settled;
+    const message = !torn
+      ? "The operator recovered an interrupted deployment. What was running before it was not touched."
+      : preview
+        ? "The operator recovered a preview that stopped while it was starting, so it is not running. Deploy it again."
+        : "The operator recovered a deployment that stopped during the switch, so the app is down. Re-apply the current release, or deploy again, to bring it back.";
     session = await connect(snapshot.row.server);
     const scriptResult = await session.script(recoveryStopScript({
       slug: snapshot.row.project.slug,
       unit,
       container,
       composeProject: remote.dockerComposeProjectName(snapshot.row.project.slug, scope),
-      activationBegun: snapshot.row.deployment.activationStartedAt !== null && !settled,
+      switchBegun: torn,
       production: !preview,
     }), { timeoutMs: 60_000 });
     if (scriptResult.code !== 0 || lost) throw new Error("Could not confirm remote builds stopped; the recovery guard remains.");
@@ -172,11 +183,12 @@ export async function recoverBuild(admin: string, serverId: string, raw: unknown
       // One already marked live passed its health check, so it is ready rather than failed.
       await tx.update(schema.deployments).set(isCurrent
         ? { state: "ready", finishedAt: new Date() }
-        : { state: "error", error: "The operator recovered an interrupted deployment.", finishedAt: new Date() })
+        : { state: "error", error: message, finishedAt: new Date() })
         .where(and(eq(schema.deployments.id, holder), eq(schema.deployments.state, snapshot.row.deployment.state),
           inArray(schema.deployments.state, ["queued", "building", "deploying"])));
     }));
     await audit(admin, "admin.recovery.complete", serverId, { holder, workerId: input.workerId });
+    return { message };
   } catch (err) {
     await audit(admin, "admin.recovery.failed", serverId, { holder, workerId: input.workerId });
     throw err;

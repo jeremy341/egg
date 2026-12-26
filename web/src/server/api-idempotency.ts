@@ -14,8 +14,9 @@ import { HttpError } from "@/server/http";
  * A second request that arrives while the first is still running is 409, so two
  * copies of one retry cannot both act.
  *
- * Server errors and 429s are not kept. Neither is a result, so the key is
- * released and a retry runs the request again. A sensitive answer (one that shows a
+ * Server errors, 429s and 409s are not kept. None is a result: a 409 refuses the
+ * write because of how things stand right now (a deployment running, cleanup in
+ * progress), so the key is released and a retry runs the request again. A sensitive answer (one that shows a
  * secret) is never kept: its key stays claimed, and a repeat is refused with 409.
  *
  * Storage is the `idempotency_keys` table, so a key survives a restart and every
@@ -55,6 +56,9 @@ export function idempotencyKeyFrom(req: Request): string | null {
 export function fingerprintOf(method: string, pathAndQuery: string, body: string): string {
   return sha256Hex(`${method.toUpperCase()}\n${pathAndQuery}\n${body}`);
 }
+
+/** An answer about this moment rather than about the request, so it is not kept under the key. */
+export const isPassing = (status: number) => status >= 500 || status === 429 || status === 409;
 
 /** Drop expired rows, at most once a minute per process. */
 async function sweepExpired(db: Db, now: number): Promise<void> {
@@ -159,7 +163,7 @@ async function runClaimed(
   let body: string;
   try {
     res = await opts.run();
-    if (res.status >= 500 || res.status === 429) {
+    if (isPassing(res.status)) {
       await release();
       return res;
     }

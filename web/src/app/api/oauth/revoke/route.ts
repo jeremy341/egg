@@ -3,9 +3,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { readCappedText } from "@/server/api-v1-http";
 import { measureBackendRequest } from "@/server/backend-metrics";
 import { isPublicOAuthClient, OAuthTokenError, revokePublicToken } from "@/server/auth/oauth-server";
-import { safeEqual } from "@/server/crypto";
 import { HttpError } from "@/server/http";
-import { clientIdForToken, getClient, hashToken, revokeToken } from "@/server/oauth";
+import { assertClientSecret, clientIdForToken, getClient, revokeToken } from "@/server/oauth";
+import { basicCredentials } from "@/server/oauth-client-auth";
 import { clientIp, rateLimiter } from "@/server/rate-limit";
 
 /** Unknown or expired tokens are successful no-ops to prevent token probing. */
@@ -91,10 +91,10 @@ function oauthRoute(fn: Handler): Handler {
 }
 
 export const POST = oauthRoute(async (req: NextRequest) => {
-  const fields = parseFields(
+  const fields = basicCredentials(req, parseFields(
     await readCappedText(req, MAX_BODY_BYTES),
     req.headers.get("content-type")
-  );
+  ));
   const token = fields.token;
   if (!token) problem("invalid_request", "A token to revoke is required.");
 
@@ -117,18 +117,17 @@ export const POST = oauthRoute(async (req: NextRequest) => {
     return NextResponse.json({}, { status: 200, headers: NO_STORE });
   }
 
+  // A confidential client's tokens are revoked only by that client, with its secret.
+  const owner = await clientIdForToken(token);
   if (fields.client_id) {
     const client = await getClient(fields.client_id);
     if (!client) problem("invalid_client", "Invalid client.");
-    if (fields.client_secret !== undefined) {
-      if (!safeEqual(hashToken(fields.client_secret), client.clientSecretHash)) {
-        problem("invalid_client", "Invalid client secret.");
-      }
-    }
-    const owner = await clientIdForToken(token);
+    assertClientSecret(client, fields.client_secret);
     if (owner && owner !== fields.client_id) {
       problem("invalid_client", "That token was issued to another client.");
     }
+  } else if (owner && (await getClient(owner))) {
+    problem("invalid_client", "This client must authenticate with its client_id and client secret.");
   }
 
   // Unknown tokens are a no-op, matching RFC 7009. The client id check above

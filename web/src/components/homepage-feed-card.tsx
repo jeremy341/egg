@@ -6,12 +6,13 @@ import { api } from "@/components/api";
 import { Card } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useServerValue } from "@/components/kept-page-state";
 import type { ProjectView } from "@/server/queries";
 
 // Keep this disclosure aligned with the public feed rules.
 export function HomepageFeedCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [on, setOn] = useState(project.homepageFeed);
+  const [on, setOn] = useServerValue(project.homepageFeed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

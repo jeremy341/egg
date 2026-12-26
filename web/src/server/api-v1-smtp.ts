@@ -54,7 +54,7 @@ export const SMTP_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Notifications",
     summary: "Set instance SMTP settings",
-    description: "Configure the instance-wide SMTP server used by email notification destinations. Only an instance administrator can call this endpoint. Omit password to keep the saved password; the response never contains it.",
+    description: "Configure the instance-wide SMTP server used by email notification destinations. Only an instance administrator can call this endpoint. Omit password to keep the saved password (not possible when the host changes); the response never contains it.",
     body: smtpSettingsInput.shape,
     response: smtpSettingsResponse,
     errors: [400, 403],

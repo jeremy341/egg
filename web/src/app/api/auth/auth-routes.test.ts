@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetConfigForTests } from "@/server/config";
-import { SESSION_COOKIE, createSession, isFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
+import { sessionCookieName } from "@/server/auth/session-cookie";
+import { createSession, isFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { oauthStateCookieName } from "@/server/auth/oauth-cookie";
 import { sha256Hex } from "@/server/crypto";
 import { rateLimiter } from "@/server/rate-limit";
@@ -67,7 +68,7 @@ describe("open redirects", () => {
 
   it.each(evil)("reauth drops the next value %j before it is stored", async (next) => {
     const { token } = await signedIn();
-    const res = await reauth(req(`/api/auth/reauth?next=${encodeURIComponent(next)}`, { cookie: `${SESSION_COOKIE}=${token}` }));
+    const res = await reauth(req(`/api/auth/reauth?next=${encodeURIComponent(next)}`, { cookie: `${sessionCookieName()}=${token}` }));
     const saved = JSON.parse(valueOf(setCookie(res, oauthStateCookieName())));
     expect(saved.p).toBe("reauth");
     expect(saved.n).toBe("/account");
@@ -76,7 +77,7 @@ describe("open redirects", () => {
 
   it("reauth keeps a real local path", async () => {
     const { token } = await signedIn();
-    const res = await reauth(req("/api/auth/reauth?next=%2Fprojects%2Fabc", { cookie: `${SESSION_COOKIE}=${token}` }));
+    const res = await reauth(req("/api/auth/reauth?next=%2Fprojects%2Fabc", { cookie: `${sessionCookieName()}=${token}` }));
     expect(JSON.parse(valueOf(setCookie(res, oauthStateCookieName()))).n).toBe("/projects/abc");
   });
 
@@ -84,7 +85,7 @@ describe("open redirects", () => {
     const { token } = await signedIn("ident!c");
     vi.mocked(completeLogin).mockResolvedValue({ id: "ident!c", name: "Rae", email: null, slackId: null });
     const res = await callback(
-      req("/api/auth/callback?code=c&state=st", { cookie: `${SESSION_COOKIE}=${token}; ${oauth({ s: "st", v: "v", p: "reauth", n, r: sha256Hex(token) })}` })
+      req("/api/auth/callback?code=c&state=st", { cookie: `${sessionCookieName()}=${token}; ${oauth({ s: "st", v: "v", p: "reauth", n, r: sha256Hex(token) })}` })
     );
     expect(res.status).toBe(303);
     expect(new URL(res.headers.get("location")!).origin).toBe(APP);
@@ -95,9 +96,9 @@ describe("the callback", () => {
   it("gives every sign-in a new session and ends the one it replaces", async () => {
     const { token: old } = await signedIn("ident!s");
     vi.mocked(completeLogin).mockResolvedValue({ id: "ident!s", name: "Rae", email: null, slackId: null });
-    const res = await callback(req("/api/auth/callback?code=c&state=st", { cookie: `${SESSION_COOKIE}=${old}; ${oauth({ s: "st", v: "v" })}` }));
+    const res = await callback(req("/api/auth/callback?code=c&state=st", { cookie: `${sessionCookieName()}=${old}; ${oauth({ s: "st", v: "v" })}` }));
     expect(new URL(res.headers.get("location")!).pathname).toBe("/projects");
-    const fresh = valueOf(setCookie(res, SESSION_COOKIE));
+    const fresh = valueOf(setCookie(res, sessionCookieName()));
     expect(fresh).not.toBe(old);
     expect(await userForSessionToken(old)).toBeNull();
     expect(await userForSessionToken(fresh)).not.toBeNull();
@@ -108,7 +109,7 @@ describe("the callback", () => {
     vi.stubEnv("NODE_ENV", "production");
     vi.mocked(completeLogin).mockResolvedValue({ id: "ident!f", name: "Rae", email: null, slackId: null });
     const res = await callback(req("/api/auth/callback?code=c&state=st", { cookie: oauth({ s: "st", v: "v" }) }));
-    const cookie = setCookie(res, SESSION_COOKIE);
+    const cookie = setCookie(res, sessionCookieName());
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=lax/i);
     expect(cookie).toMatch(/Secure/i);
@@ -179,14 +180,14 @@ describe("development sign-in", () => {
     vi.stubEnv("NODE_ENV", "development");
     const res = await post();
     expect(res.status).toBe(303);
-    expect(setCookie(res, SESSION_COOKIE)).not.toBe("");
+    expect(setCookie(res, sessionCookieName())).not.toBe("");
   });
 
   it("is a 404 with no session in production, whatever DEV_LOGIN says", async () => {
     vi.stubEnv("NODE_ENV", "production");
     const res = await post();
     expect(res.status).toBe(404);
-    expect(setCookie(res, SESSION_COOKIE)).toBe("");
+    expect(setCookie(res, sessionCookieName())).toBe("");
   });
 
   it("is a 404 when the switch is off", async () => {
@@ -258,13 +259,13 @@ describe("host-only OAuth state cookie", () => {
     const { token: other } = await signedIn("ident!bound");
     vi.mocked(completeLogin).mockResolvedValue({ id: "ident!bound", name: "Rae", email: null, slackId: null });
     const started = JSON.parse(
-      valueOf(setCookie(await reauth(req("/api/auth/reauth?next=/projects", { cookie: `${SESSION_COOKIE}=${token}` })), oauthStateCookieName()))
+      valueOf(setCookie(await reauth(req("/api/auth/reauth?next=/projects", { cookie: `${sessionCookieName()}=${token}` })), oauthStateCookieName()))
     );
     expect(started.r).toBe(sha256Hex(token));
 
     // Replaying the callback in a different session must not mark that session fresh.
     const res = await callback(
-      req("/api/auth/callback?code=c&state=st", { cookie: `${SESSION_COOKIE}=${other}; ${oauth({ ...started, s: "st" })}` })
+      req("/api/auth/callback?code=c&state=st", { cookie: `${sessionCookieName()}=${other}; ${oauth({ ...started, s: "st" })}` })
     );
     expect(res.headers.get("location")).toBe(`${APP}/account?reauth=mismatch`);
     expect(await isFreshAuth(other)).toBe(false);
@@ -275,10 +276,10 @@ describe("host-only OAuth state cookie", () => {
     const { token } = await signedIn("ident!ok");
     vi.mocked(completeLogin).mockResolvedValue({ id: "ident!ok", name: "Rae", email: null, slackId: null });
     const started = JSON.parse(
-      valueOf(setCookie(await reauth(req("/api/auth/reauth?next=/projects", { cookie: `${SESSION_COOKIE}=${token}` })), oauthStateCookieName()))
+      valueOf(setCookie(await reauth(req("/api/auth/reauth?next=/projects", { cookie: `${sessionCookieName()}=${token}` })), oauthStateCookieName()))
     );
     const res = await callback(
-      req("/api/auth/callback?code=c&state=st", { cookie: `${SESSION_COOKIE}=${token}; ${oauth({ ...started, s: "st" })}` })
+      req("/api/auth/callback?code=c&state=st", { cookie: `${sessionCookieName()}=${token}; ${oauth({ ...started, s: "st" })}` })
     );
     expect(res.headers.get("location")).toBe(`${APP}/projects`);
     expect(await isFreshAuth(token)).toBe(true);

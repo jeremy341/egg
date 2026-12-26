@@ -51,7 +51,13 @@ describe("GitHub events during read-only maintenance", () => {
       expect(await response.json()).toMatchObject({ error: { code: "maintenance" } });
     }
     expect(await ctx.db.select().from(schema.githubWebhookEvents)).toHaveLength(0);
-    expect(await ctx.db.select().from(schema.deployments)).toHaveLength(0);
+    // GitHub will not send the push again, so it is left where its owner can see and redeploy it.
+    const [missed, ...others] = await ctx.db.select().from(schema.deployments);
+    expect(others).toEqual([]);
+    expect(missed).toMatchObject({ state: "error", env: "production", commitSha: "b".repeat(40), error: expect.stringContaining("maintenance") });
+    // Refused again: still one record.
+    expect((await POST(signed("push", push))).status).toBe(503);
+    expect(await ctx.db.select().from(schema.deployments)).toHaveLength(1);
     expect(await ctx.db.select().from(schema.githubInstallations).where(eq(schema.githubInstallations.id, 777)).get()).toBeTruthy();
     expect((await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, project.id)).get())?.repoFullName).toBe("sample/app");
     expect(closePullRequestPreviews).not.toHaveBeenCalled();
@@ -59,7 +65,7 @@ describe("GitHub events during read-only maintenance", () => {
     expect((await POST(signed("pull_request", pull))).status).toBe(200);
     expect(closePullRequestPreviews).toHaveBeenCalledWith(project.id, 12);
     expect((await POST(signed("push", push))).status).toBe(200);
-    expect(await ctx.db.select().from(schema.deployments)).toHaveLength(1);
+    expect((await ctx.db.select().from(schema.deployments)).map((d) => d.state).sort()).toEqual(["error", "queued"]);
     expect((await POST(signed("installation", deletion))).status).toBe(200);
     expect(await ctx.db.select().from(schema.githubInstallations).where(eq(schema.githubInstallations.id, 777)).get()).toBeUndefined();
   });

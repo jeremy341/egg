@@ -143,6 +143,12 @@ function tooFast(key: string, now: number): boolean {
 export const PROJECT_WRITE_LIMIT = 200;
 const PROJECT_WRITE_WINDOW_MS = 60_000;
 const projectWrites = new Map<string, { start: number; n: number }>();
+/** Whether this minute's budget is already spent. Counts nothing, so a refused sender can stop here. */
+export function projectWriteBudgetSpent(projectId: string, nowMs: number): boolean {
+  const w = projectWrites.get(projectId);
+  return w !== undefined && nowMs - w.start < PROJECT_WRITE_WINDOW_MS && w.n >= PROJECT_WRITE_LIMIT;
+}
+
 export function overProjectWriteLimit(projectId: string, nowMs: number): boolean {
   const w = projectWrites.get(projectId);
   if (!w || nowMs - w.start >= PROJECT_WRITE_WINDOW_MS) {
@@ -168,12 +174,15 @@ export async function recordPageview(
   if (!found) return false;
   const project = { id: found.projectId };
   const f = found.features;
+  // Looked at first, so a full project does not go on remembering new addresses.
+  if (projectWriteBudgetSpent(project.id, now.getTime())) return false;
+  // Per-address throttling only applies to a real address: the shared unknown
+  // one must not throttle the whole project as a single visitor. It comes before
+  // the count, so what one address is refused costs the project nothing.
+  if (who.ip !== UNKNOWN_IP && tooFast(`${project.id}|${who.ip}`, now.getTime())) return false;
   // The per-project cap bounds writes whatever the address, and keeps applying
   // when every visitor shares the unknown one.
   if (overProjectWriteLimit(project.id, now.getTime())) return false;
-  // Per-address throttling only applies to a real address: the shared unknown
-  // one must not throttle the whole project as a single visitor.
-  if (who.ip !== UNKNOWN_IP && tooFast(`${project.id}|${who.ip}`, now.getTime())) return false;
   const d = parsed.data;
   // Each extra is stored only while its switch is on.
   const utm = f.campaigns ? allowlistedUtm({ source: d.us, medium: d.um, campaign: d.uc }, f.utmAllowlist) : null;

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { SESSION_COOKIE, createSession, sessionCookieOptions } from "@/server/auth/session";
+import { createSession } from "@/server/auth/session";
+import { setSessionCookie } from "@/server/auth/session-cookie";
 import { localCredential, replaceLocalCredential } from "@/server/auth/local-credential";
 import { hashLocalPassword, localPasswordProblem, verifyLocalPassword } from "@/server/auth/local-password";
 import { localModeEnabled } from "@/server/config";
@@ -49,6 +50,6 @@ export const POST = handle(async (req: NextRequest) => {
   emitSecurityEvent({ type: "account.password_changed", userId: user.id });
   const session = await createSession(user.id, req.headers.get("user-agent"));
   const res = NextResponse.json({ changed: true });
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(res, session);
   return res;
 });

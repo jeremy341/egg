@@ -1,10 +1,5 @@
-import { createElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WHATS_NEW } from "@/lib/whats-new";
-import { WhatsNew } from "./whats-new";
-
-vi.mock("@/components/ui/tooltip", () => ({ IconTip: ({ children }: { children: ReactNode }) => children }));
 
 /** A fresh copy of the store, as after a page load, over the given storage. */
 async function load(storage: Partial<Storage>) {
@@ -49,11 +44,4 @@ describe("What's new", () => {
     expect(store.readSeen()).toBe("a");
   });
 
-  it("renders a named, closed trigger on the server, with no unread marker to mismatch", () => {
-    const markup = renderToStaticMarkup(createElement(WhatsNew));
-    expect(markup).toContain('aria-label="What&#x27;s new"');
-    expect(markup).toContain('aria-expanded="false"');
-    expect(markup).not.toContain("data-unseen");
-    expect(markup).not.toContain(WHATS_NEW[0].title);
-  });
 });

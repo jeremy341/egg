@@ -119,13 +119,13 @@ Changes made to those files:
 The map is used only through `../bklit-map.tsx` (colours from the scale variables, entrance and tooltip springs off when
 motion is reduced, zoom off).
 
-## Heatmap, funnel, gauge, sankey, radar, radial and live line charts
+## Heatmap, funnel, gauge, radar, radial and live line charts
 
 Source: https://github.com/bklit/bklit-ui, commit a02b9496b0ea4b665bd12f234d75ec2aa87baa5a (the same commit as the
 choropleth). Taken by hand from the registry JSON in `apps/web/public/r/` for `heatmap-chart`, `funnel-chart`,
-`gauge-chart` (the docs page calls it Gauge), `sankey-chart`, `radar-chart`, `radial-chart` and `live-line-chart`; no
-shadcn CLI was run. The registry's `components/charts/` folder is this folder, with `heatmap/` and `sankey/` as
-sub-folders as in the registry. Licence: MIT. Files already here (`chart-scale.ts`, `chart-child-passthrough.ts`,
+`gauge-chart` (the docs page calls it Gauge), `radar-chart`, `radial-chart` and `live-line-chart`; no
+shadcn CLI was run. The registry's `components/charts/` folder is this folder, with `heatmap/` as a
+sub-folder as in the registry. Licence: MIT. Files already here (`chart-scale.ts`, `chart-child-passthrough.ts`,
 `local-point.ts`, `pattern-tile.tsx`, `visx-pattern.tsx`, and the Egg-edited `chart-loading-label.tsx` and
 `pattern-preset.tsx`) were not copied again; the files this folder shares with the earlier commit (`chart-context`,
 `chart-phase`, `animation`, `tooltip/*`, `grid`, `x-axis`, `y-axis` and the rest) were compared with this commit's
@@ -143,8 +143,6 @@ New files, by chart:
 - Funnel: `funnel-chart.tsx`.
 - Gauge: `gauge.tsx`, `gauge-dial.tsx`, `gauge-arc-layers.tsx`, `gauge-label-layout.tsx`, `notch-gauge-shared.ts`,
   `pie-context.tsx`, `pie-center-shell.tsx`, `pie-center.tsx`, `chart-stat-flow.tsx`, `chart-center-typography.ts`.
-- Sankey: `sankey/` (`sankey-chart.tsx`, `sankey-context.tsx`, `sankey-node.tsx`, `sankey-link.tsx`,
-  `sankey-tooltip.tsx`, `index.ts`). Needs `d3-sankey`.
 - Radar: `radar-chart.tsx`, `radar-context.tsx`, `radar-area.tsx`, `radar-axis.tsx`, `radar-grid.tsx`, `radar-labels.tsx`.
 - Radial: `radial-chart.tsx`, `radial-geometry.ts`, `arc-geometry.ts`, `radial-series-color.ts`, `radial-axis.tsx`,
   `radial-bar.tsx`, `radial-ring-bar.tsx`, `radial-dot-bar.tsx`, `radial-dot-bar-layout.ts`, `radial-line.tsx`,
@@ -168,7 +166,7 @@ Changes made to those files (fixed colours and theme-file classes, as before):
   read when a caller gives its own gradient, which has to be hex for the notch colours to blend; Egg does not.
 - `gauge.tsx`: the linear track's `var(--chart-background)` (the card's own colour, so invisible on a card) is `var(--border)`,
   like the arc track.
-- `radar-context.tsx`, `sankey/sankey-context.tsx`: the `oklch()` and `hsl()` fallbacks inside `var()` are dropped.
+- `radar-context.tsx`: the `oklch()` and `hsl()` fallbacks inside `var()` are dropped.
 - `funnel-chart.tsx`: the hex colours in a doc comment are written as `var(--chart-*)`. The `var(--color-muted)` band colour
   is an Egg token already.
 - `live-line.tsx`, `radial-line.tsx`: keep `stopColor="white"` and `stroke="white"`; both paint an alpha mask that fades the
@@ -180,7 +178,7 @@ Egg changes that are not colours (each marked "Egg addition" or "Egg change" whe
   (the registry used the browser locale, which the server cannot know). Same exports and props. `pie-center-shell.tsx`:
   `animateEntrance` defaults to false, so the middle of a gauge never shows 0 for a moment before the number.
 - `use-mount-progress.ts`: a transition with `duration: 0` is "no entrance"; the progress starts at 1 and is not replayed. Used by
-  the funnel, radar and sankey wrappers under reduced motion. Any other transition behaves as before.
+  the funnel and radar wrappers under reduced motion. Any other transition behaves as before.
 - `heatmap/heatmap-context.tsx`, `heatmap-cells.tsx`: `HeatmapBin.skip`, a cell with nothing to show: not drawn, no tooltip. This is
   how a day or an hour with no reading stays empty instead of being drawn as 0.
 - `heatmap/heatmap-chart.tsx`, `heatmap-colors.ts`, `heatmap-cells.tsx`, `heatmap-legend.tsx`, `heatmap-context.tsx`: `levelOf`,
@@ -188,19 +186,15 @@ Egg changes that are not colours (each marked "Egg addition" or "Egg change" whe
   contributions a day and turns a page-views grid into one colour. The cells, the colour scale and the legend's hover all take it.
 - `heatmap/heatmap-x-axis.tsx`: `labels`, one text per column, for a grid whose columns are hours and not weeks.
   `heatmap-tooltip.tsx`: `formatTitle`, the panel's header, for a cell that is a weekday and an hour and not a date.
-- `sankey/sankey-node.tsx`: `formatValue` for the number under a node (the registry wrote "N sessions"); the number is what flows into
-  the node, or out of it when nothing flows in (the registry used the node's `category`, so a first-column node without one read 0).
-  `sankey-tooltip.tsx`: the default row label "Sessions" is "Value". `sankey-link.tsx`: gradient ids carry `useId`, so two charts on
-  one page do not share them.
 - `radar-grid.tsx`: `formatLevel` for the ring labels (the registry printed the bare 0 to 100 number). The rings also started half a
   step round and ran the other way from the spokes and the values, so each ring was turned against the polygons drawn on it; they now
   start at the top and run clockwise like the spokes.
 - `funnel-chart.tsx`: `animateLabels`, false shows the labels at once.
 
-Packages: `d3-sankey` 0.12.3 (BSD-3-Clause) and `@types/d3-sankey` 0.12.5 (MIT). `d3-array`, `d3-scale`, `d3-shape` and `motion`
+Packages: none were added for these. `d3-array`, `d3-scale`, `d3-shape` and `motion`
 were already installed. `d3-hierarchy` is not needed (only the sunburst uses it, and it is not copied).
 
-The charts are used only through `../bklit-heatmap.tsx`, `../bklit-funnel.tsx`, `../bklit-gauge.tsx`, `../bklit-sankey.tsx`,
+The charts are used only through `../bklit-heatmap.tsx`, `../bklit-funnel.tsx`, `../bklit-gauge.tsx`,
 `../bklit-radar.tsx`, `../bklit-radial.tsx` and `../bklit-live-line.tsx`. The plain-data rules they share (turning days into weeks,
-checking flows for a loop, finding the reading nearest to the pointer, the text alternatives) are in `../bklit-heatmap-data.ts` and
+finding the reading nearest to the pointer, the text alternatives) are in `../bklit-heatmap-data.ts` and
 `../bklit-chart-data.ts`, which a server component can import.

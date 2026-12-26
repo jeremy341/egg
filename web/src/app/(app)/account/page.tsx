@@ -9,7 +9,7 @@ import { WebhooksCard } from "@/components/webhooks-card";
 import { timeAgo } from "@/lib/status";
 import { browserLabel, listInstallations, listSessions } from "@/server/account";
 import { requireUser } from "@/server/auth/current";
-import { SESSION_COOKIE } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { permissionsOf } from "@/server/permissions";
 import { listServers } from "@/server/servers";
 import { normalizePermissions } from "@/lib/container-permissions";
@@ -51,7 +51,7 @@ export const instant = false;
 
 export default async function AccountPage() {
   const user = await requireUser();
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const token = readSessionToken((await cookies()));
   const [sessions, installations, servers, prefs, passwordSignIn, passkeys] = await Promise.all([
     listSessions(user.id, token),
     listInstallations(user.id),

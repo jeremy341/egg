@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { SESSION_COOKIE, isFreshAuth } from "@/server/auth/session";
+import { isFreshAuth } from "@/server/auth/session";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { authed, handle, ok, readJson } from "@/server/http";
 import { grantInstanceAdmin, listInstanceAdmins, revokeInstanceAdmin } from "@/server/instance-admins";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -21,7 +22,7 @@ export const POST = handle(async (req: NextRequest) => {
   const user = await authed();
   enforceRateLimit("adminGrant", user.id);
   const body = await readJson(req, anything);
-  const fresh = await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), user.id);
+  const fresh = await isFreshAuth(readSessionToken(req.cookies), Date.now(), user.id);
   return ok(await grantInstanceAdmin(user.id, body, fresh), 201);
 });
 
@@ -29,6 +30,6 @@ export const DELETE = handle(async (req: NextRequest) => {
   const user = await authed();
   enforceRateLimit("adminGrant", user.id);
   const body = await readJson(req, anything);
-  const fresh = await isFreshAuth(req.cookies.get(SESSION_COOKIE)?.value, Date.now(), user.id);
+  const fresh = await isFreshAuth(readSessionToken(req.cookies), Date.now(), user.id);
   return ok(await revokeInstanceAdmin(user.id, body, fresh));
 });

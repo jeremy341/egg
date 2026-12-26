@@ -162,6 +162,21 @@ describe("MCP write tools with Idempotency-Key", () => {
   });
 });
 
+describe("MCP write tools refused by a passing conflict", () => {
+  it("does not keep the 409, so the same key runs once the conflict is gone", async () => {
+    const first = (await (await send(call("create_project", spec("Port Holder", 3960)), tokenA)).json()) as Rpc;
+    expect(first.result?.isError).toBeFalsy();
+    const body = call("create_project", { ...spec("Waiting", 3960), idempotencyKey: "mcp-conflict" });
+    const refused = (await (await send(body, tokenA)).json()) as Rpc;
+    expect(refused.result?.isError).toBe(true);
+
+    await ctx.db.delete(schema.projects).where(eq(schema.projects.name, "Port Holder"));
+    const retry = (await (await send(body, tokenA)).json()) as Rpc;
+    expect(retry.result?.isError).toBeFalsy();
+    expect(await projectsNamed("Waiting")).toHaveLength(1);
+  });
+});
+
 describe("MCP write tools refused by a service rate limit", () => {
   it("does not keep the 429, so a later retry with the same key runs", async () => {
     for (let i = 0; i < 10; i++) rateLimiter().check(`sshSession:${userId}`, 10, 60_000);

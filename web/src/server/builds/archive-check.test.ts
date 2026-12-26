@@ -77,6 +77,13 @@ describe("inspectArchive", () => {
     await refused([{ name: "../evil.sh", content: "x" }]);
   });
 
+  it("refuses an entry whose parent is a symbolic link, in either order", async () => {
+    // Each link looks harmless by its own name, but "d/up" is really written to the root.
+    await refused([{ name: "d", type: "2", linkname: "." }, { name: "d/up", type: "2", linkname: ".." }]);
+    await refused([{ name: "real/", type: "5" }, { name: "d", type: "2", linkname: "real" }, { name: "d/file", content: "x" }]);
+    await refused([{ name: "d/sub/file", content: "x" }, { name: "d", type: "2", linkname: "." }]);
+  });
+
   it("refuses a backslash in a name", async () => {
     // On Windows the tar reader turns the backslash into a slash first, so either reason applies.
     await refused([{ name: "..\\evil.sh", content: "x" }]);

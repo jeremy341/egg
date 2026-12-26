@@ -139,6 +139,16 @@ describe("push webhook deployment", () => {
     expect((await send(push("feature/while-stopped", "c".repeat(40)))).deployments).toHaveLength(1);
   });
 
+  it("accepts a feature-branch push on a Compose or image app with a note, not an error", async () => {
+    for (const deploymentMode of ["compose", "image"] as const) {
+      const { project, token } = await makeProject();
+      await ctx.db.update(schema.projects).set({ deploymentMode }).where(eq(schema.projects.id, project.id));
+      const response = await request(token, JSON.stringify(push("feature/x")), { "x-gitea-event": "push" });
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ deployments: [], note: expect.stringContaining("no previews") });
+    }
+  });
+
   it("queues production and preview deployments with the normalized commit data", async () => {
     const { project, token } = await makeProject();
     const headers = new Headers({ "x-gitea-event": "push" });

@@ -1049,6 +1049,17 @@ export type JobRun = {
 // --------------------------------------------------------------------- client
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/*
+ * The least a slow call waits, whatever `timeoutMs` says: each is a little over what the server itself allows, so the
+ * client does not give up while the work is still running. Node's own fetch stops waiting for an answer after five
+ * minutes, so pass a `fetch` with a longer limit for a restore or backup that takes longer than that.
+ */
+const ROLLOUT_WAIT_TIMEOUT_MS = 75_000;
+const IMAGE_SCAN_TIMEOUT_MS = 150_000;
+const DATABASE_REMOVE_TIMEOUT_MS = 4 * 60_000;
+const DATABASE_SETUP_TIMEOUT_MS = 11 * 60_000;
+const DATABASE_DUMP_TIMEOUT_MS = 61 * 60_000;
 const seg = encodeURIComponent;
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -1115,12 +1126,13 @@ export class Egg {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
-  private async request<T>(method: string, path: string, query: Query = {}, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, query: Query = {}, body?: unknown, atLeastMs = 0): Promise<T> {
+    const timeoutMs = Math.max(this.timeoutMs, atLeastMs);
     const headers: Record<string, string> = { Authorization: `Bearer ${this.token}`, Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
 
     const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), this.timeoutMs) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     let res: FetchResponse;
     let text: string;
     try {
@@ -1136,7 +1148,7 @@ export class Egg {
       throw new EggError(
         0,
         timedOut ? "timeout" : "network_error",
-        timedOut ? `No answer within ${Math.round(this.timeoutMs / 1000)} seconds.` : "Could not reach Egg."
+        timedOut ? `No answer within ${Math.round(timeoutMs / 1000)} seconds.` : "Could not reach Egg."
       );
     } finally {
       if (timer) clearTimeout(timer);
@@ -1262,12 +1274,12 @@ export class Egg {
     return this.request("GET", `/projects/${seg(projectId)}/adoption/${seg(planId)}`);
   }
 
-  /** Delete a project. With `removeFromServer` also stop its service and delete its releases. `confirmName` must be the project name exactly. Needs `projects:write`. */
+  /** Delete a project: it moves to Recently deleted and can be restored for 30 days. With `removeFromServer` also stop its service and delete its releases. `confirmName` must be the project name exactly. Needs `projects:write`. */
   deleteProject(
     projectId: string,
     confirmName: string,
     options: { removeFromServer?: boolean } = {}
-  ): Promise<{ deleted: boolean; projectId: string; removedFromServer: boolean }> {
+  ): Promise<{ deleted: boolean; trashed: boolean; projectId: string; removedFromServer: boolean }> {
     return this.request("DELETE", `/projects/${seg(projectId)}`, { removeFromServer: options.removeFromServer ? true : undefined }, { confirmName });
   }
 
@@ -1319,7 +1331,7 @@ export class Egg {
 
   /** Run Trivy against an image for a project. Needs `projects:write`. */
   scanProjectImage(projectId: string, input: { imageRef?: string; deploymentId?: string } = {}): Promise<ProjectImageScan> {
-    return this.request("POST", `/projects/${seg(projectId)}/image-scan`, {}, input);
+    return this.request("POST", `/projects/${seg(projectId)}/image-scan`, {}, input, IMAGE_SCAN_TIMEOUT_MS);
   }
 
   /** The newest image scan summaries for a project, without private report JSON. Needs `projects:read`. */
@@ -1330,8 +1342,8 @@ export class Egg {
   // -------------------------------------------------------------- deployments
 
   /** Newest first, 1 to 100 (default 20). Needs `deployments:read`. */
-  listDeployments(projectId: string, options: { limit?: number } = {}): Promise<{ deployments: Deployment[] }> {
-    return this.request("GET", `/projects/${seg(projectId)}/deployments`, { limit: options.limit });
+  listDeployments(projectId: string, options: { limit?: number; cursor?: string } = {}): Promise<{ deployments: Deployment[]; nextCursor?: string | null }> {
+    return this.request("GET", `/projects/${seg(projectId)}/deployments`, { limit: options.limit, cursor: options.cursor });
   }
 
   /** Needs `deployments:read`. */
@@ -1394,7 +1406,8 @@ export class Egg {
 
   /** The state of one deployment. With `wait`, holds up to 60 seconds for it to finish. Needs `deployments:read`. */
   rollout(deploymentId: string, options: { wait?: boolean } = {}): Promise<{ rollout: { deployment: Deployment; done: boolean; waitedMs: number } }> {
-    return this.request("GET", `/deployments/${seg(deploymentId)}/rollout`, options.wait ? { wait: "1" } : {});
+    return this.request("GET", `/deployments/${seg(deploymentId)}/rollout`, options.wait ? { wait: "1" } : {}, undefined,
+      options.wait ? ROLLOUT_WAIT_TIMEOUT_MS : 0);
   }
 
   /** Restart the production service of a project. Needs `deployments:write` and owner access. */
@@ -1616,20 +1629,20 @@ export class Egg {
 
   /** Create and start a Postgres or Redis database on a server that can run Docker Compose. Needs `projects:write`. */
   createDatabase(input: CreateDatabaseInput): Promise<{ database: Database }> {
-    return this.request("POST", "/databases", {}, input);
+    return this.request("POST", "/databases", {}, input, DATABASE_SETUP_TIMEOUT_MS);
   }
 
   /** Link or unlink an app, rename its variable, or change the dump schedule. Applies at the app's next deploy. */
   updateDatabase(databaseId: string, input: UpdateDatabaseInput): Promise<{ database: Database }> {
-    return this.request("PATCH", `/databases/${seg(databaseId)}`, {}, input);
+    return this.request("PATCH", `/databases/${seg(databaseId)}`, {}, input, DATABASE_SETUP_TIMEOUT_MS);
   }
 
   startDatabase(databaseId: string): Promise<{ database: Database }> {
-    return this.request("POST", `/databases/${seg(databaseId)}/start`);
+    return this.request("POST", `/databases/${seg(databaseId)}/start`, {}, undefined, DATABASE_SETUP_TIMEOUT_MS);
   }
 
   stopDatabase(databaseId: string): Promise<{ database: Database }> {
-    return this.request("POST", `/databases/${seg(databaseId)}/stop`);
+    return this.request("POST", `/databases/${seg(databaseId)}/stop`, {}, undefined, DATABASE_REMOVE_TIMEOUT_MS);
   }
 
   listDatabaseBackups(databaseId: string): Promise<DatabaseBackups> {
@@ -1638,12 +1651,12 @@ export class Egg {
 
   /** Dump the database now. Returns the new dump's file name. */
   backupDatabase(databaseId: string): Promise<{ file: string }> {
-    return this.request("POST", `/databases/${seg(databaseId)}/backups`);
+    return this.request("POST", `/databases/${seg(databaseId)}/backups`, {}, undefined, DATABASE_DUMP_TIMEOUT_MS);
   }
 
   /** Replace the data with a dump. The current data is dumped first. `confirmName` must match the database name. */
   restoreDatabase(databaseId: string, input: { file: string; confirmName: string }): Promise<{ restored: string; safetyDump: string | null }> {
-    return this.request("POST", `/databases/${seg(databaseId)}/restore`, {}, input);
+    return this.request("POST", `/databases/${seg(databaseId)}/restore`, {}, input, DATABASE_DUMP_TIMEOUT_MS);
   }
 
   /** Delete a database. The data volume and dumps are kept unless `deleteData` is true. */
@@ -1651,7 +1664,7 @@ export class Egg {
     databaseId: string,
     input: { confirmName: string; deleteData?: boolean }
   ): Promise<{ deleted: boolean; dataDeleted: boolean; keptVolume: string | null; message: string }> {
-    return this.request("DELETE", `/databases/${seg(databaseId)}`, {}, input);
+    return this.request("DELETE", `/databases/${seg(databaseId)}`, {}, input, DATABASE_REMOVE_TIMEOUT_MS);
   }
 
   /** Make a new secret deploy hook URL, replacing the old one. The URL is shown only in this answer. `confirmName` must be the project name exactly. Needs `deployments:write`. */
@@ -1688,7 +1701,7 @@ export class Egg {
   }
 
   /** The branches of one repository the installation can read, as "owner/name". Needs `projects:read`. */
-  listGithubBranches(installationId: number, repo: string): Promise<{ branches: GithubBranch[] }> {
+  listGithubBranches(installationId: number, repo: string): Promise<{ branches: GithubBranch[]; truncated?: boolean }> {
     return this.request("GET", `/github/installations/${seg(installationId)}/branches`, { repo });
   }
 
@@ -2174,7 +2187,7 @@ export class Egg {
     projectId: string,
     key: string,
     target: EnvTarget,
-    input: { secret: boolean },
+    input: { secret: boolean; value?: string },
   ): Promise<{ env: { key: string; target: EnvTarget; secret: boolean } }> {
     return this.request(
       "PATCH",
@@ -2295,6 +2308,8 @@ export class Egg {
 
   // ------------------------------------------------- third parity pass
   createDeployment(input: unknown): Promise<unknown> { return this.request("POST", "/deployments", {}, input); }
+  // Despite their names, deleteDeployment and the settings methods that follow take a PROJECT id.
+  // Only retryDeploymentApply and updateDeploymentResources take a deployment id.
   deleteDeployment(deploymentId: string, confirmName: string): Promise<unknown> { return this.request("DELETE", `/deployments/${seg(deploymentId)}`, {}, { confirmName }); }
   renameDeployment(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/name`, {}, input); }
   retryDeploymentApply(deploymentId: string): Promise<unknown> { return this.request("POST", `/deployments/${seg(deploymentId)}/retry-apply`, {}, {}); }

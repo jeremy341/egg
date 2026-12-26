@@ -1,10 +1,12 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { audit } from "@/server/audit";
+import { appServedOverHttps } from "@/server/auth/oauth-cookie";
+import { HOST_TOKEN_PREFIX } from "@/server/auth/session-cookie";
 import { config } from "@/server/config";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
 
-export const SESSION_COOKIE = "egg_session";
+export { SESSION_COOKIE, sessionCookieOptions } from "@/server/auth/session-cookie";
 /** Default absolute lifetime; kept for existing imports and documentation pins. */
 export const SESSION_DAYS = 30;
 const SESSION_ACTIVITY_WRITE_INTERVAL_MS = 5 * 60 * 1000;
@@ -147,7 +149,7 @@ export async function createSession(
   const db = await getDb();
   const policy = config();
   const now = new Date();
-  const token = randomToken(32);
+  const token = (appServedOverHttps() ? HOST_TOKEN_PREFIX : "") + randomToken(32);
   const expiresAt = new Date(now.getTime() + policy.SESSION_MAX_DAYS * 24 * 60 * 60 * 1000);
   const values = {
     id: sha256Hex(token),
@@ -241,16 +243,6 @@ export async function deleteSession(token: string | undefined) {
   if (!token) return;
   const db = await getDb();
   await db.delete(schema.sessions).where(eq(schema.sessions.id, sha256Hex(token)));
-}
-
-export function sessionCookieOptions(expires: Date) {
-  return {
-    httpOnly: true,
-    sameSite: "lax" as const,
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    expires,
-  };
 }
 
 /** How long a sign-in counts as "just now" for sensitive switches, whichever method confirmed it. */

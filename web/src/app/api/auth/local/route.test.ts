@@ -2,7 +2,8 @@ import { getDb } from "@/server/db";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetConfigForTests } from "@/server/config";
-import { SESSION_COOKIE, createSession, isFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
+import { sessionCookieName } from "@/server/auth/session-cookie";
+import { createSession, isFreshAuth, upsertUser, userForSessionToken } from "@/server/auth/session";
 import { localCredential } from "@/server/auth/local-credential";
 import { rateLimiter } from "@/server/rate-limit";
 import { useFreshDb } from "@/server/test/db";
@@ -66,7 +67,7 @@ const post = (
     }),
     undefined
   );
-const cookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`)) ?? "";
+const cookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${sessionCookieName()}=`)) ?? "";
 
 describe("local sign-in", () => {
   it("is a 404 and sets no session while LOCAL_MODE is off, even in production", async () => {
@@ -179,7 +180,7 @@ describe("local sign-in", () => {
     vi.mocked(localCredential)
       .mockImplementationOnce(async () => row!)
       .mockImplementationOnce(async () => ({ ...row!, passwordHash: "scrypt$32768$8$1$different$different$" }));
-    const res = await post(undefined, { cookie: `${SESSION_COOKIE}=${existing}` }, { flow: "login", password: PASSWORD });
+    const res = await post(undefined, { cookie: `${sessionCookieName()}=${existing}` }, { flow: "login", password: PASSWORD });
     expect(res.headers.get("location")).toContain("error=local_password");
     expect(cookie(res)).toBe("");
     expect((await userForSessionToken(existing))?.hackClubId).toBe("local:owner");
@@ -206,7 +207,7 @@ describe("confirming again in local mode", () => {
     const app = process.env.APP_URL ?? "http://localhost:3000";
     const res = await reauth(
       new NextRequest(`${app}/api/auth/reauth?next=/projects`, {
-        headers: { cookie: `${SESSION_COOKIE}=${token}` },
+        headers: { cookie: `${sessionCookieName()}=${token}` },
       })
     );
     return { res, token };

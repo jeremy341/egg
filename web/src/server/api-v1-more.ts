@@ -183,6 +183,17 @@ export async function apiUpdateProject(
   return { project: await publicProjectFor(p, projectId) };
 }
 
+/** What deleting a project through any of its routes really does. */
+export const TRASH_NOTE =
+  "The project goes to Recently deleted, where the dashboard can restore it for 30 days (build logs are not kept). After that it is removed for good.";
+
+export const deletedProjectResponse = z.object({
+  deleted: z.boolean().describe("True once the project is no longer in the list of projects."),
+  trashed: z.boolean().describe("True when it can still be restored from Recently deleted."),
+  projectId: z.string(),
+  removedFromServer: z.boolean(),
+});
+
 export async function apiDeleteProject(p: Principal, projectId: string, confirmName: string, removeFromServer: boolean) {
   requireScope(p, "projects:write");
   const project = await getProjectForUser(p.userId, projectId);
@@ -192,7 +203,7 @@ export async function apiDeleteProject(p: Principal, projectId: string, confirmN
     enforceApiRate(p, "ssh");
   }
   await tagAudit(p, "project.delete", () => deleteProject(p.userId, projectId, { remote: removeFromServer }), { removedFromServer: removeFromServer });
-  return { deleted: true, projectId, removedFromServer: removeFromServer };
+  return { deleted: true, trashed: true, projectId, removedFromServer: removeFromServer };
 }
 
 // ------------------------------------------------------------ build output
@@ -1009,11 +1020,11 @@ export const EXPANDED_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Projects",
     summary: "Delete a project",
-    description: `DESTRUCTIVE and permanent. Deletes the project, its deployments, logs, environment variables and settings. By default the app keeps running on the container, now unmanaged; set removeFromServer to also stop its service and delete its releases and previews from the container (the shared data folder is kept; deleting that is only possible in the dashboard). removeFromServer also counts against the small SSH rate limit and can fail with 502, in which case nothing is deleted. Before calling, pass confirmName exactly matching the project name. Only use when the user asked. ${NOT_FOUND_NOTE}`,
+    description: `DESTRUCTIVE. Deletes the project with its deployments, environment variables and settings. ${TRASH_NOTE} By default the app keeps running on the container, now unmanaged; set removeFromServer to also stop its service and delete its releases and previews from the container (the shared data folder is kept; deleting that is only possible in the dashboard). removeFromServer also counts against the small SSH rate limit and can fail with 502, in which case nothing is deleted. Before calling, pass confirmName exactly matching the project name. Only use when the user asked. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId },
     query: { removeFromServer: flagInput.optional().describe("Also stop the service and delete the releases on the container. Default false.") },
-    body: { confirmName: z.string().min(1).max(100).describe("The exact project name to confirm permanent deletion.") },
-    response: z.object({ deleted: z.boolean(), projectId: z.string(), removedFromServer: z.boolean() }),
+    body: { confirmName: z.string().min(1).max(100).describe("The exact project name to confirm the deletion.") },
+    response: deletedProjectResponse,
     errors: [400, 404, 502],
     destructive: true,
     run: (p, i) => apiDeleteProject(p, i.projectId, i.confirmName, i.removeFromServer ?? false),

@@ -34,6 +34,7 @@ const WORKER_HEADLINE = {
 } as const;
 
 const STOPPED = { text: "Stopped", glyph: "bg-[var(--ds-gray-600)]" } as const;
+const UNREACHABLE = { text: "Unknown", detail: "Egg cannot reach the server this runs on, so its state is not known.", glyph: "bg-[var(--ds-gray-600)]" } as const;
 
 function lasted(i: Incident): string {
   if (!i.to) return "ongoing";
@@ -56,7 +57,9 @@ async function Content({ params }: Props) {
   const worker = status.workloadKind === "worker";
   const head = status.stopped
     ? { ...STOPPED, detail: `${status.owner} has stopped this ${worker ? "worker" : "app"}.` }
-    : (worker ? WORKER_HEADLINE : HEADLINE)[status.state];
+    : status.unreachable
+      ? UNREACHABLE
+      : (worker ? WORKER_HEADLINE : HEADLINE)[status.state];
 
   return (
     <div className={cn(column, "motion-enter")}>

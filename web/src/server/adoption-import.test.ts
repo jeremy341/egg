@@ -6,8 +6,9 @@ import { schema } from "@/server/db";
 import { createProject, deployBranch } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
+import { recoverBuild } from "@/server/operator-recovery";
 import { MIN_FREE_DISK_MB } from "@/server/deploy/container-probe";
-import { IMPORT_MAX_COPY_MB, confirmImport, copyRoomProblem, copyRoomScript, parseCopyRoom, planImport, removePartialCopyScript } from "@/server/adoption-import";
+import { IMPORT_MAX_COPY_MB, confirmImport, copyRoomProblem, copyRoomScript, parseCopyRoom, planImport, removePartialCopyScript, resolveImport } from "@/server/adoption-import";
 
 /** What the size and free-space script prints: about 100 MB to copy, about 9 GB free. */
 const room = (srcMb: number, freeMb: number) => ({ code: 0, stdout: `SRC_KB	${srcMb * 1024}
@@ -191,6 +192,62 @@ describe("import copy: disk space, size budget and partial copy cleanup", () => 
     expect(c.scripts.some(s => s.includes("rm -rf"))).toBe(false);
     expect(c.execs()).toBe(0);
   };
+
+  /** An import whose process died, or whose rollback could not be confirmed: the plan stays `executing`. */
+  async function stuck() {
+    const t = await planned();
+    const c = container((s) => (s.includes("ln -sfn") || s.includes("systemctl start 'example.service'") ? { code: 1, stdout: "", stderr: "" } : undefined));
+    await expect(confirmImport(owner, t.project.id, t.plan.id, { confirm: true }, t.token, async () => c.session as never)).rejects.toThrow();
+    expect(await stateOf(t.plan.id)).toBe("executing");
+    await ctx.db.insert(schema.instanceAdmins).values({ userId: owner, grantedAt: new Date() });
+    return t;
+  }
+
+  it("lets an administrator resolve an interrupted import and releases every guard", async () => {
+    const { server, project, plan } = await stuck();
+    const job = (await ctx.db.select().from(schema.jobs).where(eq(schema.jobs.projectId, project.id))).find((j) => j.state === "running")!;
+    // Build recovery would tear the cutover apart half way, so it refuses an import's job.
+    await ctx.db.update(schema.jobs).set({ lockedAt: new Date(0) }).where(eq(schema.jobs.id, job.id));
+    await expect(recoverBuild(owner, server.id, { confirm: true, workerStoppedConfirmed: true, workerId: job.lockedBy, holder: job.deploymentId, lockAt: new Date(0).toISOString() }))
+      .rejects.toThrow(/Resolve the import/);
+    const c = container(() => undefined);
+    await resolveImport(owner, plan.id, { confirm: true }, async () => c.session as never);
+
+    expect(c.scripts[0]).toContain("systemctl start 'example.service'");
+    expect(c.scripts[0]).toContain("rm -f -- \"$f\"");
+    expect(await stateOf(plan.id)).toBe("failed");
+    expect(await guards(server.id)).toHaveLength(0);
+    const jobs = await ctx.db.select().from(schema.jobs).where(eq(schema.jobs.projectId, project.id));
+    expect(jobs.filter((j) => j.state === "running")).toHaveLength(0);
+  });
+
+  it("keeps the guards while the original service does not answer", async () => {
+    const { server, plan } = await stuck();
+    const c = container((s) => (s.includes("deadline=") ? { code: 1, stdout: "", stderr: "" } : undefined));
+    await expect(resolveImport(owner, plan.id, { confirm: true }, async () => c.session as never)).rejects.toThrow(/does not answer/);
+    expect(await stateOf(plan.id)).toBe("executing");
+    expect(await guards(server.id)).toHaveLength(1);
+  });
+
+  it("does not resolve an import that is still running, or for someone who is not an administrator", async () => {
+    const { plan, project, token } = await planned();
+    await ctx.db.insert(schema.instanceAdmins).values({ userId: owner, grantedAt: new Date() });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let started!: () => void;
+    const copying = new Promise<void>((r) => { started = r; });
+    const c = container(() => undefined);
+    const session = { ...c.session, script: async (s: string) => {
+      if (s.includes(COPY_MARK)) { started(); await held; }
+      return c.session.script(s);
+    } };
+    const run = confirmImport(owner, project.id, plan.id, { confirm: true }, token, async () => session as never);
+    await copying;
+    await expect(resolveImport(owner, plan.id, { confirm: true })).rejects.toThrow(/still running/);
+    await expect(resolveImport("someone-else", plan.id, { confirm: true })).rejects.toMatchObject({ status: 403 });
+    release();
+    await run;
+  });
 
   it("preserves the account and cutover record when remote recovery is still unresolved", async () => {
     const { server, project, plan, token } = await planned();

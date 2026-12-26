@@ -396,8 +396,9 @@ export default function SecurityPage() {
               <P>
                 During an active maintenance window, Egg refuses all GitHub App events with 503 before recording them as
                 handled. This also pauses pull-request preview removal and integration updates. GitHub does not
-                automatically retry failed deliveries: an operator must redeliver them after the window, or deploy a
-                missed push manually. Egg does not keep a deferred-event queue.
+                automatically retry failed deliveries. Egg does not keep a deferred-event queue: each project a
+                refused push would have deployed gets a failed deployment to redeploy, and other events must be
+                redelivered after the window.
               </P>
               <List>
                 <li>

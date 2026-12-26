@@ -9,7 +9,8 @@ import {
 } from "@/server/auth/oauth-server";
 import { HttpError } from "@/server/http";
 import { clientIp, rateLimiter } from "@/server/rate-limit";
-import { exchangeCode, exchangeRefreshToken } from "@/server/oauth";
+import { authenticateClient, exchangeCode, exchangeRefreshToken } from "@/server/oauth";
+import { basicCredentials } from "@/server/oauth-client-auth";
 
 /** RFC 6749 endpoint: failures use OAuth errors, not the dashboard API shape. */
 
@@ -79,27 +80,6 @@ function parseFields(text: string, contentType: string | null): Fields {
   return out;
 }
 
-/**
- * Confidential clients may authenticate with HTTP Basic instead of sending the
- * secret in the body. Values in the Basic header are form-urlencoded per RFC 6749.
- */
-function basicCredentials(req: NextRequest, fields: Fields): Fields {
-  if (fields.client_secret !== undefined) return fields;
-  const header = req.headers.get("authorization");
-  if (!header?.startsWith("Basic ")) return fields;
-  try {
-    const decoded = Buffer.from(header.slice(6).trim(), "base64").toString("utf8");
-    const colon = decoded.indexOf(":");
-    if (colon < 0) return fields;
-    const id = decodeURIComponent(decoded.slice(0, colon));
-    const secret = decodeURIComponent(decoded.slice(colon + 1));
-    if (!id) return fields;
-    return { ...fields, client_id: fields.client_id ?? id, client_secret: secret };
-  } catch {
-    return fields;
-  }
-}
-
 /** Per client id (or caller address when none is given). Returns a 429 response, or null when allowed. */
 function tokenRateLimit(req: NextRequest, clientId: string | undefined): Response | null {
   const key = clientId ?? clientIp(req.headers) ?? "anonymous";
@@ -119,6 +99,7 @@ async function refreshGrant(req: NextRequest, fields: Fields): Promise<Response>
   if (!fields.client_id) problem("invalid_request", "A client_id is required.");
   const limited = tokenRateLimit(req, fields.client_id);
   if (limited) return limited;
+  await authenticateClient(fields.client_id, fields.client_secret);
   const token = await exchangeRefreshToken({
     refreshToken: fields.refresh_token,
     clientId: fields.client_id,
@@ -190,8 +171,9 @@ export const POST = oauthRoute(async (req: NextRequest) => {
     }
   }
 
-  // The exchange consumes the code and issues the token in one transaction.
-  // client_secret is optional: PKCE alone authenticates public clients.
+  // Every other client was registered with a secret. The exchange consumes the code and
+  // issues the token in one transaction.
+  await authenticateClient(fields.client_id!, fields.client_secret);
   const token = await exchangeCode({
     code: fields.code!,
     clientId: fields.client_id!,

@@ -1,9 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  SESSION_COOKIE,
-  createSession,
-  sessionCookieOptions,
-} from "@/server/auth/session";
+import { createSession } from "@/server/auth/session";
+import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
 import { provisionUser } from "@/server/auth/provision-user";
 import { SIGNUP_INVITE_COOKIE } from "@/server/signup-invites";
 import { config, localModeEnabled } from "@/server/config";
@@ -38,9 +35,9 @@ export const POST = handle(async (req: NextRequest) => {
     email: null,
     slackId: null,
   }, req.cookies.get(SIGNUP_INVITE_COOKIE)?.value);
-  const session = await createSession(user.id, req.headers.get("user-agent"), req.cookies.get(SESSION_COOKIE)?.value);
+  const session = await createSession(user.id, req.headers.get("user-agent"), readSessionToken(req.cookies));
   emitSecurityEvent({ type: "signin.succeeded", userId: user.id });
   const res = NextResponse.redirect(new URL("/projects", config().APP_URL), 303);
-  res.cookies.set(SESSION_COOKIE, session.token, sessionCookieOptions(session.expiresAt));
+  setSessionCookie(res, session);
   return res;
 });

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/components/api";
+import { api, apiErrorCode } from "@/components/api";
 import { Card, Label } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -101,6 +101,10 @@ export function AccountView({ name, sessions }: { name: string; sessions: Sessio
       router.push("/");
       router.refresh();
     } catch (err) {
+      if (apiErrorCode(err) === "reauth_required") {
+        router.push(`/account/confirm?next=${encodeURIComponent("/account#delete-account-heading")}`);
+        return;
+      }
       setDeleteError(err instanceof Error ? err.message : "Could not delete the account");
       setBusy(null);
     }
@@ -224,6 +228,9 @@ export function AccountView({ name, sessions }: { name: string; sessions: Sessio
           </>
         }
       >
+        <p className="mb-3 text-label text-muted-foreground">
+          Egg asks you to confirm your sign-in again if it was more than five minutes ago.
+        </p>
         <Label htmlFor="del-account">
           Type <span className="font-mono text-foreground">{name}</span> to confirm
         </Label>

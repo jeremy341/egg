@@ -14,6 +14,7 @@ import { IMAGE_REF_MAX, parseImageRef } from "@/server/deploy/image-ref";
 import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
+import { projectsThatMayHaveDiverged } from "@/server/reapply";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
 import { assertRepoAccess, RepoAccessRefused } from "@/server/github/access";
 import { GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
@@ -506,6 +507,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
     if (onServer.length > 0) {
       throw new HttpError(409, `A project called "${slug}" already runs on this server. Slugs are unique per server, so choose another name.`, "conflict");
     }
+    await assertNoDeletedAppLeftBehind(tx, input.serverId, slug);
     if (selectedPort != null) await assertPortFree(
       tx,
       input.serverId,
@@ -593,6 +595,21 @@ function uniqueViolationMessage(err: unknown): string {
 }
 
 /** Maps a unique-index violation from the project insert to the matching conflict message. */
+/**
+ * An app deleted without removing it from the server still has its service and folders there, named after its
+ * slug. A new app with that name would take them over, files and data included.
+ */
+async function assertNoDeletedAppLeftBehind(tx: Pick<Db, "select">, serverId: string, slug: string) {
+  const trashed = await tx.select({ payload: schema.projectTrash.payload }).from(schema.projectTrash)
+    .where(and(eq(schema.projectTrash.serverId, serverId), eq(schema.projectTrash.slug, slug)));
+  const onServer = trashed.some(({ payload }) =>
+    (JSON.parse(payload) as { deployments: Array<{ state: string; cleanedUp: boolean; activationStartedAt: unknown }> })
+      .deployments.some((d) => !d.cleanedUp && (d.state === "ready" || d.activationStartedAt)));
+  if (onServer) {
+    throw new HttpError(409, `A deleted app called "${slug}" is still on this server. Choose another name, or restore that app and delete it with removal from the server.`, "conflict");
+  }
+}
+
 function createProjectConflict(err: unknown, slug: string, portMessage: string): HttpError {
   const message = uniqueViolationMessage(err);
   if (/projects_server_slug_idx|projects\.server_id, projects\.slug/.test(message)) {
@@ -1153,31 +1170,38 @@ export async function replaceEnvVars(userId: string, projectId: string, raw: unk
   return removed.map(({ key, target }) => ({ key, target }));
 }
 
-/** Mark one project variable's value as secret or explicitly readable. */
+/** Mark one project variable's value as secret or explicitly readable. A secret one becomes
+ *  readable only with a new value, so the stored value is never revealed. */
 export async function setEnvVarSecret(
   userId: string,
   projectId: string,
   key: string,
   target: "all" | "production" | "preview",
   secret: boolean,
+  value?: string,
 ) {
+  if (value !== undefined) envInput.shape.value.parse(value);
   const project = await getProjectAtLevel(userId, projectId, "edit");
   const db = await getDb();
   const updated = await withLockRetry(() => db.transaction(async (tx) => {
     await assertAccountCanWrite(userId, { db: tx });
     await assertCleanupAllowsWork(tx, userId, project.id);
+    const match = and(
+      eq(schema.envVars.projectId, project.id),
+      eq(schema.envVars.key, key),
+      eq(schema.envVars.target, target),
+    );
+    const current = await tx.select({ secret: schema.envVars.secret }).from(schema.envVars).where(match).get();
+    if (!current) throw notFound("Environment variable not found");
+    if (current.secret && !secret && value === undefined) {
+      throw new HttpError(400, "A secret value cannot be made readable. Send a new value with secret: false to replace it.", "validation");
+    }
     const rows = await tx
       .update(schema.envVars)
-      .set({ secret })
-      .where(and(
-        eq(schema.envVars.projectId, project.id),
-        eq(schema.envVars.key, key),
-        eq(schema.envVars.target, target),
-      ))
+      .set({ secret, ...(value === undefined ? {} : { valueEnc: seal(value, `env:${project.id}:${key}:${target}`) }) })
+      .where(match)
       .returning({ key: schema.envVars.key, target: schema.envVars.target, secret: schema.envVars.secret });
-    const row = rows[0];
-    if (!row) throw notFound("Environment variable not found");
-    return row;
+    return rows[0];
   }));
   await audit(userId, "env.secret", project.id, { name: key, target, secret });
   return updated;
@@ -1247,21 +1271,29 @@ export type NewDeployment = {
   releaseId?: string;
   /** With a reused release, what it was built as. */
   composeService?: string | null;
+  /** With a reused release, the ports it was run with. */
+  releasePorts?: string | null;
   port?: number;
 };
 
 /** Insert a queued deployment and its job in one go. */
+/** What a push to another branch of a Compose project or image app answers: there is nothing to build for it. */
+export const NO_PREVIEWS_NOTE = "skipped: Compose projects and image apps have no previews, so only the production branch deploys";
+
+/**
+ * Compose previews would share the production Compose project (aux services, networks and named volumes are keyed
+ * by project name), and an image app has no pull requests and shares that release path.
+ */
+export const hasPreviews = (project: Pick<ProjectRow, "deploymentMode">) =>
+  project.deploymentMode !== "compose" && project.deploymentMode !== "image";
+
 export async function enqueueDeployment(
   project: ProjectRow,
   input: NewDeployment,
   jobType: "deploy" | "rollback" = "deploy"
 ): Promise<DeploymentRow> {
-  // Compose previews cannot share the production Compose project: aux services,
-  // networks and named volumes are keyed by project name, so a preview would
-  // overwrite the live stack. Refuse when the deployment is queued, not after
-  // the build has run. Production and rollbacks are unaffected.
-  // An image app has no pull requests, and its release shares the Compose path, which has no previews yet.
-  if (jobType === "deploy" && input.env === "preview" && (project.deploymentMode === "compose" || project.deploymentMode === "image")) {
+  // Refuse when the deployment is queued, not after the build has run. Production and rollbacks are unaffected.
+  if (jobType === "deploy" && input.env === "preview" && !hasPreviews(project)) {
     throw new HttpError(400, "Pull request previews are not available for Compose projects or image apps. Deploy to production instead.", "validation");
   }
   // Access can be taken away on GitHub after the project was saved, so it is asked again before the token clones.
@@ -1305,6 +1337,7 @@ export async function enqueueDeployment(
       listenPort: port === 0 ? null : port,
       releaseId: input.releaseId ?? newId(),
       composeService: input.composeService ?? null,
+      releasePorts: input.releasePorts ?? null,
       createdAt: new Date(),
     });
     await tx.insert(schema.jobs).values({
@@ -1373,7 +1406,8 @@ export async function rollback(userId: string, deploymentId: string, via: Action
   if (dep.cleanedUp) {
     throw new HttpError(409, "That release was removed from your server to save space.", "gone");
   }
-  if (dep.isCurrent) {
+  // The live release can be applied again only when a later attempt may have left the server different.
+  if (dep.isCurrent && !(await projectsThatMayHaveDiverged([dep])).has(project.id)) {
     throw new HttpError(409, "That deployment is already live.", "conflict");
   }
   await audit(userId, "deploy.rollback", project.id, {
@@ -1393,6 +1427,7 @@ export async function rollback(userId: string, deploymentId: string, via: Action
       triggeredBy: userId,
       releaseId: dep.releaseId,
       composeService: dep.composeService,
+      releasePorts: dep.releasePorts,
       port: project.port,
     },
     "rollback"
@@ -1523,17 +1558,6 @@ export async function assertProjectIdle(tx: Pick<Db, "select">, projectId: strin
       "conflict"
     );
   }
-}
-
-/** Delete a project's records (deployments, logs and env vars cascade). */
-export async function deleteProjectRecords(userId: string, projectId: string) {
-  const project = await getProjectAtLevel(userId, projectId, "admin");
-  const db = await getDb();
-  await db.transaction(async (tx) => {
-    await assertCleanupAllowsWork(tx, userId, projectId);
-    await assertProjectIdle(tx, project.id);
-    await tx.delete(schema.projects).where(eq(schema.projects.id, project.id));
-  });
 }
 
 // ------------------------------------------------------------ clone settings

@@ -148,6 +148,9 @@ export const RATE_LIMITS = {
   errorTriage: { limit: 60, windowMs: 60_000, what: "error group changes" },
   signIn: { limit: 20, windowMs: 60_000, what: "sign-in attempts" },
   // Distributed password guesses still need a shared account ceiling when requests come from many addresses.
+  // Public OAuth registration when the caller's address is unknown, so everyone shares one ceiling. It stays well
+  // under what would fill the client table within the grace period that protects new registrations.
+  clientRegistration: { limit: 10, windowMs: 60_000, what: "app registrations" },
   passwordEmailSlow: { limit: 60, windowMs: 60 * 60_000, what: "password sign-in for this account" },
   badToken: { limit: 60, windowMs: 60_000, what: "unrecognised access tokens" },
   // Every request one personal access token makes to the public API and MCP, whatever its bucket. Per token, on top
@@ -227,9 +230,9 @@ function sessionCookieKey(headers: Headers): string | null {
   if (!cookie) return null;
   for (const part of cookie.split(";")) {
     const eq = part.indexOf("=");
-    if (eq < 0 || part.slice(0, eq).trim() !== "egg_session") continue;
+    if (eq < 0 || !["egg_session", "__Host-egg_session"].includes(part.slice(0, eq).trim())) continue;
     const token = part.slice(eq + 1).trim();
-    if (token && /^[A-Za-z0-9_-]+$/.test(token)) return `session:${token}`;
+    if (token && /^(h\.)?[A-Za-z0-9_-]+$/.test(token)) return `session:${token}`;
   }
   return null;
 }

@@ -13,6 +13,8 @@ const deployment = {
 describe("the deployment action list", () => {
   it("offers an owner or developer every write in order", () => {
     expect(writeActions(true, deployment)).toEqual(["redeploy", "rollback"]);
+    expect(writeActions(true, { ...deployment, isCurrent: true })).toEqual(["redeploy"]);
+    expect(writeActions(true, { ...deployment, isCurrent: true, canReapply: true })).toEqual(["redeploy", "rollback"]);
     expect(writeActions(true, { ...deployment, rawState: "building" })).toEqual(["redeploy", "cancel"]);
     expect(writeActions(true, { ...deployment, isCurrent: true })).toEqual(["redeploy"]);
   });

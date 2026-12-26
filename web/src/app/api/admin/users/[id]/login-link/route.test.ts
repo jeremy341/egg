@@ -43,7 +43,7 @@ beforeEach(async () => {
   await ctx.db.insert(schema.instanceAdmins).values({ userId: admin.id, grantedBy: admin.id, grantedAt: new Date() });
   vi.mocked(authed).mockResolvedValue(admin);
   // A freshly signed-in administrator session, which minting a link requires.
-  cookie = `egg_session=${(await createSession(admin.id, null, undefined, { freshAuth: true })).token}`;
+  cookie = `__Host-egg_session=${(await createSession(admin.id, null, undefined, { freshAuth: true })).token}`;
 });
 
 afterEach(() => {
@@ -85,7 +85,7 @@ describe("admin user login-link API", () => {
 
   it("needs a fresh sign-in", async () => {
     const stale = await createSession(admin.id, null, undefined, { freshAuth: false });
-    cookie = `egg_session=${stale.token}`;
+    cookie = `__Host-egg_session=${stale.token}`;
     const response = await POST(request({ minutes: 5 }), { params: Promise.resolve({ id: target.id }) });
     expect(response.status).toBe(403);
     expect((await response.json()).error.code).toBe("reauth_required");

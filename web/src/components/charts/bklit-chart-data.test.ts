@@ -11,12 +11,9 @@ import {
   hourSpan,
   liveReadings,
   nearestReading,
-  nodeTotals,
   radarProblem,
   radarScaled,
   radarTable,
-  sankeyProblem,
-  sankeyTable,
 } from "./bklit-chart-data";
 
 describe("funnel", () => {
@@ -83,57 +80,6 @@ describe("gauge", () => {
   it("says the real value and the ranges in its table", () => {
     const table = gaugeTable(150, 0, 100, "Load", [{ from: 90, to: 100, tone: "bad" }]);
     expect(table.rows).toEqual([["Load", "150"], ["Bad range", "90 to 100"]]);
-  });
-});
-
-describe("sankey", () => {
-  const nodes = [
-    { id: "ads", label: "Ads" },
-    { id: "organic", label: "Organic" },
-    { id: "landing", label: "Landing" },
-    { id: "buy", label: "Bought" },
-  ];
-  const flows = [
-    { from: "ads", to: "landing", value: 40 },
-    { from: "organic", to: "landing", value: 30 },
-    { from: "landing", to: "buy", value: 12 },
-  ];
-
-  it("accepts flows between known nodes", () => {
-    expect(sankeyProblem(nodes, flows)).toBeNull();
-  });
-
-  it("refuses what the layout cannot place", () => {
-    expect(sankeyProblem(nodes.slice(0, 1), flows)).toMatch(/fewer than two/);
-    expect(sankeyProblem(nodes, [])).toMatch(/no flows/);
-    expect(sankeyProblem([...nodes, { id: "ads", label: "Other" }], flows)).toMatch(/same id/);
-    expect(sankeyProblem([...nodes, { id: "x", label: "Ads" }], flows)).toMatch(/same label/);
-    expect(sankeyProblem(nodes, [{ from: "ads", to: "nowhere", value: 1 }])).toMatch(/not in the list/);
-    expect(sankeyProblem(nodes, [{ from: "ads", to: "ads", value: 1 }])).toMatch(/to itself/);
-    expect(sankeyProblem(nodes, [{ from: "ads", to: "buy", value: 0 }])).toMatch(/above zero/);
-    expect(sankeyProblem(nodes, [flows[0], flows[0]])).toMatch(/same pair/);
-    expect(
-      sankeyProblem(nodes, [
-        { from: "ads", to: "landing", value: 1 },
-        { from: "landing", to: "buy", value: 1 },
-        { from: "buy", to: "ads", value: 1 },
-      ])
-    ).toMatch(/circle/);
-  });
-
-  it("totals what goes in and out of each node, as given", () => {
-    const totals = nodeTotals(nodes, flows);
-    expect(totals.get("landing")).toEqual({ into: 70, out: 12, hasIn: true, hasOut: true });
-    expect(totals.get("ads")).toEqual({ into: 0, out: 40, hasIn: false, hasOut: true });
-    expect(totals.get("buy")).toEqual({ into: 12, out: 0, hasIn: true, hasOut: false });
-  });
-
-  it("lists the flows by label, in the order given", () => {
-    expect(sankeyTable(nodes, flows, "Where visits go").rows).toEqual([
-      ["Ads", "Landing", "40"],
-      ["Organic", "Landing", "30"],
-      ["Landing", "Bought", "12"],
-    ]);
   });
 });
 

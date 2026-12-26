@@ -514,6 +514,7 @@ const TARGET_FROM_META: Record<string, string> = {
   "key.revoke": "name",
   "env.sets.create": "name",
   "env.sets.rename": "name",
+  "env.sets.update": "name",
   "env.sets.delete": "name",
   "env.sets.default": "name",
   "env.sets.variables.set": "name",
@@ -566,8 +567,8 @@ export function tokenIdOf(meta: unknown): string | null {
 
 /** Entries that are worth a second look in the list: outages and removals. */
 export function toneOf(action: string): ActivityItem["tone"] {
-  if (action === "monitor.down") return "bad";
-  if (action === "monitor.up") return "good";
+  if (action === "monitor.down" || action === "monitor.unreachable") return "bad";
+  if (action === "monitor.up" || action === "monitor.reachable") return "good";
   return "neutral";
 }
 

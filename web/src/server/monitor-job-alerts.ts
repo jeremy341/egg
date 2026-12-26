@@ -1,18 +1,21 @@
-import { and, asc, eq, gt, lte } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNull, lte, or } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { announceJobFailure, isMuted } from "@/server/notify";
 
 export const JOB_FAILURE_ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 
-export type JobFailureAlertCursor = { after: Date | null };
+/** How long before the monitor started a run may have ended and still alert: enough to cover a restart. */
+export const JOB_FAILURE_ALERT_LOOKBACK_MS = 60 * 60 * 1000;
 
-/** Use a process-start cursor so a monitor restart does not replay old failures. */
-const monitorCursor: JobFailureAlertCursor = { after: new Date() };
+export type JobFailureAlertCursor = { after: Date | null; since: Date | null };
 
 /** Create an isolated cursor for focused callers and tests. */
 export function createJobFailureAlertCursor(after: Date | null = null): JobFailureAlertCursor {
-  return { after: after ? new Date(after) : null };
+  return { after: after ? new Date(after) : null, since: after ? new Date(after) : null };
 }
+
+/** Use a process-start cursor so a monitor restart does not replay old failures. */
+const monitorCursor = createJobFailureAlertCursor(new Date());
 
 const jobIdMarker = (jobId: string) => `Job ID=${jobId};`;
 
@@ -28,6 +31,13 @@ export async function evaluateJobFailureAlerts(
   if (cursor.after && now.getTime() <= cursor.after.getTime()) return;
 
   const db = await getDb();
+  // The first read of a journal stores runs from long ago. Those are history, not news.
+  const recentEnough = cursor.since
+    ? or(
+        isNull(schema.scheduledJobRuns.endedAt),
+        gte(schema.scheduledJobRuns.endedAt, new Date(cursor.since.getTime() - JOB_FAILURE_ALERT_LOOKBACK_MS))
+      )
+    : undefined;
   const failures = await db
     .select({
       run: schema.scheduledJobRuns,
@@ -40,6 +50,7 @@ export async function evaluateJobFailureAlerts(
     .where(cursor.after
       ? and(
           eq(schema.scheduledJobRuns.state, "failed"),
+          recentEnough,
           gt(schema.scheduledJobRuns.updatedAt, cursor.after),
           lte(schema.scheduledJobRuns.updatedAt, now)
         )

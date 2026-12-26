@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { featuresForKey } from "@/server/analytics-config";
-import { BROWSER_ID, KEY_PREFIX, UNKNOWN_IP, isBot, overProjectWriteLimit, recordPageview, retentionCode, visitorHash } from "@/server/analytics";
+import { BROWSER_ID, KEY_PREFIX, UNKNOWN_IP, isBot, overProjectWriteLimit, projectWriteBudgetSpent, recordPageview, retentionCode, visitorHash } from "@/server/analytics";
 import { TRACK_NAME, VITALS, cleanEventName, cleanEventValue, cleanPath, cleanVital } from "@/server/analytics-fields";
 import { getDb, schema } from "@/server/db";
 import { getReadableProject } from "@/server/projects";
@@ -93,8 +93,10 @@ export async function recordHit(
   // (UNKNOWN_IP) must not throttle the whole project as a single visitor.
   const hold = who.ip === UNKNOWN_IP ? null : `${projectId}|${who.ip}`;
   const t = now.getTime();
-  // The project cap also applies when proxy addresses are untrusted; the other cap limits one visitor.
-  const atCapacity = () => overProjectWriteLimit(projectId, t) || (hold ? overLimit(hold, t) : false);
+  // The project cap also applies when proxy addresses are untrusted; the other cap limits one visitor,
+  // and is checked before counting so that a refused visitor costs the project nothing.
+  const atCapacity = () =>
+    projectWriteBudgetSpent(projectId, t) || (hold ? overLimit(hold, t) : false) || overProjectWriteLimit(projectId, t);
   const e = parsed.data;
   const day = now.toISOString().slice(0, 10);
   const db = await getDb();

@@ -160,6 +160,17 @@ describe("NestSession against a mock Nest", () => {
     s.close();
   });
 
+  it("replaces a file in one step, with the asked mode and nothing left behind", async () => {
+    const s = await connect();
+    await s.exec('mkdir -p "$HOME/w" && printf old > "$HOME/w/f" && ln "$HOME/w/f" "$HOME/w/before"');
+    await s.writeFile(`${mock.home}/w/f`, "new é", "600");
+    const seen = (await s.exec('cd "$HOME/w" && cat f; echo; cat before; echo; ls -l f | cut -c1-10; ls')).stdout.split("\n");
+    // Whoever had the old file open still reads all of it: it was never truncated.
+    expect(seen.slice(0, 3)).toEqual(["new é", "old", "-rw-------"]);
+    expect(seen.slice(3).filter(Boolean)).toEqual(["before", "f"]);
+    s.close();
+  });
+
   it("uploads a file over a plain exec channel", async () => {
     const s = await connect();
     const local = path.join(tmpdir(), `egg-upload-${Date.now()}.bin`);

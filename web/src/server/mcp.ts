@@ -9,6 +9,7 @@ import {
   IDEMPOTENCY_HEADER,
   idempotencyKeyFromHeader,
   parseIdempotencyKey,
+  isPassing,
   withIdempotency,
 } from "@/server/api-idempotency";
 import { config } from "@/server/config";
@@ -145,10 +146,10 @@ export const TOOLS: McpTool[] = MCP_ENDPOINTS.map(toTool);
 const BY_NAME = new Map(MCP_ENDPOINTS.map((e) => [e.id, e]));
 
 /**
- * A write tool also takes `idempotencyKey`, the same as the Idempotency-Key header. It is listed here only
- * for /api/mcp; the compact server describes its operations from TOOLS and does not take the key.
+ * A write tool also takes `idempotencyKey`, the same as the Idempotency-Key header. The list on /api/mcp and the
+ * compact server's describe_operation both show it.
  */
-function withKeyArgument(tool: McpTool): McpTool {
+export function withKeyArgument(tool: McpTool): McpTool {
   const props = (tool.inputSchema.properties ?? {}) as Record<string, unknown>;
   return {
     ...tool,
@@ -269,7 +270,7 @@ export type ToolOutcome = {
   isError: boolean;
   /** The response object, for read-only tools that declared an outputSchema. */
   structuredContent?: Record<string, unknown>;
-  /** A server failure or rate limit: not an answer, so an Idempotency-Key does not keep it. */
+  /** A server failure, rate limit or conflict: not a lasting answer, so an Idempotency-Key does not keep it. */
   retryable?: true;
 };
 
@@ -320,7 +321,7 @@ export async function runEndpoint(p: Principal, ep: Endpoint, args: unknown): Pr
       return {
         payload: `${err.code}: ${err.message}`,
         isError: true,
-        ...(err.status >= 500 || err.status === 429 ? { retryable: true } : {}),
+        ...(isPassing(err.status) ? { retryable: true } : {}),
       };
     }
     // Control-flow errors from Next.js and anything unexpected: say nothing about internals.
@@ -374,6 +375,29 @@ async function runWriteOnce(p: Principal, ep: Endpoint, key: string, fields: unk
   return (await res.json()) as ToolOutcome;
 }
 
+/**
+ * Run a tool call, honouring the Idempotency-Key header or `idempotencyKey` argument of a write. Shared with the
+ * compact server. `invalid` says why a key could not be used; nothing has run then.
+ */
+export async function runToolCall(
+  p: Principal,
+  ep: Endpoint,
+  args: unknown,
+  header: string | null
+): Promise<{ outcome: ToolOutcome } | { invalid: string }> {
+  // Read tools have no answer to keep, so a key on them is ignored, as on the REST read routes.
+  if (ep.readOnly) return { outcome: await runEndpoint(p, ep, args) };
+
+  let split: { key: string | null; fields: unknown };
+  try {
+    split = idempotencyOf(header, args);
+  } catch (err) {
+    if (err instanceof HttpError) return { invalid: err.message };
+    throw err;
+  }
+  return { outcome: split.key === null ? await runEndpoint(p, ep, split.fields) : await runWriteOnce(p, ep, split.key, split.fields) };
+}
+
 async function callTool(p: Principal, params: unknown, id: RpcId, view: McpView, header: string | null): Promise<RpcResponse> {
   const parsed = callParams.safeParse(params);
   if (!parsed.success) return rpcError(id, RPC.invalidParams, "tools/call needs a tool name.");
@@ -388,19 +412,9 @@ async function callTool(p: Principal, params: unknown, id: RpcId, view: McpView,
     return rpcError(id, RPC.invalidParams, "Tool arguments must be an object.");
   }
 
-  // Read tools have no answer to keep, so a key on them is ignored, as on the REST read routes.
-  if (ep.readOnly) return rpcResult(id, toolResult(ep, await runEndpoint(p, ep, args)));
-
-  let split: { key: string | null; fields: unknown };
-  try {
-    split = idempotencyOf(header, args);
-  } catch (err) {
-    if (err instanceof HttpError) return rpcError(id, RPC.invalidParams, err.message);
-    throw err;
-  }
-  const outcome =
-    split.key === null ? await runEndpoint(p, ep, split.fields) : await runWriteOnce(p, ep, split.key, split.fields);
-  return rpcResult(id, toolResult(ep, outcome));
+  const run = await runToolCall(p, ep, args, header);
+  if ("invalid" in run) return rpcError(id, RPC.invalidParams, run.invalid);
+  return rpcResult(id, toolResult(ep, run.outcome));
 }
 
 /** Per-request facts from the HTTP edge that a JSON-RPC message needs. */

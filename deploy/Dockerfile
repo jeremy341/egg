@@ -21,7 +21,9 @@ RUN --mount=type=cache,id=egg-pnpm,target=/root/.local/share/pnpm/store \
 FROM deps AS build
 COPY web/ ./
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN pnpm run build
+# The build reads the settings while prerendering, so it gets a throwaway secret. It is set for this one
+# command only: the running container takes the real one from its environment.
+RUN APP_SECRET=docker-build-placeholder-not-a-real-secret pnpm run build
 
 # --- Run --------------------------------------------------------------------
 FROM node:${NODE_VERSION}-bookworm-slim AS runtime

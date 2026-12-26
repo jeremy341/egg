@@ -136,7 +136,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
 | Organizations: Owner, Admin, Member, Guest | **Have** | `organizations`, `org_members`; `ORG_ROLES = owner, admin, member, guest` in `db/schema.ts`. Exactly Orchard's four. |
-| Project roles: Admin, Member, Viewer | **Have** | `project_members`; `PROJECT_ROLES = admin, member, viewer`. |
+| Project roles: Admin, Member, Viewer | **Skip** | Removed 2026-12-26. A project has one owner; organization owners and admins can manage its projects. |
 | Invitations (link and email) | **Have** | `invitations`; `/invite/[token]`; resend. |
 | Invite when the instance has no email (copyable link) | **Have** | The link works without SMTP. |
 | Transfer project ownership | **Have** | `ownership_transfers`. |
@@ -271,7 +271,7 @@ This is where the two products differ most, and where the user asked for the lar
 
 These were found while writing this file and have been fixed in the files named.
 
-- `orchard-feature-checklist.md` row "Organizations and project roles" said **Missing**. Egg has organizations, four organization roles, three project roles, invitations and ownership transfer (`server/organizations.ts`, `server/project-members.ts`, landed 2026-11-26).
+- `orchard-feature-checklist.md` row "Organizations and project roles" said **Missing**. Egg has organizations, four organization roles, invitations and ownership transfer (`server/organizations.ts`). Per-project roles were removed again on 2026-12-26.
 - The same file's rows "Grafts and extensions" and "Greenhouse agent workspaces" said Egg has no graft loader. Egg has a compiled-in graft registry with three first-party grafts. Greenhouse in Egg is a notes board and does not run agents.
 - `08-roadmap-status.md` (the 2026-12-14 update) listed "organizations and project roles" as a real gap. It is not.
 - `server/project-roles.ts` still says collaboration "has been removed" (not re-checked in this pass). `selfhost/README.md` said each shared instance is "Hack Club only"; that sentence is corrected now, and the README points to `docs/selfhost/INDEPENDENCE.md` for the other sign-in methods.
