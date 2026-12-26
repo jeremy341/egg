@@ -17,6 +17,7 @@ import {
   listDatabaseBackups,
   listOffsiteCopies,
   restoreDatabase,
+  purgeDeletedDatabaseCopies,
   runScheduledDatabaseOffsiteCopies,
   startDatabase,
   stopDatabase,
@@ -371,7 +372,7 @@ describe("off-server copies", () => {
   /** An S3 stand-in: objects by full key. `flags.failUploads` makes every upload refused. */
   function bucket() {
     const objects = new Map<string, Buffer>();
-    const flags = { failUploads: false };
+    const flags = { failUploads: false, failRemoves: false };
     const offsite: Partial<OffsiteDeps> = {
       storage: () => storage,
       upload: async (config, name, file) => {
@@ -387,6 +388,10 @@ describe("off-server copies", () => {
       list: async (config) => [...objects.entries()]
         .filter(([key]) => key.startsWith(config.prefix))
         .map(([key, bytes]) => ({ key, size: bytes.length, modified: "2026-12-26T03:00:00.000Z" })),
+      remove: async (config, name) => {
+        if (flags.failRemoves) throw new S3Error("S3 answered HTTP 403 (AccessDenied)", 403, "AccessDenied");
+        objects.delete(config.prefix + name);
+      },
     };
     return { objects, flags, offsite };
   }
@@ -395,12 +400,12 @@ describe("off-server copies", () => {
    * A server that answers like Egg's scripts: backup.sh prints `newFile`, the listing shows `dumps`,
    * `cat` streams a dump into the sink, and a staged upload is kept. Every step is recorded in order.
    */
-  function server(dumps: Record<string, Buffer>, newFile = "postgres-20261226-120000.dump") {
+  function server(dumps: Record<string, Buffer>, newFile = "postgres-20261226-120000.dump", listed: Record<string, number> = {}) {
     const events: string[] = [];
     const commands: string[] = [];
     const scripts: string[] = [];
     const staged = new Map<string, Buffer>();
-    const listing = Object.entries(dumps).map(([file, bytes]) => `file ${file} ${bytes.length} 1798167600`).join("\n");
+    const listing = Object.entries(dumps).map(([file, bytes]) => `file ${file} ${listed[file] ?? bytes.length} 1798167600`).join("\n");
     const session = {
       exec: async (command: string, opts: { stdoutSink?: Writable; stdinStream?: Readable } = {}) => {
         const cat = /^cat '.*\/backups\/([^']+)'$/.exec(command);
@@ -477,6 +482,26 @@ describe("off-server copies", () => {
     expect(await status(copyDatabaseOffsite(userId, off.id, deps))).toBe(409);
   });
 
+  it("reads no more of a dump than the server listed, and nothing of one too large for S3", async () => {
+    const file = "postgres-20261226-120000.dump";
+    const bytes = Buffer.from("PGDMP-longer-than-listed");
+    const cases = [
+      { name: "grows", listed: 4, events: [`cat ${file}`], error: /changed while it was being copied/ },
+      { name: "huge", listed: 5 * 1024 * 1024 * 1024 + 1, events: [], error: /larger than 5 GiB/ },
+    ];
+    for (const c of cases) {
+      const { objects, offsite } = bucket();
+      const s = server({ [file]: bytes }, file, { [file]: c.listed });
+      const deps = depsWith(s.session, offsite);
+      const view = await createDatabase(userId, { serverId, engine: "postgres", name: c.name, offsiteBackups: true }, deps);
+      const result = await copyDatabaseOffsite(userId, view.id, deps);
+      expect(result.copied).toEqual([]);
+      expect(result.failed[0].error).toMatch(c.error);
+      expect(s.events).toEqual(c.events);
+      expect(objects.size).toBe(0);
+    }
+  });
+
   it("restores from an S3 copy: puts it back with its own time, then restores after the safety dump", async () => {
     const file = "postgres-20261224-030000.dump";
     const bytes = Buffer.from("PGDMP-older");
@@ -541,5 +566,39 @@ describe("off-server copies", () => {
     expect(results.some((r) => r.databaseId === off.id || r.databaseId === stopped.id)).toBe(false);
     expect(objects.has(`egg/databases/${on.id}/postgres-20261226-120000.dump`)).toBe(true);
     expect([...objects.keys()].some((key) => key.includes(off.id) || key.includes(stopped.id))).toBe(false);
+  });
+
+  const queued = () => ctx.db.select().from(schema.databaseOffsitePurges);
+
+  it("deletes only the deleted database's own copies, and keeps retrying when S3 refuses", async () => {
+    const { objects, flags, offsite } = bucket();
+    const deps = depsWith(server({}).session, offsite);
+    const gone = await createDatabase(userId, { serverId, engine: "redis", name: "purge-gone" }, deps);
+    const kept = await createDatabase(userId, { serverId, engine: "redis", name: "purge-kept" }, deps);
+    objects.set(`egg/databases/${gone.id}/redis-20261224-030000.rdb`, Buffer.from("a"));
+    objects.set(`egg/databases/${kept.id}/redis-20261224-030000.rdb`, Buffer.from("b"));
+    objects.set("egg/egg-backup.db.gz", Buffer.from("c"));
+
+    flags.failRemoves = true;
+    expect(await deleteDatabase(userId, gone.id, { confirmName: "purge-gone" }, deps)).toMatchObject({ deleted: true, offsiteCopies: "pending" });
+    expect((await queued()).find((row) => row.databaseId === gone.id)).toMatchObject({ attempts: 1, lastError: "S3 answered HTTP 403 (AccessDenied)" });
+    expect(objects.size).toBe(3);
+
+    flags.failRemoves = false;
+    await runScheduledDatabaseOffsiteCopies(deps);
+    expect([...objects.keys()].sort()).toEqual([`egg/databases/${kept.id}/redis-20261224-030000.rdb`, "egg/egg-backup.db.gz"].sort());
+    expect((await queued()).some((row) => row.databaseId === gone.id)).toBe(false);
+  });
+
+  it("queues a database removed by a cascade, such as with its account or server record", async () => {
+    const { objects, offsite } = bucket();
+    const deps = depsWith(server({}).session, offsite);
+    const spare = await createServer(userId, "cascade-nest");
+    await ctx.db.update(schema.servers).set({ status: "connected" }).where(eq(schema.servers.id, spare.id));
+    const view = await createDatabase(userId, { serverId: spare.id, engine: "redis", name: "cascaded" }, deps);
+    objects.set(`egg/databases/${view.id}/redis-20261224-030000.rdb`, Buffer.from("a"));
+    await ctx.db.delete(schema.servers).where(eq(schema.servers.id, spare.id));
+    expect(await purgeDeletedDatabaseCopies(deps, view.id)).toEqual([{ databaseId: view.id, status: "deleted" }]);
+    expect(objects.size).toBe(0);
   });
 });

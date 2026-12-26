@@ -318,11 +318,13 @@ const DEPLOY_API_SCOPES: readonly Scope[] = SCOPES.filter(
 );
 const EXEC_API_SCOPES: readonly Scope[] = ["terminal:use", "files:write", "orgs:manage"];
 
-export function apiScopesForMcpScopes(held: readonly McpScope[]): Scope[] {
+/** `orgManage` is false for an approval given before consent covered organization budgets. */
+export function apiScopesForMcpScopes(held: readonly McpScope[], orgManage = true): Scope[] {
   const out = new Set<Scope>();
   if (hasScope(held, "mcp:read")) for (const s of READ_API_SCOPES) out.add(s);
   if (hasScope(held, "mcp:deploy")) for (const s of DEPLOY_API_SCOPES) out.add(s);
   if (hasScope(held, "mcp:exec")) for (const s of EXEC_API_SCOPES) out.add(s);
+  if (!orgManage) out.delete("orgs:manage");
   return [...out];
 }
 

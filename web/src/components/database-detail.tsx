@@ -288,10 +288,13 @@ function BackupsCard({ db }: { db: DatabaseView }) {
 function DeleteCard({ db }: { db: DatabaseView }) {
   const router = useRouter();
   const [deleteData, setDeleteData] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const checkId = useId();
 
   async function remove() {
-    await api(`/api/databases/${db.id}`, { method: "DELETE", body: { confirmName: db.name, ...(deleteData ? { deleteData: true } : {}) } });
+    const result = await api<{ offsiteCopies: string; message: string }>(`/api/databases/${db.id}`, { method: "DELETE", body: { confirmName: db.name, ...(deleteData ? { deleteData: true } : {}) } });
+    // The database is gone, but its S3 copies are not yet: say so before leaving.
+    if (result.offsiteCopies === "pending") return setPending(result.message);
     router.push("/databases");
     router.refresh();
   }
@@ -323,6 +326,10 @@ function DeleteCard({ db }: { db: DatabaseView }) {
         </>
       }
     >
+      {pending ? (
+        <Alert tone="error" role="alert" title="Database deleted">{pending} <Link href="/databases" className="link">Back to databases</Link></Alert>
+      ) : null}
+      <p className="mb-2 text-label text-muted-foreground">Any copies of its dumps in S3 are deleted as well.</p>
       {db.serverConnected ? (
         <label htmlFor={checkId} className="flex items-start gap-2 text-label">
           <input id={checkId} type="checkbox" className="mt-0.5 size-4" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} />

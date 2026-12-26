@@ -135,8 +135,6 @@ export const LABELS: Record<string, string> = {
   "org.invite.resend": "Sent a new invitation for an organization",
   "org.invite.cancel": "Cancelled an invitation to an organization",
   "org.join": "Joined an organization",
-  "org.registry.set": "Saved a registry login for the organization",
-  "org.registry.delete": "Removed a registry login from the organization",
   "project.move": "Moved",
   "project.receive": "Brought into an organization:",
   "project.connection": "Replaced the Git connection of",

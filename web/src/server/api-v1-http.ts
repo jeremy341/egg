@@ -36,7 +36,7 @@ export async function authenticate(req: Request): Promise<Principal> {
   // unknown tokens behind the same null.
   const oauth = await principalForOAuthToken(secret);
   const principal: Principal | null = oauth
-    ? { userId: oauth.userId, tokenId: oauth.tokenId, scopes: apiScopesForMcpScopes(oauth.scopes) }
+    ? { userId: oauth.userId, tokenId: oauth.tokenId, scopes: apiScopesForMcpScopes(oauth.scopes, oauth.orgManage) }
     : await principalFor(secret);
   if (!principal) {
     if (ip) enforceRateLimit("badToken", ip);

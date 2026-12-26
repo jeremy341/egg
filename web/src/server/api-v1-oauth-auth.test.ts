@@ -35,7 +35,7 @@ const req = (token: string) =>
 const failure = async (p: Promise<unknown>) => (await p.then(() => null, (e: unknown) => e)) as HttpError | null;
 
 /** Store only the hash, exactly as the OAuth token endpoint does. */
-async function issue(scopes: readonly string[], expiresAt: number): Promise<string> {
+async function issue(scopes: readonly string[], expiresAt: number, orgManage = true): Promise<string> {
   const secret = `${ACCESS_TOKEN_PREFIX}${randomToken(32)}`;
   await db.insert(schema.oauthTokens).values({
     id: newId(),
@@ -43,6 +43,7 @@ async function issue(scopes: readonly string[], expiresAt: number): Promise<stri
     userId,
     tokenHash: sha256Hex(secret),
     scopes: JSON.stringify(scopes),
+    orgManage,
     expiresAt: new Date(expiresAt),
     createdAt: new Date(now - 60_000),
   });
@@ -77,6 +78,11 @@ describe("authenticate: OAuth access tokens", () => {
     expect(new Set(p.scopes)).toEqual(new Set(SCOPES));
     expect(p.scopes).toContain("terminal:use");
     expect(p.scopes).toContain("files:write");
+  });
+
+  it("leaves orgs:manage out of an mcp:exec approval given before consent covered it", async () => {
+    const p = await authenticate(req(await issue(["mcp:exec"], now + 60_000, false)));
+    expect(new Set(p.scopes)).toEqual(new Set(SCOPES.filter((s) => s !== "orgs:manage")));
   });
 
   it("honours the strongest scope when several are present", async () => {
