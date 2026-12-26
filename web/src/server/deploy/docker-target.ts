@@ -1,52 +1,4 @@
-/** Docker target contracts only. This module does not access a Docker daemon. */
-export type DockerMode = "dockerfile" | "compose";
-export type Capability = boolean | null;
-export interface DockerCapabilities {
-  engine: Capability;
-  compose: Capability;
-  nesting: Capability;
-  cgroupLimits: Capability;
-  disk: Capability;
-  portMapping: Capability;
-}
-export interface DockerRelease { kind: DockerMode; releaseId: string }
-
-/** Target operations must leave the live release intact until atomic activation; ambiguous failures need
- * reconciliation, and discard must preserve persistent data. */
-export interface DockerTarget {
-  preflight(release: DockerRelease): Promise<DockerCapabilities>;
-  prepare(release: DockerRelease): Promise<void>;
-  check(release: DockerRelease): Promise<boolean>;
-  activate(release: DockerRelease): Promise<void>;
-  discard(releaseId: string): Promise<void>;
-}
-
-export function checkDockerCapabilities(c: DockerCapabilities, mode: DockerMode): string[] {
-  const required: [keyof DockerCapabilities, string][] = [
-    ["engine", "Docker engine"], ["nesting", "Nesting"], ["cgroupLimits", "Cgroup limits"],
-    ["disk", "Disk capacity"], ["portMapping", "Port mapping"],
-  ];
-  if (mode === "compose") required.push(["compose", "Compose"]);
-  return required.filter(([key]) => c[key] !== true).map(([, label]) => `${label} is unavailable or unverified`);
-}
-
-export async function deployDockerRelease(target: DockerTarget, release: DockerRelease): Promise<void> {
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(release.releaseId)) throw new Error("Invalid release id");
-  const errors = checkDockerCapabilities(await target.preflight(release), release.kind);
-  if (errors.length) throw new Error(errors.join("; "));
-  try {
-    await target.prepare(release);
-    if (!(await target.check(release))) throw new Error("Candidate health check failed");
-  } catch (error) {
-    try { await target.discard(release.releaseId); } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], "Candidate failed and cleanup failed");
-    }
-    throw error;
-  }
-  // Do not discard after an activation error: its outcome may be unknown.
-  await target.activate(release);
-}
-
+/** Validation for Dockerfile and Compose projects. This module does not access a Docker daemon. */
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const name = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
@@ -264,14 +216,6 @@ export function composeMainImage(input: unknown, mainService: string): string | 
   const service = (input.services as Record<string, unknown>)[mainService];
   if (!record(service) || typeof service.image !== "string" || !IMAGE_REF.test(service.image)) return null;
   return service.image;
-}
-
-/** Reject parser escape hatches in Compose's canonical output; tags, aliases, and merge keys could make
- * later tools interpret something different from the JSON Egg validated. */
-export function unsafeComposeYaml(canonical: string): string | null {
-  if (/(^|:\s+|-\s+)!{1,2}[a-zA-Z]/.test(canonical)) return "YAML tags are not allowed in a Compose file";
-  if (/(^|:\s+|-\s+)[&*][a-zA-Z0-9_-]+|^\s*<<\s*:/m.test(canonical)) return "YAML anchors, aliases and merge keys are not allowed in a Compose file";
-  return null;
 }
 
 /** Prefix named volume flags with the Compose project so main and auxiliary services share the same volumes. */
