@@ -94,7 +94,8 @@ export async function apiImportScore(p: Principal, input: z.output<z.ZodObject<t
 
   // Use Egg's existing creation service, including its owner, server, slug,
   // listen-port, cleanup, and audit checks.
-  const created = await apiCreateProject(p, projectInput as Parameters<typeof apiCreateProject>[1]);
+  // `scoreFile` makes every later deploy re-check score.yaml at its commit (deploy/score-file.ts).
+  const created = await apiCreateProject(p, projectInput as Parameters<typeof apiCreateProject>[1], { scoreFile: true });
 
   // The main Score container's values live in Egg's encrypted project env store,
   // never in the generated file or the API response.

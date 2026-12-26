@@ -47,6 +47,7 @@ import { getAlerts, notifySummary, sendTestNotification } from "@/server/notify"
 import {
   createProject,
   createProjectInput,
+  type CreateProjectOptions,
   deleteEnvVar,
   deploymentLogs,
   envInput,
@@ -158,9 +159,13 @@ const updateBody = {
   autoDeploy: create.autoDeploy.removeDefault().optional().describe("Whether a push deploys."),
 };
 
-export async function apiCreateProject(p: Principal, input: z.output<z.ZodObject<typeof createBody>>) {
+export async function apiCreateProject(
+  p: Principal,
+  input: z.output<z.ZodObject<typeof createBody>>,
+  options: CreateProjectOptions = {},
+) {
   requireScope(p, "projects:write");
-  const row = await tagAudit(p, "project.create", () => createProject(p.userId, input));
+  const row = await tagAudit(p, "project.create", () => createProject(p.userId, input, options));
   return { project: await publicProjectFor(p, row.id) };
 }
 

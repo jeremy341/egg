@@ -631,6 +631,13 @@
       "when": 1797002500000,
       "tag": "0101_org_member_resource_quotas",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1797003100000,
+      "tag": "0106_project_score_file",
+      "breakpoints": true
     }
   ]
 }

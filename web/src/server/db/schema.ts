@@ -407,6 +407,11 @@ export const projects = sqliteTable(
     composeFilePath: text("compose_file_path"),
     /** The Compose service that is deployed; used only in "compose" mode. */
     composeService: text("compose_service"),
+    /**
+     * Created from a Score file by import-score. Every deploy then reads score.yaml from the deployed commit and
+     * fails when it no longer describes this project (deploy/score-file.ts). Never set for other projects.
+     */
+    scoreFile: integer("score_file", { mode: "boolean" }).notNull().default(false),
     /** Port the container image listens on; used only in Docker modes. */
     containerPort: integer("container_port"),
     /**

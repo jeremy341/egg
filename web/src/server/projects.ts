@@ -418,7 +418,12 @@ async function assertInstalledGithubBranch(
   }
 }
 
-export async function createProject(userId: string, raw: unknown): Promise<ProjectRow> {
+/**
+ * Internal creation options. Not part of the public create schema: only the Score import sets `scoreFile`.
+ */
+export type CreateProjectOptions = { scoreFile?: boolean };
+
+export async function createProject(userId: string, raw: unknown, options: CreateProjectOptions = {}): Promise<ProjectRow> {
   await assertAccountCanWrite(userId);
   const input = createProjectInput.parse(raw);
   const isImage = input.deploymentMode === "image";
@@ -547,6 +552,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
           ? input.composeService || PREBUILT_COMPOSE_SERVICE
           : input.composeService ?? null
         : null,
+      scoreFile: options.scoreFile === true,
       prebuiltImage,
       // An image app's own port can differ from the port Egg publishes on the server (nginx listens on 80).
       containerPort: isImage ? (input.containerPort ?? selectedPort ?? null) : input.deploymentMode === "native" ? null : input.containerPort ?? null,

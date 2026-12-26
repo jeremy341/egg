@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createApiToken } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
 import { rateLimiter } from "@/server/rate-limit";
 import { createServer } from "@/server/servers";
+import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
 import { revealEnvVar } from "@/server/projects";
 import { POST as importScoreRoute } from "@/app/api/v1/projects/import-score/route";
@@ -66,5 +68,8 @@ describe("POST /api/v1/projects/import-score", () => {
     expect(JSON.stringify(result)).not.toContain("info");
     expect(await revealEnvVar(result.project.id, "LOG_LEVEL", "all")).toBe("info");
     expect(await revealEnvVar(result.project.id, "FEATURE_FLAG", "all")).toBe("true");
+    // Only Score-created projects re-check score.yaml on every deploy.
+    const row = await ctx.db.select({ scoreFile: schema.projects.scoreFile }).from(schema.projects).where(eq(schema.projects.id, result.project.id)).get();
+    expect(row?.scoreFile).toBe(true);
   });
 });

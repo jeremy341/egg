@@ -56,7 +56,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Compose stacks (each service its own app) | **Part** | A validated subset: one primary Egg service plus supporting services. Not one app per service. |
 | Templates (Orchard: more than 90) | **Part** | `server/templates.ts` and `/api/v1/templates` create a project from a template repo. The built-in set is small, and no page offers them. |
 | Publish templates to a community registry | **Gap** | Not found. |
-| `score.yaml` | **Part** | `POST /api/v1/projects/import-score` translates Score v1b1. It is not read on every push. |
+| `score.yaml` | **Part** | `POST /api/v1/projects/import-score` translates Score v1b1 once and marks the project as Score-created. Every deploy of such a project reads `score.yaml` at the deployed commit and stops with a clear message when it no longer matches the project (service, workload, container and public ports, or a variable name that is not set). Egg never reads a variable value from the file, and previews run the same check. Changes in the file are not applied, only checked. |
 | Game servers (TCP/UDP, world storage) | **N/A** | Egg's model is a web or worker service with one HTTP-oriented port. |
 | Health-checked deploy, automatic revert | **Have** | The new release must answer before promotion; the old one is kept and restored on failure. |
 | Rolling, recreate, blue/green strategies | **N/A** | No replica set or traffic controller. |
