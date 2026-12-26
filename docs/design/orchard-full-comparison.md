@@ -121,7 +121,7 @@ The other eight (checkpoints, forks, upgrades, high availability and read replic
 | Kubernetes events | **N/A** | |
 | Alert rules on metrics | **Have** | `alert_rules`, `alert_events`; down, memory, CPU, disk, deploy results. |
 | Notifications: Slack, Discord, email, signed webhook | **Have** | `notification_destinations` kinds `discord`, `slack`, `webhook`, `email`; rules; delivery history and replay. |
-| Personal notification settings | **Part** | Per-project routes; no per-person inbox. |
+| Personal notification settings | **Part** | Per-project routes, and a person can choose alert and deployment events by email for the projects they own (`user_event_emails`, off by default, sent to a verified address through the mail transport; `notification-emails.ts`, API `get_notification_email_prefs` and `set_notification_email_prefs`, CLI `notify email`). Sign-in, invitation and security mail cannot be switched off. No per-person inbox, and no email choice for other kinds. |
 | Public status pages | **Have** | Per-project, plus collections (`status_page_collections`). |
 | Uptime monitoring | **Have** | `status_probes`. |
 | Configuration security findings | **Have** | `config_security_findings`. |

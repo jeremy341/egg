@@ -1628,8 +1628,18 @@ export class Egg {
     return this.request("PUT", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`, {}, input);
   }
 
+  /** The token owner's email choices for alerts and deployments, for projects they own. Needs `notifications:read`. */
+  getNotificationEmailPrefs(): Promise<{ alerts: boolean; deployments: boolean }> {
+    return this.request("GET", "/me/notification-emails");
+  }
+
+  /** Turn email for alerts and/or deployments on or off for oneself. Needs `notifications:write`. */
+  setNotificationEmailPrefs(input: { alerts?: boolean; deployments?: boolean }): Promise<{ alerts: boolean; deployments: boolean }> {
+    return this.request("PUT", "/me/notification-emails", {}, input);
+  }
+
   /** Remove one build-only secret. Needs `env:write`. */
-  deleteBuildSecret(projectId: string, name: string): Promise<{ deleted: boolean; name: string }> {
+    deleteBuildSecret(projectId: string, name: string): Promise<{ deleted: boolean; name: string }> {
     return this.request("DELETE", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`);
   }
 

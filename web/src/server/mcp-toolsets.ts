@@ -64,6 +64,8 @@ export const TOOLSET_OF: Record<string, Toolset> = {
   list_build_secrets: "env",
   set_build_secret: "env",
   delete_build_secret: "env",
+  get_notification_email_prefs: "notifications",
+  set_notification_email_prefs: "notifications",
   list_environments: "env",
   create_environment: "env",
   rename_environment: "env",

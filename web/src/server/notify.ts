@@ -6,6 +6,7 @@ import { config } from "@/server/config";
 import { newId, open, seal } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import type { AlertMetric, AlertType, DestinationKind, NotificationEvent } from "@/server/db/schema";
+import { sendEventEmailsForProject } from "@/server/notification-emails";
 import { HttpError, notFound } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
 import { getSmtpSettings, sendMail as sendSmtpMail, SmtpSendError, type SmtpSettings } from "@/server/smtp";
@@ -1431,8 +1432,11 @@ export async function notifyDestinations(
 ): Promise<void> {
   try {
     const targets = await routesFor(project.id, group);
-    if (targets.length === 0) return;
-    await Promise.all(targets.map((row) => deliverToDestination(row, project, event, m, fetcher, deps, source)));
+    // The owner's own email choice for this kind goes out on the same occasions, and never fails the rest.
+    await Promise.all([
+      ...targets.map((row) => deliverToDestination(row, project, event, m, fetcher, deps, source)),
+      sendEventEmailsForProject(project.id, group, m),
+    ]);
   } catch (err) {
     console.warn("destination delivery failed", err instanceof Error ? err.message : err);
   }
