@@ -7,6 +7,7 @@ import { Card } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { useServerValue } from "@/components/kept-page-state";
 import type { ProjectView } from "@/server/queries";
 
 /**
@@ -15,10 +16,10 @@ import type { ProjectView } from "@/server/queries";
  */
 export function AppPowerCard({ project, deploymentId }: { project: ProjectView; deploymentId: string | null }) {
   const router = useRouter();
-  const [stopped, setStopped] = useState(project.stoppedAt !== null);
+  const [stopped, setStopped] = useServerValue(project.stoppedAt !== null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ stopped: boolean; text: string } | null>(null);
   const worker = project.workloadKind === "worker";
 
   async function send(action: "start" | "stop") {
@@ -26,7 +27,7 @@ export function AppPowerCard({ project, deploymentId }: { project: ProjectView; 
     setDone(null);
     await api(`/api/deployments/${encodeURIComponent(deploymentId ?? "")}/lifecycle`, { method: "POST", body: { action } });
     setStopped(action === "stop");
-    setDone(action === "stop" ? "The app is stopped." : "The app is starting. Monitoring checks it again.");
+    setDone({ stopped: action === "stop", text: action === "stop" ? "The app is stopped." : "The app is starting. Monitoring checks it again." });
     router.refresh();
   }
 
@@ -76,7 +77,8 @@ export function AppPowerCard({ project, deploymentId }: { project: ProjectView; 
             onConfirm={() => send("stop")}
           />
         )}
-        {done ? <Alert role="status" tone="success">{done}</Alert> : null}
+        {/* Dropped once the app is stopped or started some other way, so it never contradicts the card. */}
+        {done && done.stopped === stopped ? <Alert role="status" tone="success">{done.text}</Alert> : null}
         {error ? <Alert role="alert" tone="error">{error}</Alert> : null}
       </div>
     </Card>

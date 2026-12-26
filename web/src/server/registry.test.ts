@@ -131,6 +131,14 @@ describe("image source", () => {
     expect(out).toEqual({ imageRef: "nginx:1.28", host: "docker.io", registryCredentialId: null });
   });
 
+  it("keeps the image, login and pull policy a change leaves out", async () => {
+    const login = await createRegistryCredential(userId, { host: "kept.example.test", username: USER, password: PASSWORD });
+    const app = await imageApp("Partial Update", "kept.example.test/owner/app:1");
+    await updateImageSource(userId, app.id, { registryCredentialId: login.id, pullPolicy: "cached" });
+    const out = await updateImageSource(userId, app.id, { pullPolicy: "always" });
+    expect(out).toEqual({ imageRef: "kept.example.test/owner/app:1", host: "kept.example.test", registryCredentialId: login.id });
+  });
+
   it("refuses an image source change on a source app", async () => {
     const src = await createProject(userId, { serverId, name: "Source Only", repoUrl: "https://github.com/example/src", runtime: "node", startCommand: "node x.js", port: nextPort++ });
     await expect(updateImageSource(userId, src.id, { imageRef: "nginx:1.28" })).rejects.toMatchObject({ status: 400 });

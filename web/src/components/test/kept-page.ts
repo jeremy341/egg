@@ -60,6 +60,10 @@ export class FakeNode {
   addEventListener() {}
   removeEventListener() {}
   focus() {}
+  /** Selectors are not understood: nothing on this page matches one. */
+  querySelector() { return null; }
+  querySelectorAll(): FakeNode[] { return []; }
+  contains(other: FakeNode | null): boolean { return other !== null && (other === this || this.contains(other.parentNode)); }
 }
 
 class FakeDocument extends FakeNode {
@@ -111,7 +115,9 @@ export async function keptPage(element: ReactElement) {
     IS_REACT_ACT_ENVIRONMENT: true,
     document,
     window: globalThis,
+    location: { hash: "", pathname: "/", search: "", href: "http://localhost/" },
     HTMLIFrameElement: class {},
+    MutationObserver: class { observe() {} disconnect() {} },
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     addEventListener: () => {},
     removeEventListener: () => {},

@@ -470,6 +470,13 @@ describe("deploy results", () => {
     return dep.id;
   }
 
+  it("keeps the stored choice when a new address comes without one", async () => {
+    await setNotifications(userId, project.id, { url: DISCORD, on: "failures" });
+    await setNotifications(userId, project.id, { url: DISCORD });
+    expect((await row()).notifyOn).toBe("failures");
+    await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
+  });
+
   it("keeps the all and failures behaviour and records what was sent", async () => {
     await reset();
     await setNotifications(userId, project.id, { url: DISCORD, on: "failures" });

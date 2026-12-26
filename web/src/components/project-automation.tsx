@@ -15,11 +15,12 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { timeAgo } from "@/lib/status";
+import { useServerForm, useServerValue } from "@/components/kept-page-state";
 import type { ProjectView } from "@/server/queries";
 
 export function DeployHookCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [active, setActive] = useState(project.hookActive);
+  const [active, setActive] = useServerValue(project.hookActive);
   /** Only set right after creating: the URL cannot be shown again. */
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<"create" | "revoke" | null>(null);
@@ -135,9 +136,11 @@ export function DeployHookCard({ project }: { project: ProjectView }) {
 
 export function NotificationsCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [saved, setSaved] = useState(project.notify);
+  const [saved, setSaved] = useServerValue(project.notify);
   const [url, setUrl] = useState("");
-  const [on, setOn] = useState<"all" | "failures">(project.notify?.on ?? "all");
+  const send = useServerForm<{ on: "all" | "failures" }>({ on: project.notify?.on ?? "all" });
+  const on = send.form.on;
+  const setOn = (next: "all" | "failures") => send.setForm({ on: next });
   const [busy, setBusy] = useState<"save" | "test" | "remove" | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -154,8 +157,10 @@ export function NotificationsCard({ project }: { project: ProjectView }) {
     try {
       const res = await api<{ notify: NonNullable<ProjectView["notify"]> }>(
         `/api/projects/${project.id}/notify`,
-        { method: "PUT", body: { url, on } }
+        // Replacing only the URL must not undo a Send choice saved since this page was loaded.
+        { method: "PUT", body: { url, ...(!saved || on !== send.base.on ? { on } : {}) } }
       );
+      send.markSaved({ on });
       setSaved(res.notify);
       setUrl("");
       setMsg({ ok: true, text: "Saved. Send a test message to check it." });
@@ -291,7 +296,7 @@ export function NotificationsCard({ project }: { project: ProjectView }) {
 /** Publish or unpublish the project's public status page. */
 export function StatusPageCard({ project }: { project: ProjectView }) {
   const router = useRouter();
-  const [url, setUrl] = useState(project.statusUrl);
+  const [url, setUrl] = useServerValue(project.statusUrl);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

@@ -55,7 +55,8 @@ export function parseNotifyUrl(raw: string): { url: string; kind: Kind } {
 
 export const notifyInput = z.object({
   url: z.string().trim().min(1).max(500),
-  on: z.enum(["all", "failures"]).default("all"),
+  /** Left out to keep the stored choice. */
+  on: z.enum(["all", "failures"]).optional(),
 });
 
 const context = (projectId: string) => `notify:${projectId}`;
@@ -64,12 +65,13 @@ export async function setNotifications(userId: string, projectId: string, raw: u
   const input = notifyInput.parse(raw);
   const project = await getProjectForUser(userId, projectId);
   const { url } = parseNotifyUrl(input.url);
+  const on = input.on ?? project.notifyOn;
   const db = await getDb();
   await db
     .update(schema.projects)
-    .set({ notifyUrlEnc: seal(url, context(project.id)), notifyOn: input.on, updatedAt: new Date() })
+    .set({ notifyUrlEnc: seal(url, context(project.id)), notifyOn: on, updatedAt: new Date() })
     .where(eq(schema.projects.id, project.id));
-  return notifySummary({ ...project, notifyUrlEnc: "set", notifyOn: input.on }, url);
+  return notifySummary({ ...project, notifyUrlEnc: "set", notifyOn: on }, url);
 }
 
 export async function clearNotifications(userId: string, projectId: string) {

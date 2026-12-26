@@ -43,6 +43,7 @@ import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities 
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import { serverAddress } from "@/lib/site";
 import { wouldBlankStoredValue } from "@/lib/env-values";
+import { changedFields, mergeServerValues, useResetAfterLeaving, useServerForm, useServerValue } from "@/components/kept-page-state";
 
 type EnvVar = { id: string; key: string; target: "all" | "production" | "preview" };
 
@@ -169,6 +170,72 @@ const CHECK_INTERVALS = [
   { value: "900", label: "Every 15 minutes" },
 ];
 
+/** The build and run fields as the form holds them. */
+function runForm(project: ProjectView) {
+  return {
+    port: project.listenPort === null ? "" : String(project.listenPort),
+    deploymentMode: project.deploymentMode,
+    startCommand: project.startCommand ?? "",
+    productionBranch: project.branch,
+    healthPath: project.healthPath,
+    healthTimeout: String(project.healthTimeoutSeconds),
+    healthInterval: project.healthIntervalSeconds === null ? "" : String(project.healthIntervalSeconds),
+    healthDeployInterval: String(project.healthDeployIntervalSeconds),
+    healthDeployWait: String(project.healthDeployWaitSeconds),
+    autoDeploy: project.autoDeploy,
+    privateSubmodules: project.privateSubmodules,
+  };
+}
+
+function containerForm(project: ProjectView) {
+  return {
+    dockerfilePath: project.dockerfilePath ?? defaultContainerForm.dockerfilePath,
+    composeFilePath: project.composeFilePath ?? defaultContainerForm.composeFilePath,
+    composeService: project.composeService ?? defaultContainerForm.composeService,
+    containerPort: project.containerPort === null ? "" : String(project.containerPort ?? defaultContainerForm.containerPort),
+  };
+}
+
+/** What the fields mean to the API. */
+function runBody(
+  project: ProjectView,
+  pushDeploys: boolean,
+  form: ReturnType<typeof runForm>,
+  container: ReturnType<typeof containerForm>,
+  build: BuildForm | undefined,
+): Record<string, unknown> {
+  return {
+    listenPort: project.workloadKind === "worker" ? (form.port.trim() === "" ? null : Number(form.port)) : Number(form.port),
+    deploymentMode: form.deploymentMode,
+    ...containerDeploymentBody(form.deploymentMode, project.workloadKind, container),
+    startCommand: form.startCommand.trim() || null,
+    productionBranch: form.productionBranch.trim(),
+    healthIntervalSeconds: form.healthInterval === "" ? null : Number(form.healthInterval),
+    ...(project.workloadKind === "web"
+      ? {
+          healthPath: form.healthPath.trim() || "/",
+          healthTimeoutSeconds: Number(form.healthTimeout),
+          healthDeployIntervalSeconds: Number(form.healthDeployInterval),
+          healthDeployWaitSeconds: Number(form.healthDeployWait),
+        }
+      : {}),
+    autoDeploy: pushDeploys && form.autoDeploy,
+    privateSubmodules: form.privateSubmodules,
+    ...(build ? buildBody(build) : {}),
+  };
+}
+
+/** The mode and its fields only mean something together, so a change to one sends them all. */
+const CONTAINER_KEYS = ["deploymentMode", "dockerfilePath", "composeFilePath", "composeService", "containerPort"];
+
+function runChanges(saved: Record<string, unknown>, now: Record<string, unknown>) {
+  const changes = changedFields(saved, now);
+  if (CONTAINER_KEYS.some((key) => key in changes)) {
+    for (const key of CONTAINER_KEYS) if (key in now) changes[key] = now[key];
+  }
+  return changes;
+}
+
 export function ProjectSettings({
   project,
   env: initialEnv,
@@ -182,41 +249,27 @@ export function ProjectSettings({
   const router = useRouter();
 
   // ---- build and run settings
-  const [form, setForm] = useState({
-    port: project.listenPort === null ? "" : String(project.listenPort),
-    deploymentMode: project.deploymentMode,
-    startCommand: project.startCommand ?? "",
-    productionBranch: project.branch,
-    healthPath: project.healthPath,
-    healthTimeout: String(project.healthTimeoutSeconds),
-    healthInterval: project.healthIntervalSeconds === null ? "" : String(project.healthIntervalSeconds),
-    healthDeployInterval: String(project.healthDeployIntervalSeconds),
-    healthDeployWait: String(project.healthDeployWaitSeconds),
-    autoDeploy: project.autoDeploy,
-    privateSubmodules: project.privateSubmodules,
-  });
+  // This page is kept while hidden, so the fields follow newer props and a save sends only what changed.
+  const run = useServerForm(runForm(project));
+  const { form, setForm } = run;
   // Runtime, install, build, output and root directory load after the page does.
-  const [build, setBuild] = useState<BuildForm | null>(null);
+  const [buildState, setBuildState] = useState<{ base: BuildForm; form: BuildForm } | null>(null);
+  const build = buildState?.form ?? null;
+  /** Read again each time the page is shown, so it keeps what the person typed. */
+  const loadBuild = (next: BuildForm) =>
+    setBuildState((s) => (s ? mergeServerValues(s.form, s.base, s.base, next) : { base: next, form: next }));
+  const editBuild = (next: BuildForm) => setBuildState((s) => ({ base: s?.base ?? next, form: next }));
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [capabilities, setCapabilities] = useState<TargetCapabilities | null>(null);
-  const [container, setContainer] = useState({
-    dockerfilePath: project.dockerfilePath ?? defaultContainerForm.dockerfilePath,
-    composeFilePath: project.composeFilePath ?? defaultContainerForm.composeFilePath,
-    composeService: project.composeService ?? defaultContainerForm.composeService,
-    containerPort: project.containerPort === null ? "" : String(project.containerPort ?? defaultContainerForm.containerPort),
-  });
+  const containerFields = useServerForm(containerForm(project));
+  const { form: container, setForm: setContainer } = containerFields;
   const containerError = containerConfigurationError(form.deploymentMode, project.workloadKind, container);
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [capabilityAttempt, setCapabilityAttempt] = useState(0);
   const githubPush = project.repoUrl.startsWith("https://github.com/") && project.repo !== null;
   const pushDeploys = githubPush || project.pushWebhook?.configured === true;
-  // The webhook card switches push deploys on and off, so a later save must not undo it.
-  const [savedAutoDeploy, setSavedAutoDeploy] = useState(project.autoDeploy);
-  if (savedAutoDeploy !== project.autoDeploy) {
-    setSavedAutoDeploy(project.autoDeploy);
-    setForm((f) => ({ ...f, autoDeploy: project.autoDeploy }));
-  }
+
   useEffect(() => {
     let live = true;
     async function loadCapabilities() {
@@ -242,31 +295,22 @@ export function ProjectSettings({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setSaveMsg(null);
+    const changes = runChanges(
+      runBody(project, pushDeploys, run.base, containerFields.base, buildState?.base),
+      runBody(project, pushDeploys, form, container, build ?? undefined),
+    );
+    if (Object.keys(changes).length === 0) {
+      setSaveMsg({ ok: true, text: "Nothing had changed, so nothing was saved." });
+      router.refresh();
+      return;
+    }
+    setSaving(true);
     try {
-      await api(`/api/projects/${project.id}`, {
-        method: "PATCH",
-        body: {
-          listenPort: project.workloadKind === "worker" ? (form.port.trim() === "" ? null : Number(form.port)) : Number(form.port),
-          deploymentMode: form.deploymentMode,
-          ...containerDeploymentBody(form.deploymentMode, project.workloadKind, container),
-          startCommand: form.startCommand.trim() || null,
-          productionBranch: form.productionBranch.trim(),
-          healthIntervalSeconds: form.healthInterval === "" ? null : Number(form.healthInterval),
-          ...(project.workloadKind === "web"
-            ? {
-                healthPath: form.healthPath.trim() || "/",
-                healthTimeoutSeconds: Number(form.healthTimeout),
-                healthDeployIntervalSeconds: Number(form.healthDeployInterval),
-                healthDeployWaitSeconds: Number(form.healthDeployWait),
-              }
-            : {}),
-          autoDeploy: pushDeploys && form.autoDeploy,
-          privateSubmodules: form.privateSubmodules,
-          ...(build ? buildBody(build) : {}),
-        },
-      });
+      await api(`/api/projects/${project.id}`, { method: "PATCH", body: changes });
+      run.markSaved(form);
+      containerFields.markSaved(container);
+      if (build) setBuildState((s) => (s ? { ...s, base: build } : s));
       setSaveMsg({ ok: true, text: "Saved. Build and run changes apply to the next deployment." });
       router.refresh();
     } catch (err) {
@@ -277,7 +321,7 @@ export function ProjectSettings({
   }
 
   // ---- environment variables
-  const [env, setEnv] = useState(initialEnv);
+  const [env, setEnv] = useServerValue(initialEnv);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
   const [target, setTarget] = useState<EnvVar["target"]>("all");
@@ -342,7 +386,7 @@ export function ProjectSettings({
   const [removeRemote, setRemoteRemoval] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [protectedNow, setProtectedNow] = useState(project.deletionProtected);
+  const [protectedNow, setProtectedNow] = useServerValue(project.deletionProtected);
   const [protectionError, setProtectionError] = useState<string | null>(null);
 
   async function setProtection(on: boolean) {
@@ -356,6 +400,11 @@ export function ProjectSettings({
     }
   }
 
+  const leaving = useResetAfterLeaving(() => {
+    setDeleting(false);
+    setConfirm("");
+  });
+
   async function destroy() {
     setDeleting(true);
     setDeleteError(null);
@@ -363,6 +412,7 @@ export function ProjectSettings({
       await api(`/api/projects/${project.id}${removeRemote ? "?remote=1" : ""}`, {
         method: "DELETE",
       });
+      leaving();
       router.push("/projects");
       router.refresh();
     } catch (err) {
@@ -422,7 +472,7 @@ export function ProjectSettings({
                     <ul className="space-y-1">
                       {project.domains.map((domain) => (
                         <li key={domain} className="break-all">
-                          <a href={`https://${domain}`} target="_blank" rel="noreferrer" className="link">
+                          <a href={`https://${domain}`} target="_blank" rel="noreferrer" className="touch-target link inline-flex min-h-6 items-center">
                             {domain}
                             <span className="sr-only"> (opens in a new tab)</span>
                           </a>
@@ -433,7 +483,7 @@ export function ProjectSettings({
                     <p>No domain yet.</p>
                   )}
                   <p className="mt-1 text-label text-muted-foreground">
-                    <Link href="/domains" className="link">
+                    <Link href="/domains" className="touch-target link inline-flex min-h-6 items-center">
                       Manage domains
                     </Link>
                   </p>
@@ -592,14 +642,14 @@ export function ProjectSettings({
                       projectId={project.id}
                       workloadKind={project.workloadKind}
                       build={build}
-                      onLoad={setBuild}
-                      onChange={setBuild}
+                      onLoad={loadBuild}
+                      onChange={editBuild}
                       onCopy={(s) => {
                         if (project.workloadKind === "worker" && s.runtime === "static") {
                           setSaveMsg({ ok: false, text: "Static sites require a separate web project. These settings were not copied." });
                           return;
                         }
-                        setBuild(toBuildForm(s));
+                        editBuild(toBuildForm(s));
                         setForm((f) => ({ ...f, startCommand: s.startCommand ?? "", healthPath: s.healthPath }));
                       }}
                     />
