@@ -93,6 +93,7 @@ describe("list_github_repos MCP endpoint", () => {
           pushedAt: "2026-11-23T10:00:00.000Z",
         },
       ],
+      truncated: false,
     });
     expect(JSON.stringify(result)).not.toContain("ghs_hidden");
     expect(listInstallationRepos).toHaveBeenNthCalledWith(1, 1701);
@@ -163,12 +164,29 @@ describe("GITHUB_ENDPOINTS", () => {
         { name: "main", sha: "aaa", protected: true },
         { name: "dev", sha: "bbb", protected: false },
       ],
+      truncated: false,
     });
     expect(fetchMock.mock.calls[0][0]).toBe("https://api.github.com/repos/acme/site/branches?per_page=10");
     expect(JSON.stringify(result)).not.toContain("ghs_hidden");
 
     await expect(callGithub("get_repo_branches", { installation: 2701, repo: "acme/site" })).rejects.toMatchObject({ status: 404 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when branches or repositories were left out", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => Response.json(
+      [{ name: "main", commit: { sha: "aaa" }, protected: true }],
+      { headers: { link: '<https://api.github.com/next>; rel="next"' } },
+    )));
+    expect(await callGithub("get_repo_branches", { installation: 1701, repo: "acme/site", limit: 1 })).toMatchObject({ truncated: true });
+    expect(await callGithub("list_github_branches", { installationId: 1701, repo: "acme/site" })).toMatchObject({ truncated: true });
+
+    vi.mocked(listInstallationRepos).mockResolvedValue(Object.assign([], { truncated: true }));
+    expect(await callGithub("list_github_repos", { installation: 1702 })).toEqual({ repos: [], truncated: true });
+  });
+
+  it("leaves no unfilled placeholder in any endpoint description", () => {
+    expect(ENDPOINTS.filter((item) => item.description.includes("${")).map((item) => item.id)).toEqual([]);
   });
 
   it("reads a text file, dropping download URLs and refusing path traversal", async () => {

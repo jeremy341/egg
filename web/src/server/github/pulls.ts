@@ -3,7 +3,7 @@ import { config } from "@/server/config";
 import { getDb, schema } from "@/server/db";
 import { serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { removePreview } from "@/server/deploy/remote";
-import { GithubError, headers, installationToken } from "@/server/github/app";
+import { GithubError, githubFetch, headers, installationToken } from "@/server/github/app";
 import { withServerSession } from "@/server/servers";
 import { probeSession } from "@/server/ssh/probe";
 
@@ -51,19 +51,19 @@ export async function upsertPullRequestComment(
   const token = await installationToken(installationId, fetchImpl);
   const base = `${API}/repos/${repo}/issues`;
 
-  const list = await fetchImpl(`${base}/${prNumber}/comments?per_page=100`, { headers: headers(token) });
+  const list = await githubFetch(fetchImpl, `${base}/${prNumber}/comments?per_page=100`, { headers: headers(token) });
   if (!list.ok) throw new GithubError(`Could not read the pull request (${list.status}).`, list.status);
   const comments = (await list.json()) as { id: number; body?: string; user?: { type?: string } }[];
   // Only touch a comment our own app wrote.
   const mine = comments.find((c) => c.user?.type === "Bot" && c.body?.includes(MARKER));
 
   const res = mine
-    ? await fetchImpl(`${base}/comments/${mine.id}`, {
+    ? await githubFetch(fetchImpl, `${base}/comments/${mine.id}`, {
         method: "PATCH",
         headers: headers(token, { "content-type": "application/json" }),
         body: JSON.stringify({ body }),
       })
-    : await fetchImpl(`${base}/${prNumber}/comments`, {
+    : await githubFetch(fetchImpl, `${base}/${prNumber}/comments`, {
         method: "POST",
         headers: headers(token, { "content-type": "application/json" }),
         body: JSON.stringify({ body }),

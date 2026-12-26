@@ -57,7 +57,7 @@ export const runners = {
     }
 
     const data = await nest.deleteProject(stackId, flags.confirm, { removeFromServer: true });
-    return kit.printData(data, flags, deps, out, () => `Deleted Compose stack ${kit.clean(name)} and its deployments.\n`);
+    return kit.printData(data, flags, deps, out, () => `Deleted Compose stack ${kit.clean(name)} and its deployments. It can be restored from Recently deleted in the dashboard for 30 days.\n`);
   },
 };
 

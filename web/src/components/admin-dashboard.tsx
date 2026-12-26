@@ -268,9 +268,9 @@ export function AdminDashboard({
             </p>
             <Alert tone="warning">
               GitHub App events are refused during this window, including pushes, preview cleanup, repository renames,
-              and installation updates. GitHub does not automatically retry failed deliveries. After maintenance,
-              redeliver failed events from GitHub; a missed push can also be deployed manually. This applies to
-              administrator-owned repositories too.
+              and installation updates. GitHub does not automatically retry failed deliveries. A refused push shows as a
+              failed deployment on its project, to redeploy after maintenance; redeliver other events from GitHub. This
+              applies to administrator-owned repositories too.
             </Alert>
             {error ? (
               <Alert tone="error" role="alert">

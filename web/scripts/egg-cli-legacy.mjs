@@ -39,6 +39,7 @@ import { accountArchiveSize, diffLogLines, hidingValue, isEnvFile, isIgnoredPath
 
 const FINAL_STATES = new Set(["ready", "error", "canceled"]);
 const POLL_MS = 2000;
+const RESTORE_HINT = "It is in Recently deleted: restore it from the dashboard within 30 days (build logs are not kept).";
 // Node stops waiting for an answer, and Egg for a request body, after five minutes.
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
@@ -64,8 +65,8 @@ Use a running Egg (needs EGG_TOKEN and EGG_URL):
   egg projects search <text>          Find your projects by slug, name or repository
   egg projects create <name> ...      Create a project from a public repository (nothing deploys yet)
   egg projects update <slug> ...     Change a project's settings (they reach the app at the next deploy)
-  egg projects delete <slug>         Delete a project for good: --confirm <slug> types its exact
-                                      name; --remove-from-server also stops it on the server
+  egg projects delete <slug>         Delete a project (restorable for 30 days): --confirm <slug>
+                                      types its exact name; --remove-from-server also stops it on the server
   egg projects status <slug>         Show its latest deployment and public status page
   egg projects branch <slug> <name>  Change the production branch; a different repo needs a new project
   egg deploy <slug> [--branch <name>] Queue a deployment (default: the production branch)
@@ -1061,15 +1062,15 @@ const COMMAND_RUNNERS = {
 
   async "projects delete"(nest, [slug], flags, out) {
     const found = await findProject(nest, slug);
-    // Deleting is permanent, so its exact slug has to be typed, as the dashboard asks.
+    // The exact slug has to be typed, as the dashboard asks.
     if (flags.confirm !== found.slug) {
-      throw new UsageError(`Deleting a project is permanent. Type its slug to confirm: egg projects delete ${found.slug} --confirm ${found.slug}`);
+      throw new UsageError(`Type the project's slug to confirm deleting it: egg projects delete ${found.slug} --confirm ${found.slug}`);
     }
     const data = await nest.deleteProject(found.id, found.name, { removeFromServer: Boolean(flags.removeFromServer) });
     if (flags.json) return out(json(data));
     out(
       [
-        `Deleted ${found.slug}. Its deployments, logs, environment variables and settings are gone.`,
+        `Deleted ${found.slug}. ${RESTORE_HINT}`,
         flags.removeFromServer
           ? "Its service, scheduled jobs, previews and releases were removed from the server too. The shared data folder is kept."
           : "The app and its scheduled jobs keep running on the server, now unmanaged by Egg.",
@@ -1961,12 +1962,12 @@ const COMMAND_RUNNERS = {
   async "services delete"(nest, [slug], flags, out) {
     const project = await findProject(nest, slug);
     if (flags.confirm !== project.slug) {
-      throw new UsageError(`Deleting a service is permanent. Type its slug to confirm: egg services delete ${project.slug} --confirm ${project.slug}`);
+      throw new UsageError(`Type the service's slug to confirm deleting it: egg services delete ${project.slug} --confirm ${project.slug}`);
     }
     const data = await nest.deleteProject(project.id, project.name, { removeFromServer: Boolean(flags.removeFromServer) });
     if (flags.json) return out(json(data));
     out([
-      `Deleted service ${clean(project.slug)}. Its deployments, logs, environment variables and settings are gone.`,
+      `Deleted service ${clean(project.slug)}. ${RESTORE_HINT}`,
       flags.removeFromServer
         ? "Its service, scheduled jobs, previews and releases were removed from the server too. The shared data folder is kept."
         : "The app and its scheduled jobs keep running on the server, now unmanaged by Egg.",

@@ -7,7 +7,7 @@ import { changedPathsFromPush, anyPathWatched, watchPathsOf } from "@/server/git
 import { HttpError, notFound } from "@/server/http";
 import { maintenanceError, maintenanceState } from "@/server/maintenance";
 import { APP_STOPPED_CODE, STOPPED_PUSH_NOTE } from "@/server/deploy/app-state";
-import { enqueueDeployment } from "@/server/projects";
+import { enqueueDeployment, hasPreviews, NO_PREVIEWS_NOTE } from "@/server/projects";
 
 type Provider = "gitlab" | "gitea" | "forgejo" | "generic";
 type PathCommit = { added: string[]; removed: string[]; modified: string[] };
@@ -212,6 +212,8 @@ export async function queuePush(
   push: Pick<NormalizedPush, "branch" | "sha" | "commitMessage" | "author" | "commits">
 ): Promise<{ deployment?: string; note?: string }> {
   if (!project.autoDeploy) return {};
+  // A refusal here would be a 400 to the Git host, which may then switch the hook off.
+  if (push.branch !== project.productionBranch && !hasPreviews(project)) return { note: NO_PREVIEWS_NOTE };
   // A production deploy would start an app its owner stopped, so a push does not.
   if (project.stoppedAt && push.branch === project.productionBranch) return { note: STOPPED_PUSH_NOTE };
 

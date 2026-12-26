@@ -47,6 +47,20 @@ async function egg(argv: string[], table: Routes = {}) {
 }
 
 describe("deploy release commands", () => {
+  it("exits non-zero when a rollout waited for has failed or was canceled", async () => {
+    for (const [state, code] of [["ready", 0], ["building", 0], ["error", 1], ["canceled", 1]] as const) {
+      for (const flags of [["--wait"], ["--wait", "--json"]]) {
+        const result = await egg(["deploy", "rollout", "dep_1", ...flags], {
+          "GET /api/v1/deployments/dep_1/rollout": reply(200, {
+            rollout: { deployment: { id: "dep_1", state, error: null }, done: state !== "building", waitedMs: 10 },
+          }),
+        });
+        expect([state, result.code]).toEqual([state, code]);
+        expect(result.out).not.toBe("");
+      }
+    }
+  });
+
   it("parses and rolls back a deployment only after exact target confirmation", async () => {
     const argv = ["deploy", "rollback-to", "dep_1", "--confirm-deployment-id", "dep_1", "--json"];
 

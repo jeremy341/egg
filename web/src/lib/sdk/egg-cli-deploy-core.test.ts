@@ -94,6 +94,9 @@ describe("deploy-core CLI commands", () => {
     expect(deleted.code).toBe(0);
     expect(deleted.calls[2]).toMatchObject({ method: "DELETE", path: "/api/v1/deployments/dep_1", body: { confirmName: "My app" } });
     expect(refusal(deleted.calls[2])).toBeNull();
+    // The route deletes the whole project, so the message has to name it and say it can come back.
+    expect(deleted.out).toContain("Deleted project My app");
+    expect(deleted.out).toContain("Recently deleted");
   });
 
   it("lists project containers for the selected deployment", async () => {
@@ -155,5 +158,23 @@ describe("deploy-core CLI commands", () => {
     ]);
     expect(result.out).toContain("release_1");
     expect(result.out).not.toContain("release_2");
+  });
+});
+
+describe("deploy list", () => {
+  const project = { id: "project_1", slug: "my-app", name: "My app" };
+  const LIST = {
+    "GET /api/v1/projects": reply(200, { projects: [project] }),
+    "GET /api/v1/projects/project_1/deployments": reply(200, { deployments: [deployment], nextCursor: "next_1" }),
+  };
+
+  it("says that older deployments were left out, and reads the next page", async () => {
+    const first = await egg(["deploy", "list", "my-app"], LIST);
+    expect(first.code).toBe(0);
+    expect(first.out).toContain("Next page: egg deploy list my-app --cursor next_1");
+
+    const next = await egg(["deploy", "list", "my-app", "--cursor", "next_1"], LIST);
+    expect(next.code).toBe(0);
+    expect(next.calls[1].search).toContain("cursor=next_1");
   });
 });

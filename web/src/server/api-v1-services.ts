@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
-import { apiCreateProject, apiDeleteProject, apiUpdateProject } from "@/server/api-v1-more";
+import { apiCreateProject, apiDeleteProject, apiUpdateProject, deletedProjectResponse, TRASH_NOTE } from "@/server/api-v1-more";
 import { domainIdInput, endpoint, flagInput, NOT_FOUND_NOTE, projectIdInput, serverIdInput, type Endpoint } from "@/server/api-v1-kit";
 import { domainSchema, latestFor, paginateList, projectSchema, publicDomainFor, toProject } from "@/server/api-v1-models";
 import { projectViews } from "@/server/queries";
@@ -120,9 +120,9 @@ export const SERVICES_ENDPOINTS: Endpoint[] = [
   }),
   endpoint({
     id: "delete_service", method: "DELETE", path: "/services/{serviceId}", scope: "projects:write", bucket: "write", tag: "Projects", summary: "Delete a service",
-    description: `Permanently delete an owner's service through the existing project deletion workflow. Confirm with its exact name. ${NOT_FOUND_NOTE}`,
+    description: `Delete an owner's service through the existing project deletion workflow. ${TRASH_NOTE} Confirm with its exact name. ${NOT_FOUND_NOTE}`,
     pathParams: { serviceId: projectIdInput }, query: { removeFromServer: flagInput.optional() }, body: { confirmName: z.string().min(1).max(100) },
-    response: z.object({ deleted: z.boolean(), projectId: z.string(), removedFromServer: z.boolean() }), errors: [400, 404, 502], destructive: true,
+    response: deletedProjectResponse, errors: [400, 404, 502], destructive: true,
     run: (p, i) => apiDeleteProject(p, i.serviceId, i.confirmName, i.removeFromServer ?? false),
   }),
   endpoint({

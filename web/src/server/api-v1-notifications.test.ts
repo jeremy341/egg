@@ -7,6 +7,7 @@ import { schema } from "@/server/db";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
+import { safePost, WebhookSendError } from "@/server/webhook-net";
 
 // A test send must never leave the machine. The delivery row is still written
 // by the real service, so the list and replay tests exercise the real log.
@@ -470,6 +471,18 @@ describe("deliveries, test and replay", () => {
     await expect(
       call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id })
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("says replayed only when the channel accepted the message", async () => {
+    const { channel } = await create();
+    const id = await failedDelivery(channel.id);
+    vi.mocked(safePost).mockRejectedValueOnce(new WebhookSendError("http_410", "The receiver answered 410."));
+    const refused = await call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id });
+    expect(refused).toMatchObject({ replayed: false, delivery: { status: "failed" } });
+    // No longer subscribed, so nothing is sent to it at all.
+    await ctx.db.update(schema.webhooks).set({ events: JSON.stringify(["deployment.succeeded"]) });
+    const unsent = await call("replay_notification_channel", writer(), { channelId: channel.id, deliveryId: id });
+    expect(unsent).toMatchObject({ replayed: false, delivery: null });
   });
 
   it("does not show an older delivery as the replayed one", async () => {

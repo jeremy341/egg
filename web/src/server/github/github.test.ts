@@ -1,5 +1,5 @@
 import { createHmac, generateKeyPairSync } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { decodeJwt } from "jose";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
@@ -87,6 +87,49 @@ describe("app authentication", () => {
     const repos = await listInstallationRepos(7, fake);
     expect(repos.map((r) => r.fullName)).toEqual(["sam/new", "sam/old"]);
     expect(repos[0]).toMatchObject({ private: true, defaultBranch: "dev" });
+  });
+});
+
+describe("slow and long answers", () => {
+  const token = () => Response.json({ token: "t", expires_at: new Date(Date.now() + 3600_000).toISOString() });
+
+  it("gives up on a GitHub call that never answers", async () => {
+    clearTokenCacheForTests();
+    // Stands in for the real timer, so the test does not wait ten seconds.
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), 5);
+      return controller.signal;
+    });
+    const hung = ((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      })) as unknown as typeof fetch;
+    try {
+      await expect(installationToken(43, hung)).rejects.toThrow("GitHub did not answer in time.");
+    } finally {
+      timeout.mockRestore();
+    }
+  }, 2000);
+
+  it("says when an installation has more repositories than were read", async () => {
+    clearTokenCacheForTests();
+    let pages = 0;
+    const fake = (async (url: string) => {
+      if (url.includes("access_tokens")) return token();
+      const page = ++pages;
+      return Response.json(
+        {
+          repositories: Array.from({ length: 100 }, (_, i) => ({
+            id: page * 1000 + i, full_name: `sam/r${page}-${i}`, private: false, default_branch: "main", pushed_at: null, clone_url: "",
+          })),
+        },
+        { headers: { link: '<https://api.github.com/installation/repositories?page=next>; rel="next"' } },
+      );
+    }) as unknown as typeof fetch;
+    const repos = await listInstallationRepos(8, fake);
+    expect(repos).toHaveLength(500);
+    expect(repos.truncated).toBe(true);
   });
 });
 

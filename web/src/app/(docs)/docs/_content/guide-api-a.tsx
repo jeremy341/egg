@@ -133,7 +133,7 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
         A write response lists the key and target of each entry. It does not include the value. Send an{" "}
         <C>Idempotency-Key</C> header on writes that you might retry. Use a value you have not used before for each change.
         Egg keeps the first answer for 24 hours. A repeat with the same key and the same request returns that answer
-        without changing anything twice. The same key with a different request is refused with <C>422</C>.
+        without changing anything twice. The same key with a different request is refused with <C>422</C>. A <C>409</C>, <C>429</C> or server error is not kept, so retry it with the same key.
       </P>
 
       <H2 id="api-configuration-example" title="Example" />

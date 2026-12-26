@@ -94,3 +94,14 @@ describe("deployment CRUD service adapters", () => {
     });
   });
 });
+
+describe("what the deploymentId slot takes", () => {
+  it("says on every route whether it wants a project id or a deployment id", () => {
+    const wantsDeployment = ["retry_deployment_apply", "update_deployment_resources"];
+    for (const entry of DEPLOYMENT_CRUD_ENDPOINTS) {
+      const param = entry.pathParams?.deploymentId;
+      if (!param) continue;
+      expect((param as { description?: string }).description, entry.id).toContain(wantsDeployment.includes(entry.id) ? "The deployment id." : "The project id, not a deployment id");
+    }
+  });
+});

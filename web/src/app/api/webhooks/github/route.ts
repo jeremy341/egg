@@ -4,7 +4,7 @@ import { InFlightLimit, KeyedInFlight, readBytesLimited, webhookBodyReads } from
 import { config, trustProxyEnabled } from "@/server/config";
 import { clientIp } from "@/server/rate-limit";
 import { admitRequest, rateLimiter } from "@/server/rate-limit-core";
-import { claimDelivery, handleGithubEvent, matchesWebhookEventShape, releaseDelivery } from "@/server/github/webhook";
+import { claimDelivery, handleGithubEvent, matchesWebhookEventShape, recordMissedPush, releaseDelivery } from "@/server/github/webhook";
 import { HttpError } from "@/server/http";
 import { maintenanceState } from "@/server/maintenance";
 
@@ -41,6 +41,8 @@ export function resetWebhookAdmissionForTests(): void {
   webhookPreReadsBySource.reset();
   knownSources.clear();
 }
+
+const PAUSED = "Egg was read-only for maintenance when it arrived.";
 
 function maintenanceResponse() {
   return NextResponse.json({ error: { code: "maintenance", message: "GitHub events are paused. Egg has not recorded this delivery as handled; redeliver it after maintenance." } }, { status: 503, headers: { "Retry-After": "60" } });
@@ -150,7 +152,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ handled: false, deployments: [], note: "unsupported event or payload" });
   }
   // Do not claim replay state while maintenance prevents event handling.
-  if ((await maintenanceState()).active) return maintenanceResponse();
+  if ((await maintenanceState()).active) {
+    if (event === "push") await recordMissedPush(payload, PAUSED);
+    return maintenanceResponse();
+  }
   // The event header is unsigned, so include it in the replay key with the signed body.
   const eventHash = createHash("sha256").update(event).update("\0").update(raw).digest("hex");
   if (!(await claimDelivery(eventHash))) {
@@ -161,7 +166,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result);
   } catch (err) {
     await releaseDelivery(eventHash);
-    if (err instanceof HttpError && err.code === "maintenance") return maintenanceResponse();
+    const paused = err instanceof HttpError && err.code === "maintenance";
+    if (event === "push") await recordMissedPush(payload, paused ? PAUSED : "Egg hit an error while handling it.");
+    if (paused) return maintenanceResponse();
     console.error("webhook failed", err);
     return NextResponse.json({ error: "internal" }, { status: 500 });
   }

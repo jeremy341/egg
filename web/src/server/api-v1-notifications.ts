@@ -250,7 +250,7 @@ export async function apiReplayNotificationChannel(p: Principal, channel: string
     // No recorded payload to resend: send the same signed sample the test button sends.
     const sent = await sendTestWebhook(p.userId, channel);
     return {
-      replayed: true,
+      replayed: sent.status === "success",
       channelId: channel,
       deliveryId: delivery,
       event: sent.event,
@@ -273,7 +273,7 @@ export async function apiReplayNotificationChannel(p: Principal, channel: string
   const earlier = new Set(before.map((row) => row.id));
   const sent = (await listDeliveries(p.userId, channel, 100)).find((row) => !earlier.has(row.id) && row.event === event);
   return {
-    replayed: true,
+    replayed: sent?.status === "success",
     channelId: channel,
     deliveryId: delivery,
     event,
@@ -452,7 +452,7 @@ export const NOTIFICATION_ENDPOINTS: Endpoint[] = [
     bucket: "ssh",
     tag: "Notifications",
     summary: "Replay a notification delivery",
-    description: `A partial match for Orchard's replay_notification_channel: Egg keeps a delivery log but not the message body, so a test delivery is replayed as a fresh signed sample and a deployment delivery is re-dispatched from its recorded event and state. A deployment replay reaches every channel subscribed to that event, not just this one. Only deliveries still in the recent log can be replayed. ${NOT_FOUND_NOTE}`,
+    description: `A partial match for Orchard's replay_notification_channel: Egg keeps a delivery log but not the message body, so a test delivery is replayed as a fresh signed sample and a deployment delivery is re-dispatched from its recorded event and state. A deployment replay reaches every channel subscribed to that event, not just this one. replayed is true only when this channel accepted the message. Only deliveries still in the recent log can be replayed. ${NOT_FOUND_NOTE}`,
     pathParams: { channelId, deliveryId },
     response: z.object({
       replayed: z.boolean(),
