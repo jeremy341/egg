@@ -888,7 +888,7 @@ const BASE_COMMAND_RUNNERS = {
       { removeFromServer: flags.removeFromServer ? true : undefined },
       { confirmName: flags.confirm }
     );
-    return printData(data, flags, deps, out, () => `Deleted project ${project.slug}.\n`);
+    return printData(data, flags, deps, out, () => `Deleted project ${project.slug}. It can be restored from Recently deleted in the dashboard for 30 days.\n`);
   },
 
   async servicesList(nest, _args, flags, out, deps) {
@@ -936,7 +936,7 @@ const BASE_COMMAND_RUNNERS = {
       confirmName: flags.confirm,
       removeFromServer: flags.removeFromServer,
     });
-    return printData(data, flags, deps, out, () => `Deleted service ${slug}.\n`);
+    return printData(data, flags, deps, out, () => `Deleted service ${slug}. It can be restored from Recently deleted in the dashboard for 30 days.\n`);
   },
 
   async servicesLogs(nest, [slug], flags, out, deps) {

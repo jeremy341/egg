@@ -92,7 +92,7 @@ export const runners = {
     if (flags.confirm !== project.name) throw new kit.UsageError(`Pass --confirm with the exact project name: ${project.name}`);
 
     const data = await nest.deleteProject(project.id, flags.confirm, { removeFromServer: true });
-    return kit.printData(data, flags, deps, out, () => `Deleted project ${project.slug} and its server resources.\n`);
+    return kit.printData(data, flags, deps, out, () => `Deleted project ${project.slug} and its server resources. The project can be restored from Recently deleted in the dashboard for 30 days.\n`);
   },
 };
 

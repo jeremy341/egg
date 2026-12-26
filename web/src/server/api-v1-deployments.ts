@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { requireScope, type Principal } from "@/server/api-tokens";
-import { apiDeleteProject } from "@/server/api-v1-more";
+import { apiDeleteProject, deletedProjectResponse, TRASH_NOTE } from "@/server/api-v1-more";
 import { tagAudit } from "@/server/api-v1-audit";
 import {
   deploymentIdInput,
@@ -159,11 +159,11 @@ export const DEPLOYMENT_CRUD_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Deployments",
     summary: "Delete a deployment project",
-    description: `Permanently delete a project and its deployment records. Pass its exact project name as confirmName. Set removeFromServer to also remove its service and releases from the container; the shared data folder is kept. ${NOT_FOUND_NOTE}`,
+    description: `Delete a project and its deployment records. ${TRASH_NOTE} Pass its exact project name as confirmName. Set removeFromServer to also remove its service and releases from the container; the shared data folder is kept. ${NOT_FOUND_NOTE}`,
     pathParams: { deploymentId },
     query: { removeFromServer: flagInput.optional() },
     body: { confirmName: z.string().min(1).max(100) },
-    response: z.object({ deleted: z.boolean(), projectId: z.string(), removedFromServer: z.boolean() }),
+    response: deletedProjectResponse,
     errors: [400, 404, 409, 502],
     destructive: true,
     run: (p, i) => apiDeleteProject(p, i.deploymentId, i.confirmName, i.removeFromServer ?? false),

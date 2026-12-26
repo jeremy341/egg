@@ -752,7 +752,7 @@ describe("create, change and delete a project", () => {
     const doomed = await createProject(me.id, { serverId: myServerId, name: "Doomed", repoUrl: "https://github.com/sam/d.git", runtime: "node", port: 3910 });
     const res = await run(deleteProjectRoute, req(`/projects/${doomed.id}`, { secret: t.secret, method: "DELETE", body: { confirmName: "Doomed" } }), { projectId: doomed.id });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ deleted: true, projectId: doomed.id, removedFromServer: false });
+    expect(await res.json()).toEqual({ deleted: true, trashed: true, projectId: doomed.id, removedFromServer: false });
     expect(await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, doomed.id))).toHaveLength(0);
     expect(sshWasUsed()).toBe(false);
     const [entry] = (await auditRows("project.delete")).filter((r) => r.meta?.token === t.id);

@@ -1274,12 +1274,12 @@ export class Egg {
     return this.request("GET", `/projects/${seg(projectId)}/adoption/${seg(planId)}`);
   }
 
-  /** Delete a project. With `removeFromServer` also stop its service and delete its releases. `confirmName` must be the project name exactly. Needs `projects:write`. */
+  /** Delete a project: it moves to Recently deleted and can be restored for 30 days. With `removeFromServer` also stop its service and delete its releases. `confirmName` must be the project name exactly. Needs `projects:write`. */
   deleteProject(
     projectId: string,
     confirmName: string,
     options: { removeFromServer?: boolean } = {}
-  ): Promise<{ deleted: boolean; projectId: string; removedFromServer: boolean }> {
+  ): Promise<{ deleted: boolean; trashed: boolean; projectId: string; removedFromServer: boolean }> {
     return this.request("DELETE", `/projects/${seg(projectId)}`, { removeFromServer: options.removeFromServer ? true : undefined }, { confirmName });
   }
 

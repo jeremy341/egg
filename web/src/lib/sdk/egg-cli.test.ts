@@ -793,6 +793,8 @@ describe("expanded CLI contract", () => {
     );
     expect(deleted.code).toBe(0);
     expect(deleted.calls[1].search).toBe("?removeFromServer=true");
+    expect(deleted.out).toContain("Recently deleted");
+    expect(deleted.out).not.toContain("are gone");
   });
 
   it("deletes a service through the SDK with its confirmation name and removal option", async () => {
@@ -810,6 +812,7 @@ describe("expanded CLI contract", () => {
       search: "?removeFromServer=true",
       body: { confirmName: "My app" },
     });
+    expect(deleted.out).toContain("Recently deleted");
   });
 
   it("shows and redeploys an existing deployment", async () => {

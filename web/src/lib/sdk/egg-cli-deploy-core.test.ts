@@ -94,6 +94,9 @@ describe("deploy-core CLI commands", () => {
     expect(deleted.code).toBe(0);
     expect(deleted.calls[2]).toMatchObject({ method: "DELETE", path: "/api/v1/deployments/dep_1", body: { confirmName: "My app" } });
     expect(refusal(deleted.calls[2])).toBeNull();
+    // The route deletes the whole project, so the message has to name it and say it can come back.
+    expect(deleted.out).toContain("Deleted project My app");
+    expect(deleted.out).toContain("Recently deleted");
   });
 
   it("lists project containers for the selected deployment", async () => {

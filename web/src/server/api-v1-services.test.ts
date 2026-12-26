@@ -97,7 +97,11 @@ describe("service endpoints", () => {
     const movedDomain = await ctx.db.select().from(schema.domains).where(eq(schema.domains.id, domainId)).get();
     expect(movedDomain?.port).toBe(3500);
 
-    await callEndpoint(principal(ownerId, ["projects:write"]), endpoint("delete_service"), { serviceId, confirmName: "Public service" });
+    const deleted = await callEndpoint(principal(ownerId, ["projects:write"]), endpoint("delete_service"), { serviceId, confirmName: "Public service" });
+    // The answer has to say the project can still be restored, not that it is gone for good.
+    expect(deleted).toMatchObject({ deleted: true, trashed: true });
+    expect(endpoint("delete_service").description).toContain("Recently deleted");
+    expect(await ctx.db.select().from(schema.projectTrash).where(eq(schema.projectTrash.projectId, serviceId)).get()).toBeDefined();
     const afterDelete = await callEndpoint(principal(ownerId, ["projects:read"]), endpoint("list_services"), {}) as { services: { id: string }[] };
     expect(afterDelete.services.map(({ id }) => id)).not.toContain(serviceId);
   });
