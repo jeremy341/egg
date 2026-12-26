@@ -112,20 +112,23 @@ case "$EGG_DB" in
   *) EGG_DB=$(pwd)/$EGG_DB ;;
 esac
 
-# If Docker is present, require Compose to prove that the app is stopped. When
-# Docker is absent the operator must explicitly confirm that they stopped Egg.
+# If Docker is present, require Compose to prove that the app and the worker are stopped:
+# both write the database. When Docker is absent the operator must explicitly confirm that
+# they stopped Egg.
 if command -v docker >/dev/null 2>&1; then
-  if app_containers=$(cd "$ROOT" && docker compose ps -q app); then
-    :
-  else
-    docker_status=$?
-    echo "Could not check docker compose ps; refusing to restore (exit $docker_status)." >&2
-    exit "$docker_status"
-  fi
-  if [ -n "$app_containers" ]; then
-    echo "The app container is running. Stop Egg before restoring." >&2
-    exit 1
-  fi
+  for service in app worker; do
+    if containers=$(cd "$ROOT" && docker compose ps -q "$service"); then
+      :
+    else
+      docker_status=$?
+      echo "Could not check docker compose ps; refusing to restore (exit $docker_status)." >&2
+      exit "$docker_status"
+    fi
+    if [ -n "$containers" ]; then
+      echo "The $service container is running. Stop Egg before restoring: docker compose stop app worker" >&2
+      exit 1
+    fi
+  done
 else
   if [ "$yes" != 1 ]; then
     echo "Docker is unavailable. Stop Egg yourself and rerun with --yes." >&2
@@ -140,9 +143,11 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 before=$db_dir/$db_name.before-restore-$stamp
 before_wal=$before-wal
 before_shm=$before-shm
+# A rollback journal left by the old database would be replayed into the restored one.
+before_journal=$before-journal
 temp=$db_dir/.$db_name.restore-$$.partial
 
-for path in "$before" "$before_wal" "$before_shm"; do
+for path in "$before" "$before_wal" "$before_shm" "$before_journal"; do
   if [ -e "$path" ]; then
     echo "Restore archive already exists: $path. Refusing to overwrite it." >&2
     exit 1
@@ -151,6 +156,10 @@ done
 
 print_next_steps() {
   echo "Next steps:"
+  # The containers run as uid 1000, and the restored file is readable by its owner only.
+  if [ "$(id -u)" != 1000 ]; then
+    echo "  Give the database to Egg: sudo chown 1000:1000 \"$EGG_DB\""
+  fi
   echo "  Start Egg: docker compose up -d"
   echo "  Open your Egg address and check /login."
 }
@@ -164,8 +173,9 @@ if [ "$dry_run" = 1 ]; then
   fi
   if [ -f "$EGG_DB-wal" ]; then echo "Would preserve the current WAL as $before_wal"; fi
   if [ -f "$EGG_DB-shm" ]; then echo "Would preserve the current SHM as $before_shm"; fi
+  if [ -f "$EGG_DB-journal" ]; then echo "Would preserve the current journal as $before_journal"; fi
   echo "Would decompress $backup_file into $EGG_DB"
-  echo "Would remove stale $EGG_DB-wal and $EGG_DB-shm files"
+  echo "Would remove stale $EGG_DB-wal, $EGG_DB-shm and $EGG_DB-journal files"
   print_next_steps
   exit 0
 fi
@@ -207,9 +217,13 @@ if [ -f "$EGG_DB-shm" ]; then
   mv "$EGG_DB-shm" "$before_shm"
   echo "Preserved the current SHM at $before_shm"
 fi
+if [ -f "$EGG_DB-journal" ]; then
+  mv "$EGG_DB-journal" "$before_journal"
+  echo "Preserved the current journal at $before_journal"
+fi
 
 mv "$temp" "$EGG_DB"
 temp=
-rm -f "$EGG_DB-wal" "$EGG_DB-shm"
+rm -f "$EGG_DB-wal" "$EGG_DB-shm" "$EGG_DB-journal"
 echo "Restored $backup_file to $EGG_DB"
 print_next_steps

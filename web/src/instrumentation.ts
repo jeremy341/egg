@@ -65,9 +65,11 @@ export async function register() {
 
   if (startupState.__eggWorker) return;
 
-  const { startWorker } = await import("@/server/jobs");
-  startupState.__eggWorker = startWorker({
+  const { startWorker, stopWorkerOnSignals } = await import("@/server/jobs");
+  const worker = startWorker({
     concurrency: workerConcurrency(),
     onError: (err) => console.error("worker error", err),
   });
+  startupState.__eggWorker = worker;
+  stopWorkerOnSignals(worker);
 }

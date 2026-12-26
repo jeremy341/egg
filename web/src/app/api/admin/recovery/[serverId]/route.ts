@@ -5,6 +5,6 @@ type Ctx = { params: Promise<{ serverId: string }> };
 export const POST = handle<Ctx>(async (req, { params }) => {
   const user = await authed();
   const { serverId } = await params;
-  await recoverBuild(user.id, serverId, await readJsonLimited(req));
-  return ok({ recovered: true });
+  const { message } = await recoverBuild(user.id, serverId, await readJsonLimited(req));
+  return ok({ recovered: true, message });
 });

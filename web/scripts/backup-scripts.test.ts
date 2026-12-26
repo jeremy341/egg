@@ -42,8 +42,17 @@ async function makeFixture(): Promise<Fixture> {
   await writeExecutable(path.join(bin, "docker"), [
     "#!/bin/sh",
     "set -e",
-    "[ \"$1\" = compose ] && [ \"$2\" = ps ] && [ \"$3\" = -q ] && [ \"$4\" = app ] || exit 92",
-    "if [ -n \"$FAKE_APP_ID\" ]; then printf '%s\\n' \"$FAKE_APP_ID\"; fi",
+    "[ \"$1\" = compose ] || exit 92",
+    // Inside the container the copy is readable; on the host it is not there to be opened.
+    "if [ \"$2\" = exec ]; then",
+    "  case \"$5\" in",
+    "    cat) [ -z \"$FAKE_COPY_STATUS\" ] || exit \"$FAKE_COPY_STATUS\"; printf 'container copy' ;;",
+    "  esac",
+    "  exit 0",
+    "fi",
+    "[ \"$2\" = ps ] && [ \"$3\" = -q ] || exit 92",
+    "case \"$4\" in app) id=$FAKE_APP_ID ;; worker) id=$FAKE_WORKER_ID ;; *) exit 92 ;; esac",
+    "if [ -n \"$id\" ]; then printf '%s\\n' \"$id\"; fi",
   ]);
   await writeExecutable(path.join(bin, "flock"), ["#!/bin/sh", "exit 0"]);
   return { temp, root, bin };
@@ -63,7 +72,7 @@ function shellEnv(fixture: Fixture, overrides: Record<string, string> = {}): Nod
   for (const key of [
     "EGG_DB", "EGG_DATA_DIR", "EGG_CONTAINER_DB", "EGG_DATA_MOUNT", "DATABASE_URL", "EGG_SKIP_IF_MISSING",
     "BACKUP_DIR", "BACKUP_KEEP", "BACKUP_REMOTE_HOOK", "BACKUP_RCLONE_REMOTE", "BACKUP_VERIFY",
-    "FAKE_APP_ID", "FAKE_SQLITE_SOURCE", "HOOK_RECORD", "NODE_RECORD", "RCLONE_RECORD", "FAKE_NODE_STATUS",
+    "FAKE_APP_ID", "FAKE_WORKER_ID", "FAKE_COPY_STATUS", "FAKE_SQLITE_SOURCE", "HOOK_RECORD", "NODE_RECORD", "RCLONE_RECORD", "FAKE_NODE_STATUS",
     "BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_REGION", "BACKUP_S3_ACCESS_KEY_ID",
     "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_S3_PREFIX", "BACKUP_S3_ALLOW_HTTP",
   ]) delete env[key];
@@ -250,6 +259,63 @@ describe("self-hosting backup and restore scripts", () => {
       const skipped = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"]);
       expect(skipped.status, skipped.stderr).toBe(0);
       expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("restored database");
+    });
+  });
+
+  it.skipIf(!hasSh)("keeps a leftover rollback journal away from the restored database", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture);
+      await writeFile(path.join(fixture.root, "data", "egg.db-journal"), "hot journal");
+
+      const result = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"]);
+
+      expect(result.status, result.stderr).toBe(0);
+      const files = await readdir(path.join(fixture.root, "data"));
+      expect(files).not.toContain("egg.db-journal");
+      const saved = files.find((name) => name.startsWith("egg.db.before-restore-") && name.endsWith("-journal"));
+      expect(await readFile(path.join(fixture.root, "data", saved!), "utf8")).toBe("hot journal");
+    });
+  });
+
+  it.skipIf(!hasSh)("tells an operator who is not uid 1000 to give the database back to Egg", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture);
+      await writeExecutable(path.join(fixture.bin, "id"), ["#!/bin/sh", "echo 1001"]);
+
+      const result = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"]);
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toMatch(/sudo chown 1000:1000 ".*egg\.db"/);
+    });
+  });
+
+  it.skipIf(!hasSh)("refuses to restore while the worker container is running", async () => {
+    await withFixture(async (fixture) => {
+      const backup = await writeGzipBackup(fixture);
+
+      const result = runScript(fixture, "deploy/restore.sh", [backup, "--yes", "--skip-verify"], {
+        FAKE_WORKER_ID: "running-worker",
+      });
+
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("worker container is running");
+      expect(await readFile(path.join(fixture.root, "data", "egg.db"), "utf8")).toBe("current database");
+    });
+  });
+
+  it.skipIf(!hasSh)("takes the copy out through the container, and fails when that fails", async () => {
+    await withFixture(async (fixture) => {
+      await writeFile(path.join(fixture.root, "compose.yaml"), "services: {}\n", "utf8");
+      const inContainer = { FAKE_APP_ID: "app", EGG_CONTAINER_DB: "/data/egg.db" };
+
+      const result = runScript(fixture, "deploy/backup.sh", [], inContainer);
+      expect(result.status, result.stderr).toBe(0);
+      expect(gunzipSync(await readFile(await onlyBackup(fixture))).toString("utf8")).toBe("container copy");
+
+      const failed = runScript(fixture, "deploy/backup.sh", [], { ...inContainer, FAKE_COPY_STATUS: "1" });
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain("Could not copy the backup out of the app container");
+      await onlyBackup(fixture);
     });
   });
 

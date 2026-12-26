@@ -14,6 +14,7 @@ import { IMAGE_REF_MAX, parseImageRef } from "@/server/deploy/image-ref";
 import { assertCloneUrl, BuildError } from "@/server/deploy/build";
 import { isValidSlug, slugify } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
+import { projectsThatMayHaveDiverged } from "@/server/reapply";
 import { normalizeInternalDomain, servicePortsForProject, servicePortsSchema, type ServicePort } from "@/server/service-config";
 import { assertRepoAccess, RepoAccessRefused } from "@/server/github/access";
 import { GithubError, verifyGithubRepositoryBranch } from "@/server/github/app";
@@ -506,6 +507,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
     if (onServer.length > 0) {
       throw new HttpError(409, `A project called "${slug}" already runs on this server. Slugs are unique per server, so choose another name.`, "conflict");
     }
+    await assertNoDeletedAppLeftBehind(tx, input.serverId, slug);
     if (selectedPort != null) await assertPortFree(
       tx,
       input.serverId,
@@ -593,6 +595,21 @@ function uniqueViolationMessage(err: unknown): string {
 }
 
 /** Maps a unique-index violation from the project insert to the matching conflict message. */
+/**
+ * An app deleted without removing it from the server still has its service and folders there, named after its
+ * slug. A new app with that name would take them over, files and data included.
+ */
+async function assertNoDeletedAppLeftBehind(tx: Pick<Db, "select">, serverId: string, slug: string) {
+  const trashed = await tx.select({ payload: schema.projectTrash.payload }).from(schema.projectTrash)
+    .where(and(eq(schema.projectTrash.serverId, serverId), eq(schema.projectTrash.slug, slug)));
+  const onServer = trashed.some(({ payload }) =>
+    (JSON.parse(payload) as { deployments: Array<{ state: string; cleanedUp: boolean; activationStartedAt: unknown }> })
+      .deployments.some((d) => !d.cleanedUp && (d.state === "ready" || d.activationStartedAt)));
+  if (onServer) {
+    throw new HttpError(409, `A deleted app called "${slug}" is still on this server. Choose another name, or restore that app and delete it with removal from the server.`, "conflict");
+  }
+}
+
 function createProjectConflict(err: unknown, slug: string, portMessage: string): HttpError {
   const message = uniqueViolationMessage(err);
   if (/projects_server_slug_idx|projects\.server_id, projects\.slug/.test(message)) {
@@ -1254,6 +1271,8 @@ export type NewDeployment = {
   releaseId?: string;
   /** With a reused release, what it was built as. */
   composeService?: string | null;
+  /** With a reused release, the ports it was run with. */
+  releasePorts?: string | null;
   port?: number;
 };
 
@@ -1312,6 +1331,7 @@ export async function enqueueDeployment(
       listenPort: port === 0 ? null : port,
       releaseId: input.releaseId ?? newId(),
       composeService: input.composeService ?? null,
+      releasePorts: input.releasePorts ?? null,
       createdAt: new Date(),
     });
     await tx.insert(schema.jobs).values({
@@ -1380,7 +1400,8 @@ export async function rollback(userId: string, deploymentId: string, via: Action
   if (dep.cleanedUp) {
     throw new HttpError(409, "That release was removed from your server to save space.", "gone");
   }
-  if (dep.isCurrent) {
+  // The live release can be applied again only when a later attempt may have left the server different.
+  if (dep.isCurrent && !(await projectsThatMayHaveDiverged([dep])).has(project.id)) {
     throw new HttpError(409, "That deployment is already live.", "conflict");
   }
   await audit(userId, "deploy.rollback", project.id, {
@@ -1400,6 +1421,7 @@ export async function rollback(userId: string, deploymentId: string, via: Action
       triggeredBy: userId,
       releaseId: dep.releaseId,
       composeService: dep.composeService,
+      releasePorts: dep.releasePorts,
       port: project.port,
     },
     "rollback"

@@ -6,7 +6,7 @@ import { schema } from "@/server/db";
 import { installJob } from "@/server/deploy/jobs-remote";
 import { currentLink, releaseDir, serverDiscriminator } from "@/server/deploy/layout";
 import { runDeployJob, runRollbackJob, type PipelineDeps } from "@/server/deploy/pipeline";
-import { dockerActivationScript, dockerCreateCommand } from "@/server/deploy/remote";
+import { dockerActivationScript, dockerComposeConfigScript, dockerCreateCommand } from "@/server/deploy/remote";
 import { resolveRuntime } from "@/server/deploy/runtime";
 import { createProject, enqueueDeployment } from "@/server/projects";
 import { createRegistryCredential } from "@/server/registry";
@@ -30,6 +30,7 @@ case "$1" in
     touch "$d/$name" ;;
   rm) for a in "$@"; do case "$a" in rm|-*) ;; *) rm -f "$d/$a" ;; esac; done ;;
   rename) mv "$d/$2" "$d/$3" ;;
+  compose) case "$*" in *json*) echo '{}' ;; *) cat "$HOME/canonical.yaml" ;; esac ;;
 esac
 `;
 
@@ -68,6 +69,23 @@ describe.skipIf(!linuxTestHostAvailable())("switching a container release", { ti
       release: { home: mock.home, slug: "game", releaseId: RELEASE },
     }));
   };
+
+  it.each([
+    ["a tag", "services:\n  web:\n    image: !include other.yml\n"],
+    ["an anchor", "services:\n  web: &base\n    image: nginx\n"],
+    ["a merge key", "services:\n  web:\n    <<: {image: nginx}\n"],
+  ])("refuses a resolved Compose file that still has %s", async (_what, yaml) => {
+    const readConfig = async (content: string) => {
+      await session.writeFile(`${mock.home}/canonical.yaml`, content);
+      return session.script(dockerComposeConfigScript({
+        composeFile: "compose.yaml", canonical: `${mock.home}/out.yaml`, json: `${mock.home}/out.json`, project: "egg-game",
+      }));
+    };
+    const refused = await readConfig(yaml);
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain("YAML tags, anchors or merge keys");
+    expect((await readConfig("services:\n  web:\n    image: nginx\n")).code).toBe(0);
+  });
 
   it("replaces a candidate container that an interrupted switch left behind", async () => {
     await session.script(`mkdir -p "$HOME/.containers" && touch "$HOME/.containers/egg-game-next"`);
@@ -292,6 +310,31 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
     expect(revert).toContain(live.releaseId.slice(0, 8));
     expect(revert).not.toContain("_newdata");
     expect(revert).not.toContain("'--network'");
+  });
+
+  it("records the switch only once it reaches it", async () => {
+    const stopped = await liveCompose();
+    const before = await deploy((await stopped.queue()).id, (s) => s.includes("up -d --remove-orphans"), CONTAINER_UNIT, runDeployJob, stopped.stored);
+    expect(before.row.activationStartedAt).not.toBeNull();
+    expect(before.row.switchStartedAt).toBeNull();
+
+    const { queue } = await queued();
+    const switched = await deploy((await queue()).id);
+    expect(switched.row.switchStartedAt).not.toBeNull();
+  });
+
+  it("reverts with the port the previous release was run with, after the port is changed", async () => {
+    const { project, queue, live } = await liveCompose();
+    const recorded = JSON.stringify({ containerPort: 4321, servicePorts: null });
+    await ctx.db.update(schema.deployments).set({ composeService: "web", releasePorts: recorded }).where(eq(schema.deployments.id, live.id));
+    await ctx.db.update(schema.projects).set({ containerPort: 5678 }).where(eq(schema.projects.id, project.id));
+
+    const { scripts, row } = await deploy((await queue()).id, failFirstHealthCheck(), CONTAINER_UNIT, runDeployJob, () => withVolume("data"));
+
+    expect(row.releasePorts).toBe(JSON.stringify({ containerPort: 5678, servicePorts: null }));
+    const [next, revert] = scripts.filter(isSwitch);
+    expect(next).toContain(":5678'");
+    expect(revert).toContain(":4321'");
   });
 
   it("reverts with the service name the previous release was built with, after the service is renamed", async () => {

@@ -52,6 +52,9 @@ services:
   worker:
     <<: *egg
     command: ["node_modules/.bin/tsx", "--tsconfig", "tsconfig.json", "worker/index.ts"]
+    # On a restart the worker waits 30 s for its jobs, then up to 30 s for the aborted ones to clean up.
+    # Docker's default of 10 s would kill it half way and leave the deployment stuck.
+    stop_grace_period: 75s
     environment:
       <<: *egg-env
       # A separate, size-capped volume: the SQLite DB must never share space with

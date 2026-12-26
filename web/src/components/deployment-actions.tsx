@@ -31,6 +31,8 @@ export type ActionableDeployment = {
   rawState: string;
   isCurrent: boolean;
   cleanedUp: boolean;
+  /** The live release, when the server may no longer run it. */
+  canReapply?: boolean;
   /** The owner stopped the app: production redeploys and rollbacks are off until they press Start. */
   appStopped?: boolean;
 };
@@ -51,11 +53,11 @@ const ACTION_ICON: Record<Action, Icon> = {
 /** The write actions the menu offers, in order. A viewer gets none: the server refuses each one. */
 export function writeActions(
   canAct: boolean,
-  d: Pick<ActionableDeployment, "env" | "rawState" | "isCurrent" | "cleanedUp">
+  d: Pick<ActionableDeployment, "env" | "rawState" | "isCurrent" | "cleanedUp" | "canReapply">
 ): Action[] {
   if (!canAct) return [];
   const actions: Action[] = ["redeploy"];
-  if (d.env === "production" && d.rawState === "ready" && !d.isCurrent && !d.cleanedUp) {
+  if (d.env === "production" && d.rawState === "ready" && (!d.isCurrent || d.canReapply) && !d.cleanedUp) {
     actions.push("rollback");
   }
   if (isActive(d.rawState)) actions.push("cancel");
@@ -124,7 +126,7 @@ export function DeploymentActions({
                 <DropdownMenuItem disabled={reason !== null} onClick={() => void run(action)}>
                   <ActionIcon />
                   <span className="flex flex-col">
-                    {ACTION_TEXT[action]}
+                    {action === "rollback" && d.isCurrent ? "Re-apply release" : ACTION_TEXT[action]}
                     {reason ? <span className="text-label font-normal text-muted-foreground">{reason}</span> : null}
                   </span>
                 </DropdownMenuItem>

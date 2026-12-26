@@ -114,7 +114,23 @@ export function RecoveryCard() {
           <section aria-labelledby="stuck-adoptions" className="space-y-2">
             <h3 id="stuck-adoptions" className="text-label text-muted-foreground">Interrupted app imports</h3>
             {guards.adoptions.map((plan) => (
-              <p key={plan.id} className="text-muted-foreground">Project {plan.projectId.slice(0, 8)}: {plan.resolution}</p>
+              <div key={plan.id} className="space-y-2">
+                <p className="text-muted-foreground">Project {plan.projectId.slice(0, 8)}: {plan.resolution}</p>
+                <ConfirmDialog
+                  trigger={<Button variant="destructive" size="sm">Resolve import</Button>}
+                  title="Resolve this import?"
+                  description="Egg removes the service it made for this import, starts the original service and marks the import failed. The guards on the server are released only when the original answers again."
+                  confirmLabel="Resolve import"
+                  pendingLabel="Resolving…"
+                  tone="destructive"
+                  onConfirm={async () => {
+                    await api(`/api/admin/recovery/adoptions/${encodeURIComponent(plan.id)}`, { method: "POST", body: { confirm: true } });
+                    setNotice("The import was resolved and the original service is running.");
+                    void load();
+                    router.refresh();
+                  }}
+                />
+              </div>
             ))}
           </section>
         ) : null}
@@ -137,9 +153,9 @@ function LockRow({ lock, onRecovered }: { lock: Lock; onRecovered: (message: str
       workerStoppedConfirmed: stopped,
     });
     if (!body.ok) throw new Error(body.error);
-    await api(`/api/admin/recovery/${encodeURIComponent(lock.serverId)}`, { method: "POST", body: body.value });
+    const { message } = await api<{ message: string }>(`/api/admin/recovery/${encodeURIComponent(lock.serverId)}`, { method: "POST", body: body.value });
     setStopped(false);
-    onRecovered(`Build ${lock.holder?.slice(0, 8)} was recovered. Check the deployment before you redeploy.`);
+    onRecovered(`Build ${lock.holder?.slice(0, 8)} was recovered. ${message}`);
   }
 
   return (

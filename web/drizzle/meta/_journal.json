@@ -610,6 +610,13 @@
       "when": 1797002000000,
       "tag": "0096_nest_account_connected_only",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1797002100000,
+      "tag": "0097_release_records",
+      "breakpoints": true
     }
   ]
 }

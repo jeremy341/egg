@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -173,6 +173,25 @@ describe("database scripts", () => {
     const gone = bashRun(fakeDocker("up"), databaseRemoveScript(pg, "/nowhere", true));
     expect(gone.status).toBe(0);
     expect(gone.stdout).toContain("RM -rf -- /home/nest/.egg/.databases/shop-db");
+  });
+
+  it("starts Redis again when the restore fails after stopping it", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "egg-redis-")).replace(/\\/g, "/");
+    try {
+      const dir = `${root}/.egg/.databases/shop-redis`;
+      mkdirSync(`${dir}/backups`, { recursive: true });
+      writeFileSync(`${dir}/backups/redis-20261224-030000.rdb`, "x");
+      writeFileSync(`${dir}/backup.sh`, "echo redis-20261225-101500.rdb\n");
+      const result = bashRun(
+        `docker() {\n  case "$1" in\n    inspect) echo true ;;\n    cp) return 1 ;;\n    stop|start) echo "$1" >> '${root}/calls' ;;\n  esac\n}\nset -- redis-20261224-030000.rdb`,
+        databaseRestoreScript({ ...redis, home: root }),
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain("Restored");
+      expect(readFileSync(`${root}/calls`, "utf8")).toBe("stop\nstart\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("fails a Redis restore that leaves the server unhealthy", () => {

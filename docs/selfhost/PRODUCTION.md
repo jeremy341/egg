@@ -102,11 +102,11 @@ By default, sign-ins last 30 days. Set `SESSION_MAX_DAYS` to an integer from 1 t
 
 A restore replaces the database Egg uses. Test it on a spare self-hosted instance before relying on the procedure.
 
-- **Set.** Use a spare server copy with the `.env` and `APP_SECRET` that belong with the backup. Stop the app and worker first: `docker compose stop app worker`. The helper checks only that the `app` container is stopped, so stopping the worker is up to you.
+- **Set.** Use a spare server copy with the `.env` and `APP_SECRET` that belong with the backup. Stop the app and worker first: `docker compose stop app worker`. The helper refuses while either container is running.
 - **Prepare the check.** When Node.js is on the machine, the helper verifies the backup first. That needs `pnpm install` in `web/`; without it, verification fails and the restore stops. `--skip-verify` is an explicit override. This pre-check does not test `APP_SECRET`; see [Check a backup](README.md#check-a-backup) for that.
 - **Database path.** If `DATABASE_URL` is not the default, set `EGG_DB` to that same database file for backup and restore.
 - **Preview.** Run `sh deploy/restore.sh backups/egg-<time>.db.gz --dry-run`. Backups made by the worker are under your `EGG_DATA_DIR`, in `backups/`.
-- **Restore.** Run `sh deploy/restore.sh backups/egg-<time>.db.gz` as a user who can write the data folder. It moves the old database to `egg.db.before-restore-<UTC>`, keeps any old `-wal` and `-shm` files next to it and installs the backup.
+- **Restore.** Run `sh deploy/restore.sh backups/egg-<time>.db.gz` as a user who can write the data folder. It moves the old database to `egg.db.before-restore-<UTC>`, keeps any old `-wal`, `-shm` and `-journal` files next to it and installs the backup.
 - **Fix the owner.** The restored file belongs to whoever ran the helper and only that user can read it. If that was not uid 1000, run `sudo chown 1000:1000 /srv/egg/data/egg.db` (use your own `EGG_DATA_DIR`).
 - **Check.** Run `docker compose up -d`, open the Egg address, sign in, and confirm the projects and servers you expect appear.
 
