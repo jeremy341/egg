@@ -13,6 +13,7 @@ import { scanProjectImage } from "@/server/image-scans";
 import { getDb, schema } from "@/server/db";
 import { APP_STOPPED_MESSAGE, isAppStopped, STOP_TIMEOUT_MS } from "@/server/deploy/app-state";
 import { defaultSourceBuilder, resolveInside, type Builder } from "@/server/deploy/build";
+import { scoreFileProblemsInCheckout } from "@/server/deploy/score-file";
 import { BuildLockError } from "@/server/deploy/build-lock";
 import { reportCommitStatus } from "@/server/deploy/commit-status";
 import { ContainerBuildError, checkContainerReady, composeConfigFiles, discardBuildScript, dockerfileBuildStep, runContainerBuild } from "@/server/deploy/container-build";
@@ -905,6 +906,18 @@ export async function runDeployJob(
         archiveBytes: built.sizeBytes,
       })
       .where(eq(schema.deployments.id, deploymentId));
+
+    // A Score-created project: score.yaml at the deployed commit must still describe it, or the deploy stops before
+    // anything reaches the server. Previews run the same check, so they never accept what production would refuse.
+    if (project.scoreFile) {
+      const problems = await scoreFileProblemsInCheckout(
+        path.join(built.workDir, "src"),
+        project.rootDir,
+        { composeService: project.composeService, containerPort: project.containerPort, port: project.port, workloadKind: project.workloadKind },
+        new Set(Object.keys(env)),
+      );
+      if (problems.length > 0) throw new DeployError(`score.yaml does not match this project. ${problems.join(" ")} Fix the file or the project settings, then deploy again.`);
+    }
 
     // ---- release on Nest
     // The deployment stays "building" until the build has finished on the container.
