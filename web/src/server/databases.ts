@@ -3,7 +3,8 @@ import { createReadStream, createWriteStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { finished } from "node:stream/promises";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { assertAccountCanWrite } from "@/server/account-standing";
@@ -570,6 +571,9 @@ async function offsiteCopiesOf(storage: S3Config, o: OffsiteDeps, databaseId: st
     .sort((a, b) => (a.file < b.file ? 1 : a.file > b.file ? -1 : 0));
 }
 
+/** The most one S3 upload can take. A larger dump is refused before any of it is read from the server. */
+const MAX_OFFSITE_BYTES = 5 * 1024 * 1024 * 1024;
+
 /** Copy one dump: stream it off the server to a temporary file, check its size, then upload it. */
 async function copyOneDump(
   session: Session,
@@ -579,22 +583,38 @@ async function copyOneDump(
   o: OffsiteDeps,
   dump: { file: string; sizeBytes: number }
 ): Promise<void> {
+  // The server reports the size and sends the bytes, so neither may decide how much of Egg's disk is used.
+  if (dump.sizeBytes > MAX_OFFSITE_BYTES) throw new Error("The dump is larger than 5 GiB, the most one S3 upload can take.");
   const dir = await mkdtemp(path.join(tmpdir(), "egg-dbcopy-"));
   const local = path.join(dir, dump.file);
-  const sink = createWriteStream(local, { flags: "wx", mode: 0o600 });
+  const changed = "The dump changed while it was being copied, so nothing was stored.";
+  let received = 0;
+  const sink = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      received += chunk.length;
+      if (received > dump.sizeBytes) done(new Error(changed));
+      else done(null, chunk);
+    },
+  });
   try {
     const abort = new AbortController();
-    sink.once("error", () => abort.abort());
-    const res = await session.exec(`cat ${shellQuote(`${databaseDir(target.home, target.name)}/backups/${dump.file}`)}`, {
-      stdoutSink: sink,
-      signal: abort.signal,
-      timeoutMs: RESTORE_TIMEOUT_MS,
-    });
+    const written = pipeline(sink, createWriteStream(local, { flags: "wx", mode: 0o600 }));
+    // A refused byte or a failed write stops the command; the reason is thrown from `written`.
+    written.catch(() => abort.abort());
+    const res = await session
+      .exec(`cat ${shellQuote(`${databaseDir(target.home, target.name)}/backups/${dump.file}`)}`, {
+        stdoutSink: sink,
+        signal: abort.signal,
+        timeoutMs: RESTORE_TIMEOUT_MS,
+      })
+      .catch((err: unknown) => {
+        throw received > dump.sizeBytes ? new Error(changed) : err;
+      });
     sink.end();
-    await finished(sink);
+    await written;
     if (res.code !== 0) throw new Error("The dump could not be read from the server.");
     const { size } = await stat(local);
-    if (size !== dump.sizeBytes) throw new Error("The dump changed while it was being copied, so nothing was stored.");
+    if (size !== dump.sizeBytes) throw new Error(changed);
     await o.upload(storage, offsiteKey(databaseId, dump.file), local);
   } finally {
     sink.destroy();

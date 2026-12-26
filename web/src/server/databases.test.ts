@@ -395,12 +395,12 @@ describe("off-server copies", () => {
    * A server that answers like Egg's scripts: backup.sh prints `newFile`, the listing shows `dumps`,
    * `cat` streams a dump into the sink, and a staged upload is kept. Every step is recorded in order.
    */
-  function server(dumps: Record<string, Buffer>, newFile = "postgres-20261226-120000.dump") {
+  function server(dumps: Record<string, Buffer>, newFile = "postgres-20261226-120000.dump", listed: Record<string, number> = {}) {
     const events: string[] = [];
     const commands: string[] = [];
     const scripts: string[] = [];
     const staged = new Map<string, Buffer>();
-    const listing = Object.entries(dumps).map(([file, bytes]) => `file ${file} ${bytes.length} 1798167600`).join("\n");
+    const listing = Object.entries(dumps).map(([file, bytes]) => `file ${file} ${listed[file] ?? bytes.length} 1798167600`).join("\n");
     const session = {
       exec: async (command: string, opts: { stdoutSink?: Writable; stdinStream?: Readable } = {}) => {
         const cat = /^cat '.*\/backups\/([^']+)'$/.exec(command);
@@ -475,6 +475,26 @@ describe("off-server copies", () => {
 
     const off = await createDatabase(userId, { serverId, engine: "postgres", name: "copy-off" }, deps);
     expect(await status(copyDatabaseOffsite(userId, off.id, deps))).toBe(409);
+  });
+
+  it("reads no more of a dump than the server listed, and nothing of one too large for S3", async () => {
+    const file = "postgres-20261226-120000.dump";
+    const bytes = Buffer.from("PGDMP-longer-than-listed");
+    const cases = [
+      { name: "grows", listed: 4, events: [`cat ${file}`], error: /changed while it was being copied/ },
+      { name: "huge", listed: 5 * 1024 * 1024 * 1024 + 1, events: [], error: /larger than 5 GiB/ },
+    ];
+    for (const c of cases) {
+      const { objects, offsite } = bucket();
+      const s = server({ [file]: bytes }, file, { [file]: c.listed });
+      const deps = depsWith(s.session, offsite);
+      const view = await createDatabase(userId, { serverId, engine: "postgres", name: c.name, offsiteBackups: true }, deps);
+      const result = await copyDatabaseOffsite(userId, view.id, deps);
+      expect(result.copied).toEqual([]);
+      expect(result.failed[0].error).toMatch(c.error);
+      expect(s.events).toEqual(c.events);
+      expect(objects.size).toBe(0);
+    }
   });
 
   it("restores from an S3 copy: puts it back with its own time, then restores after the safety dump", async () => {
