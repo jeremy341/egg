@@ -253,6 +253,59 @@ export type WorkerHandle = {
   abort: () => void;
 };
 
+/** How long to wait for in-flight jobs before aborting them, and then for the aborted jobs to clean up. */
+const DEFAULT_SHUTDOWN_GRACE_MS = 30_000;
+/** With the grace period, this has to fit inside `stop_grace_period` of the worker in compose.yaml. */
+const SHUTDOWN_CLEANUP_MS = 30_000;
+
+function within(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  return Promise.race([work.then(() => true), deadline]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Stop taking jobs and let the running ones finish. Past the deadline they are aborted, and then waited for
+ * again: an aborted deployment still has to stop its remote build and record that it failed.
+ */
+export async function drainWorker(
+  worker: Pick<WorkerHandle, "stop" | "abort" | "unfinishedJobIds">,
+  options: { graceMs?: number; cleanupMs?: number } = {}
+): Promise<void> {
+  const raw = process.env.WORKER_SHUTDOWN_GRACE_MS?.trim();
+  const configured = raw ? Number(raw) : NaN;
+  const graceMs = options.graceMs ?? (Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_SHUTDOWN_GRACE_MS);
+  if (await within(worker.stop(), graceMs)) return;
+  const ids = worker.unfinishedJobIds();
+  console.error(`Shutdown deadline (${graceMs}ms) reached with ${ids.length} unfinished job(s)${ids.length ? `: ${ids.join(", ")}` : ""}. Aborting them.`);
+  worker.abort();
+  if (!(await within(worker.stop(), options.cleanupMs ?? SHUTDOWN_CLEANUP_MS))) {
+    console.error("Some jobs did not stop in time. They stay guarded until an operator recovers them.");
+  }
+}
+
+type SignalSource = Pick<NodeJS.Process, "listeners" | "removeAllListeners" | "on" | "exit">;
+
+/**
+ * Drain the worker embedded in the web app before the process goes. Whatever already listened for the signal
+ * (Next.js exits from its own handler) runs only once the jobs are done. A second signal does not wait.
+ */
+export function stopWorkerOnSignals(worker: Parameters<typeof drainWorker>[0], proc: SignalSource = process): void {
+  let draining = false;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    const others = proc.listeners(signal) as Array<(signal: NodeJS.Signals) => void>;
+    proc.removeAllListeners(signal);
+    proc.on(signal, () => {
+      if (draining) proc.exit(1);
+      draining = true;
+      void drainWorker(worker).finally(() => {
+        if (others.length === 0) proc.exit(0);
+        for (const listener of others) listener(signal);
+      });
+    });
+  }
+}
+
 /** Interval env vars: an empty or non-numeric value would otherwise silently disable the interval. */
 function envIntervalMs(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === "") return fallback;
