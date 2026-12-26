@@ -4,6 +4,7 @@ import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
 import { confirmProjectMove, listMoveDestinations, listOrgProjects, previewProjectMove } from "@/server/project-move";
 import { resolveProjectAccess } from "@/server/permissions";
+import { tokenAllowsProject } from "@/server/api-tokens";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 const t0 = new Date("2026-11-01T12:00:00Z");
@@ -306,5 +307,50 @@ describe("secrets stay with the people who should have them", () => {
     expect((await listOrgProjects("adminA", "orgA")).map((p) => p.id)).toContain(id);
     await expect(listOrgProjects("memberA", "orgA")).rejects.toMatchObject({ status: 403 });
     await expect(listOrgProjects("stranger", "orgA")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("a move leaves API tokens and notification routes as they are, and checks access on every use", () => {
+  it("keeps a token's project selection, and a token reaches the project only where its owner still has access", async () => {
+    const id = `tok-${Date.now()}`;
+    await ctx.db.insert(schema.projects).values({
+      id, userId: "owner", serverId: "s", slug: id, name: id, orgId: "orgA", repoUrl: "https://github.com/a/b", runtime: "node", port: 3000, createdAt: t0, updatedAt: t0,
+    });
+    await ctx.db.insert(schema.apiTokens).values({
+      id: `${id}-t`, userId: "adminA", name: "scoped", prefix: "egg_x", hash: `${id}-h`, scopes: JSON.stringify(["projects:read"]),
+      projectIds: JSON.stringify([id]), createdAt: t0, expiresAt: new Date("2027-01-01T00:00:00Z"),
+    });
+    const principal = { userId: "adminA", tokenId: `${id}-t`, scopes: ["projects:read" as const], projectIds: [id] };
+    expect(tokenAllowsProject(principal, id)).toBe(true);
+    expect((await resolveProjectAccess("adminA", id)).view).toBe(true);
+
+    await confirmProjectMove("owner", id, "orgB", (await previewProjectMove("owner", id, "orgB")).digest);
+
+    const row = await ctx.db.select().from(schema.apiTokens).where(eq(schema.apiTokens.id, `${id}-t`)).get();
+    expect(JSON.parse(row!.projectIds)).toEqual([id]);
+    // The selection still names the project, but adminA is not in orgB: the token reaches nothing there.
+    expect(tokenAllowsProject(principal, id)).toBe(true);
+    expect((await resolveProjectAccess("adminA", id)).view).toBe(false);
+  });
+
+  it("notification routes stay on the project and keep pointing at the owner's destination", async () => {
+    const id = `notif-${Date.now()}`;
+    await ctx.db.insert(schema.projects).values({
+      id, userId: "owner", serverId: "s", slug: id, name: id, orgId: null, repoUrl: "https://github.com/a/b", runtime: "node", port: 3000, createdAt: t0, updatedAt: t0,
+    });
+    await ctx.db.insert(schema.notificationDestinations).values({
+      id: `${id}-d`, userId: "owner", name: "Team", kind: "slack", targetEnc: "sealed", host: "hooks.example", enabled: true, createdAt: t0, updatedAt: t0,
+    });
+    await ctx.db.insert(schema.projectNotificationRoutes).values({
+      id: `${id}-r`, projectId: id, destinationId: `${id}-d`, events: JSON.stringify(["deployments"]), createdAt: t0, updatedAt: t0,
+    });
+
+    await confirmProjectMove("owner", id, "orgB", (await previewProjectMove("owner", id, "orgB")).digest);
+
+    const route = await ctx.db.select().from(schema.projectNotificationRoutes).where(eq(schema.projectNotificationRoutes.id, `${id}-r`)).get();
+    expect(route).toMatchObject({ projectId: id, destinationId: `${id}-d` });
+    // Destinations belong to an account, not an organization, so no member of orgB gains or loses the webhook.
+    const destination = await ctx.db.select().from(schema.notificationDestinations).where(eq(schema.notificationDestinations.id, `${id}-d`)).get();
+    expect(destination?.userId).toBe("owner");
   });
 });
