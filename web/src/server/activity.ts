@@ -514,6 +514,7 @@ const TARGET_FROM_META: Record<string, string> = {
   "key.revoke": "name",
   "env.sets.create": "name",
   "env.sets.rename": "name",
+  "env.sets.update": "name",
   "env.sets.delete": "name",
   "env.sets.default": "name",
   "env.sets.variables.set": "name",

@@ -1,10 +1,19 @@
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 
-// Pure logic and static component markup. These files mock no module and open no database, so they
-// can share a worker's module cache: the icon barrel and React are then imported once per worker
-// instead of once per file, which was most of their run time.
-const UNITS = ["src/lib/**/*.test.ts", "src/components/**/*.test.ts"];
+// Pure logic and static component markup. These files can share a worker's module cache: the icon barrel
+// and React are then imported once per worker instead of once per file, which was most of their run time.
+const UNIT_FOLDERS = ["src/lib", "src/components"];
+// A file that replaces a module, a global or the clock cannot share that cache, because what it replaced
+// stays cached for the next file. Such a file runs isolated with the server tests.
+const NEEDS_ISOLATION = /\bvi\.(mock|doMock|stubGlobal|stubEnv|useFakeTimers)\(|test\/kept-page/;
+const testFiles = UNIT_FOLDERS.flatMap((folder) =>
+  readdirSync(path.resolve(__dirname, folder), { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".test.ts"))
+    .map((file) => `${folder}/${file.replaceAll("\\", "/")}`),
+);
+const UNITS = testFiles.filter((file) => !NEEDS_ISOLATION.test(readFileSync(path.resolve(__dirname, file), "utf8")));
 
 export default defineConfig({
   resolve: { alias: { "@": path.resolve(__dirname, "src") } },
@@ -24,7 +33,6 @@ export default defineConfig({
       {
         extends: true,
         test: {
-          // A file that needs vi.mock or a database does not belong here: move it, or move this line.
           name: "units",
           include: UNITS,
           isolate: false,

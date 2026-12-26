@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
 import type { Principal, Scope } from "@/server/api-tokens";
 import { callEndpoint } from "@/server/api-v1";
 import { ENV_SET_ENDPOINTS } from "@/server/api-v1-env-sets";
 import { upsertUser } from "@/server/auth/session";
+import { getDb, schema } from "@/server/db";
 import { defaultEnvSetValuesForProject } from "@/server/env-sets";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
@@ -95,5 +97,17 @@ describe("shared environment sets over the API", () => {
     expect(await named("Main")).toBeDefined();
     expect(await call("delete_env_set", { setId: set.id, confirmName: "Main" })).toEqual({ deleted: true, setId: set.id });
     expect(await named("Main")).toBeUndefined();
+  });
+});
+
+describe("the activity record of an API change", () => {
+  it("marks each environment change as made through the API", async () => {
+    const set = await create("Audited");
+    await call("set_env_set_var", { setId: set.id, key: "AUDIT", value: "v" });
+    await call("delete_env_set_var", { setId: set.id, key: "AUDIT" });
+
+    const rows = await (await getDb()).select().from(schema.auditLog).where(eq(schema.auditLog.target, set.id));
+    expect(rows.map((row) => row.action).sort()).toEqual(["env.sets.create", "env.sets.variables.delete", "env.sets.variables.set"]);
+    for (const row of rows) expect(JSON.parse(row.meta!)).toMatchObject({ via: "api", token: "test-token" });
   });
 });

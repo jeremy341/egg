@@ -59,6 +59,7 @@ export const LABELS: Record<string, string> = {
   "env.replace": "Replaced environment variables on",
   "env.sets.create": "Created shared environment",
   "env.sets.rename": "Renamed shared environment",
+  "env.sets.update": "Updated shared environment",
   "env.sets.delete": "Deleted shared environment",
   "env.sets.default": "Set the default shared environment to",
   "env.sets.variables.set": "Saved shared environment variables in",

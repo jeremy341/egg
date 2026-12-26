@@ -18,6 +18,8 @@ function plain(body: string, status: number, headers: Record<string, string> = {
 }
 
 export async function GET(request: Request) {
+  // Reading a header first keeps the build from prerendering this route with the settings it had then.
+  const authorization = request.headers.get("authorization") ?? "";
   const token = config().METRICS_TOKEN;
   if (!token) return plain("Not Found\n", 404);
 
@@ -30,7 +32,6 @@ export async function GET(request: Request) {
     throw error;
   }
 
-  const authorization = request.headers.get("authorization") ?? "";
   const match = /^Bearer\s+([^\s]+)$/i.exec(authorization);
   if (!match || !safeEqual(match[1], token)) {
     return plain("Unauthorized\n", 401, { "WWW-Authenticate": "Bearer" });

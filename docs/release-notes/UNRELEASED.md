@@ -63,10 +63,20 @@ No public API endpoint or CLI command is removed, but these behaviors change on 
 - **Metrics and API tokens.** Non-administrators see metrics for their own servers only, project-limited tokens get 403, and read-only scopes cannot send test or replayed notifications.
 - **Push webhooks for GitLab, Forgejo, Codeberg and generic hosts** deploy a commit again when it is pushed to a branch again.
 - **Domains.** After upgrading, press **Check** on any domain shown as pending, such as one whose port changed, so it stays yours.
+- **Restoring a backup** (`restore.sh`) refuses while the worker is running, and tells you when the data folder needs `chown 1000:1000`.
+- **Recovering a stuck deploy** says whether the app was left alone or is down; it does not restore the old release itself. A stuck import is cleared with the administrator action "Resolve import".
+- **A new app cannot reuse the name of a deleted app** that is still on the server, and a server with deleted apps stays as a hidden disconnected record until they are purged.
+- **Failed timer runs of scheduled jobs now alert.**
+- **A server that cannot be reached** (three failed checks, about 15 minutes) shows its apps as unknown, leaves that time out of uptime and sends an alert.
+- **"Failures only" limits only the project webhook**, notification history includes successful deploys, and replays go oldest first.
+- **GitHub pushes that could not be handled** now appear as failed deployments with alerts.
+- **`egg deploy rollout --wait` exits non-zero** when the rollout fails or is canceled.
+- **The API keeps no 409 for an `Idempotency-Key`**, and the compact MCP server now honours the header.
+- **Destructive dashboard actions ask first**, and large file downloads are limited (429 when too many run at once).
 
 Upgrade notes:
 
-- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. `0093` to `0095` add columns for app grants, GitHub links, verified domains and release forms; `0094` rebuilds the `github_installations` table and keeps its rows. `0096` limits the unique Nest username index to servers that have connected. No column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
+- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. `0093` to `0095` add columns for app grants, GitHub links, verified domains and release forms; `0094` rebuilds the `github_installations` table and keeps its rows. `0096` limits the unique Nest username index to servers that have connected. `0097` records each release's ports for rollback and `0098` records unreachable servers. No column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
 - Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.
 
 ## Operator notes
