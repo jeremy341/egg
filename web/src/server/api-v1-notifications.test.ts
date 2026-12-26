@@ -312,6 +312,25 @@ describe("channel CRUD", () => {
     expect(rows.filter((row) => row.id === channel.id)).toHaveLength(1);
   });
 
+  it("does not show a limited token the deliveries of an account-wide channel", async () => {
+    const { channel } = await create();
+    await call("test_notification_channel", writer(), { channelId: channel.id });
+    const limited = () => ({ ...reader(), projectIds: [projectId] });
+    await expect(call("list_notification_deliveries", limited(), { channelId: channel.id })).rejects.toMatchObject({
+      status: 403,
+    });
+
+    // A channel bound to one of its projects stays readable.
+    const own = (await call("create_notification_channel", writer(), { url: OTHER_URL, projectId })) as {
+      channel: Channel;
+    };
+    await call("test_notification_channel", writer(), { channelId: own.channel.id });
+    const listed = (await call("list_notification_deliveries", limited(), { channelId: own.channel.id })) as {
+      deliveries: Delivery[];
+    };
+    expect(listed.deliveries).toHaveLength(1);
+  });
+
   it("scopes a channel to one of the owner's projects and refuses someone else's", async () => {
     const scoped = (await call("create_notification_channel", writer(), { url: URL, projectId })) as {
       channel: Channel;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireScope, type Principal, tokenAllowsProject } from "@/server/api-tokens";
+import { assertAccountWideToken, requireScope, type Principal, tokenAllowsProject } from "@/server/api-tokens";
 import { tagAudit } from "@/server/api-v1-audit";
 import { endpoint, NOT_FOUND_NOTE, type Endpoint } from "@/server/api-v1-kit";
 import { HttpError, notFound } from "@/server/http";
@@ -219,6 +219,8 @@ export async function apiDeleteNotificationRule(p: Principal, channel: string, r
 
 export async function apiListNotificationDeliveries(p: Principal, channel: string, limit: number) {
   requireScope(p, "webhooks:read");
+  // An account-wide channel's log covers every project, including ones outside a limited token's selection.
+  if (!(await getWebhook(p.userId, channel)).projectId) assertAccountWideToken(p);
   return { deliveries: await listDeliveries(p.userId, channel, limit) };
 }
 
@@ -435,11 +437,11 @@ export const NOTIFICATION_ENDPOINTS: Endpoint[] = [
     bucket: "read",
     tag: "Notifications",
     summary: "List a channel's recent deliveries",
-    description: `Read up to 100 recent send attempts for one channel, newest first: event, status, attempt count and a short error code. Response bodies and the signing secret are never stored or shown. Deliveries are kept for 30 days. ${NOT_FOUND_NOTE}`,
+    description: `Read up to 100 recent send attempts for one channel, newest first: event, status, attempt count and a short error code. Response bodies and the signing secret are never stored or shown. Deliveries are kept for 30 days. A token limited to selected projects cannot read the log of an account-wide channel. ${NOT_FOUND_NOTE}`,
     pathParams: { channelId },
     query: { limit: deliveryLimit },
     response: z.object({ deliveries: z.array(deliverySchema) }),
-    errors: [400, 404],
+    errors: [400, 403, 404],
     run: (p, i) => apiListNotificationDeliveries(p, i.channelId, i.limit),
   }),
   endpoint({
