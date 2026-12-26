@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import type { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { Client, type ConnectConfig } from "ssh2";
 import { fingerprintOfBlob } from "@/server/ssh/keys";
@@ -43,6 +43,11 @@ export type ExecOptions = {
   outputTailBytes?: number;
   /** Called with each line of stdout/stderr as it arrives. */
   onLine?: (line: string, stream: "stdout" | "stderr") => void;
+  /**
+   * Write stdout here as it arrives instead of keeping it (for copying a file that may be larger
+   * than the output cap). Stdout is then empty in the result. The channel pauses while the sink is full.
+   */
+  stdoutSink?: Writable;
 };
 
 export type ConnectOptions = {
@@ -284,6 +289,14 @@ export class NestSession {
         }
 
         stream.on("data", (d: Buffer) => {
+          if (opts.stdoutSink) {
+            if (settled || stopError) return;
+            if (!opts.stdoutSink.write(d)) {
+              stream.pause();
+              opts.stdoutSink.once("drain", () => stream.resume());
+            }
+            return;
+          }
           overflow(d.length);
           if (settled || stopError) return;
           const s = outDecoder.write(d);

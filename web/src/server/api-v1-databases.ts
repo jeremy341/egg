@@ -4,12 +4,14 @@ import { tagAudit } from "@/server/api-v1-audit";
 import { endpoint, NOT_FOUND_NOTE, type Endpoint } from "@/server/api-v1-kit";
 import {
   backupDatabase,
+  copyDatabaseOffsite,
   createDatabase,
   createDatabaseInput,
   deleteDatabase,
   getDatabase,
   listDatabaseBackups,
   listDatabases,
+  listOffsiteCopies,
   restoreDatabase,
   startDatabase,
   stopDatabase,
@@ -26,7 +28,7 @@ import { notFound } from "@/server/http";
 
 const databaseId = z.string().trim().min(1).max(64).describe("The database id, from list_databases.");
 const HONEST =
-  "Each database is one Postgres or Redis container on one of your servers, with a data volume and daily dumps on the same server. There are no replicas, no failover and no point-in-time recovery: a dump is the only way back, so copy dumps off the server for real disaster recovery.";
+  "Each database is one Postgres or Redis container on one of your servers, with a data volume and daily dumps on the same server. There are no replicas, no failover and no point-in-time recovery: a dump is the only way back, so turn on off-server copies (offsiteBackups) for real disaster recovery.";
 
 const databaseSchema = z.object({
   id: z.string(),
@@ -46,12 +48,18 @@ const databaseSchema = z.object({
   stoppedAt: z.string().nullable(),
   backupHour: z.number().int().nullable().describe("Hour (UTC) of the daily dump, or null when scheduled dumps are off."),
   backupKeep: z.number().int().describe("How many dumps are kept on the server."),
+  offsiteBackups: z.boolean().describe("True when each verified dump is also copied to the S3 storage the server is set up with."),
   container: z.string(),
   volume: z.string(),
   folder: z.string(),
   shellCommand: z.string().describe("A command for the server's terminal that opens a database shell."),
   createdAt: z.string(),
   updatedAt: z.string(),
+});
+
+const offsiteResultSchema = z.object({
+  copied: z.array(z.string()).describe("The dumps copied to S3 by this call."),
+  failed: z.array(z.object({ file: z.string(), error: z.string() })).describe("Dumps that could not be copied. Each stays on the server."),
 });
 
 const backupsSchema = z.object({
@@ -125,6 +133,7 @@ export const DATABASE_ENDPOINTS: Endpoint[] = [
       hostPort: create.hostPort.describe("The port on 127.0.0.1 of the server. Egg picks a free one when omitted."),
       backupHour: create.backupHour.describe("Hour (UTC, 0 to 23) of the daily dump, or null for no scheduled dumps. Defaults to 3."),
       backupKeep: create.backupKeep.describe("How many dumps to keep on the server, 1 to 30. Defaults to 7."),
+      offsiteBackups: create.offsiteBackups.describe("Also copy each verified dump to S3. Needs the storage to be set up. Defaults to false."),
     },
     response: z.object({ database: databaseSchema }),
     errors: [400, 404, 409, 502],
@@ -148,6 +157,7 @@ export const DATABASE_ENDPOINTS: Endpoint[] = [
       envName: create.envName.describe("The variable name the app receives."),
       backupHour: create.backupHour.describe("Hour (UTC) of the daily dump, or null to turn scheduled dumps off."),
       backupKeep: create.backupKeep.describe("How many dumps to keep, 1 to 30."),
+      offsiteBackups: create.offsiteBackups.describe("Turn copying each verified dump to S3 on or off. Turning it on needs the storage to be set up."),
     },
     response: z.object({ database: databaseSchema }),
     errors: [400, 404, 409, 502],
@@ -212,6 +222,47 @@ export const DATABASE_ENDPOINTS: Endpoint[] = [
     },
   }),
   endpoint({
+    id: "list_database_offsite_copies",
+    method: "GET",
+    path: "/databases/{databaseId}/offsite-copies",
+    scope: "projects:read",
+    bucket: "read",
+    tag: "Resources",
+    summary: "List a database's S3 copies",
+    description: `List the dumps of this database that are copied to S3, newest first, and whether off-server copies are on. Only this database's own folder in the storage is read. When the server has no S3 storage set up, configured is false and problem says why. ${NOT_FOUND_NOTE}`,
+    pathParams: { databaseId },
+    response: z.object({
+      enabled: z.boolean(),
+      configured: z.boolean(),
+      problem: z.string().nullable(),
+      copies: z.array(z.object({ file: z.string(), sizeBytes: z.number().int(), createdAt: z.string() })),
+    }),
+    errors: [404],
+    run: async (p, i) => {
+      requireScope(p, "projects:read");
+      await visibleDatabase(p, i.databaseId);
+      return listOffsiteCopies(p.userId, i.databaseId);
+    },
+  }),
+  endpoint({
+    id: "copy_database_offsite",
+    method: "POST",
+    path: "/databases/{databaseId}/offsite-copies",
+    scope: "projects:write",
+    bucket: "ssh",
+    tag: "Resources",
+    summary: "Copy the dumps to S3 now",
+    description: `Copy every dump on the server that is not in S3 yet to the S3 storage, and return what was copied and what failed. A failed copy keeps its dump on the server, so the next call or the hourly sweep tries again. Needs off-server copies on for this database. Opens an SSH session. ${NOT_FOUND_NOTE}`,
+    pathParams: { databaseId },
+    response: offsiteResultSchema,
+    errors: [400, 404, 409, 502],
+    run: async (p, i) => {
+      requireScope(p, "projects:write");
+      await visibleDatabase(p, i.databaseId);
+      return tagAudit(p, "database.offsite_copy", () => copyDatabaseOffsite(p.userId, i.databaseId));
+    },
+  }),
+  endpoint({
     id: "backup_database",
     method: "POST",
     path: "/databases/{databaseId}/backups",
@@ -220,9 +271,9 @@ export const DATABASE_ENDPOINTS: Endpoint[] = [
     status: 201,
     tag: "Resources",
     summary: "Dump a database now",
-    description: `Dump the database now with the same script the daily timer runs, and return the new dump's file name. The oldest dumps beyond the kept count are removed. Fails with 409 while the database is stopped. ${NOT_FOUND_NOTE}`,
+    description: `Dump the database now with the same script the daily timer runs, and return the new dump's file name. The oldest dumps beyond the kept count are removed. With off-server copies on, the new dump is also copied to S3, and a failed copy is reported in offsite while the dump stays on the server. Fails with 409 while the database is stopped. ${NOT_FOUND_NOTE}`,
     pathParams: { databaseId },
-    response: z.object({ file: z.string() }),
+    response: z.object({ file: z.string(), offsite: offsiteResultSchema.nullable().describe("The S3 copy of the new dump, or null when off-server copies are off.") }),
     errors: [404, 409, 502],
     run: async (p, i) => {
       requireScope(p, "projects:write");
@@ -238,13 +289,14 @@ export const DATABASE_ENDPOINTS: Endpoint[] = [
     bucket: "ssh",
     tag: "Resources",
     summary: "Restore a database from a dump",
-    description: `DESTRUCTIVE: replaces the database's data with one dump from list_database_backups. confirmName must exactly match the database name. The current data is dumped first (its file is returned as safetyDump), so the restore can be undone. Postgres restores in one transaction (all or nothing); tables created after the dump was made are kept. Redis restarts with the dump. Refused while the database is stopped. Only use when the user asked. ${NOT_FOUND_NOTE}`,
+    description: `DESTRUCTIVE: replaces the database's data with one dump from list_database_backups, or with one of its off-server copies from list_database_offsite_copies when source is offsite (the copy is downloaded and put back on the server first). confirmName must exactly match the database name. The current data is dumped first (its file is returned as safetyDump), so the restore can be undone. Postgres restores in one transaction (all or nothing); tables created after the dump was made are kept. Redis restarts with the dump. Refused while the database is stopped. Only use when the user asked. ${NOT_FOUND_NOTE}`,
     pathParams: { databaseId },
     body: {
-      file: z.string().trim().min(1).max(64).describe("The dump's file name, from list_database_backups."),
+      file: z.string().trim().min(1).max(64).describe("The dump's file name, from list_database_backups or list_database_offsite_copies."),
       confirmName: z.string().min(1).max(64).describe("The exact database name to confirm."),
+      source: z.enum(["server", "offsite"]).optional().describe("server (default) restores a dump kept on the server; offsite restores its copy in S3."),
     },
-    response: z.object({ restored: z.string(), safetyDump: z.string().nullable() }),
+    response: z.object({ restored: z.string(), safetyDump: z.string().nullable(), source: z.enum(["server", "offsite"]) }),
     errors: [400, 404, 409, 502],
     destructive: true,
     run: async (p, { databaseId: id, ...input }) => {

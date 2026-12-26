@@ -309,6 +309,8 @@ const CLIENT_CALLS: Record<string, Call$> = {
   stop_database: (n) => n.stopDatabase("DB"),
   list_database_backups: (n) => n.listDatabaseBackups("DB"),
   backup_database: (n) => n.backupDatabase("DB"),
+  list_database_offsite_copies: (n) => n.listDatabaseOffsiteCopies("DB"),
+  copy_database_offsite: (n) => n.copyDatabaseOffsite("DB"),
   restore_database: (n) => n.restoreDatabase("DB", { file: "postgres-x.dump", confirmName: "db" }),
   delete_database: (n) => n.deleteDatabase("DB", { confirmName: "db" }),
 };

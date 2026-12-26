@@ -2314,6 +2314,8 @@ export const databases = sqliteTable(
     backupHour: integer("backup_hour"),
     /** How many dumps are kept on the server. */
     backupKeep: integer("backup_keep").notNull().default(7),
+    /** Copy each verified dump to the S3 storage the BACKUP_S3_* settings name. Off until the owner turns it on. */
+    offsiteBackups: integer("offsite_backups", { mode: "boolean" }).notNull().default(false),
     state: text("state", { enum: DATABASE_STATES }).notNull().default("creating"),
     lastError: text("last_error"),
     /** Set while the owner has stopped the database on purpose. Only Start runs it again. */

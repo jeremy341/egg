@@ -5,6 +5,7 @@ import { getDb, schema } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { backupScheduleIntervalMs, runScheduledBackupIfDue } from "@/server/backups";
 import { runScheduledDatabaseBackups } from "@/server/db-backup";
+import { runScheduledDatabaseOffsiteCopies } from "@/server/databases";
 import { HEALTH_TICK_MS, runHealthPass, runMonitorPass } from "@/server/monitor";
 import { runStatusProbes } from "@/server/nest-status";
 import { withMaintenanceLease } from "@/server/maintenance-leases";
@@ -323,6 +324,8 @@ export function startWorker(options: {
   statusMs?: number;
   /** Override the configured database backup interval in tests. 0 turns scheduled backups off. */
   backupMs?: number;
+  /** How often database dumps not yet in S3 are copied. 0 turns it off. Defaults to hourly. */
+  offsiteMs?: number;
   deps?: PipelineDeps;
   workerId?: string;
   onError?: (err: unknown) => void;
@@ -486,6 +489,27 @@ export function startWorker(options: {
   const backupTimer = backupMs > 0 ? setInterval(scheduleBackup, backupMs) : null;
   if (backupMs > 0) scheduleBackup();
 
+  // Each one-click database runs its own dump timer on its server, so Egg cannot know when a dump
+  // lands. Checking hourly copies each new dump to S3 soon after it is made, and retries failures.
+  const offsiteMs = options.offsiteMs ?? envIntervalMs(process.env.DATABASE_OFFSITE_INTERVAL_MS, 60 * 60_000);
+  let copyingOffsite = false;
+  let activeOffsite: Promise<void> | null = null;
+  const scheduleOffsite = () => {
+    if (copyingOffsite || stopped) return;
+    copyingOffsite = true;
+    activeOffsite = withMaintenanceLease("database-offsite-copies", () => runScheduledDatabaseOffsiteCopies(), 60_000, offsiteMs)
+      .then(() => {})
+      .catch((err) => {
+        if (options.onError) options.onError(err);
+        else console.error("Off-server database copies could not run.", err);
+      })
+      .finally(() => {
+        copyingOffsite = false;
+        activeOffsite = null;
+      });
+  };
+  const offsiteTimer = offsiteMs > 0 ? setInterval(scheduleOffsite, offsiteMs) : null;
+
   return {
     workerId,
     unfinishedJobIds: () => [...inFlightIds],
@@ -498,8 +522,10 @@ export function startWorker(options: {
       if (healthTimer) clearInterval(healthTimer);
       if (statusTimer) clearInterval(statusTimer);
       if (backupTimer) clearInterval(backupTimer);
+      if (offsiteTimer) clearInterval(offsiteTimer);
       await activeTick;
       if (activeBackup) await activeBackup;
+      if (activeOffsite) await activeOffsite;
       await Promise.allSettled([...inFlight]);
     },
   };
