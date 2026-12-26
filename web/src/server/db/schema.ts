@@ -1829,6 +1829,8 @@ export const oauthGrants = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     codeHash: text("code_hash").notNull().unique(),
     scopes: text("scopes").notNull(),
+    /** Set only by a consent that covered organization budgets; older `mcp:exec` approvals stay without it. */
+    orgManage: integer("org_manage", { mode: "boolean" }).notNull().default(false),
     codeChallenge: text("code_challenge").notNull(),
     redirectUri: text("redirect_uri").notNull(),
     expiresAt: ts("expires_at").notNull(),
@@ -1851,6 +1853,8 @@ export const oauthTokens = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
     scopes: text("scopes").notNull(),
+    /** Set only by a consent that covered organization budgets; older `mcp:exec` approvals stay without it. */
+    orgManage: integer("org_manage", { mode: "boolean" }).notNull().default(false),
     expiresAt: ts("expires_at").notNull(),
     createdAt: ts("created_at").notNull(),
     /** The refresh-token family this access token belongs to, so revoking the family revokes it too. */
@@ -1876,6 +1880,8 @@ export const oauthRefreshTokens = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
     scopes: text("scopes").notNull(),
+    /** Set only by a consent that covered organization budgets; older `mcp:exec` approvals stay without it. */
+    orgManage: integer("org_manage", { mode: "boolean" }).notNull().default(false),
     /** Absolute: rotation carries this forward, so a family cannot be kept alive forever. */
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
