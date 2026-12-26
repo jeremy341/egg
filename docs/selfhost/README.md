@@ -652,11 +652,11 @@ To restore, use the helper from the repository root. First preview the paths and
 
     sh deploy/restore.sh backups/egg-<time>.db.gz --dry-run
 
-Stop Egg before restoring. When Docker is available, the helper checks **docker compose ps** and refuses while the app container is running. If Docker is unavailable, stop Egg yourself and pass **--yes**. When Node.js is available, the helper runs **web/scripts/verify-backup.mjs** first and refuses on failure. Use **--skip-verify** only when you have chosen to proceed without that check.
+Stop Egg before restoring. When Docker is available, the helper checks **docker compose ps** and refuses while the app or worker container is running. If Docker is unavailable, stop Egg yourself and pass **--yes**. When Node.js is available, the helper runs **web/scripts/verify-backup.mjs** first and refuses on failure. Use **--skip-verify** only when you have chosen to proceed without that check.
 
     sh deploy/restore.sh backups/egg-<time>.db.gz
 
-The helper moves the current database to **egg.db.before-restore-<UTC>** and preserves any current **-wal** or **-shm** sidecars beside it. It decompresses the backup into the configured database path, removes stale sidecars for the restored database, and prints the next steps: start Egg and check **/login**. The restored file belongs to whoever ran the helper, so under Compose give it back to uid 1000 (see [step 11 of the production checklist](PRODUCTION.md#11-test-a-restore-on-a-spare-instance)).
+The helper moves the current database to **egg.db.before-restore-<UTC>** and preserves any current **-wal**, **-shm** or **-journal** sidecars beside it. It decompresses the backup into the configured database path, removes stale sidecars for the restored database, and prints the next steps: start Egg and check **/login**. The restored file belongs to whoever ran the helper, so under Compose give it back to uid 1000 (see [step 11 of the production checklist](PRODUCTION.md#11-test-a-restore-on-a-spare-instance)).
 
 These backups cover the Egg database only. They do not copy **web/.env.local** (setup A) or **.env** (setup B), so back up **APP_SECRET**, **LOCAL_MODE_SECRET** and the GitHub App private key separately; a database copy on its own cannot be restored into a working instance. They also do not copy deployed releases or the **shared/** folders on your deploy targets, so persistent data your apps write there is outside this backup and restore flow; arrange that with your own backups.
 
