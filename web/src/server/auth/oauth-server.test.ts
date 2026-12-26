@@ -43,7 +43,7 @@ const params = (clientId: string, scope: string) =>
 
 async function pending(clientId: string, scope: string) {
   const check = await checkAuthorize(params(clientId, scope));
-  if (!check.ok) throw new Error(check.redirectTo.searchParams.get("error") ?? "refused");
+  if (!check.ok) throw new Error(check.error);
   return { scopes: check.scopes, requestId: await startAuthorization(userId, check) };
 }
 

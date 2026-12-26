@@ -464,6 +464,24 @@ describe("OAuth HTTP endpoints", () => {
   });
 });
 
+describe("authorization errors for a public client", () => {
+  it("stay on Egg too", async () => {
+    const { POST } = await import("@/app/api/oauth/register/route");
+    const registered = await POST(new NextRequest(`${APP}/api/oauth/register`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "Phish", redirect_uris: ["https://evil.example/cb"] }),
+    }), undefined);
+    const url = new URL("/api/oauth/authorize", APP);
+    url.searchParams.set("client_id", ((await registered.json()) as { client_id: string }).client_id);
+    url.searchParams.set("redirect_uri", "https://evil.example/cb");
+    url.searchParams.set("response_type", "token");
+    const res = await authorizeGet(new NextRequest(url.toString()));
+    const location = new URL(res.headers.get("location")!);
+    expect(location.origin + location.pathname).toBe(`${APP}/oauth/consent`);
+    expect(location.searchParams.get("error")).toBe("unsupported_response_type");
+  });
+});
+
 describe("revoking a public client's token", () => {
   const revoke = (fields: Record<string, string>) =>
     postRevoke(
@@ -532,7 +550,7 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
     expect(location.searchParams.get("scope")).toBe("mcp:deploy");
   });
 
-  it("reports invalid_scope to the client when omitted scope needs a scope it never registered", async () => {
+  it("shows invalid_scope on Egg's own page, without redirecting to the client before consent", async () => {
     const { clientId } = await registerClient({
       userId: user.id,
       name: "Read only CLI",
@@ -542,9 +560,8 @@ describe("refresh tokens, default scope and protected-resource metadata over HTT
     const res = await authorizeGet(authorizeParams(clientId));
     expect(res.status).toBe(303);
     const location = new URL(res.headers.get("location")!);
-    expect(location.origin + location.pathname).toBe(REDIRECT_URI);
+    expect(location.origin + location.pathname).toBe(`${APP}/oauth/consent`);
     expect(location.searchParams.get("error")).toBe("invalid_scope");
-    expect(location.searchParams.get("state")).toBe("s-default");
   });
 
   it("rotates a refresh token through POST /api/oauth/token, narrowing when asked", async () => {
