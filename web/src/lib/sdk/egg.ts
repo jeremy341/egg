@@ -2362,6 +2362,11 @@ export class Egg {
   redeployComposeStack(projectId: string): Promise<unknown> { return this.request("POST", `/compose-stacks/${seg(projectId)}/redeploy`, {}, {}); }
   listOrganizations(): Promise<unknown> { return this.request("GET", "/organizations"); }
   getOrganization(orgId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}`); }
+  /** The organization's SCIM token, without its secret. Needs `orgs:manage`. */
+  getOrgScimToken(orgId: string): Promise<unknown> { return this.request("GET", `/organizations/${seg(orgId)}/scim-token`); }
+  /** Create or rotate the SCIM token. The secret is returned once. */
+  setOrgScimToken(orgId: string): Promise<unknown> { return this.request("PUT", `/organizations/${seg(orgId)}/scim-token`, {}, {}); }
+  revokeOrgScimToken(orgId: string): Promise<unknown> { return this.request("DELETE", `/organizations/${seg(orgId)}/scim-token`); }
   getImageHistory(projectId: string): Promise<unknown> { return this.request("GET", `/projects/${seg(projectId)}/image-history`); }
   listBuildRuns(projectId: string): Promise<unknown> { return this.request("GET", `/projects/${seg(projectId)}/build-runs`); }
   getDeployVerdict(deploymentId: string): Promise<unknown> { return this.request("GET", `/deployments/${seg(deploymentId)}/verdict`); }

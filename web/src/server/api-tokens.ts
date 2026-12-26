@@ -311,12 +311,12 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
 
 export type Principal = { userId: string; tokenId: string; scopes: Scope[]; projectIds?: string[] };
 
-/** Map hierarchical MCP scopes to existing API scopes; only `mcp:exec` grants terminal and file changes. */
+/** Map hierarchical MCP scopes to existing API scopes; only `mcp:exec` grants terminal, file and organization-credential changes. */
 const READ_API_SCOPES: readonly Scope[] = SCOPES.filter((s) => s.endsWith(":read"));
 const DEPLOY_API_SCOPES: readonly Scope[] = SCOPES.filter(
   (s) => s.endsWith(":write") && s !== "files:write"
 );
-const EXEC_API_SCOPES: readonly Scope[] = ["terminal:use", "files:write"];
+const EXEC_API_SCOPES: readonly Scope[] = ["terminal:use", "files:write", "orgs:manage"];
 
 export function apiScopesForMcpScopes(held: readonly McpScope[]): Scope[] {
   const out = new Set<Scope>();
