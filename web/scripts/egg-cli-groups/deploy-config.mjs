@@ -85,6 +85,7 @@ export const optionTypes = {
   "deploy-interval": "value",
   "deploy-wait": "value",
   "start-cmd": "value",
+  "release-cmd": "value",
   root: "value",
   "install-cmd": "value",
   "build-cmd": "value",

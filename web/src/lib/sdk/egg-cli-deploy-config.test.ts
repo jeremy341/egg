@@ -218,7 +218,7 @@ describe("deploy-config CLI commands", () => {
     const build = await egg([
       "deploy", "build-config", "set", "dep_1",
       "--start-cmd", "node server.js", "--root", "app", "--install-cmd", "pnpm install",
-      "--build-cmd", "pnpm build", "--output-dir", "dist",
+      "--build-cmd", "pnpm build", "--output-dir", "dist", "--release-cmd", "pnpm db:migrate",
     ], {
       "PATCH /api/v1/deployments/dep_1/build-config": reply(200, { updated: true }),
     });
@@ -233,6 +233,7 @@ describe("deploy-config CLI commands", () => {
           installCommand: "pnpm install",
           buildCommand: "pnpm build",
           outputDir: "dist",
+          releaseCommand: "pnpm db:migrate",
         },
       },
     ]);
