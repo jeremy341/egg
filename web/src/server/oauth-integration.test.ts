@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { GET as authorizeGet, POST as authorizePost } from "@/app/api/oauth/authorize/route";
 import { POST as postRevoke } from "@/app/api/oauth/revoke/route";
 import { createApiToken, principalFor } from "@/server/api-tokens";
-import { registerClient as registerPublicClient } from "@/server/auth/oauth-server";
+import { decideAuthorization, registerClient as registerPublicClient } from "@/server/auth/oauth-server";
 import { POST as postToken } from "@/app/api/oauth/token/route";
 import { GET as serverMetadata } from "@/app/.well-known/oauth-authorization-server/route";
 import { GET as protectedResourceMetadataGet } from "@/app/.well-known/oauth-protected-resource/route";
@@ -715,4 +715,82 @@ describe("public registration without a known address", () => {
     }
     expect(statuses.at(-1)).toBe(429);
   });
+});
+
+describe("POST /api/oauth/token refuses a code that does not match its request", () => {
+  const post = (fields: Record<string, string>) =>
+    postToken(
+      new NextRequest(`${APP}/api/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(fields).toString(),
+      })
+    );
+
+  /** A code approved for a new client, with the fields a correct exchange would send. */
+  async function approved(kind: "confidential" | "public") {
+    const codeVerifier = verifier();
+    let client: { clientId: string; clientSecret?: string };
+    if (kind === "public") {
+      const made = await registerPublicClient({ client_name: "Public exchange", redirect_uris: [REDIRECT_URI] });
+      client = { clientId: made.client_id };
+    } else {
+      client = await registerClient({ userId: user.id, name: "Exchange", redirectUris: [REDIRECT_URI], scopes: ["mcp:read"] });
+    }
+    const form = new URLSearchParams({
+      response_type: "code",
+      client_id: client.clientId,
+      redirect_uri: REDIRECT_URI,
+      scope: kind === "public" ? "projects:read" : "mcp:read",
+      state: "exchange-state",
+      code_challenge: pkceChallenge(codeVerifier),
+      code_challenge_method: "S256",
+    });
+    const authorize = await authorizeGet(new NextRequest(`${APP}/api/oauth/authorize?${form}`));
+    const consent = new URL(authorize.headers.get("location")!).searchParams;
+    let back: URL;
+    if (kind === "public") {
+      const answer = await decideAuthorization(user.id, consent.get("request")!, "approve", ["projects:read"]);
+      if (answer.kind !== "granted") throw new Error(answer.kind);
+      back = answer.to;
+    } else {
+      consent.set("decision", "approve");
+      const granted = await authorizePost(
+        new NextRequest(`${APP}/api/oauth/authorize`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: consent.toString(),
+        }),
+        undefined
+      );
+      back = new URL(granted.headers.get("location")!);
+    }
+    const code = back.searchParams.get("code")!;
+    expect(code).toBeTruthy();
+    return {
+      grant_type: "authorization_code",
+      code,
+      client_id: client.clientId,
+      ...(client.clientSecret ? { client_secret: client.clientSecret } : {}),
+      redirect_uri: REDIRECT_URI,
+      code_verifier: codeVerifier,
+    };
+  }
+
+  for (const kind of ["confidential", "public"] as const) {
+    it.each([
+      ["a wrong PKCE verifier", { code_verifier: "x".repeat(43) }],
+      ["a wrong redirect URI", { redirect_uri: "https://cli.example.com/other" }],
+    ])(`refuses %s from a ${kind} client`, async (_, wrong) => {
+      const right = await approved(kind);
+      const res = await post({ ...right, ...wrong });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("invalid_grant");
+    });
+
+    it(`issues a token to the same ${kind} client when both match`, async () => {
+      const res = await post(await approved(kind));
+      expect(await res.json()).toHaveProperty("access_token");
+    });
+  }
 });
