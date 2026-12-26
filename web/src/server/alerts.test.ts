@@ -1062,7 +1062,8 @@ describe("notification destinations", () => {
   it("does not let rows that cannot be rebuilt use up the replay limit", async () => {
     await clean();
     const destination = await createNotificationDestination(userId, { name: "Ops", kind: "discord", url: DISCORD });
-    const createdAt = new Date();
+    // Well in the past, so the delivery made below is newer than all of them on any machine.
+    const createdAt = new Date(Date.now() - 60_000);
     await ctx.db.insert(schema.notificationDeliveries).values(
       Array.from({ length: 55 }, (_, index) => ({
         id: `replay-limit-${index}`,

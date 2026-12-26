@@ -164,9 +164,9 @@ describe("NestSession against a mock Nest", () => {
     const s = await connect();
     await s.exec('mkdir -p "$HOME/w" && printf old > "$HOME/w/f" && ln "$HOME/w/f" "$HOME/w/before"');
     await s.writeFile(`${mock.home}/w/f`, "new é", "600");
-    const seen = (await s.exec('cd "$HOME/w" && cat f; echo; cat before; echo; stat -c %a f; ls')).stdout.split("\n");
+    const seen = (await s.exec('cd "$HOME/w" && cat f; echo; cat before; echo; ls -l f | cut -c1-10; ls')).stdout.split("\n");
     // Whoever had the old file open still reads all of it: it was never truncated.
-    expect(seen.slice(0, 3)).toEqual(["new é", "old", "600"]);
+    expect(seen.slice(0, 3)).toEqual(["new é", "old", "-rw-------"]);
     expect(seen.slice(3).filter(Boolean)).toEqual(["before", "f"]);
     s.close();
   });
