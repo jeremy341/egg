@@ -234,6 +234,8 @@ const projectInputShape = z.object({
   installCommand: command,
   buildCommand: command,
   startCommand: command,
+  /** Run once per production release after the build and before it goes live. Never runs for previews or rollbacks. */
+  releaseCommand: command,
   outputDir: z.string().trim().max(200).nullable().optional(),
   /** Where builds run: "container" (the default) or "github" (a GitHub Actions workflow uploads the release). */
   buildLocation: z.enum(BUILD_LOCATIONS).optional(),
@@ -557,6 +559,7 @@ export async function createProject(userId: string, raw: unknown): Promise<Proje
       installCommand: input.installCommand || null,
       buildCommand: input.buildCommand || null,
       startCommand: input.startCommand || null,
+      releaseCommand: input.releaseCommand || null,
       outputDir: input.outputDir || null,
       buildLocation: prebuilt ? "container" : input.buildLocation ?? "container",
       buildCacheEnabled: input.buildCacheEnabled ?? false,
@@ -729,6 +732,7 @@ export async function updateProject(userId: string, projectId: string, raw: unkn
     clean.autoDeploy = false;
   }
   if (input.buildArgs !== undefined) clean.buildArgs = sealBuildArgs(input.buildArgs, project.id);
+  if (input.releaseCommand !== undefined) clean.releaseCommand = input.releaseCommand || null;
   if (input.watchPathsInclude !== undefined) clean.watchPathsInclude = JSON.stringify(input.watchPathsInclude ?? []);
   if (input.watchPathsExclude !== undefined) clean.watchPathsExclude = JSON.stringify(input.watchPathsExclude ?? []);
   if (portTouched) {

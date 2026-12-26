@@ -108,6 +108,7 @@ const PROJECT_SETTINGS = [
   "installCommand",
   "buildCommand",
   "startCommand",
+  "releaseCommand",
   "outputDir",
   "buildLocation",
   "port",

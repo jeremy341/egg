@@ -14,12 +14,13 @@ import {
 // ---------------------------------------------------------------- the checks
 
 /** The stored command fields a credential can end up in. */
-export type ConfigCommandField = "installCommand" | "buildCommand" | "startCommand";
+export type ConfigCommandField = "installCommand" | "buildCommand" | "startCommand" | "releaseCommand";
 
 export type ConfigScanInput = {
   installCommand: string | null;
   buildCommand: string | null;
   startCommand: string | null;
+  releaseCommand: string | null;
   prebuiltImage: string | null;
   statusKey: string | null;
   homepageFeed: boolean;
@@ -188,7 +189,7 @@ function mutableImageTagFindings(prebuiltImage: string | null): ConfigFindingDra
 
 /** Every finding the current settings produce, in a stable order (highest severity first). */
 export function reviewConfig(input: ConfigScanInput): ConfigFindingDraft[] {
-  const fields: ConfigCommandField[] = ["installCommand", "buildCommand", "startCommand"];
+  const fields: ConfigCommandField[] = ["installCommand", "buildCommand", "startCommand", "releaseCommand"];
   const drafts: ConfigFindingDraft[] = [];
   for (const field of fields) {
     const command = input[field];
@@ -252,6 +253,7 @@ function inputFor(project: typeof schema.projects.$inferSelect): ConfigScanInput
     installCommand: project.installCommand,
     buildCommand: project.buildCommand,
     startCommand: project.startCommand,
+    releaseCommand: project.releaseCommand,
     prebuiltImage: project.prebuiltImage,
     statusKey: project.statusKey,
     homepageFeed: project.homepageFeed,

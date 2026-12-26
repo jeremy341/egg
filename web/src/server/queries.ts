@@ -60,6 +60,7 @@ export type ProjectView = {
   servicePorts?: string | null;
   internalDomain?: string | null;
   startCommand: string | null;
+  releaseCommand: string | null;
   port: number;
   healthPath: string;
   healthTimeoutSeconds: number;
@@ -250,6 +251,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       servicePorts: p.servicePorts,
       internalDomain: p.internalDomain,
       startCommand: p.startCommand,
+      releaseCommand: p.releaseCommand,
       port: p.port,
       healthPath: p.healthPath,
       healthTimeoutSeconds: p.healthTimeoutSeconds,

@@ -12,6 +12,7 @@ import {
 } from "@/server/api-v1-kit";
 import { deploymentSchema, projectSchema, publicProjectFor, requireView, toDeployment } from "@/server/api-v1-models";
 import { HttpError } from "@/server/http";
+import { RELEASE_COMMAND_NOTE } from "@/lib/release-command";
 import { operateDeployment } from "@/server/deploy/lifecycle";
 import {
   createProject,
@@ -55,6 +56,7 @@ const buildConfigBody = {
   installCommand: create.installCommand.optional(),
   buildCommand: create.buildCommand.optional(),
   startCommand: create.startCommand.optional(),
+  releaseCommand: create.releaseCommand.optional().describe(RELEASE_COMMAND_NOTE),
   outputDir: create.outputDir.optional(),
   buildLocation: create.buildLocation.optional(),
   buildCacheEnabled: create.buildCacheEnabled.optional(),

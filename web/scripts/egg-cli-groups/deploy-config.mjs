@@ -62,7 +62,7 @@ export const commands = [
   {
     name: "deploy build-config set",
     args: ["id"],
-    options: ["start-cmd", "root", "install-cmd", "build-cmd", "output-dir"],
+    options: ["start-cmd", "release-cmd", "root", "install-cmd", "build-cmd", "output-dir"],
     description: "Update supported deployment build and start settings.",
     runner: "deployBuildConfigSet",
   },
@@ -299,6 +299,7 @@ export const runners = {
   async deployBuildConfigSet(nest, [id], flags, out, deps, _fail, kit) {
     const mapping = {
       startCmd: "startCommand",
+      releaseCmd: "releaseCommand",
       root: "rootDir",
       installCmd: "installCommand",
       buildCmd: "buildCommand",
