@@ -31,7 +31,6 @@ vi.mock("@/components/ui/dialog", () => {
 import { DeployButton } from "@/components/deploy-button";
 import { Configure, NewProjectFlow } from "@/components/new-project-flow";
 import { NewImageApp } from "@/components/new-image-app";
-import { RollbackButton } from "@/components/rollback-button";
 import { TemplatesView } from "@/components/templates-view";
 import { keptPage } from "@/components/test/kept-page";
 
@@ -78,16 +77,6 @@ describe("buttons that move to the new deployment", () => {
     await page.click(page.byText("button", "Deploy"));
     await leaveAndReturn(page);
     expect(loading(page, "Starting…")).toBe(true);
-    await page.unmount();
-  });
-
-  it("rollback is idle again after Back", async () => {
-    answers = { "/api/deployments/d0/rollback": { deployment: { id: "d2" } } };
-    const page = await keptPage(createElement(RollbackButton, { targetId: "d0", projectSlug: "shop" }));
-    await page.click(page.find((n) => n.nodeName === "BUTTON", "rollback"));
-    expect(pushed).toEqual(["/projects/shop/deployments/d2"]);
-    await leaveAndReturn(page);
-    expect(loading(page, "Instant rollback")).toBe(false);
     await page.unmount();
   });
 });

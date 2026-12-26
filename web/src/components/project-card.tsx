@@ -8,12 +8,22 @@ import { CommitLink } from "@/components/commit-link";
 import { StatusDot, StatusIndicator } from "@/components/status-dot";
 import { PixelAvatar } from "@/components/ui/pixel-avatar";
 import type { ProjectView } from "@/server/queries";
+import { cn } from "@/lib/utils";
+
+/** The production release where there is one, so a preview's commit is not shown as what is live. */
+function shownRelease(project: ProjectView) {
+  const p = project.production;
+  return p
+    ? { state: p.state, commit: p.commit, sha: p.sha, shaFull: p.shaFull, age: p.age }
+    : { state: project.state, commit: project.lastCommit, sha: project.lastSha, shaFull: project.lastShaFull, age: project.lastAge };
+}
 
 function commitText(project: ProjectView) {
-  return (
-    project.lastCommit ?? (project.state ? "Deployment in progress" : "Not deployed yet")
-  );
+  const release = shownRelease(project);
+  return release.commit ?? (release.state ? "Deployment in progress" : "Not deployed yet");
 }
+
+const NEWER = { error: "Latest deploy failed", building: "New deploy running" };
 
 /** The state mark, always with its word. A stopped app, then a monitor that cannot reach the app, wins. */
 function ProjectStatus({ project }: { project: ProjectView }) {
@@ -22,7 +32,7 @@ function ProjectStatus({ project }: { project: ProjectView }) {
     return <StatusIndicator tone="error" label={project.workloadKind === "worker" ? "Not running" : "Not answering"} className="shrink-0" />;
   }
   return (
-    <StatusDot state={project.state} className="shrink-0" />
+    <StatusDot state={shownRelease(project).state} className="shrink-0" />
   );
 }
 
@@ -40,6 +50,8 @@ export function ProjectCard({
 }) {
   const address = project.workloadKind === "worker" ? "Background worker" : project.domains[0] ?? (project.listenPort === null ? "Port not configured" : `port ${project.listenPort}`);
   const href = `/projects/${project.slug}`;
+  const release = shownRelease(project);
+  const newer = project.production?.newer;
 
   if (variant === "row") {
     return (
@@ -55,14 +67,16 @@ export function ProjectCard({
           {address}
         </span>
         <span className="hidden w-[28%] truncate text-muted-foreground @3xl:block">
+          {newer ? <span className={cn("mr-2", newer === "error" && "text-destructive")}>{NEWER[newer]}</span> : null}
           {commitText(project)}
         </span>
-        {project.lastAge ? (
-          <span className="tabular hidden w-14 shrink-0 text-right text-label text-muted-foreground sm:block">
-            {project.lastAge}
-          </span>
-        ) : null}
-        <ProjectStatus project={project} />
+        {/* Fixed widths, so the columns line up from row to row. */}
+        <span className="tabular hidden w-16 shrink-0 text-right text-label text-muted-foreground sm:block">
+          {release.age}
+        </span>
+        <span className="flex shrink-0 sm:w-32">
+          <ProjectStatus project={project} />
+        </span>
       </Link>
     );
   }
@@ -87,25 +101,28 @@ export function ProjectCard({
 
       <p className="flex min-w-0 items-center gap-2">
         <GitCommitIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        {project.lastSha ? (
+        {release.sha ? (
           <CommitLink
             repo={project.repo}
-            sha={project.lastShaFull ?? project.lastSha}
+            sha={release.shaFull ?? release.sha}
             className="font-mono text-[12px] text-muted-foreground"
           />
         ) : null}
         <span className="truncate">{commitText(project)}</span>
       </p>
+      {newer ? (
+        <p className={cn("-mt-2 text-label", newer === "error" ? "text-destructive" : "text-muted-foreground")}>{NEWER[newer]}</p>
+      ) : null}
 
       <p className="mt-auto flex min-w-0 items-center gap-2 text-label text-muted-foreground">
         {project.repoUrl.startsWith("https://github.com/") ? <GithubLogoIcon aria-hidden="true" className="size-4 shrink-0" /> : <GitBranchIcon aria-hidden="true" className="size-4 shrink-0" />}
         <span className="truncate">
           {project.repo ?? project.repoUrl.replace("https://github.com/", "")}
         </span>
-        {project.lastAge ? (
+        {release.age ? (
           <>
             <span aria-hidden="true">·</span>
-            <span className="tabular shrink-0">{project.lastAge}</span>
+            <span className="tabular shrink-0">{release.age}</span>
           </>
         ) : null}
       </p>

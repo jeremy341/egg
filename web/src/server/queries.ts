@@ -96,6 +96,19 @@ export type ProjectView = {
   lastShaFull: string | null;
   lastAge: string | null;
   latestDeploymentId: string | null;
+  /**
+   * What the dashboard shows for the project: the live production release, else the newest production
+   * deployment. The fields above are the newest deployment of any environment, previews included.
+   */
+  production?: {
+    state: UiState;
+    commit: string | null;
+    sha: string | null;
+    shaFull: string | null;
+    age: string;
+    /** A later production deployment that is not live: still running, or failed. */
+    newer: "building" | "error" | null;
+  } | null;
   /** Result of the worker's last uptime check. */
   monitor: "unknown" | "up" | "down";
   monitorSince: string | null;
@@ -181,6 +194,20 @@ function toDeploymentView(
 
 const liveProduction = (d: DeploymentRow) => d.isCurrent && d.env === "production";
 
+function productionSummary(live: DeploymentRow | undefined, newest: DeploymentRow | undefined): ProjectView["production"] {
+  const shown = live ?? newest;
+  if (!shown) return null;
+  const later = newest && newest.id !== shown.id && newest.createdAt >= shown.createdAt ? uiState(newest.state) : null;
+  return {
+    state: uiState(shown.state),
+    commit: shown.commitMessage,
+    sha: shown.commitSha?.slice(0, 7) ?? null,
+    shaFull: shown.commitSha,
+    age: timeAgo(shown.createdAt),
+    newer: later === "error" ? "error" : later === "building" || later === "queued" ? "building" : null,
+  };
+}
+
 async function viewsOf(
   rows: Array<{ d: DeploymentRow; p: Parameters<typeof toDeploymentView>[1] }>,
   userId: string
@@ -208,6 +235,21 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
   for (const { d } of deployments) {
     if (!latest.has(d.projectId)) latest.set(d.projectId, d);
   }
+
+  const newestProduction = new Map(
+    (await db
+      .select({ d: schema.deployments })
+      .from(schema.projects)
+      .innerJoin(schema.deployments, sql`${schema.deployments.id} = (select id from deployments latest where latest.project_id = ${schema.projects.id} and latest.env = 'production' order by latest.created_at desc, latest.id desc limit 1)`)
+      .where(projectReadableBy(userId))).map(({ d }) => [d.projectId, d]),
+  );
+  const live = new Map(
+    (await db
+      .select({ d: schema.deployments })
+      .from(schema.projects)
+      .innerJoin(schema.deployments, and(eq(schema.deployments.projectId, schema.projects.id), eq(schema.deployments.env, "production"), eq(schema.deployments.isCurrent, true)))
+      .where(projectReadableBy(userId))).map(({ d }) => [d.projectId, d]),
+  );
 
   const domains = await db
     .select()
@@ -276,6 +318,7 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
       lastShaFull: d?.commitSha ?? null,
       lastAge: d ? timeAgo(d.createdAt) : null,
       latestDeploymentId: d?.id ?? null,
+      production: productionSummary(live.get(p.id), newestProduction.get(p.id)),
       monitor: shownMonitorState(p),
       monitorSince: p.monitorSince ? timeAgo(p.monitorSince) : null,
       analyticsKey: p.analyticsKey,

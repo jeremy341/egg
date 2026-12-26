@@ -94,13 +94,15 @@ async function ProjectsContent() {
     accountDailyActivity(user.id),
   ]);
   const down = projects.filter((p) => p.monitor === "down");
-  const failing = projects.filter((p) => p.state === "error" && p.monitor !== "down");
+  // Production only: a failed preview does not put a project on this list.
+  const release = (p: (typeof projects)[number]) => (p.production ? p.production.state : p.state);
+  const failing = projects.filter((p) => (release(p) === "error" || p.production?.newer === "error") && p.monitor !== "down");
   const resourceWarnings = servers[0]?.usage ? resourcePressure(servers[0].usage, alerts.limits) : [];
 
   const attention = down.length + failing.length + resourceWarnings.length;
   const needsAttention = attention + alerts.muted.length > 0;
-  const building = projects.filter((p) => p.state === "building" || p.state === "queued").length;
-  const tones: PixelTone[] = projects.map((p) => (p.monitor === "down" ? "error" : toneOf(p.state)));
+  const building = projects.filter((p) => p.production?.newer === "building" || release(p) === "building" || release(p) === "queued").length;
+  const tones: PixelTone[] = projects.map((p) => (p.monitor === "down" ? "error" : toneOf(release(p))));
 
   return (
     <div className="motion-enter space-y-6">

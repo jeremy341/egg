@@ -13,26 +13,26 @@ function RowSkeleton({ index, showProject }: { index: number; showProject: boole
   return (
     <li
       className={cn(
-        "grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-3 px-4 py-3 md:items-center",
+        "grid grid-cols-[minmax(0,1fr)] gap-x-3 gap-y-3 px-4 py-3 @min-[60rem]:items-center",
         showProject
-          ? "md:grid-cols-[150px_minmax(0,1fr)_110px_120px_minmax(0,160px)_88px_32px]"
-          : "md:grid-cols-[minmax(0,1fr)_110px_120px_minmax(0,160px)_88px_32px]"
+          ? "@min-[60rem]:grid-cols-[150px_minmax(0,1.6fr)_110px_120px_minmax(0,1fr)_88px_32px]"
+          : "@min-[60rem]:grid-cols-[minmax(0,1.6fr)_110px_120px_minmax(0,1fr)_88px_32px]"
       )}
     >
       {showProject ? (
-        <div className="hidden min-w-0 md:block">
+        <div className="hidden min-w-0 @min-[60rem]:block">
           <SkeletonText size="body" width="w-24" />
         </div>
       ) : null}
-      <div className="flex min-w-0 items-center justify-between gap-3 md:contents">
+      <div className="flex min-w-0 items-center justify-between gap-3 @min-[60rem]:contents">
         <SkeletonText size="body" width={skeletonWidth(index)} className="min-w-0" />
         <div className="flex shrink-0 items-center gap-2">
           <SkeletonCircle size={8} />
           <SkeletonText size="body" width="w-14" />
         </div>
       </div>
-      <div className="flex min-w-0 items-center justify-between gap-3 md:contents">
-        <div className="flex min-w-0 flex-1 items-center gap-3 md:contents">
+      <div className="flex min-w-0 items-center justify-between gap-3 @min-[60rem]:contents">
+        <div className="flex min-w-0 flex-1 items-center gap-3 @min-[60rem]:contents">
           <Skeleton className="h-6 w-24 shrink-0 rounded-full" />
           <SkeletonText size="body" width="w-40" className="min-w-0 flex-1" />
         </div>
@@ -41,7 +41,7 @@ function RowSkeleton({ index, showProject }: { index: number; showProject: boole
           <SkeletonCircle size={24} />
         </div>
       </div>
-      <div className="hidden justify-self-end md:block">
+      <div className="hidden justify-self-end @min-[60rem]:block">
         <Skeleton className="size-7" />
       </div>
     </li>
@@ -73,7 +73,7 @@ export function DeploymentsSkeleton({ showProject }: { showProject: boolean }) {
           <SkeletonText size="label" width="w-32" />
         </div>
       </div>
-      <ul className="hairline-y overflow-hidden rounded-lg bg-card shadow-border-small">
+      <ul className="@container hairline-y overflow-hidden rounded-lg bg-card shadow-border-small">
         {Array.from({ length: rows }, (_, i) => (
           <RowSkeleton key={i} index={i} showProject={showProject} />
         ))}
