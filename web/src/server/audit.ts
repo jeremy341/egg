@@ -94,6 +94,8 @@ export const LABELS: Record<string, string> = {
   "build_token.create": "Made a new build upload token for",
   "build_credentials.create": "Made new build credentials for",
   "build_credentials.revoke": "Removed the build credentials of",
+  "build_secret.set": "Saved a build secret on",
+  "build_secret.delete": "Removed a build secret from",
   "domain.add": "Added domain",
   "domain.remove": "Removed domain",
   "server.rotate_key": "Replaced the SSH key for",

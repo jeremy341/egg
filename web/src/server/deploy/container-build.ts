@@ -20,7 +20,7 @@ import {
   releaseDir,
 } from "@/server/deploy/layout";
 import { ENV_KEY } from "@/server/deploy/runtime";
-import { dockerfileBuildFlags } from "@/server/deploy/docker-target";
+import { buildSecretFlags, dockerfileBuildFlags } from "@/server/deploy/docker-target";
 import { SshError, shellQuote, type NestSession } from "@/server/ssh/connection";
 import type { BuildPullAuthPlan } from "@/server/build-pull-secrets";
 
@@ -228,12 +228,18 @@ export function dockerfileBuildStep(a: {
   dockerfilePath: string;
   targetStage?: string | null;
   buildArgNames?: string[] | null;
+  /** Build secrets for this build (production only). Their values are exported from the private build env. */
+  buildSecretNames?: string[] | null;
 }): BuildStep {
+  const secrets = buildSecretFlags(a.buildSecretNames);
   return {
     label: "Building the image",
     command: [
+      // `--secret` needs BuildKit. The deploy checks the container has buildx before it gets here.
+      ...(secrets.length > 0 ? ["DOCKER_BUILDKIT=1"] : []),
       "docker build",
       ...dockerfileBuildFlags(a),
+      ...secrets,
       `-t ${shellQuote(a.image)}`,
       `-f ${shellQuote(a.dockerfilePath)} .`,
     ].join(" "),

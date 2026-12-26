@@ -85,7 +85,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Pull variables to a local file | **Have** | `egg env pull`. |
 | Reference a database or another app's connection details | **Part** | A one-click database linked to an app hands it `DATABASE_URL` or `REDIS_URL` at each production deploy, and container apps join its network. There is no general binding between apps. [databases.ts](../../web/src/server/databases.ts) |
 | Extra environments beyond production | **Part** | Production and preview only. No staging environment. |
-| Build-only secrets | **Part** | Build credentials and sealed build args exist (`build_credentials`); separate build-only secrets are not confirmed. |
+| Build-only secrets | **Have** | `project_build_secrets`: write-only, sealed, names only in the API. A production Dockerfile build gets them as BuildKit `--secret` (`env=` source, never a build arg or a runtime variable); preview builds get none. Refused clearly when the container has no buildx. Not `build_credentials`, which are upload tokens, and not build args, which go through `--build-arg` and so can stay in image history. [build-secrets.ts](../../web/src/server/build-secrets.ts), [api-v1-build-secrets.ts](../../web/src/server/api-v1-build-secrets.ts) |
 | Cron and on-demand multi-step jobs | **Have** | `scheduled_jobs`, `scheduled_job_runs`; systemd timers, ordered steps, IANA time zones, run now, pause. |
 | Generated HTTPS URL, custom domains, DNS check | **Part** | Records domains and checks DNS and the app. Certificates come from Nest or the host's own proxy. Egg does not issue them. |
 | Domain ownership proof | **Have** | TXT `domain-verification=` or CNAME check (`server/domains.ts`). |

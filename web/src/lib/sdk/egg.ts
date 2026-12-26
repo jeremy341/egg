@@ -1618,6 +1618,21 @@ export class Egg {
     return this.request("DELETE", `/projects/${seg(projectId)}/registry-credentials/${seg(registry)}`);
   }
 
+  /** Names and timestamps of a Dockerfile project's build-only secrets. Values are never returned. Needs `env:read`. */
+  listBuildSecrets(projectId: string): Promise<{ names: Array<{ name: string; createdAt: string; updatedAt: string }> }> {
+    return this.request("GET", `/projects/${seg(projectId)}/build-secrets`);
+  }
+
+  /** Store a write-only build secret, passed to production Dockerfile builds as BuildKit `--secret`. Needs `env:write`. */
+  setBuildSecret(projectId: string, name: string, input: { value: string }): Promise<{ saved: { name: string; createdAt: string; updatedAt: string } }> {
+    return this.request("PUT", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`, {}, input);
+  }
+
+  /** Remove one build-only secret. Needs `env:write`. */
+  deleteBuildSecret(projectId: string, name: string): Promise<{ deleted: boolean; name: string }> {
+    return this.request("DELETE", `/projects/${seg(projectId)}/build-secrets/${seg(name)}`);
+  }
+
   /** Your one-click databases, optionally only those linked to one app. Needs `projects:read`. */
   listDatabases(query: { projectId?: string } = {}): Promise<{ databases: Database[] }> {
     return this.request("GET", "/databases", query);
