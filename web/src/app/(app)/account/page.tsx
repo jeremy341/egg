@@ -17,6 +17,7 @@ import { characterFor, shownName } from "@/lib/preferences";
 import { getPreferences } from "@/server/preferences";
 import { localModeEnabled } from "@/server/config";
 import { LocalPasswordCard } from "@/components/local-password-card";
+import { EventEmailsCard } from "@/components/event-emails-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { PasswordSignInCard } from "@/components/password-signin-card";
 import { PasskeysCard } from "@/components/passkeys-card";
@@ -126,6 +127,8 @@ export default async function AccountPage() {
             permissions: normalizePermissions(permissionsOf(s)),
           }))}
         />
+
+        <EventEmailsCard />
 
         <WebhooksCard />
 
