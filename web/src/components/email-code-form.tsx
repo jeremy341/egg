@@ -3,6 +3,7 @@
 import { useId, useState } from "react";
 import Link from "next/link";
 import { api } from "@/components/api";
+import { Turnstile } from "@/components/turnstile";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,10 +19,13 @@ export function EmailCodeForm({
   next = "/projects",
   email: initialEmail = "",
   emailLocked = false,
+  turnstileSiteKey,
 }: {
   next?: string;
   email?: string;
   emailLocked?: boolean;
+  /** Set when bot protection is on: asking for a code then needs a Turnstile token. */
+  turnstileSiteKey?: string;
 }) {
   const ids = useId();
   const [step, setStep] = useState<"email" | "code">("email");
@@ -30,17 +34,27 @@ export function EmailCodeForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const awaitingCheck = Boolean(turnstileSiteKey) && !token;
+  const botCheck = turnstileSiteKey ? (
+    <Turnstile siteKey={turnstileSiteKey} onToken={setToken} attempt={attempt} />
+  ) : null;
 
   async function sendCode() {
     setBusy(true);
     setError(null);
     try {
-      const sent = await api<{ message: string }>("/api/auth/email-code/request", { body: { email } });
+      const sent = await api<{ message: string }>("/api/auth/email-code/request", {
+        body: { email, ...(token ? { "cf-turnstile-response": token } : {}) },
+      });
       setNotice(sent.message);
       setStep("code");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send a code.");
     } finally {
+      // The token is spent whether or not the request worked.
+      setAttempt((n) => n + 1);
       setBusy(false);
     }
   }
@@ -61,6 +75,7 @@ export function EmailCodeForm({
   if (step === "email") {
     return (
       <form
+        key="email"
         className="space-y-3"
         onSubmit={(event) => {
           event.preventDefault();
@@ -81,7 +96,8 @@ export function EmailCodeForm({
           />
         </div>
         {error ? <Alert tone="error" role="alert">{error}</Alert> : null}
-        <Button type="submit" size="lg" className="w-full" disabled={busy} loading={busy}>
+        {botCheck}
+        <Button type="submit" size="lg" className="w-full" disabled={busy || awaitingCheck} loading={busy}>
           {busy ? "Sending…" : "Email me a code"}
         </Button>
         <p className="text-[13px] text-muted-foreground">
@@ -98,6 +114,7 @@ export function EmailCodeForm({
 
   return (
     <form
+      key="code"
       className="space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
@@ -122,11 +139,12 @@ export function EmailCodeForm({
       <Button type="submit" size="lg" className="w-full" disabled={busy} loading={busy}>
         {busy ? "Checking…" : emailLocked ? "Confirm" : "Sign in"}
       </Button>
+      {botCheck}
       <p className="text-[13px] text-muted-foreground">
         <button
           type="button"
-          className="link"
-          disabled={busy}
+          className="link disabled:opacity-50"
+          disabled={busy || awaitingCheck}
           onClick={() => {
             setCode("");
             void sendCode();

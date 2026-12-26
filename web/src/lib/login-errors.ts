@@ -26,6 +26,7 @@ export const LOGIN_ERRORS: Record<string, string> = {
   email_code_unavailable: "Sign-in by email code is not set up on this installation yet.",
   login_link_invalid: "That sign-in link is invalid, expired, already used, or cannot sign in this account. Ask whoever runs this instance for a new one.",
   email_in_use: "This email address already signs in another way on this instance. Use that sign-in instead.",
+  bot_check_failed: "The bot check did not pass. Reload the page and try again.",
 };
 
 export function loginErrorMessage(code: string): string {

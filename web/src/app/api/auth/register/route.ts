@@ -5,6 +5,7 @@ import { hashLocalPassword, localPasswordProblem } from "@/server/auth/local-pas
 import { generateRecoveryKey, normalizeEmail, normalizeRecoveryKey } from "@/server/auth/password-signin";
 import { createSession } from "@/server/auth/session";
 import { readSessionToken, setSessionCookie } from "@/server/auth/session-cookie";
+import { passesBotCheck, TURNSTILE_FIELD } from "@/server/bot-protection";
 import { config, passwordAccountsEnabled } from "@/server/config";
 import { newId, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
@@ -51,6 +52,8 @@ export const POST = handle(async (req: NextRequest) => {
     if (!(err instanceof HttpError)) throw err;
     return back("rate_limited", err.headers);
   }
+  // After the rate limit, so bot checks that reach Cloudflare are bounded too. Unset keys make this a no-op.
+  if (!(await passesBotCheck(form.get(TURNSTILE_FIELD), ip))) return back("bot_check_failed");
   if (!EMAIL.test(email) || !name) return back("invalid_details");
   if (password !== (form.get("confirmPassword") ?? "")) return back("password_mismatch");
   if (localPasswordProblem(password)) return back("password_weak");
