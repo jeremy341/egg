@@ -4,8 +4,6 @@ import { withMaintenanceLease } from "@/server/maintenance-leases";
 
 /** Audit entries older than this are deleted. Every audit level follows the same window. */
 export const AUDIT_KEEP_DAYS = 180;
-/** Name used by the API expansion; keep it as an alias of main's retention constant. */
-export const AUDIT_RETENTION_DAYS = AUDIT_KEEP_DAYS;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH = 1000;

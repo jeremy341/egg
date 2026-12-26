@@ -278,13 +278,6 @@ async function loadProjectViews(userId: string): Promise<ProjectView[]> {
  */
 export const projectViews = cache(loadProjectViews);
 
-export async function projectBySlug(userId: string, slug: string) {
-  const views = await projectViews(userId);
-  const v = views.find((p) => p.slug === slug);
-  if (!v) throw notFound("Project not found");
-  return v;
-}
-
 export type DeploymentPage = { rows: DeploymentView[]; nextCursor: string | null };
 
 /**

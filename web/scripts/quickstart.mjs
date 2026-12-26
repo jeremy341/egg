@@ -203,9 +203,6 @@ export async function quickstart({
   return 0;
 }
 
-/** Alias matching doctorCommand / startEgg naming. */
-export const quickstartCommand = quickstart;
-
 /** CLI-shaped entry: run(argv, deps), like egg-cli's run(). */
 export function run(argv = [], deps = {}) {
   return quickstart({

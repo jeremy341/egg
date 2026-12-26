@@ -256,31 +256,6 @@ export async function notifyDeployRegressed(deploymentId: string, reasons: strin
   }
 }
 
-/** Send monitor status changes without letting webhook failures stop monitoring. */
-export async function notifyProjectStatus(
-  project: { id: string; slug: string; name: string; notifyUrlEnc: string | null },
-  change: "down" | "up",
-  detail: string,
-  fetcher: Fetcher = fetch
-) {
-  try {
-    if (!project.notifyUrlEnc) return;
-    const { url, kind } = parseNotifyUrl(open(project.notifyUrlEnc, context(project.id)));
-    await post(
-      url,
-      kind,
-      {
-        title: change === "down" ? `${project.name} is not answering` : `${project.name} is back up`,
-        detail,
-        link: appLink(`/projects/${project.slug}`),
-      },
-      fetcher
-    );
-  } catch (err) {
-    console.warn("status notification failed", err instanceof Error ? err.message : err);
-  }
-}
-
 // Alert settings
 
 export type AlertKind = AlertType;
