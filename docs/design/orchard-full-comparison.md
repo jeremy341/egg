@@ -168,7 +168,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 | `Idempotency-Key` on creates, rebuilds, rollbacks | **Have** | `server/api-idempotency.ts`, `idempotency_keys`, MCP idempotency. |
 | Docs for agents: `.md` URLs, `llms.txt`, `llms-full.txt` | **Have** | `/llms.txt`, `/llms-full.txt`, `/llms/[section]`, `/docs-md/[slug]`, `/.well-known/llms.txt`, `docs/for-agents`. |
 | "Copy as Markdown", "Open in Claude/ChatGPT" on every page | **Have** | `copy-markdown.tsx`, `copy-prompt.tsx`, `agent-panel.tsx`. |
-| Agent setup page for Claude Code, Codex, Cursor, VS Code | **Part** | `for-agents` page exists. Per-client steps need a check against the current clients. |
+| Agent setup page for Claude Code, Codex, Cursor, VS Code | **Have** | `/docs/for-agents` and `docs/mcp-setup.md` give steps for Claude Code, Codex, Cursor and VS Code. The formats were checked against published documentation on 2026-12-26, not by connecting each client. |
 | `orchard claude` (install the agent integration) | **Have** | `egg claude` in `use-claude-api.mjs`. |
 | Greenhouse: coding agents on cloud machines, per-session worktrees, SSH editors, previews, PRs | **Gap** | Egg's `greenhouse` graft is a workspace and notes board (`graft_greenhouse_workspaces`, `graft_greenhouse_notes`). It does not run agents. See "What to build next" for a realistic version on a self-hosted target. |
 | Start agent sessions from GitHub, Linear, Slack | **Gap** | Depends on Greenhouse. |
