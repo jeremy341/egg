@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, like, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
 import { assertCleanupAllowsWork } from "@/server/cleanup-guards";
@@ -194,8 +194,6 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
       .get();
     if (!project) return;
     if (!project.alertOnDeploy) return;
-    // "Failures only" is a setting of the project's webhook, so it ends when the webhook is removed.
-    if (project.notifyUrlEnc !== null && project.notifyOn === "failures" && dep.state === "ready") return;
     const legacy = project.notifyUrlEnc !== null;
     if (!legacy && (await routesFor(project.id, "deployments")).length === 0) return;
 
@@ -211,7 +209,8 @@ export async function notifyDeploymentFinished(deploymentId: string, fetcher: Fe
       muted,
     });
     if (muted) return;
-    await postProjectWebhook(project, message, fetcher);
+    // "Failures only" is a setting of the project's webhook. History and destinations get every result.
+    if (project.notifyOn !== "failures" || dep.state !== "ready") await postProjectWebhook(project, message, fetcher);
     await notifyDestinations(
       project,
       "deployments",
@@ -1607,7 +1606,7 @@ async function replayMessageForDelivery(
   return { event, project, message, source: { kind: "alert", id: alert.id } };
 }
 
-/** Re-send recent failed routed events to one destination, with a bounded number of attempts. */
+/** Re-send failed routed events to one destination, with a bounded number of attempts. */
 export async function replayDestinationEvents(
   userId: string,
   destinationId: string,
@@ -1632,18 +1631,19 @@ export async function replayDestinationEvents(
     eq(schema.notificationDeliveries.status, "failed"),
   ];
   if (since) conditions.push(gte(schema.notificationDeliveries.createdAt, since));
+  // Oldest first, so the channel reads in the order things happened. The limit counts messages sent, not rows
+  // looked at: a row that cannot be rebuilt (a test send) would otherwise block the ones behind it for good.
   const deliveries = await db
     .select()
     .from(schema.notificationDeliveries)
     .where(and(...conditions))
-    .orderBy(desc(schema.notificationDeliveries.createdAt), desc(schema.notificationDeliveries.id))
-    .limit(limit);
+    .orderBy(asc(schema.notificationDeliveries.createdAt), asc(schema.notificationDeliveries.id));
 
   const summary: DestinationReplaySummary = { destinationId: row.id, replayed: 0, skipped: 0, failures: [] };
   const fetcher = options.fetcher ?? fetch;
   const deps = options.deps ?? {};
   for (const delivery of deliveries) {
-    if (summary.replayed >= MAX_REPLAY_PER_CALL) break;
+    if (summary.replayed >= Math.min(limit, MAX_REPLAY_PER_CALL)) break;
     const original = await replayMessageForDelivery(delivery);
     if (!original) {
       summary.skipped++;

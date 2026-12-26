@@ -480,8 +480,9 @@ describe("deploy results", () => {
     expect(fetcher).not.toHaveBeenCalled();
     await notifyDeploymentFinished(bad, fetcher);
     expect(fetcher).toHaveBeenCalledTimes(1);
+    // The history keeps both; "failures" only narrows what the webhook is sent.
     const ev = await events();
-    expect(ev).toHaveLength(1);
+    expect(ev).toHaveLength(2);
     expect(ev[0]).toMatchObject({ type: "deploy", muted: false });
     await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
   });
@@ -1015,6 +1016,28 @@ describe("notification destinations", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("replays oldest first, so the channel reads in order", async () => {
+    await clean();
+    const destination = await createNotificationDestination(userId, { name: "Alerts", kind: "discord", url: DISCORD });
+    await setProjectNotificationDestination(userId, project.id, destination.id, { events: ["alerts"] });
+    await clearNotifications(userId, project.id);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const detail of ["first outage", "second outage", "third outage"]) {
+      await openAlert(await row(), "down", detail, new Date(), failingFetch);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    warn.mockRestore();
+    const sent: string[] = [];
+    await replayDestinationEvents(userId, destination.id, {
+      limit: 2,
+      fetcher: (_url, init) => {
+        sent.push((JSON.parse(String(init.body)) as { content: string }).content.split("\n")[1]);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      },
+    });
+    expect(sent).toEqual(["first outage", "second outage"]);
+  });
+
   it("refuses replay while the destination is disabled", async () => {
     await clean();
     const destination = await createNotificationDestination(userId, {
@@ -1029,7 +1052,7 @@ describe("notification destinations", () => {
     });
   });
 
-  it("clamps the requested replay limit to fifty candidates", async () => {
+  it("does not let rows that cannot be rebuilt use up the replay limit", async () => {
     await clean();
     const destination = await createNotificationDestination(userId, { name: "Ops", kind: "discord", url: DISCORD });
     const createdAt = new Date();
@@ -1047,8 +1070,17 @@ describe("notification destinations", () => {
       }))
     );
 
-    const result = await replayDestinationEvents(userId, destination.id, { limit: 500 });
-    expect(result).toMatchObject({ replayed: 0, skipped: 50, failures: [] });
+    await setProjectNotificationDestination(userId, project.id, destination.id, { events: ["deployments"] });
+    await clearNotifications(userId, project.id);
+    // Newer than all of those, so it is reached only after them.
+    const deploymentId = await finishedDeployment("error", "behind-the-dead-rows");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await notifyDeploymentFinished(deploymentId, failingFetch);
+    warn.mockRestore();
+
+    const fetcher = vi.fn(okFetch);
+    const result = await replayDestinationEvents(userId, destination.id, { limit: 1, fetcher });
+    expect(result).toMatchObject({ replayed: 1, skipped: 55, failures: [] });
   });
 
   it("caps replay sends at twenty-five per call", async () => {
@@ -1195,6 +1227,16 @@ describe("notification destinations", () => {
     await openAlert(await row(), "down", "No answer.", new Date(), deadWebhook(sent));
     expect(sent).toEqual([DISCORD, SLACK]);
     warn.mockRestore();
+  });
+
+  it("keeps sending successful deploys to destinations while the project webhook takes failures only", async () => {
+    await clean();
+    await setNotifications(userId, project.id, { url: DISCORD, on: "failures" });
+    await routed(["deployments"]);
+    const fetcher = vi.fn(okFetch);
+    await notifyDeploymentFinished(await finishedDeployment("ready", "quiet-hook"), fetcher);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([SLACK]);
+    await setNotifications(userId, project.id, { url: DISCORD, on: "all" });
   });
 
   it("drops the webhook's failures-only choice once the webhook is removed", async () => {

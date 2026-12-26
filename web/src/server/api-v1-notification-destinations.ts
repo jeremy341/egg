@@ -243,7 +243,7 @@ export const NOTIFICATION_DESTINATION_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Notifications",
     summary: "Replay recent failed deliveries to a destination",
-    description: `Re-send recent failed deployment and alert deliveries to this destination. Each message title starts with "Replay:" so channel readers can tell it is a replay. Delivery failures are included in the response rather than thrown. At most ${MAX_REPLAY_PER_CALL} messages are attempted per call. Only use when the user asked. ${NOT_FOUND_NOTE}`,
+    description: `Re-send failed deployment and alert deliveries to this destination, oldest first. Each message title starts with "Replay:" so channel readers can tell it is a replay. Delivery failures are included in the response rather than thrown. At most ${MAX_REPLAY_PER_CALL} messages are attempted per call. Only use when the user asked. ${NOT_FOUND_NOTE}`,
     pathParams: { destinationId },
     body: {
       limit: z.number().int().min(1).max(50).optional().describe("How many recent failed deliveries to inspect (default 10, maximum 50)."),
