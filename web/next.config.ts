@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { contentSecurityPolicy } from "./src/lib/csp";
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -21,18 +22,8 @@ const nextConfig: NextConfig = {
   // need no relaxing.
   async headers() {
     const production = process.env.NODE_ENV === "production";
-    const csp = [
-      "default-src 'self'",
-      `script-src 'self' 'unsafe-inline'${production ? "" : " 'unsafe-eval'"}`,
-      "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: blob: https:",
-      "font-src 'self' data:",
-      `connect-src 'self'${production ? "" : " ws: wss:"}`,
-      "frame-ancestors 'none'",
-      "base-uri 'self'",
-      "form-action 'self'",
-      "object-src 'none'",
-    ].join("; ");
+    // src/proxy.ts widens this for the Turnstile widget when its keys are set.
+    const csp = contentSecurityPolicy({ production, turnstile: false });
     const list = [
       { key: "Content-Security-Policy", value: csp },
       { key: "X-Content-Type-Options", value: "nosniff" },

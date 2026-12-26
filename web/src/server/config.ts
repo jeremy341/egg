@@ -21,6 +21,11 @@ export function trustProxyEnabled(env: Record<string, string | undefined> = proc
   return v === "1" || v === "true";
 }
 
+/** True when both Turnstile keys are set. Read from the environment directly so the proxy can ask on every request. */
+export function turnstileConfigured(env: Record<string, string | undefined> = process.env): boolean {
+  return Boolean(env.TURNSTILE_SITE_KEY?.trim() && env.TURNSTILE_SECRET_KEY?.trim());
+}
+
 /** True for localhost, any real 127.x.x.x address and ::1. Anything else is a remote address. */
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
