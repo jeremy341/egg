@@ -153,9 +153,9 @@ function LockRow({ lock, onRecovered }: { lock: Lock; onRecovered: (message: str
       workerStoppedConfirmed: stopped,
     });
     if (!body.ok) throw new Error(body.error);
-    await api(`/api/admin/recovery/${encodeURIComponent(lock.serverId)}`, { method: "POST", body: body.value });
+    const { message } = await api<{ message: string }>(`/api/admin/recovery/${encodeURIComponent(lock.serverId)}`, { method: "POST", body: body.value });
     setStopped(false);
-    onRecovered(`Build ${lock.holder?.slice(0, 8)} was recovered. Check the deployment before you redeploy.`);
+    onRecovered(`Build ${lock.holder?.slice(0, 8)} was recovered. ${message}`);
   }
 
   return (

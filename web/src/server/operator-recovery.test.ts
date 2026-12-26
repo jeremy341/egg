@@ -107,7 +107,7 @@ describe("operator recovery", () => {
   });
   it("fences the free lock during activation recovery and sweeps the deployment's own containers", async () => {
     const { server, dep, job, stale } = await setup("recover-nine");
-    await ctx.db.update(schema.deployments).set({ state: "deploying", activationStartedAt: new Date() }).where(eq(schema.deployments.id, dep.id));
+    await ctx.db.update(schema.deployments).set({ state: "deploying", activationStartedAt: new Date(), switchStartedAt: new Date() }).where(eq(schema.deployments.id, dep.id));
     await ctx.db.update(schema.servers).set({ buildLockHolder: null, buildLockAt: null }).where(eq(schema.servers.id, server.id));
     let holderDuringSweep: string | null | undefined;
     let sweepScript = "";
@@ -147,7 +147,7 @@ describe("operator recovery", () => {
   });
   it("a preview crash mid-activation stops its own unit and containers but never the shared Compose stack", async () => {
     const { server, dep, job, stale } = await setup("recover-eleven");
-    await ctx.db.update(schema.deployments).set({ state: "deploying", activationStartedAt: new Date(), env: "preview" }).where(eq(schema.deployments.id, dep.id));
+    await ctx.db.update(schema.deployments).set({ state: "deploying", activationStartedAt: new Date(), switchStartedAt: new Date(), env: "preview" }).where(eq(schema.deployments.id, dep.id));
     await ctx.db.update(schema.servers).set({ buildLockHolder: null, buildLockAt: null }).where(eq(schema.servers.id, server.id));
     let sweepScript = "";
     await recoverBuild(admin, server.id, { confirm: true, holder: dep.id, lockAt: stale.toISOString(), workerStoppedConfirmed: true, workerId: job.lockedBy! }, async () => ({
@@ -159,10 +159,23 @@ describe("operator recovery", () => {
     expect(sweepScript).not.toContain("docker compose -p");
     await release(server.id);
   });
+  it("leaves the app alone when the worker died before the switch, and says so", async () => {
+    const { sweepScript, deployment } = await recoverAfterSwitch("recover-unswitched", { state: "deploying", switchStartedAt: null });
+    expect(sweepScript).not.toContain("systemctl stop 'egg-");
+    expect(sweepScript).not.toContain("docker rm -f");
+    expect(sweepScript).not.toContain("docker compose -p");
+    expect(deployment.error).toContain("was not touched");
+  });
+  it("says the app is down when the worker died during the switch", async () => {
+    const { sweepScript, deployment } = await recoverAfterSwitch("recover-switching", { state: "deploying" });
+    expect(sweepScript).toContain("docker rm -f");
+    expect(deployment.error).toContain("the app is down");
+  });
+
   /** Recover a worker that died after the switch, with the deployment left as `row` says. */
   async function recoverAfterSwitch(name: string, row: Partial<typeof schema.deployments.$inferInsert>) {
     const { server, dep, job, stale } = await setup(name);
-    await ctx.db.update(schema.deployments).set({ activationStartedAt: new Date(), ...row }).where(eq(schema.deployments.id, dep.id));
+    await ctx.db.update(schema.deployments).set({ activationStartedAt: new Date(), switchStartedAt: new Date(), ...row }).where(eq(schema.deployments.id, dep.id));
     await ctx.db.update(schema.servers).set({ buildLockHolder: null, buildLockAt: null }).where(eq(schema.servers.id, server.id));
     let sweepScript = "";
     await recoverBuild(admin, server.id, { confirm: true, holder: dep.id, lockAt: stale.toISOString(), workerStoppedConfirmed: true, workerId: job.lockedBy! }, async () => ({

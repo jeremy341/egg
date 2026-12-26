@@ -294,6 +294,17 @@ describe("deploying a container project", { timeout: 120_000 }, () => {
     expect(revert).not.toContain("'--network'");
   });
 
+  it("records the switch only once it reaches it", async () => {
+    const stopped = await liveCompose();
+    const before = await deploy((await stopped.queue()).id, (s) => s.includes("up -d --remove-orphans"), CONTAINER_UNIT, runDeployJob, stopped.stored);
+    expect(before.row.activationStartedAt).not.toBeNull();
+    expect(before.row.switchStartedAt).toBeNull();
+
+    const { queue } = await queued();
+    const switched = await deploy((await queue()).id);
+    expect(switched.row.switchStartedAt).not.toBeNull();
+  });
+
   it("reverts with the port the previous release was run with, after the port is changed", async () => {
     const { project, queue, live } = await liveCompose();
     const recorded = JSON.stringify({ containerPort: 4321, servicePorts: null });

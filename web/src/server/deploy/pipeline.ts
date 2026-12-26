@@ -357,6 +357,12 @@ async function beginActivation(id: string): Promise<boolean> {
   return moved.length === 1;
 }
 
+/** Recorded just before the running app is touched, so recovery knows whether an interrupted job got that far. */
+async function markSwitch(id: string): Promise<void> {
+  const db = await getDb();
+  await db.update(schema.deployments).set({ switchStartedAt: new Date() }).where(eq(schema.deployments.id, id));
+}
+
 /** Run a remote script and stream output into the deployment log. */
 async function runRemoteScript(
   session: NestSession,
@@ -1206,6 +1212,7 @@ export async function runDeployJob(
             300_000
           );
         }
+        await markSwitch(deploymentId);
         await runRemoteScript(
           session!, log, "Switching the release",
           remote.dockerActivationScript({
@@ -1218,6 +1225,7 @@ export async function runDeployJob(
           })
         );
       } else {
+        await markSwitch(deploymentId);
         await runRemoteScript(
           session!, log, "Switching the release",
           remote.activateProduction({
@@ -1240,6 +1248,7 @@ export async function runDeployJob(
           300_000
         );
       }
+      await markSwitch(deploymentId);
       await runRemoteScript(
         session!, log, "Starting the preview",
         remote.dockerActivationScript({
@@ -1250,6 +1259,7 @@ export async function runDeployJob(
         })
       );
     } else {
+      await markSwitch(deploymentId);
       await runRemoteScript(session!, log, "Starting the preview", remote.startUnit(unitInfo.unit));
     }
     }, recordStage);
@@ -1485,6 +1495,7 @@ export async function runRollbackJob(
         );
       }
       const container = remote.dockerContainerName(project.slug, undefined, scope);
+      await markSwitch(deploymentId);
       await runRemoteScript(
         session,
         log,
@@ -1508,6 +1519,7 @@ export async function runRollbackJob(
         })
       );
     } else {
+      await markSwitch(deploymentId);
       await runRemoteScript(
         session,
         log,

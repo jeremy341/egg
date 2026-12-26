@@ -61,6 +61,7 @@ describe("rolling back a container release", () => {
     );
 
     const scripts = await rollBack(dep.id);
+    expect((await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, dep.id)).get())!.switchStartedAt).not.toBeNull();
     const create = scripts.find((s) => s.includes("'docker' 'create'"));
     expect(create).toContain("'-p' '127.0.0.1:3300:8080'");
     expect(create).toContain("'-p' '127.0.0.1:3301:9000/udp'");

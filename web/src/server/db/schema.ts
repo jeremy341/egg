@@ -732,6 +732,8 @@ export const deployments = sqliteTable(
     startedAt: ts("started_at"),
     /** Set atomically immediately before production/preview activation; cancellation is refused after this point. */
     activationStartedAt: ts("activation_started_at"),
+    /** Set just before what serves the app is replaced. Without it an interrupted deployment changed nothing that runs. */
+    switchStartedAt: ts("switch_started_at"),
     finishedAt: ts("finished_at"),
     /** Before/after comparison 15 minutes after the deploy became ready. JSON; null until it has run. */
     postDeployCheck: text("post_deploy_check"),
