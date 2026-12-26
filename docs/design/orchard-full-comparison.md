@@ -179,7 +179,7 @@ This is Orchard's strongest differentiator after Postgres, and Egg is closer tha
 | Orchard feature | Egg | Evidence and notes |
 | --- | --- | --- |
 | Web dashboard | **Have** | |
-| Command palette (search and actions, `Ctrl+K`) | **Part** | `find-palette.tsx` searches and navigates. Actions such as "New project", "Toggle dark mode" and "Invite a teammate" were not confirmed. |
+| Command palette (search and actions, `Ctrl+K`) | **Have** | Checked against the code on 2026-12-26: `find-palette.tsx` searches, navigates and runs actions: New project, Connect a server, Invite a teammate (opens Organizations, where invitations are sent), View logs, Open docs and the light or dark theme switch (`components/find-actions.ts`). |
 | CLI covering the whole API | **Have** | `egg` with groups mirroring Orchard's (accounts, projects, services, deploy, domains, env, jobs, orgs, members, alerts, notify, github, observe, pods, ssh-identity). Ratcheted against the Orchard CLI checklist. |
 | Terminal dashboard (`orchard ui`) | **Part** | `egg ui` exists in the CLI. Coverage of its screens is not verified. |
 | Multiple instances and contexts | **Have** | `egg use`, `~/.egg/context.json`. |
