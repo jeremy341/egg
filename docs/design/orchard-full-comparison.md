@@ -76,8 +76,8 @@ Counted from the tables below (a row can be a group of closely related features)
 | CPU and memory per app | **Have** | `project_resource_limits`, enforced in the deploy pipeline (`7d59a94e`). |
 | Resource suggestions from measured use | **Have** | `server/usage-advisor.ts`. |
 | GPU and device attach | **N/A** | |
-| Stop and start an app | **Part** | Restart and stop exist. Orchard's stop-and-keep-config is not confirmed. |
-| Configurable health checks | **Part** | `health_path` is a project setting. Interval and threshold are not. |
+| Stop and start an app | **Have** | Checked against the code on 2026-12-26: Stop keeps the release, address, variables, domains and data, and only Start runs the app again (Settings, `egg ops stop`, the `stop` lifecycle action). |
+| Configurable health checks | **Have** | Checked against the code on 2026-12-26: path, request timeout, running check interval, failures before an app counts as down, and the pause and wait for a new release are all project settings, in the API, CLI and project Settings (`healthCheckInput` in `server/projects.ts`). |
 | Persistent volumes | **Part** | Compose named volumes and shared project data. No sized volume UI. |
 | Environment variables per app | **Have** | `env_vars`, sealed, write-only values; per-environment value beats "Both". |
 | Shared variables with named references | **Have** | `shared_env_sets`, `shared_env_vars`; `${NAME}` references expand at deploy time. |
