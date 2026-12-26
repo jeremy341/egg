@@ -2308,6 +2308,8 @@ export class Egg {
 
   // ------------------------------------------------- third parity pass
   createDeployment(input: unknown): Promise<unknown> { return this.request("POST", "/deployments", {}, input); }
+  // Despite their names, deleteDeployment and the settings methods that follow take a PROJECT id.
+  // Only retryDeploymentApply and updateDeploymentResources take a deployment id.
   deleteDeployment(deploymentId: string, confirmName: string): Promise<unknown> { return this.request("DELETE", `/deployments/${seg(deploymentId)}`, {}, { confirmName }); }
   renameDeployment(deploymentId: string, input: unknown): Promise<unknown> { return this.request("PATCH", `/deployments/${seg(deploymentId)}/name`, {}, input); }
   retryDeploymentApply(deploymentId: string): Promise<unknown> { return this.request("POST", `/deployments/${seg(deploymentId)}/retry-apply`, {}, {}); }
