@@ -6,7 +6,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * A contextual link to the docs: a small ghost button with a trailing arrow.
- * `topic` finishes the accessible name ("Read the docs about environment variables").
+ * `topic` finishes the accessible name ("Read the docs about environment variables",
+ * or "Learn more about environment variables" for that label).
  */
 export function DocsLink({
   href,
@@ -23,7 +24,8 @@ export function DocsLink({
   return (
     <Link
       href={href}
-      aria-label={`Read the docs about ${topic}`}
+      // The name has to contain the visible text, or speaking it does not reach the link.
+      aria-label={label === "Docs" ? `Read the docs about ${topic}` : `${label} about ${topic}`}
       className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "shrink-0", className)}
     >
       {label}
