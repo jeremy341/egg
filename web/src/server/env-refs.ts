@@ -4,7 +4,10 @@
  */
 import { ENV_KEY } from "@/server/deploy/runtime";
 
-/** Expand `${NAME}` references in every string value from the same record. */
+/**
+ * Expand `${NAME}` references in every string value from the same record. A `${project:<id>}`
+ * token is not a name, so it stays literal here; project-references.ts resolves it after this step.
+ */
 export function resolveEnvReferences(values: unknown): Record<string, string> {
   if (typeof values !== "object" || values === null || Array.isArray(values)) return {};
 

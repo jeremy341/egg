@@ -8,6 +8,7 @@ import { receiveGithubRelease } from "@/server/builds/release";
 import { GithubBuildError, discardUpload } from "@/server/builds/uploads";
 import { config, githubConfigured } from "@/server/config";
 import { resolveEnvReferences } from "@/server/env-refs";
+import { resolveProjectReferences } from "@/server/project-references";
 import { installationToken } from "@/server/github/app";
 import { scanProjectImage } from "@/server/image-scans";
 import { getDb, schema } from "@/server/db";
@@ -794,6 +795,11 @@ export async function runDeployJob(
     const linked = dep.env === "production" ? await linkedDatabaseEnv(project) : { env: {}, networks: [], notes: [] };
     for (const note of linked.notes) log.info(note);
     Object.assign(env, linked.env);
+    // A `${project:<id>}` reference becomes another app's address on this server. Checked again on every deploy.
+    const references = await resolveProjectReferences(project, env, dep.env);
+    for (const note of references.notes) log.info(note);
+    if (references.problems.length > 0) throw new DeployError(references.problems.join(" "));
+    Object.assign(env, references.env);
     const token =
       !githubBuild && !prebuiltImage && project.installationId && deps.installationToken
         ? await deps.installationToken(project.installationId)
