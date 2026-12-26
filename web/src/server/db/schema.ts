@@ -342,6 +342,30 @@ export const orgMembers = sqliteTable(
   ]
 );
 
+/**
+ * The bearer token an identity provider uses for SCIM provisioning (`/api/scim/v2`). One active
+ * token per organization: rotating revokes the old one at once. Only a SHA-256 hash is stored.
+ * The token acts with its creator's authority and stops working when they lose admin rank.
+ */
+export const orgScimTokens = sqliteTable(
+  "org_scim_tokens",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    prefix: text("prefix").notNull(),
+    hash: text("hash").notNull(),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: ts("created_at").notNull(),
+    lastUsedAt: ts("last_used_at"),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [uniqueIndex("org_scim_tokens_hash_idx").on(t.hash), index("org_scim_tokens_org_idx").on(t.orgId)]
+);
+
 export const projects = sqliteTable(
   "projects",
   {

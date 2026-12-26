@@ -86,6 +86,8 @@ export function proxy(req: NextRequest) {
   recordIngress(admission.refused);
   if (admission.refused) return refused(admission, path);
   const { pathname } = req.nextUrl;
+  // SCIM is server-to-server: it authenticates with its own bearer token and never reads the session cookie.
+  if (pathname.startsWith("/api/scim/v2/")) return NextResponse.next();
   if (pathname.startsWith("/api/v1/")) {
     if (req.method === "OPTIONS") return new NextResponse(null, { status: 204, headers: API_CORS });
     const res = NextResponse.next();
