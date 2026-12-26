@@ -555,12 +555,11 @@ const event = JSON.parse(rawBody);
 | `BACKUP_DIR` | A `backups/` folder beside the database file | Where compressed database copies are kept. | You want backups on another mounted path. |
 | `BACKUP_KEEP` | `14` | How many matching local backup files to keep. | You want a different retention count. |
 | `BACKUP_REMOTE_HOOK` | unset | An executable that receives the new backup file path as its only argument. Egg runs it directly with a five-minute timeout. A failure is recorded while the local copy stays in place. | You want the app worker to send backups off-server with your own script. |
-| `BACKUP_S3_ENDPOINT` | unset | The `https://` address of an S3-compatible store. Setting it, the bucket or a key turns S3 copies on. | You want copies in S3 storage. See [Copies in S3 storage](#copies-in-s3-storage). |
+| `BACKUP_S3_ENDPOINT` | unset | The `https://` address of an S3-compatible store (`http://` only for localhost). Setting it, the bucket or a key turns S3 copies on. | You want copies in S3 storage. See [Copies in S3 storage](#copies-in-s3-storage). |
 | `BACKUP_S3_BUCKET` | unset | The bucket the copies go to. It must already exist. | With `BACKUP_S3_ENDPOINT`. |
 | `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | unset | The key that signs each request. Never printed, logged or saved in the database. | With `BACKUP_S3_ENDPOINT`. |
 | `BACKUP_S3_REGION` | `us-east-1` | The region in the signature. R2 uses `auto`. | Your store names a region. |
 | `BACKUP_S3_PREFIX` | none | A folder in the bucket. Give each Egg its own when several share a bucket. | Optional. |
-| `BACKUP_S3_ALLOW_HTTP` | `0` | `1` allows an `http://` endpoint on your own network. Loopback addresses need no setting. | Only for a store without TLS. |
 
 ### Read elsewhere in the code, not in `config.ts`
 
@@ -631,6 +630,8 @@ Egg can copy each new backup to AWS S3, Cloudflare R2, Backblaze B2, MinIO or an
 3. Open **Administration**, **Backups** and press **Back up now**. The page shows where copies go, when the last one got there, and why the newest one did not if it failed. `pnpm run doctor` names any setting that is missing.
 
 **deploy/backup.sh** copies to the same place: it reads **BACKUP_S3_*** from its own environment, then **.env**, then **web/.env.local**. A failed copy keeps the local file, skips pruning and exits non-zero, so **deploy/upgrade.sh** stops too.
+
+The endpoint must be `https://`. `http://` is accepted only for `localhost` (or `127.0.0.1` and `[::1]`), for a store running on the same machine. Egg never sends a key or a copy over plain http to any other host.
 
 A copy is one upload of at most 5 GiB, named like the local file. Egg never deletes anything in the bucket, whatever **BACKUP_KEEP** says: set a lifecycle rule there to expire old copies, and turn on versioning or object lock if a stolen key must not be able to overwrite them.
 
