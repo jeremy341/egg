@@ -1039,6 +1039,8 @@ Restart Egg after the transaction. If the deployment had already been canceled, 
 
 ## What does not work yet without Hack Club or Nest
 
+[KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) collects the limits from all the self-host guides.
+
 The list of gaps, ranked, with the file and line for each, is in [docs/design/self-host-gaps.md](../design/self-host-gaps.md).
 
 ## Protecting deployed project addresses

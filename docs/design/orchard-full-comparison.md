@@ -236,7 +236,7 @@ This is where the two products differ most, and where the user asked for the lar
 | Production checklist | **Have** | Checked against the code on 2026-12-26: `docs/selfhost/PRODUCTION.md`. |
 | Small-server guidance | **Gap** | |
 | Licenses page | **Gap** | |
-| Known limitations page | **Part** | Present in `selfhost/README.md`, not collected. |
+| Known limitations page | **Have** | `docs/selfhost/KNOWN-LIMITATIONS.md` collects them from the self-host guides, linked from the self-hosting README. |
 | Kubernetes nodes, pools, taints, CNI, ingress, storage classes, registries | **N/A** | |
 | Wildcard certificates, Cloudflare Tunnel | **N/A** | Egg's proxy is Caddy, which handles certificates itself. |
 | Image scanning setup (Harbor, Trivy) | **N/A** | |
