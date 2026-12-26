@@ -1,3 +1,4 @@
+import { downloadBody, takeDownloadSlot } from "@/server/download-slots";
 import { authed, handle } from "@/server/http";
 import { downloadProjectFile } from "@/server/files";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -19,8 +20,13 @@ export const GET = handle<Ctx>(async (req, { params }) => {
   const { id } = await params;
   enforceRateLimit("sshCall", user.id);
   const path = req.nextUrl.searchParams.get("path") ?? "";
-  const file = await downloadProjectFile(user.id, id, path);
-  return new Response(new Uint8Array(file.bytes), {
+  // The slot is held until the browser has the file, not just until it has been read off the container.
+  const release = takeDownloadSlot(user.id);
+  const file = await downloadProjectFile(user.id, id, path).catch((error: unknown) => {
+    release();
+    throw error;
+  });
+  return new Response(downloadBody(file.bytes, release), {
     headers: {
       "content-type": "application/octet-stream",
       "content-length": String(file.bytes.length),
