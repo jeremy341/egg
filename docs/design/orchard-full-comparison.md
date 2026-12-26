@@ -83,7 +83,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Shared variables with named references | **Have** | `shared_env_sets`, `shared_env_vars`; `${NAME}` references expand at deploy time. |
 | Secrets (write-only) | **Have** | |
 | Pull variables to a local file | **Have** | `egg env pull`. |
-| Reference a database or another app's connection details | **Part** | A one-click database linked to an app hands it `DATABASE_URL` or `REDIS_URL` at each production deploy, and container apps join its network. There is no general binding between apps. [databases.ts](../../web/src/server/databases.ts) |
+| Reference a database or another app's connection details | **Part** | A one-click database linked to an app hands it `DATABASE_URL` or `REDIS_URL` at each production deploy, and container apps join its network. Another app on the same server is referenced with `${project:<id>}` in an env value, which becomes that app's `127.0.0.1:<port>` at production deploy. Only a native app can use it, because a container cannot reach the server's loopback, and such a deploy fails with the reason. Previews get an empty value. The owner must be able to view the other app, and a deploy fails if it is stopped, on another server, or has no live release. Nothing is set automatically per link: the owner writes the reference. [databases.ts](../../web/src/server/databases.ts), [project-references.ts](../../web/src/server/project-references.ts) |
 | Extra environments beyond production | **Part** | Production and preview only. No staging environment. |
 | Build-only secrets | **Part** | Build credentials and sealed build args exist (`build_credentials`); separate build-only secrets are not confirmed. |
 | Cron and on-demand multi-step jobs | **Have** | `scheduled_jobs`, `scheduled_job_runs`; systemd timers, ordered steps, IANA time zones, run now, pause. |
@@ -94,7 +94,7 @@ Counted from the tables below (a row can be a group of closely related features)
 | Protect an app (sign-in, password) | **Gap** | Egg does not own the inbound gateway. Possible on a self-hosted target that runs Caddy, see section 10. |
 | Private apps over Tailscale | **Gap** | No integration. |
 | Raw TCP/UDP ports | **N/A** | |
-| Internal service addresses between apps | **Part** | Compose services share a network. No cross-project addressing. |
+| Internal service addresses between apps | **Part** | Compose services share a network. Across projects, a native app can take another app's address on the same server with `${project:<id>}` (see the row above). Container apps cannot reach it yet, and there is no private DNS name. |
 | Webhook to update an app | **Have** | |
 | Open a shell in the running app | **Have** | Terminal, behind a container permission switch and a recent sign-in. |
 | File manager on the container | **Egg+** | Browse, edit, upload, download (also behind a switch). |
