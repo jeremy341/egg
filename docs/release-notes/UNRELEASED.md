@@ -47,6 +47,16 @@ No public API endpoint or CLI command is removed, but these behaviors change on 
 - **A password reset also ends API tokens and app grants**, so CI jobs need a new token.
 - **Per-project roles are removed.** A project has one owner; in an organization, its owners and admins can manage it too. Anyone who held a project Admin, Member or Viewer role can no longer read or change the project, and the Members card and the `/api/projects/{id}/members` routes are gone. Old role rows stay in the database and grant nothing. A former member keeps whatever they already saw, so rotate the deploy hook and any secrets they could reach.
 - **An invitation from someone who has since lost access or been suspended is refused.**
+- **Project-limited API tokens** can read only the GitHub repositories linked to their projects. They cannot read the delivery log of an account-wide notification channel.
+- **Only a connected server reserves a Nest username.** A server that never connected, or was disconnected, no longer does, so connecting it can fail if someone else connected that username first.
+- **Turning a secret variable into a readable one needs a new value.**
+- **Reading the shared variables of a project through `GET /api/projects/{id}/shared-env` is gone.** It returned secret values.
+- **Deleting an account needs a sign-in from the last 5 minutes.**
+- **Over HTTPS the session cookie is now `__Host-egg_session`.** Existing sessions keep working.
+- **Uploaded archives with an entry under a symbolic link are refused.**
+- **Confidential OAuth clients must send their secret** to the token and revoke endpoints, including for refresh. Authorization errors found before consent are shown on Egg's page and are no longer sent to the client's redirect URI.
+- **Changing the SMTP host needs the password again.**
+- **Registering public OAuth clients without a known caller address** is limited to 10 a minute in total.
 - **Ownership transfer is refused while the app runs on the current owner's server** or uses their database or registry login, which in practice covers almost every app.
 - **Account cleanup needs the account's databases deleted first**, and an account cannot be deleted when its organization would be left with only guests.
 - **Removing a database is refused while Docker is not answering.** A database on a disconnected server can still be forgotten, keeping its data.
@@ -56,7 +66,7 @@ No public API endpoint or CLI command is removed, but these behaviors change on 
 
 Upgrade notes:
 
-- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. `0093` to `0095` add columns for app grants, GitHub links, verified domains and release forms; `0094` rebuilds the `github_installations` table and keeps its rows. No column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
+- Database migrations `0080` to `0091` only add tables, indexes and columns (`email_login_codes`, `signup_invites`, `login_links`, `backup_runs`, `rate_limit_hits`, `session_activity`, and six `projects` columns for health checks and stopping in `0086`, each with a default or null), and later ones add indexes, passkey and database tables and further columns. `0093` to `0095` add columns for app grants, GitHub links, verified domains and release forms; `0094` rebuilds the `github_installations` table and keeps its rows. `0096` limits the unique Nest username index to servers that have connected. No column removal appears in the new migrations. Migrations apply on upgrade through the existing upgrade path, but **take a database backup first** (`pnpm backup`), because rolling back the code does not roll back the new tables.
 - Operators who expose the rate-limit or session behaviour should note that security-sensitive limits now persist across restarts, so a limit hit before a restart stays in effect after it.
 
 ## Operator notes
