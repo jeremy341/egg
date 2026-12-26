@@ -133,15 +133,6 @@ function ConfirmDialog({
   const [pending, setPending] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
   const popupRef = React.useRef<HTMLDivElement>(null)
-  const mounted = React.useRef(true)
-
-  React.useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-
   function handleOpenChange(next: boolean) {
     // Once the action has started it has to finish before the dialog goes away.
     if (!next && pending) return
@@ -152,15 +143,14 @@ function ConfirmDialog({
   async function confirm() {
     setPending(true)
     setError(null)
+    // Recorded even while the page is hidden: a kept page is shown again, not rebuilt.
     try {
       await onConfirm()
-      if (mounted.current) setOpen(false)
+      setOpen(false)
     } catch (e) {
-      if (mounted.current) {
-        setError(e instanceof Error && e.message ? e.message : "Something went wrong. Try again.")
-      }
+      setError(e instanceof Error && e.message ? e.message : "Something went wrong. Try again.")
     } finally {
-      if (mounted.current) setPending(false)
+      setPending(false)
     }
   }
 
