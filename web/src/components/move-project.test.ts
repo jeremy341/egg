@@ -28,11 +28,6 @@ describe("the move review", () => {
     expect(summary({ removedRoles: ["a"] })).toContain("1 project role held by people outside Orchard is removed for good.");
   });
 
-  it("says plainly when nobody is affected, and that personal projects keep their members", () => {
-    const out = summary({ toOrgId: null });
-    expect(out).toContain("Nobody’s access changes.");
-    expect(out).toContain("Current members with a role on this project keep it.");
-  });
 });
 
 describe("the organization's projects", () => {

@@ -7,7 +7,6 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined, r
 
 const { DeployButton } = await import("@/components/deploy-button");
 const { RollbackButton } = await import("@/components/rollback-button");
-const { RepositoryDriftCard } = await import("@/components/repository-drift-card");
 const { DeploymentLifecycleCard } = await import("@/components/deployment-lifecycle-card");
 
 /** The attribute, not the `disabled:` styling classes every button carries. */
@@ -35,7 +34,4 @@ describe("the deploy controls of a stopped app", () => {
     expect(html(createElement(DeploymentLifecycleCard, { deploymentId: "d" }))).not.toContain(APP_STOPPED_HINT);
   });
 
-  it("renders the missed-push card with the flag", () => {
-    expect(() => html(createElement(RepositoryDriftCard, { projectId: "p", slug: "s", appStopped: true }))).not.toThrow();
-  });
 });

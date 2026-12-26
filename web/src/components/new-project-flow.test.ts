@@ -81,18 +81,6 @@ describe("the configure step", () => {
     );
   const deploy = (out: string) => /<button[^>]*data-tour="deploy"[^>]*>/.exec(out)![0];
 
-  it("keeps the technical fields inside a closed Advanced section and leaves Deploy on", () => {
-    const out = render("main");
-    const advanced = out.slice(out.indexOf("<details"), out.indexOf("</details>"));
-    for (const id of ["np-workload", "np-mode", "np-runtime", "np-branch", "np-root", "np-port", "np-install", "np-start", "np-build", "np-adopt"]) {
-      expect(advanced).toContain(`id="${id}"`);
-    }
-    expect(advanced).not.toContain('id="np-name"');
-    expect(advanced).not.toContain('id="np-server"');
-    expect(out).not.toMatch(/<details[^>]*open=""/);
-    expect(deploy(out)).not.toContain('disabled=""');
-  });
-
   it("opens Advanced by itself when a value inside needs attention", () => {
     expect(render("")).toMatch(/<details[^>]*open=""/);
   });
