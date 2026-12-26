@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRightIcon, HardDrivesIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { runtimeLabel } from "@/components/hosting-options";
+import { useResetAfterLeaving } from "@/components/kept-page-state";
 import { filterTemplates } from "@/components/template-choices";
 import {
   TemplateDeployForm,
@@ -35,6 +36,12 @@ export function TemplatesView({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  // This page is kept after a deploy starts: coming back must show the catalog, not a busy dialog.
+  const leaving = useResetAfterLeaving(() => {
+    setOpen(false);
+    setBusy(false);
+    setPicked(null);
+  });
   const cards: TemplateCard[] = templates.map((t) => ({ ...t, runtimeName: runtimeLabel(t.runtime) }));
   const shown = filterTemplates(cards, query);
 
@@ -156,6 +163,7 @@ export function TemplatesView({
               projects={projects}
               busy={busy}
               onBusyChange={setBusy}
+              onDeployed={leaving}
             />
           ) : null}
         </DialogContent>

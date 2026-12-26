@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { useResetAfterLeaving } from "@/components/kept-page-state";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -28,6 +29,7 @@ export function RollbackButton({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const leaving = useResetAfterLeaving(() => setBusy(false));
   const hintId = useId();
 
   async function rollback() {
@@ -38,6 +40,7 @@ export function RollbackButton({
         `/api/deployments/${targetId}/rollback`,
         { method: "POST" }
       );
+      leaving();
       router.push(`/projects/${projectSlug}/deployments/${res.deployment.id}`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Rollback failed");

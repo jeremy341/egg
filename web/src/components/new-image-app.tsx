@@ -47,7 +47,16 @@ function validPort(value: string) {
  * Create an app that runs a container image from a registry: no repository and no build.
  * Egg pulls the image and runs it with the same health check, rollback and Stop/Start as any app.
  */
-export function NewImageApp({ servers, onBack }: { servers: Server[]; onBack: () => void }) {
+export function NewImageApp({
+  servers,
+  onBack,
+  onDone,
+}: {
+  servers: Server[];
+  onBack: () => void;
+  /** The app is made and deploying, and the page is about to move to it. */
+  onDone?: () => void;
+}) {
   const router = useRouter();
   const [serverId, setServerId] = useState(servers[0]?.id ?? "");
   const [capability, setCapability] = useState<{ serverId: string; ok: boolean; reason: string | null } | null>(null);
@@ -149,6 +158,7 @@ export function NewImageApp({ servers, onBack }: { servers: Server[]; onBack: ()
         setCreated(project);
       }
       const dep = await api<{ deployment: { id: string } }>(`/api/projects/${project.id}/deploy`, { body: {} });
+      onDone?.();
       router.push(`/projects/${project.slug}/deployments/${dep.deployment.id}`);
     } catch (err) {
       setError({
