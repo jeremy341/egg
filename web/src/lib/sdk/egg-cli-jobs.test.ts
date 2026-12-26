@@ -201,3 +201,17 @@ describe("job CLI client calls", () => {
     expect(r.calls).toHaveLength(2);
   });
 });
+
+describe("job command flags", () => {
+  it("offers only flags that a job command acts on", async () => {
+    const completion = await egg(["completion", "bash"]);
+    expect(completion.code).toBe(0);
+    for (const flag of ["--allow-concurrent", "--timezone", "--concurrency", "--watch"]) expect(completion.out).not.toContain(flag);
+    expect(completion.out).toContain("--cron");
+
+    const refused = await egg(["job", "run", "my-app", "job_1", "--confirm", "Build job", "--wait"]);
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("--wait only works with");
+    expect(refused.calls).toHaveLength(0);
+  });
+});
