@@ -222,7 +222,7 @@ This is where the two products differ most, and where the user asked for the lar
 | Instance identity: Hack Club, generic OIDC, none | **Have** | Hack Club (`HACKCLUB_*`), any OpenID Connect provider (`AUTH_OIDC_*`), password accounts (`PASSWORD_ACCOUNTS`) or the local owner (`LOCAL_MODE`), chosen in `web/src/server/config.ts` (`signInMethods()`). See `docs/selfhost/INDEPENDENCE.md`. |
 | Email (SMTP) for invitations and sign-in codes | **Part** | `smtp_settings` and `server/smtp.ts` exist for notifications; not used for sign-in. |
 | Set-up checklist on the admin overview | **Have** | Checked against the code on 2026-12-26: `server/setup-checklist.ts`. |
-| `orchard doctor` (20 checks) | **Part** | `pnpm doctor` (`scripts/doctor-checks.mjs`) checks Node, pnpm, env and the rate-limit warning. It does not check secrets strength, signup mode, cookie flags or backups. |
+| `orchard doctor` (20 checks) | **Have** | Checked against the code on 2026-12-26: `pnpm run doctor` (`web/scripts/doctor-checks.mjs`) also checks secret strength, sign-up mode, plain-http cookie safety, session settings, setup token, backup settings and the age of the latest backup. It does not read Docker Compose settings. |
 | Upgrades with a script | **Have** | `deploy/upgrade.sh`. |
 | Backup script | **Have** | `deploy/backup.sh` (sqlite3 `.backup`, or copy from the container). |
 | Backup restore check | **Part** | `web/scripts/verify-backup.mjs` (`pnpm verify-backup <file>`) checks integrity, migrations and that `APP_SECRET` can unseal a stored value. It does not restore into a running app, and it has not been run on a real production backup. |
