@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
+import { assertProjectWithinBudget } from "@/server/member-quotas";
 
 export const MIN_PROJECT_CPU_CORES = 0;
 export const MAX_PROJECT_CPU_CORES = 16;
@@ -89,6 +90,8 @@ export async function projectResourceLimitsStateFor(projectId: string): Promise<
 /** Read just the runtime ceilings for deployment code. */
 export async function resourceLimitsFor(projectId: string): Promise<ResourceLimits> {
   const { cpuCores, memoryLimitMb } = await projectResourceLimitsStateFor(projectId);
+  // A production deploy is refused when its owner's organization budget does not cover these ceilings.
+  await assertProjectWithinBudget(await getDb(), projectId, { cpuCores, memoryLimitMb });
   return { cpuCores, memoryLimitMb };
 }
 
@@ -108,15 +111,27 @@ export async function setProjectResourceLimits(
   if (hasMemoryLimitMb) set.memoryLimitMb = input.memoryLimitMb!;
 
   const db = await getDb();
-  await db
-    .insert(schema.projectResourceLimits)
-    .values({
-      projectId,
-      cpuCores: input.cpuCores ?? null,
-      memoryLimitMb: input.memoryLimitMb ?? null,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({ target: schema.projectResourceLimits.projectId, set });
+  // The budget check and the write are one transaction, so two concurrent changes cannot both pass.
+  await db.transaction(async (tx) => {
+    const current = await tx
+      .select()
+      .from(schema.projectResourceLimits)
+      .where(eq(schema.projectResourceLimits.projectId, projectId))
+      .get();
+    await assertProjectWithinBudget(tx, projectId, {
+      cpuCores: hasCpuCores ? (input.cpuCores ?? null) : (current?.cpuCores ?? null),
+      memoryLimitMb: hasMemoryLimitMb ? (input.memoryLimitMb ?? null) : (current?.memoryLimitMb ?? null),
+    });
+    await tx
+      .insert(schema.projectResourceLimits)
+      .values({
+        projectId,
+        cpuCores: input.cpuCores ?? null,
+        memoryLimitMb: input.memoryLimitMb ?? null,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({ target: schema.projectResourceLimits.projectId, set });
+  });
 
   const limits = await projectResourceLimitsStateFor(projectId);
   await audit(userId, "resource-limits.set", projectId, {
