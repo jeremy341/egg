@@ -255,7 +255,7 @@ export async function apiGetMemberResourceQuota(p: Principal, orgId: string, use
   return readMemberBudget(p.userId, orgId, userId);
 }
 
-/** Set or clear a member's budget. Needs an account-wide token, like the SCIM token, which is also organization-level. */
+/** Set or clear a member's budget. Needs an account-wide token, because it is organization-level. */
 export async function apiSetMemberResourceQuota(
   p: Principal,
   orgId: string,

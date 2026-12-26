@@ -36,6 +36,7 @@ export const SCOPES = [
   "terminal:use",
   "webhooks:read",
   "webhooks:write",
+  "orgs:manage",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
