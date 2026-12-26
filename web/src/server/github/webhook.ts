@@ -8,7 +8,7 @@ import { GithubError } from "@/server/github/app";
 import { attachPullRequest, closePullRequestPreviews } from "@/server/github/pulls";
 import { anyPathWatched, changedPathsFromPush, watchPathsOf } from "@/server/github/watch-paths";
 import { APP_STOPPED_CODE } from "@/server/deploy/app-state";
-import { enqueueDeployment } from "@/server/projects";
+import { enqueueDeployment, hasPreviews, NO_PREVIEWS_NOTE } from "@/server/projects";
 import { newId } from "@/server/crypto";
 import { notifyDeploymentFinished } from "@/server/notify";
 import { HttpError } from "@/server/http";
@@ -211,6 +211,7 @@ export async function handleGithubEvent(
   let failure: unknown = null;
   let skippedByWatchPaths = 0;
   let skippedStopped = 0;
+  let skippedPreviews = 0;
   for (const project of projects) {
     // One project failing releases the delivery, so remember which projects already had their turn.
     const turn = `project:${createHash("sha256").update(project.id).update("\0").update(JSON.stringify(p)).digest("hex")}`;
@@ -225,6 +226,11 @@ export async function handleGithubEvent(
       // Only trust events for installations the project's owner can use.
       const trust = await installationTrust(project, p.installation?.id, fullName);
       if (trust === "no") continue;
+
+      if (branch !== project.productionBranch && !hasPreviews(project)) {
+        skippedPreviews++;
+        continue;
+      }
 
       // A production deploy would start an app its owner stopped, so a push does not.
       if (project.stoppedAt && branch === project.productionBranch) {
@@ -296,6 +302,7 @@ export async function handleGithubEvent(
   const notes = [
     ...(skippedByWatchPaths > 0 ? [`skipped ${skippedByWatchPaths} project(s) with no watched path changes`] : []),
     ...(skippedStopped > 0 ? [`skipped ${skippedStopped} stopped project(s): press Start in their settings to run them again`] : []),
+    ...(skippedPreviews > 0 ? [NO_PREVIEWS_NOTE] : []),
   ];
   return { handled: true, deployments: created, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) };
 }
@@ -394,7 +401,7 @@ async function handlePullRequest(payload: unknown): Promise<WebhookResult> {
   const created: string[] = [];
   let failure: unknown = null;
   for (const project of trusted) {
-    if (!project.autoDeploy || branch === project.productionBranch) continue;
+    if (!project.autoDeploy || branch === project.productionBranch || !hasPreviews(project)) continue;
     try {
       const existing = await attachPullRequest(project.id, branch, sha, number);
       if (existing) continue;

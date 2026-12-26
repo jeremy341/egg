@@ -1251,17 +1251,23 @@ export type NewDeployment = {
 };
 
 /** Insert a queued deployment and its job in one go. */
+/** What a push to another branch of a Compose project or image app answers: there is nothing to build for it. */
+export const NO_PREVIEWS_NOTE = "skipped: Compose projects and image apps have no previews, so only the production branch deploys";
+
+/**
+ * Compose previews would share the production Compose project (aux services, networks and named volumes are keyed
+ * by project name), and an image app has no pull requests and shares that release path.
+ */
+export const hasPreviews = (project: Pick<ProjectRow, "deploymentMode">) =>
+  project.deploymentMode !== "compose" && project.deploymentMode !== "image";
+
 export async function enqueueDeployment(
   project: ProjectRow,
   input: NewDeployment,
   jobType: "deploy" | "rollback" = "deploy"
 ): Promise<DeploymentRow> {
-  // Compose previews cannot share the production Compose project: aux services,
-  // networks and named volumes are keyed by project name, so a preview would
-  // overwrite the live stack. Refuse when the deployment is queued, not after
-  // the build has run. Production and rollbacks are unaffected.
-  // An image app has no pull requests, and its release shares the Compose path, which has no previews yet.
-  if (jobType === "deploy" && input.env === "preview" && (project.deploymentMode === "compose" || project.deploymentMode === "image")) {
+  // Refuse when the deployment is queued, not after the build has run. Production and rollbacks are unaffected.
+  if (jobType === "deploy" && input.env === "preview" && !hasPreviews(project)) {
     throw new HttpError(400, "Pull request previews are not available for Compose projects or image apps. Deploy to production instead.", "validation");
   }
   // Access can be taken away on GitHub after the project was saved, so it is asked again before the token clones.
