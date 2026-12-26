@@ -6,7 +6,7 @@ import { docsHref } from "../_data/nav";
  * Container image apps and one-click databases. Both run through Docker Compose on the
  * user's server, so both are offered only where the server check finds the Compose CLI.
  * The database page says plainly what the feature does not do: one copy, no failover,
- * no point-in-time restore, dumps on the same server.
+ * no point-in-time restore, dumps on the same server unless S3 copies are on.
  */
 export const GUIDE_F: Record<string, () => ReactNode> = {
   "image-apps": () => (
@@ -121,8 +121,9 @@ export const GUIDE_F: Record<string, () => ReactNode> = {
           disk about once a minute, so the last minute of writes can be lost in a crash.
         </li>
         <li>
-          <B>Dumps stay on the same server.</B> If you lose the server, you lose the dumps with it. Copy them off the
-          server yourself if the data matters.
+          <B>Dumps stay on the same server unless you turn on copies.</B> If you lose the server, you lose the dumps
+          with it. Turn on <B>Copy dumps off this server</B> on the database’s page, described on{" "}
+          <InternalLink href={docsHref("backups")}>Backups and restore</InternalLink>.
         </li>
       </List>
       <H2 id="databases-delete" />

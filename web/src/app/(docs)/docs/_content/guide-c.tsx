@@ -469,14 +469,14 @@ export const GUIDE_C: Record<string, () => ReactNode> = {
           [
             "On your own server",
             "You, or a few people you trust, at a domain with HTTPS.",
-            "Hack Club, or local mode for one owner behind your own access control.",
+            "Any sign-in method, or local mode for one owner behind your own access control.",
             <C key="b">docker compose up -d --build</C>,
           ],
           [
             "A shared instance",
             "Several people, each with their own account.",
-            "Hack Club only. Without Hack Club there is one account.",
-            "The same, with the Hack Club values set",
+            "Hack Club, an identity provider, password accounts or email codes.",
+            "The same, with the sign-in settings set",
           ],
           [
             "A trial with a stand-in server",
@@ -520,24 +520,15 @@ export const GUIDE_C: Record<string, () => ReactNode> = {
       </P>
       <List>
         <li>
-          <B>Hack Club sign-in.</B> Set <C>HACKCLUB_CLIENT_ID</C> and <C>HACKCLUB_CLIENT_SECRET</C>, so anyone with a
-          Hack Club account who can open your site gets their own account. Egg has no allow list.
+          <B>Several people.</B> Set up Hack Club or an OpenID Connect provider, or turn on password accounts or email
+          codes. <C>SIGNUP_MODE</C> limits who can make an account. None of these can be combined with local mode. See{" "}
+          <InternalLink href={docsHref("run-beta")}>Run Egg for a beta</InternalLink>.
         </li>
         <li>
-          <B>Email and password.</B> The card on Account turns it on only within 5 minutes of a Hack Club sign-in, so it
-          cannot be turned on without Hack Club. The local owner has no email address and cannot use it.
-        </li>
-        <li>
-          <B>Confirming again.</B> Turning on Terminal or File changes needs a sign-in from the last 5 minutes. With
-          local mode and no Hack Club, Egg counts you as signed in, so it does not ask. If you set Hack Club up as well,
-          the local owner is sent to Hack Club, which cannot confirm it, so the switch stays off. Do not mix the two.
+          <B>Confirming again.</B> Turning on Terminal or File changes needs a sign-in from the last 5 minutes. In local
+          mode Egg asks for your local password.
         </li>
       </List>
-      <Callout tone="warning" title="One account without Hack Club">
-        A production copy with no Hack Club has exactly one account, the local owner, so a second person cannot sign in.
-        Set up
-        Hack Club Auth, or run one copy of Egg for each person.
-      </Callout>
 
       <H2 id="run-yourself-target" />
       <P>
