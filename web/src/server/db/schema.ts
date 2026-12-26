@@ -124,8 +124,6 @@ export const sessions = sqliteTable(
     userAgent: text("user_agent"),
     /** When this session last signed in with Hack Club. Sensitive switches need this to be recent. */
     freshAuthAt: ts("fresh_auth_at"),
-    /** True when this session was created by the instance's OpenID Connect sign-in. Organizations that require SSO accept only these. */
-    viaOidc: integer("via_oidc", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [index("sessions_user_idx").on(t.userId)]
 );
@@ -318,8 +316,6 @@ export const organizations = sqliteTable(
       .references(() => users.id, { onDelete: "restrict" }),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull(),
-    /** When on, members whose email is on a verified domain of this organization may sign in only through the instance's OpenID Connect provider. */
-    requireSso: integer("require_sso", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [uniqueIndex("organizations_slug_idx").on(t.slug)]
 );
@@ -390,31 +386,6 @@ export const orgScimTokens = sqliteTable(
     revokedAt: ts("revoked_at"),
   },
   (t) => [uniqueIndex("org_scim_tokens_hash_idx").on(t.hash), index("org_scim_tokens_org_idx").on(t.orgId)]
-);
-
-/**
- * An email domain an organization claims by a DNS TXT record at `_egg-verify.<domain>`. One organization can
- * verify a domain at a time (partial unique index); other organizations may keep pending claims on it.
- */
-export const orgDomains = sqliteTable(
-  "org_domains",
-  {
-    id: text("id").primaryKey(),
-    orgId: text("org_id")
-      .notNull()
-      .references(() => organizations.id, { onDelete: "cascade" }),
-    /** Lower-case, no trailing dot. */
-    domain: text("domain").notNull(),
-    /** The random value the TXT record must carry. */
-    token: text("token").notNull(),
-    createdAt: ts("created_at").notNull(),
-    verifiedAt: ts("verified_at"),
-    lastCheckedAt: ts("last_checked_at"),
-  },
-  (t) => [
-    uniqueIndex("org_domains_org_domain_idx").on(t.orgId, t.domain),
-    uniqueIndex("org_domains_verified_idx").on(t.domain).where(sql`${t.verifiedAt} is not null`),
-  ]
 );
 
 export const projects = sqliteTable(

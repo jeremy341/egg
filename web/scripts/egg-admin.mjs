@@ -23,8 +23,7 @@ const USAGE = `Usage:
   pnpm run admin -- [--db <path>] revoke-admin <email-or-id> [--force]
   pnpm run admin -- [--db <path>] set-password <email-or-id>
   pnpm run admin -- [--db <path>] revoke-sessions <email-or-id>
-  pnpm run admin -- [--db <path>] login-link <email-or-id> [--minutes N]
-  pnpm run admin -- [--db <path>] require-sso-off <organization-id-or-slug>`;
+  pnpm run admin -- [--db <path>] login-link <email-or-id> [--minutes N]`;
 
 class CliError extends Error {}
 class UsageError extends Error {}
@@ -68,7 +67,6 @@ function parseArgs(argv) {
     "set-password": 1,
     "revoke-sessions": 1,
     "login-link": 1,
-    "require-sso-off": 1,
   };
   if (!command || !Object.hasOwn(counts, command)) throw new UsageError(command ? `Unknown command: ${command}` : "Missing command.");
   if (operands.length !== counts[command]) throw new UsageError(`${command} expects ${counts[command]} argument(s).`);
@@ -445,27 +443,7 @@ async function createLoginLink(db, user, requestedMinutes, env) {
   console.log(appUrl.toString());
 }
 
-/** Stop an organization requiring SSO from the host, for when its owner cannot sign in through OpenID Connect. */
-async function requireSsoOff(db, identifier) {
-  const org = objects(await db.execute({
-    sql: "SELECT id, name FROM organizations WHERE id = ? OR slug = ? ORDER BY id LIMIT 2",
-    args: [identifier, identifier],
-  }));
-  if (org.length > 1) throw new CliError("More than one organization matches that. Use the organization ID.");
-  if (org.length === 0) throw new CliError("No organization matches that ID or slug.");
-  await withWriteTransaction(db, async (transaction) => {
-    await transaction.execute({ sql: "UPDATE organizations SET require_sso = 0 WHERE id = ?", args: [org[0].id] });
-    await transaction.execute({
-      sql: `INSERT INTO audit_log (user_id, action, target, meta, level, org_id, at)
-            VALUES ('host-cli', 'host.require_sso_off', ?, NULL, 'organization', ?, ?)`,
-      args: [org[0].id, org[0].id, Date.now()],
-    });
-  });
-  console.log(`Members of ${cleanCell(org[0].name)} may sign in without SSO again.`);
-}
-
 async function runCommand(db, parsed, env) {
-  if (parsed.command === "require-sso-off") return requireSsoOff(db, parsed.operands[0].trim());
   if (parsed.command === "list-users") return listUsers(db, env);
   if (parsed.command === "list-admins") return listAdmins(db, env);
 

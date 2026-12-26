@@ -5,7 +5,6 @@ import { HOST_TOKEN_PREFIX } from "@/server/auth/session-cookie";
 import { config } from "@/server/config";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
-import { assertSignInAllowed, ssoRequiredFor } from "@/server/org-sso";
 
 export { SESSION_COOKIE, sessionCookieOptions } from "@/server/auth/session-cookie";
 /** Default absolute lifetime; kept for existing imports and documentation pins. */
@@ -145,20 +144,11 @@ export async function createSession(
   userId: string,
   userAgent?: string | null,
   replacing?: string,
-  options: {
-    freshAuth?: boolean;
-    /** @deprecated use `freshAuth` */ freshHackClubAuth?: boolean;
-    /** Set only by the instance's OpenID Connect callback, after the provider's sign-in. */
-    viaOidc?: boolean;
-  } = {}
+  options: { freshAuth?: boolean; /** @deprecated use `freshAuth` */ freshHackClubAuth?: boolean } = {}
 ): Promise<{ token: string; expiresAt: Date }> {
   const db = await getDb();
   const policy = config();
   const now = new Date();
-  // Every login path comes through here, so an organization's require-SSO rule holds for all of them.
-  const account = await db.select({ email: schema.users.email }).from(schema.users)
-    .where(eq(schema.users.id, userId)).get();
-  await assertSignInAllowed(userId, account?.email ?? null, options.viaOidc === true);
   const token = (appServedOverHttps() ? HOST_TOKEN_PREFIX : "") + randomToken(32);
   const expiresAt = new Date(now.getTime() + policy.SESSION_MAX_DAYS * 24 * 60 * 60 * 1000);
   const values = {
@@ -169,7 +159,6 @@ export async function createSession(
     lastUsedAt: now,
     userAgent: userAgent?.slice(0, 200) ?? null,
     freshAuthAt: options.freshAuth || options.freshHackClubAuth ? now : null,
-    viaOidc: options.viaOidc === true,
   };
 
   let trimmed = 0;
@@ -231,7 +220,6 @@ export async function userForSessionToken(
       hackClubId: schema.users.hackClubId,
       createdAt: schema.sessions.createdAt,
       lastUsedAt: schema.sessions.lastUsedAt,
-      viaOidc: schema.sessions.viaOidc,
     })
     .from(schema.sessions)
     .innerJoin(schema.users, eq(schema.users.id, schema.sessions.userId))
@@ -247,29 +235,8 @@ export async function userForSessionToken(
     await deleteSessionBestEffort(db, row.sessionId);
     return null;
   }
-  // A session from another sign-in method is revoked once its organization requires SSO, even if it predates that.
-  if (!row.viaOidc && await ssoRequiredFor(row.id, row.email)) {
-    await deleteSessionBestEffort(db, row.sessionId);
-    return null;
-  }
   await touchSessionBestEffort(db, row.sessionId, row, now);
   return { id: row.id, name: row.name, email: row.email, hackClubId: row.hackClubId };
-}
-
-/** True when this session belongs to `userId` and was created by the OpenID Connect sign-in. */
-export async function sessionViaOidc(token: string | undefined, userId: string, now = new Date()): Promise<boolean> {
-  if (!token) return false;
-  const db = await getDb();
-  const row = await db
-    .select({ viaOidc: schema.sessions.viaOidc })
-    .from(schema.sessions)
-    .where(and(
-      eq(schema.sessions.id, sha256Hex(token)),
-      eq(schema.sessions.userId, userId),
-      gt(schema.sessions.expiresAt, now),
-    ))
-    .get();
-  return row?.viaOidc === true;
 }
 
 export async function deleteSession(token: string | undefined) {
