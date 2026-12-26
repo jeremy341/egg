@@ -43,12 +43,13 @@ export async function apiSetEnvVarSecret(
   keyValue: string,
   targetValue: "all" | "production" | "preview",
   secretValue: boolean,
+  value?: string,
 ) {
   requireScope(p, "env:write");
   const env = await tagAudit(
     p,
     "env.secret",
-    () => setEnvVarSecret(p.userId, projectIdValue, keyValue, targetValue, secretValue),
+    () => setEnvVarSecret(p.userId, projectIdValue, keyValue, targetValue, secretValue, value),
     { name: keyValue, target: targetValue, secret: secretValue },
   );
   return { env };
@@ -77,11 +78,11 @@ export const ENV_PLAIN_VALUES_ENDPOINTS: Endpoint[] = [
     bucket: "write",
     tag: "Environment",
     summary: "Change an environment variable's secret flag",
-    description: `Change the secret flag for one environment variable and deployment target. Set secret to false to permit get_env_vars to return its value; every value setting leaves this flag unchanged. ${NOT_FOUND_NOTE}`,
+    description: `Change the secret flag for one environment variable and deployment target. Set secret to false to permit get_env_vars to return the value. A secret variable needs a new value in the same request: the stored secret is never revealed. Other value settings leave this flag unchanged. ${NOT_FOUND_NOTE}`,
     pathParams: { projectId, key, target },
-    body: { secret },
+    body: { secret, value: envInput.shape.value.optional().describe("A new value to save. Required to make a secret variable readable.") },
+    errors: [400, 404],
     response: z.object({ env: z.object({ key, target, secret }) }),
-    errors: [404],
-    run: (p, i) => apiSetEnvVarSecret(p, i.projectId, i.key, i.target, i.secret),
+    run: (p, i) => apiSetEnvVarSecret(p, i.projectId, i.key, i.target, i.secret, i.value),
   }),
 ];

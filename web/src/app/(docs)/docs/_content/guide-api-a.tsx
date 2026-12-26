@@ -103,7 +103,7 @@ export const GUIDE_API_A: Record<string, () => ReactNode> = {
           [
             <C key="v3">PATCH /api/v1/projects/{"{projectId}"}/env/{"{key}"}/{"{target}"}/secret</C>,
             <C key="v4">env:write</C>,
-            "Sets the secret flag for one variable and target. Send secret: false to let get_env_vars return its value. Saving a value never changes the flag.",
+            "Sets the secret flag for one variable and target. Send secret: false to let get_env_vars return its value. A secret variable needs a new value in the same request. Saving a value any other way never changes the flag.",
           ],
         ]}
       />

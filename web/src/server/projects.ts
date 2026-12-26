@@ -1153,31 +1153,38 @@ export async function replaceEnvVars(userId: string, projectId: string, raw: unk
   return removed.map(({ key, target }) => ({ key, target }));
 }
 
-/** Mark one project variable's value as secret or explicitly readable. */
+/** Mark one project variable's value as secret or explicitly readable. A secret one becomes
+ *  readable only with a new value, so the stored value is never revealed. */
 export async function setEnvVarSecret(
   userId: string,
   projectId: string,
   key: string,
   target: "all" | "production" | "preview",
   secret: boolean,
+  value?: string,
 ) {
+  if (value !== undefined) envInput.shape.value.parse(value);
   const project = await getProjectAtLevel(userId, projectId, "edit");
   const db = await getDb();
   const updated = await withLockRetry(() => db.transaction(async (tx) => {
     await assertAccountCanWrite(userId, { db: tx });
     await assertCleanupAllowsWork(tx, userId, project.id);
+    const match = and(
+      eq(schema.envVars.projectId, project.id),
+      eq(schema.envVars.key, key),
+      eq(schema.envVars.target, target),
+    );
+    const current = await tx.select({ secret: schema.envVars.secret }).from(schema.envVars).where(match).get();
+    if (!current) throw notFound("Environment variable not found");
+    if (current.secret && !secret && value === undefined) {
+      throw new HttpError(400, "A secret value cannot be made readable. Send a new value with secret: false to replace it.", "validation");
+    }
     const rows = await tx
       .update(schema.envVars)
-      .set({ secret })
-      .where(and(
-        eq(schema.envVars.projectId, project.id),
-        eq(schema.envVars.key, key),
-        eq(schema.envVars.target, target),
-      ))
+      .set({ secret, ...(value === undefined ? {} : { valueEnc: seal(value, `env:${project.id}:${key}:${target}`) }) })
+      .where(match)
       .returning({ key: schema.envVars.key, target: schema.envVars.target, secret: schema.envVars.secret });
-    const row = rows[0];
-    if (!row) throw notFound("Environment variable not found");
-    return row;
+    return rows[0];
   }));
   await audit(userId, "env.secret", project.id, { name: key, target, secret });
   return updated;
