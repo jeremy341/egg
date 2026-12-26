@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import type { Principal, Scope } from "@/server/api-tokens";
 import { callEndpoint, ENDPOINTS } from "@/server/api-v1";
 import { JOBS_ENDPOINTS } from "@/server/api-v1-jobs";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
+import { JOB_RUN_CHANGED_EXIT } from "@/server/deploy/jobs-remote";
 import { createProject, deployBranch } from "@/server/projects";
 import { createServer, withServerSession } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
@@ -344,5 +345,71 @@ describe("job run endpoints", () => {
     expect(result).toMatchObject({ jobId: JOB, runId: JOB, canceled: false, paused: true, job: { enabled: false } });
     const row = await ctx.db.select().from(schema.scheduledJobs).where(eq(schema.scheduledJobs.id, JOB)).get();
     expect(row?.enabled).toBe(false);
+  });
+});
+
+describe("cancelling one run", () => {
+  const runId = "0123456789abcdef0123456789abcdef";
+  const startedAt = new Date("2026-01-02T03:00:00.000Z");
+  const scripts: string[] = [];
+  const cancel = () => call("cancel_job_run", writer(), { projectId, jobId: JOB, runId });
+  const stored = () => ctx.db.select().from(schema.scheduledJobRuns).where(eq(schema.scheduledJobRuns.invocationId, runId)).get();
+  const stops = () => scripts.filter((script) => script.includes("systemctl stop"));
+
+  /**
+   * A container running that invocation. It answers the stop request with `stop`; once that is
+   * RUN_CANCELLED, its history shows the invocation ended by SIGTERM, as systemd would.
+   */
+  async function arrange(state: "running" | "succeeded", stop = { code: 0, stdout: "RUN_CANCELLED\n" }) {
+    scripts.length = 0;
+    let stopped = false;
+    const session = fakeSession();
+    const usual = session.script.getMockImplementation()!;
+    session.script.mockImplementation(async (command: string) => {
+      scripts.push(command);
+      if (command.includes("systemctl stop")) {
+        stopped = stop.stdout.startsWith("RUN_CANCELLED");
+        return { ...stop, stderr: "" };
+      }
+      if (!command.includes("CURRENT|")) return usual(command);
+      const history = stopped
+        ? `${(Date.now() / 1000 + 1).toFixed(6)} host egg: EGG_JOB_RUN_END:${runId}:signal:killed:TERM\n`
+        : `CURRENT|active|${runId}|success|0\n`;
+      return { code: 0, stdout: history, stderr: "" };
+    });
+    vi.mocked(withServerSession).mockImplementation(async (_server, fn) => fn(session as never));
+    await ctx.db.update(schema.scheduledJobs).set({ enabled: true }).where(eq(schema.scheduledJobs.id, JOB));
+    await ctx.db.delete(schema.scheduledJobRuns).where(eq(schema.scheduledJobRuns.jobId, JOB));
+    await ctx.db.insert(schema.scheduledJobRuns).values({
+      id: `${JOB}:${runId}`, jobId: JOB, invocationId: runId, startedAt, state, createdAt: startedAt, updatedAt: startedAt,
+    });
+  }
+
+  it("asks systemd to stop that invocation and leaves the timer armed", async () => {
+    await arrange("running");
+    await expect(cancel()).resolves.toMatchObject({ run: { runId, state: "cancelled" } });
+    expect(stops()).toHaveLength(1);
+    expect(stops()[0]).toContain(runId);
+    expect((await ctx.db.select().from(schema.scheduledJobs).where(eq(schema.scheduledJobs.id, JOB)).get())?.enabled).toBe(true);
+    const entry = await ctx.db.select().from(schema.auditLog).where(eq(schema.auditLog.action, "job.run.cancel")).orderBy(desc(schema.auditLog.id)).get();
+    expect(JSON.parse(entry!.meta!)).toMatchObject({ run: runId, via: "api", token: "test-token" });
+  });
+
+  it("returns a finished run as it is, without touching the container's unit", async () => {
+    await arrange("succeeded");
+    await expect(cancel()).resolves.toMatchObject({ run: { runId, state: "succeeded" } });
+    expect(stops()).toEqual([]);
+  });
+
+  it("reports a newer invocation as a conflict and drops its own claim", async () => {
+    await arrange("running", { code: JOB_RUN_CHANGED_EXIT, stdout: "RUN_CHANGED\n" });
+    await expect(cancel()).rejects.toMatchObject({ status: 409 });
+    expect((await stored())?.cancelRequestedAt).toBeNull();
+  });
+
+  it("does not record a cancellation that systemd did not confirm", async () => {
+    await arrange("running", { code: 0, stdout: "something else\n" });
+    await expect(cancel()).rejects.toMatchObject({ status: 502 });
+    expect((await stored())?.cancelRequestedAt).toBeNull();
   });
 });

@@ -6,10 +6,12 @@ import { DATABASE_ENDPOINTS } from "@/server/api-v1-databases";
 import { newId } from "@/server/crypto";
 import { schema } from "@/server/db";
 import {
+  backupDatabase,
   createDatabase,
   deleteDatabase,
   getDatabase,
   linkedDatabaseEnv,
+  listDatabaseBackups,
   restoreDatabase,
   startDatabase,
   stopDatabase,
@@ -227,6 +229,54 @@ describe("the connection variable", () => {
     expect(updated).toMatchObject({ backupHour: null, backupKeep: 3 });
     expect(scripts[0]).not.toContain("compose -p");
     expect(scripts[1]).toContain("rm -f");
+  });
+});
+
+describe("dumps", () => {
+  const listing = [
+    "state running",
+    "last 2026-12-25T03:00:00Z failed pg_dump: no space left",
+    "file postgres-20261224-030000.dump 2048 1798081200",
+    "file postgres-20261225-030000.dump 4096 1798167600",
+    "file notes.txt 1 1798167600",
+  ].join("\n");
+
+  it("lists the dumps on the server newest first, with the last run's result", async () => {
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "listed" }, fake().deps);
+    const { deps, scripts } = fake(() => ({ code: 0, stdout: listing }));
+    expect(await listDatabaseBackups(userId, view.id, deps)).toEqual({
+      containerState: "running",
+      last: { at: "2026-12-25T03:00:00Z", result: "failed", message: "pg_dump: no space left" },
+      backups: [
+        { file: "postgres-20261225-030000.dump", sizeBytes: 4096, createdAt: new Date(1798167600_000).toISOString() },
+        { file: "postgres-20261224-030000.dump", sizeBytes: 2048, createdAt: new Date(1798081200_000).toISOString() },
+      ],
+    });
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]).toContain("/listed/backups'");
+    expect(await status(listDatabaseBackups(userId, view.id, fake(() => ({ code: 1, stderr: "gone" })).deps))).toBe(502);
+  });
+
+  it("dumps now with the timer's script and reports the file it wrote", async () => {
+    const view = await createDatabase(userId, { serverId, engine: "postgres", name: "dumped" }, fake().deps);
+    const { deps, scripts } = fake(() => ({ code: 0, stdout: "Dumping\npostgres-20261226-120000.dump\n" }));
+    expect(await backupDatabase(userId, view.id, deps)).toEqual({ file: "postgres-20261226-120000.dump" });
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0]).toContain("/dumped/backup.sh'");
+
+    expect(await status(backupDatabase(userId, view.id, fake(() => ({ code: 0, stdout: "nothing to report\n" })).deps))).toBe(502);
+    expect(await status(backupDatabase(userId, view.id, fake(() => ({ code: 1, stderr: "no space left" })).deps))).toBe(502);
+    const logged = await ctx.db.select().from(schema.auditLog).where(eq(schema.auditLog.action, "database.backup"));
+    expect(logged.map((entry) => JSON.parse(entry.meta!))).toEqual([{ name: "dumped", file: "postgres-20261226-120000.dump" }]);
+  });
+
+  it("does not run anything for another account", async () => {
+    const view = await createDatabase(userId, { serverId, engine: "redis", name: "private-dumps" }, fake().deps);
+    const stranger = (await upsertUser({ id: "db-stranger", name: "Stranger", email: null, slackId: null })).id;
+    const { deps, scripts } = fake();
+    expect(await status(listDatabaseBackups(stranger, view.id, deps))).toBe(404);
+    expect(await status(backupDatabase(stranger, view.id, deps))).toBe(404);
+    expect(scripts).toEqual([]);
   });
 });
 
