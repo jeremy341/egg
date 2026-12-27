@@ -48,6 +48,8 @@ export async function eraseAccountRecords(tx: Pick<Db, "select" | "update" | "de
     await tx.delete(schema.emailLoginCodes).where(eq(schema.emailLoginCodes.email, account.email));
   }
 
+  await tx.delete(schema.emailVerificationCodes).where(eq(schema.emailVerificationCodes.userId, userId));
+
   // Login links for other accounts may have been issued by this user. Keep those links working, but remove
   // the deleted account id from their non-FK creator field. Links addressed to this account cascade below.
   await tx.update(schema.loginLinks).set({ createdBy: "deleted" })

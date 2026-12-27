@@ -18,6 +18,8 @@ export const users = sqliteTable("users", {
   name: text("name").notNull(),
   email: text("email"),
   emailVerified: integer("email_verified", { mode: "boolean" }).notNull().default(false),
+  /** The address whose mailbox this account proved to Egg itself (an emailed code, or the host operator). */
+  emailProven: text("email_proven"),
   slackId: text("slack_id"),
   createdAt: ts("created_at").notNull(),
   /**
@@ -2298,6 +2300,20 @@ export const emailLoginCodes = sqliteTable(
   },
   (t) => [index("email_login_codes_email_idx").on(t.email, t.createdAt)]
 );
+
+/**
+ * The pending code that proves a signed-in account controls its email address. One per account: a new
+ * code replaces the old one. Only a keyed digest is stored, bound to the account and the address.
+ */
+export const emailVerificationCodes = sqliteTable("email_verification_codes", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  codeHash: text("code_hash").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+});
 
 /** One-time links that let an operator sign an existing account in without its identity provider. */
 export const loginLinks = sqliteTable(

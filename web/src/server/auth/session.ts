@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { audit } from "@/server/audit";
+import { refreshedEmailColumns } from "@/server/auth/email-proof";
 import { appServedOverHttps } from "@/server/auth/oauth-cookie";
 import { HOST_TOKEN_PREFIX } from "@/server/auth/session-cookie";
 import { config } from "@/server/config";
@@ -101,7 +102,7 @@ export async function upsertUser(profile: {
   const refresh = async (userId: string, hackClubId: string): Promise<SessionUser> => {
     await db
       .update(schema.users)
-      .set({ name: profile.name, email, emailVerified: profile.emailVerified === true, slackId: profile.slackId })
+      .set({ name: profile.name, ...refreshedEmailColumns(email, profile.emailVerified === true), slackId: profile.slackId })
       .where(eq(schema.users.id, userId));
     return { id: userId, name: profile.name, email, hackClubId };
   };

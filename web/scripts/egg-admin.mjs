@@ -21,6 +21,7 @@ const USAGE = `Usage:
   pnpm run admin -- [--db <path>] list-admins
   pnpm run admin -- [--db <path>] grant-admin <email-or-id>
   pnpm run admin -- [--db <path>] revoke-admin <email-or-id> [--force]
+  pnpm run admin -- [--db <path>] verify-email <email-or-id>
   pnpm run admin -- [--db <path>] set-password <email-or-id>
   pnpm run admin -- [--db <path>] revoke-sessions <email-or-id>
   pnpm run admin -- [--db <path>] login-link <email-or-id> [--minutes N]`;
@@ -64,6 +65,7 @@ function parseArgs(argv) {
     "list-admins": 0,
     "grant-admin": 1,
     "revoke-admin": 1,
+    "verify-email": 1,
     "set-password": 1,
     "revoke-sessions": 1,
     "login-link": 1,
@@ -405,6 +407,22 @@ async function setPassword(db, user, env) {
   console.log(`Password updated; revoked ${ended.count} session(s) and ${ended.tokens} API token(s), ended app access, and removed ${ended.passkeys} passkey(s).`);
 }
 
+/** For an instance with no mail. The operator is vouching that this person controls the mailbox. */
+async function verifyEmail(db, user) {
+  const email = String(user.email ?? "").trim().toLowerCase();
+  if (!email) throw new CliError("That account has no email address.");
+  await withWriteTransaction(db, async (transaction) => {
+    const others = objects(await transaction.execute({
+      sql: "SELECT id FROM users WHERE lower(email) = ? AND email_verified = 1 AND id <> ? LIMIT 1",
+      args: [email, user.id],
+    }));
+    if (others.length > 0) throw new CliError("Another account already has this address as verified; no change was made.");
+    await transaction.execute({ sql: "UPDATE users SET email_verified = 1, email_proven = ? WHERE id = ?", args: [email, user.id] });
+    await writeAudit(transaction, "host.verify_email", user.id);
+  });
+  console.log(`Marked ${cleanCell(email)} as verified for ${cleanCell(user.name)} (${cleanCell(user.id)}).`);
+}
+
 async function revokeSessions(db, user) {
   const count = await withWriteTransaction(db, async (transaction) => {
     const removed = await transaction.execute({ sql: "DELETE FROM sessions WHERE user_id = ?", args: [user.id] });
@@ -450,6 +468,7 @@ async function runCommand(db, parsed, env) {
   const user = await findUser(db, parsed.operands[0].trim());
   if (parsed.command === "grant-admin") return grantAdmin(db, user);
   if (parsed.command === "revoke-admin") return revokeAdmin(db, user, env, parsed.force);
+  if (parsed.command === "verify-email") return verifyEmail(db, user);
   if (parsed.command === "set-password") return setPassword(db, user, env);
   if (parsed.command === "revoke-sessions") return revokeSessions(db, user);
   if (parsed.command === "login-link") return createLoginLink(db, user, parsed.minutes, env);

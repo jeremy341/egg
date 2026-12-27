@@ -209,7 +209,7 @@ export async function acceptInvitation(userId: string, token: string, now = new 
     throw new HttpError(403, "This invitation was sent to a different email address.", "forbidden");
   }
   // An unverified address proves nothing about who is signed in.
-  if (!user.emailVerified) throw new HttpError(403, "Verify your email address before accepting an invitation.", "forbidden");
+  if (!user.emailVerified) throw new HttpError(403, "Verify your email address before accepting an invitation.", "email_unverified");
   if (row.acceptedAt) throw new HttpError(410, "This invitation was already used.", "gone");
   if (row.cancelledAt) throw new HttpError(410, "This invitation was cancelled.", "gone");
   if (row.expiresAt.getTime() <= now.getTime()) throw new HttpError(410, "This invitation has expired. Ask for a new one.", "gone");

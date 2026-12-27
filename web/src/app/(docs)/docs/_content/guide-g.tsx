@@ -67,9 +67,12 @@ export const GUIDE_G: Record<string, () => ReactNode> = {
         <li>Accepting never lowers the role of somebody who is already a member.</li>
       </List>
       <Callout tone="warning" title="The account’s email address must be verified">
-        A password account made with <B>Create an account</B> has an unverified address, and Egg has no step that
-        verifies it, so it cannot accept an invitation. Use an account that signs in with an email code, or through
-        Hack Club or an identity provider that reports the address as verified.
+        A password account made with <B>Create an account</B> starts with an unverified address. Open <B>Account</B>,
+        press <B>Send code</B> under <B>Email address</B> and type in the 8-digit code from the email. The invitation
+        page offers the same step when it refuses you. Opening the invitation link is not enough, because a link can be
+        copied by hand. If this Egg has no mail set up, whoever runs it can check that the address is yours and run{" "}
+        <C>pnpm run admin -- verify-email you@example.com</C> in <C>web/</C> on the server. Once a password account’s
+        address is verified, sign in with the password: an email code for that address is refused.
       </Callout>
 
       <H2 id="teams-projects" />
@@ -199,7 +202,7 @@ export const GUIDE_G: Record<string, () => ReactNode> = {
       </P>
       <List>
         <li>They cover only the projects you own, not others you manage through an organization.</li>
-        <li>They go to your verified address. A password account’s address is not verified, so it gets none.</li>
+        <li>They go to your verified address. A password account gets none until you verify the address on <B>Account</B>.</li>
         <li>Nothing is sent if this Egg has no mail set up.</li>
         <li>Sign-in codes and invitations are always sent, whatever you tick.</li>
       </List>
@@ -433,8 +436,8 @@ export const GUIDE_G: Record<string, () => ReactNode> = {
       </P>
       <Callout tone="note" title="A signup invitation is not an organization invitation">
         In <C>invite_only</C> mode a new teammate needs both: the signup invitation to make an account, then the{" "}
-        {link("teams", "organization")} invitation. Use email codes or a provider for them, because password accounts
-        cannot accept organization invitations.
+        {link("teams", "organization")} invitation. A password account has to verify its address before it can accept
+        the organization invitation.
       </Callout>
 
       <H2 id="run-beta-turnstile" />

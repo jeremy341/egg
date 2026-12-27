@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { audit } from "@/server/audit";
+import { refreshedEmailColumns } from "@/server/auth/email-proof";
 import { assertSignupsEnabled } from "@/server/instance-flags";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { newId } from "@/server/crypto";
@@ -23,8 +24,7 @@ export async function provisionUser(profile: LoginProfile, inviteToken?: string 
     if (existing) {
       await tx.update(schema.users).set({
         name: profile.name,
-        email,
-        emailVerified: profile.emailVerified === true,
+        ...refreshedEmailColumns(email, profile.emailVerified === true),
         slackId: profile.slackId,
       }).where(eq(schema.users.id, existing.id));
       return {
@@ -49,8 +49,7 @@ export async function provisionUser(profile: LoginProfile, inviteToken?: string 
       if (!raced) throw new Error("An identity insert conflicted without a matching account.");
       await tx.update(schema.users).set({
         name: profile.name,
-        email,
-        emailVerified: profile.emailVerified === true,
+        ...refreshedEmailColumns(email, profile.emailVerified === true),
         slackId: profile.slackId,
       }).where(eq(schema.users.id, raced.id));
       return {
