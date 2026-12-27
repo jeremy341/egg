@@ -171,7 +171,11 @@ export async function GET(req: NextRequest) {
   // State (session, clock) decides the response, so this route is never prerendered.
   await connection();
   if (await isPublicOAuthClient(req.nextUrl.searchParams.get("client_id") ?? "")) {
-    return publicAuthorizeGet(req);
+    try {
+      return await publicAuthorizeGet(req);
+    } catch (err) {
+      return failureResponse(err);
+    }
   }
 
   try {
