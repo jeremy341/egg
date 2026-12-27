@@ -136,12 +136,13 @@ export async function banUser(actorId: string, userId: string, raw: unknown, fre
   await requireAdmin(actorId, freshSignIn);
   const { reason } = reasonInput.parse(raw);
   if (userId === actorId) throw new HttpError(400, "You cannot ban your own account.", "invalid");
-  if (await isInstanceAdmin(userId)) {
-    throw new HttpError(400, "Remove administration from this account before banning it.", "invalid");
-  }
   const db = await getDb();
   const now = new Date();
   return db.transaction(async (tx) => {
+    // Inside the transaction, so a grant that arrives at the same time cannot slip between check and ban.
+    if (await isInstanceAdmin(userId, tx)) {
+      throw new HttpError(400, "Remove administration from this account before banning it.", "invalid");
+    }
     const target = await tx
       .select({ id: schema.users.id, status: schema.users.status, graceEndsAt: schema.users.graceEndsAt })
       .from(schema.users)

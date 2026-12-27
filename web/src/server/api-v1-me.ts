@@ -22,11 +22,19 @@ export async function apiGetMe(p: Principal) {
     .leftJoin(schema.userPreferences, eq(schema.userPreferences.userId, schema.users.id))
     .where(eq(schema.users.id, p.userId))
     .get();
-  const token = await db
-    .select({ name: schema.apiTokens.name, expiresAt: schema.apiTokens.expiresAt })
-    .from(schema.apiTokens)
-    .where(and(eq(schema.apiTokens.id, p.tokenId), eq(schema.apiTokens.userId, p.userId)))
-    .get();
+  // The principal comes from a personal token or an OAuth access token; the latter is named after its client.
+  const token =
+    (await db
+      .select({ name: schema.apiTokens.name, expiresAt: schema.apiTokens.expiresAt })
+      .from(schema.apiTokens)
+      .where(and(eq(schema.apiTokens.id, p.tokenId), eq(schema.apiTokens.userId, p.userId)))
+      .get()) ??
+    (await db
+      .select({ name: schema.oauthClients.name, expiresAt: schema.oauthTokens.expiresAt })
+      .from(schema.oauthTokens)
+      .innerJoin(schema.oauthClients, eq(schema.oauthClients.clientId, schema.oauthTokens.clientId))
+      .where(and(eq(schema.oauthTokens.id, p.tokenId), eq(schema.oauthTokens.userId, p.userId)))
+      .get());
   // The token was valid a moment ago; if either row is gone it was just revoked or the account deleted.
   if (!user || !token) throw new HttpError(401, "That access token is not valid.", "unauthorized", { "WWW-Authenticate": "Bearer" });
 

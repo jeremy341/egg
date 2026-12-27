@@ -233,8 +233,12 @@ export async function revokeKey(userId: string, keyId: string, now = new Date(),
     .get();
   if (!row) throw notFound("Key not found");
 
-  let project: ProjectRow | null = null;
-  if (row.projectId) project = await getProjectForUser(userId, row.projectId);
+  // After an ownership transfer the key stays with whoever made it, and they must still be able to
+  // revoke it. The project's Git connection is no longer theirs to use, so GitHub is left alone; the
+  // private half is destroyed below (deploy keys) or was only ever theirs to remove (git keys).
+  const project = row.projectId
+    ? await db.select().from(schema.projects).where(and(eq(schema.projects.id, row.projectId), eq(schema.projects.userId, userId))).get()
+    : undefined;
 
   if (row.kind === "github_deploy" && row.externalId && project?.installationId && project?.repoFullName) {
     await removeGithubDeployKey(project, row.externalId, fetcher);

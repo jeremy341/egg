@@ -14,6 +14,7 @@ import {
   userDetailForAdmin,
 } from "@/server/admin-users";
 import { isInstanceAdmin } from "@/server/admin-identity";
+import { grantInstanceAdminById } from "@/server/instance-admins";
 import { GET as listRoute } from "@/app/api/admin/users/route";
 import { POST as banRoute } from "@/app/api/admin/users/[id]/ban/route";
 
@@ -141,6 +142,18 @@ describe("bans", () => {
   it("does not write a second entry when the account is already banned", async () => {
     expect(await banUser(admin, other, { reason: BAN_REASON }, true)).toMatchObject({ changed: false });
     expect(await auditFor(other, "admin.ban")).toHaveLength(1);
+  });
+});
+
+describe("a ban and a grant at the same time", () => {
+  it("never leaves a banned administrator", async () => {
+    const racer = (await upsertUser({ id: "au-racer", name: "Racer", email: null, slackId: null })).id;
+    await Promise.allSettled([
+      banUser(admin, racer, { reason: BAN_REASON }, true),
+      grantInstanceAdminById(admin, { userId: racer }, true),
+    ]);
+    const row = await ctx.db.select().from(schema.users).where(eq(schema.users.id, racer)).get();
+    expect(row?.status === "suspended" && (await isInstanceAdmin(racer))).toBe(false);
   });
 });
 

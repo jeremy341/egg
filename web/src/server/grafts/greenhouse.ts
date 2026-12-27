@@ -9,7 +9,8 @@ export const createWorkspaceInput = z.object({
   projectId: z.string().min(1).max(100),
   title: z.string().trim().min(3).max(120),
   goal: z.string().trim().min(1).max(4000),
-  branch: z.string().trim().max(255).optional().transform((value) => value || null),
+  // The route parses the body and createWorkspace parses it again, so the parsed null must be accepted too.
+  branch: z.string().trim().max(255).nullish().transform((value) => value || null),
 });
 
 export const updateWorkspaceInput = z.object({

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { schema } from "@/server/db";
-import { listUserWorkspaces } from "@/server/grafts/greenhouse";
+import { createWorkspace, createWorkspaceInput, listUserWorkspaces } from "@/server/grafts/greenhouse";
 import { useFreshDb } from "@/server/test/db";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
@@ -22,5 +22,12 @@ describe("listUserWorkspaces", () => {
   it("hides a workspace on a project its author can no longer open", async () => {
     expect(await listUserWorkspaces("former")).toEqual([]);
     expect((await listUserWorkspaces("owner")).map((w) => w.id)).toEqual(["owner"]);
+  });
+});
+
+describe("createWorkspace", () => {
+  it("accepts a body the route has already parsed, with no branch", async () => {
+    const parsed = createWorkspaceInput.parse({ projectId: "p", title: "No branch", goal: "g" });
+    await expect(createWorkspace("owner", parsed)).resolves.toEqual(expect.any(String));
   });
 });

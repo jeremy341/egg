@@ -409,3 +409,15 @@ describe("ownership between users", () => {
     expect((await rowOf(key.id))!.revokedAt).toBeNull();
   });
 });
+
+describe("revoking a key after the project changed hands", () => {
+  it("lets the person who made the key revoke it, without calling GitHub", async () => {
+    const project = await linkedGithubProject("handed-over");
+    const { key } = await createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub().fetcher);
+    await ctx.db.update(schema.projects).set({ userId: otherId }).where(eq(schema.projects.id, project.id));
+    const github = fakeGithub(deleted);
+    await expect(revokeKey(ownerId, key.id, new Date(), github.fetcher)).resolves.toEqual({ revoked: true });
+    expect(github.calls).toEqual([]);
+    expect((await rowOf(key.id))?.revokedAt).not.toBeNull();
+  });
+});
