@@ -298,12 +298,24 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
     );
   }
 
-  // Guard on "not revoked" again so a revoke that lands mid-edit wins.
-  const rows = await db
-    .update(schema.apiTokens)
-    .set(patch)
-    .where(and(owned, isNull(schema.apiTokens.revokedAt)))
-    .returning();
+  // Guard on "not revoked" again so a revoke that lands mid-edit wins. Renewing an expired
+  // token makes it active again, so it counts against the cap like a new one.
+  const rows = await db.transaction(async (tx) => {
+    if (patch.expiresAt && current.expiresAt.getTime() <= now.getTime()) {
+      const existing = await tx
+        .select({ revokedAt: schema.apiTokens.revokedAt, expiresAt: schema.apiTokens.expiresAt })
+        .from(schema.apiTokens)
+        .where(eq(schema.apiTokens.userId, userId));
+      if (existing.filter((t) => !t.revokedAt && t.expiresAt.getTime() > now.getTime()).length >= MAX_TOKENS_PER_USER) {
+        throw new HttpError(400, `You can have up to ${MAX_TOKENS_PER_USER} active tokens. Revoke one first.`, "limit");
+      }
+    }
+    return tx
+      .update(schema.apiTokens)
+      .set(patch)
+      .where(and(owned, isNull(schema.apiTokens.revokedAt)))
+      .returning();
+  });
   if (rows.length === 0) throw new HttpError(409, "This token is revoked and cannot be edited.", "revoked");
   await audit(userId, "token.update", tokenId, { fields: changed.join(", "), ...meta });
   return summarize(rows[0], now.getTime());

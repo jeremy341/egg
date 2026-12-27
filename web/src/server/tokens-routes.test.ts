@@ -389,4 +389,14 @@ describe("token routes", () => {
     expect(res.status).toBe(400);
     expect(body.error?.code).toBe("limit");
   });
+
+  it("does not let renewing an expired token pass the cap of 25", async () => {
+    const first = (await createAs(sam)).body.token?.id as string;
+    await ctx.db.update(schema.apiTokens).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.apiTokens.id, first));
+    for (let i = 0; i < 25; i++) expect((await createAs(sam, { ...valid, name: `t${i}` })).res.status).toBe(201);
+    const res = await editRoute(json(`/api/tokens/${first}`, "PATCH", { expiresInDays: 30 }), idCtx(first));
+    expect(res.status).toBe(400);
+    expect((await bodyOf(res)).error?.code).toBe("limit");
+    expect(await expiresOf(first)).toBeLessThan(Date.now());
+  });
 });
