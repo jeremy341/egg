@@ -400,20 +400,13 @@ export const GUIDE_G: Record<string, () => ReactNode> = {
       <H2 id="run-beta-mail" />
       <P>
         Email codes, invitations and event emails need mail. Set <C>EMAIL_WEBHOOK_URL</C> to send them through your own
-        mail service, or save an SMTP server. SMTP has no screen: an administrator saves it through the API with a token
-        that has <C>projects:write</C>.
+        mail service, or save an SMTP server: open <B>Instance administration</B>, then <B>Sign-ups and mail</B>, fill in{" "}
+        <B>Mail server (SMTP)</B> and choose <B>Save mail server</B>. Saving needs a fresh sign-in.
       </P>
-      <CodeBlock
-        label="Save the SMTP server"
-        code={`curl -X PUT "$EGG_URL/api/v1/smtp" \\
-  -H "Authorization: Bearer $EGG_TOKEN" \\
-  -H "Content-Type: application/json" \\
-  -d '{"host":"smtp.example.com","port":465,"secure":true,"username":"egg@example.com","password":"...","fromAddress":"egg@example.com"}'`}
-      />
       <P>
-        With a username, the connection must use TLS: <C>secure</C> for port 465, or STARTTLS. Leave <C>password</C> out
-        to keep the saved one; a new host needs it again. There is no test button, so send yourself an invitation to
-        check delivery.
+        With a username, the connection must use TLS: from the start for port 465, or STARTTLS. The saved password is
+        never shown again. Leave it empty to keep it; a new host needs it again. <B>Send test email</B> uses the saved
+        settings. The API has the same settings at <C>PUT /api/v1/smtp</C>, for a token with <C>projects:write</C>.
       </P>
 
       <H2 id="run-beta-signup" />
@@ -427,22 +420,15 @@ export const GUIDE_G: Record<string, () => ReactNode> = {
         ]}
       />
       <P>
-        An administrator can also close signups without a restart by setting the <C>signups_enabled</C> flag to{" "}
-        <C>false</C> with <C>PUT /api/v1/instance-flags</C>. There is no switch for it on screen. A signup invitation has
-        no screen either. Sign in as an administrator and run this in the browser’s developer console on your Egg:
+        <C>SIGNUP_MODE</C> is set on the host and needs a restart. For an invite-only beta, set it to{" "}
+        <C>invite_only</C>. To stop all sign-ups without a restart, open <B>Sign-ups and mail</B> and choose{" "}
+        <B>Close sign-ups</B>. <C>SIGNUP_MODE=closed</C> overrides that switch.
       </P>
-      <CodeBlock
-        label="Invite one person to sign up"
-        code={`await (await fetch("/api/admin/signup-invites", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ email: "friend@example.com", days: 7 })
-})).json()`}
-      />
       <P>
-        Send the <C>url</C> from the answer to that person. Egg does not email it. They open it and, within 15 minutes,
-        make their account with the same email address. It works once. The same address, <C>GET</C>, lists invitations,
-        and <C>DELETE /api/admin/signup-invites/{"{id}"}</C> removes an unused one.
+        To invite someone, enter their email address under <B>Sign-up invitations</B> and choose{" "}
+        <B>Create invitation</B>. Copy the link and send it to them: Egg does not email it, and shows it only once. They
+        open it and, within 15 minutes, make their account with the same email address. It lasts 7 days and works once.{" "}
+        <B>Revoke</B> removes an unused one. Each of these changes needs a fresh sign-in.
       </P>
       <Callout tone="note" title="A signup invitation is not an organization invitation">
         In <C>invite_only</C> mode a new teammate needs both: the signup invitation to make an account, then the{" "}

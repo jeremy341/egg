@@ -121,6 +121,8 @@ export const LABELS: Record<string, string> = {
   "host.login_link": "Created a sign-in link from the host",
   "account.register": "Created an account",
   "account.session_trimmed": "Removed older sign-in sessions to meet the per-account limit",
+  "smtp.update": "Changed the mail server settings",
+  "smtp.test": "Sent a test email",
   "signup_invite.create": "Created a sign-up invitation",
   "signup_invite.list": "Viewed sign-up invitations",
   "signup_invite.revoke": "Revoked a sign-up invitation",
