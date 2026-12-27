@@ -383,6 +383,9 @@ export async function createDatabase(userId: string, raw: unknown, deps: Databas
   return getDatabase(userId, id);
 }
 
+/** A first setup that failed or was cut off may never have checked for another database's volume. */
+const neverRan = (row: DatabaseRow) => row.state === "failed" || row.state === "creating";
+
 async function withDatabaseSession<T>(row: DatabaseRow, deps: DatabaseDeps, fn: (session: Session, target: DatabaseTarget, password: string) => Promise<T>): Promise<T> {
   const db = await getDb();
   const server = await db.select().from(schema.servers).where(eq(schema.servers.id, row.serverId)).get();
@@ -400,11 +403,16 @@ async function withDatabaseSession<T>(row: DatabaseRow, deps: DatabaseDeps, fn: 
 export async function startDatabase(userId: string, id: string, deps: DatabaseDeps = defaultDeps): Promise<DatabaseView> {
   await assertAccountCanWrite(userId);
   const row = await ownedRow(userId, id);
+  // A Start must not run beside createDatabase. A row left "creating" by a restart of Egg can be
+  // started once no setup can still be running.
+  if (row.state === "creating" && Date.now() - row.createdAt.getTime() < 2 * SETUP_TIMEOUT_MS) {
+    throw new HttpError(409, "The database is still being set up. Try again when it has finished.", "conflict");
+  }
   const db = await getDb();
   let started = false;
   try {
     await withDatabaseSession(row, deps, async (session, target, password) => {
-      await run(session, databaseSetupScript(target, password, { up: true, fresh: false }), "The database could not be started");
+      await run(session, databaseSetupScript(target, password, { up: true, fresh: neverRan(row) }), "The database could not be started");
       started = true;
       // A first setup that failed never got as far as the timer.
       await run(session, databaseScheduleScript(target, unitDir(), row.backupHour), "The database runs, but its backup schedule could not be set");
@@ -432,7 +440,8 @@ export async function stopDatabase(userId: string, id: string, deps: DatabaseDep
   const row = await ownedRow(userId, id);
   await withDatabaseSession(row, deps, (session, target) => run(session, databaseStopScript(target), "The database could not be stopped", 120_000));
   const db = await getDb();
-  await db.update(schema.databases).set({ state: "stopped", stoppedAt: new Date(), updatedAt: new Date() }).where(eq(schema.databases.id, row.id));
+  await db.update(schema.databases)// A database that never ran keeps that state, so Start still checks whose volume it would use.
+    .set({ state: neverRan(row) ? row.state : "stopped", stoppedAt: new Date(), updatedAt: new Date() }).where(eq(schema.databases.id, row.id));
   await audit(userId, "database.stop", row.projectId, { name: row.name });
   return getDatabase(userId, id);
 }
@@ -452,7 +461,7 @@ export async function updateDatabase(userId: string, id: string, raw: unknown, d
   if (scheduleChanged) {
     // The kept count lives in backup.sh and the hour in the timer, so both are written again.
     await withDatabaseSession(next, deps, async (session, target, password) => {
-      await run(session, databaseSetupScript(target, password, { up: false, fresh: false }), "The backup settings could not be saved");
+      await run(session, databaseSetupScript(target, password, { up: false, fresh: neverRan(row) }), "The backup settings could not be saved");
       await run(session, databaseScheduleScript(target, unitDir(), next.backupHour), "The backup schedule could not be set");
     });
   }

@@ -188,6 +188,10 @@ async function assertNameNotHeld(db: Db, userId: string, username: string): Prom
 export async function rotateServerKey(userId: string, serverId: string) {
   await assertNoServerCleanup(userId, serverId, true);
   const server = await getServerForUser(userId, serverId);
+  // Rotating would set a disconnected server back to "pending", skipping the connect checks.
+  if (server.status === "disconnected") {
+    throw new HttpError(409, `${server.nestUsername} is disconnected. Connect it again to get a new key.`, "disconnected");
+  }
   const key = generateServerKey(`egg:${server.nestUsername}`);
   const db = await getDb();
   await db

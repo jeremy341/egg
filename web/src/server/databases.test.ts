@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { upsertUser } from "@/server/auth/session";
 import type { Principal } from "@/server/api-tokens";
@@ -25,6 +28,7 @@ import {
   type DatabaseDeps,
   type OffsiteDeps,
 } from "@/server/databases";
+import { databaseDir, databaseSetupScript } from "@/server/deploy/database-scripts";
 import { HttpError } from "@/server/http";
 import { S3Error } from "../../scripts/s3-lib.mjs";
 import { createProject } from "@/server/projects";
@@ -144,6 +148,22 @@ describe("creating a database", () => {
     const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "broken"));
     expect(row.state).toBe("failed");
     expect(row.lastError).toContain("pull access denied");
+  });
+
+  it("does not let a Start run while the first setup is still going", async () => {
+    let early: Promise<number | undefined> | undefined;
+    const starter = fake();
+    const { deps } = fake(() => ({ code: 0 }));
+    const inner = deps.withSession;
+    deps.withSession = async (server, fn) => {
+      const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "in-flight"));
+      early = status(startDatabase(userId, row.id, starter.deps));
+      expect(await early).toBe(409);
+      return inner(server, fn);
+    };
+    await createDatabase(userId, { serverId, engine: "postgres", name: "in-flight" }, deps);
+    expect(early).toBeDefined();
+    expect(starter.scripts).toHaveLength(0);
   });
 
   it("links only to an app on the same server, and never gives one app the same variable twice", async () => {
@@ -611,5 +631,44 @@ describe("off-server copies", () => {
     await ctx.db.delete(schema.servers).where(eq(schema.servers.id, spare.id));
     expect(await purgeDeletedDatabaseCopies(deps, view.id)).toEqual([{ databaseId: view.id, status: "deleted" }]);
     expect(objects.size).toBe(0);
+  });
+});
+
+describe("a database that never ran", () => {
+  it("does not attach another database's volume", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "egg-dbvolume-"));
+    try {
+      // A docker on which every command succeeds, so the data volume exists.
+      await writeFile(path.join(home, "docker"), "#!/bin/sh\nexit 0\n");
+      await chmod(path.join(home, "docker"), 0o755);
+      const target = { id: "new-database", name: "shop", engine: "postgres" as const, version: "17", hostPort: 15432, backupKeep: 7, scope: "abc123", home };
+      const setup = () =>
+        spawnSync("bash", ["-s"], {
+          input: databaseSetupScript(target, "a".repeat(32), { up: false, fresh: true }),
+          env: { ...process.env, PATH: `${home}:${process.env.PATH}` },
+          encoding: "utf8",
+        });
+      const dir = databaseDir(home, target.name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "compose.yaml"), '{"app.egg.database":"old-database"}');
+      expect(setup().status).toBe(41);
+      expect(await readFile(path.join(dir, "compose.yaml"), "utf8")).toContain("old-database");
+
+      // Its own folder: the setup that made the volume got that far.
+      await writeFile(path.join(dir, "compose.yaml"), '{"app.egg.database":"new-database"}');
+      expect(setup().status).toBe(0);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("is checked by Start, also after a Stop", async () => {
+    const created = fake();
+    const database = await createDatabase(userId, { serverId, engine: "postgres", name: "never-ran" }, created.deps);
+    await ctx.db.update(schema.databases).set({ state: "failed" }).where(eq(schema.databases.id, database.id));
+    expect((await stopDatabase(userId, database.id, fake().deps)).state).toBe("failed");
+    const started = fake();
+    await startDatabase(userId, database.id, started.deps);
+    expect(started.scripts[0]).toContain("docker volume inspect");
   });
 });

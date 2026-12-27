@@ -201,7 +201,10 @@ function put(path: string, mode: string, content: string) {
   return `put ${shellQuote(path)} ${mode} ${shellQuote(Buffer.from(content, "utf8").toString("base64"))}\n`;
 }
 
-/** Write the database's files and, with `up`, create or start its container. */
+/**
+ * Write the database's files and, with `up`, create or start its container. `fresh` is for a
+ * database that has never run: a data volume it did not make is then refused.
+ */
 export function databaseSetupScript(
   t: DatabaseTarget,
   password: string,
@@ -215,7 +218,8 @@ export function databaseSetupScript(
     `command -v docker >/dev/null 2>&1 || { echo "Docker is not available on this server." >&2; exit 1; }\n` +
     `docker compose version >/dev/null 2>&1 || { echo "Docker Compose is not installed on this server." >&2; exit 1; }\n` +
     (opts.fresh
-      ? `if docker volume inspect ${shellQuote(databaseVolume(stack))} >/dev/null 2>&1; then\n` +
+      // compose.yaml is written only after this check, so one naming this database means the volume is its own.
+      ? `if docker volume inspect ${shellQuote(databaseVolume(stack))} >/dev/null 2>&1 && ! grep -qF -- ${shellQuote(t.id)} ${shellQuote(`${dir}/compose.yaml`)} 2>/dev/null; then\n` +
         `  echo ${shellQuote(`A data volume called ${databaseVolume(stack)} is already on this server, left by an earlier database with this name. Choose another name, or remove that volume yourself after checking you no longer need it.`)} >&2; exit ${VOLUME_EXISTS_EXIT}\n` +
         `fi\n`
       : "") +

@@ -84,6 +84,13 @@ describe("server lifecycle", () => {
     expect(rotated.status).toBe("pending");
   });
 
+  it("does not bring a disconnected server back by rotating its key", async () => {
+    const row = await createServer(otherUserId, "kim-gone");
+    await ctx.db.update(schema.servers).set({ status: "disconnected" }).where(eq(schema.servers.id, row.id));
+    await expect(rotateServerKey(otherUserId, row.id)).rejects.toMatchObject({ status: 409, code: "disconnected" });
+    expect((await getServerForUser(otherUserId, row.id)).status).toBe("disconnected");
+  });
+
   it("deletes a server", async () => {
     const row = await createServer(otherUserId, "kim-del");
     await deleteServer(otherUserId, row.id);

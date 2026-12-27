@@ -105,7 +105,7 @@ function servicePortScript(unit: string, port: number): string {
 unit=${shellQuote(unit)}
 [ "$(systemctl show "$unit" -p ActiveState --value)" = active ]
 group=$(systemctl show "$unit" -p ControlGroup --value)
-[ -n "$group" ] && [ "$group" != / ]
+{ [ -n "$group" ] && [ "$group" != / ]; } || exit 1
 listing=$(ss -H -ltnp 'sport = :${port}')
 [ -n "$listing" ]
 pids=$(printf '%s\n' "$listing" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
@@ -220,9 +220,9 @@ export function removePartialCopyScript(base: string, dst: string): string {
   return `set -euo pipefail
 base=${q(base)}
 dst=${q(dst)}
-[ -f "$base/.egg-managed" ] && [ ! -L "$base" ]
-[ ! -L "$base/.egg-managed" ] && [ "$(realpath -e -- "$base")" = "$base" ]
-[ -d "$base/releases" ] && [ ! -L "$base/releases" ]
+{ [ -f "$base/.egg-managed" ] && [ ! -L "$base" ]; } || exit 1
+{ [ ! -L "$base/.egg-managed" ] && [ "$(realpath -e -- "$base")" = "$base" ]; } || exit 1
+{ [ -d "$base/releases" ] && [ ! -L "$base/releases" ]; } || exit 1
 case "$dst" in "$base"/releases/?*) ;; *) exit 1;; esac
 if [ -L "$dst" ]; then rm -f -- "$dst"; elif [ -e "$dst" ]; then rm -rf -- "$dst"; fi
 [ ! -e "$dst" ] && [ ! -L "$dst" ]
@@ -303,11 +303,11 @@ src=${shellQuote(src)}
 dst=${shellQuote(dst)}
 unit=${shellQuote(unitPath)}
 link=${shellQuote(currentLink(found.home, project.slug))}
-[ -f "$base/.egg-managed" ] && [ ! -L "$base" ] && [ "$(realpath -e "$base")" = "$base" ]
-[ -d "$src" ] && [ ! -L "$src" ] && [ "$(realpath -e "$src")" = "$src" ]
-[ ! -L "$base/env" ] && { [ ! -e "$base/env" ] || [ -d "$base/env" ]; }
+{ [ -f "$base/.egg-managed" ] && [ ! -L "$base" ] && [ "$(realpath -e "$base")" = "$base" ]; } || exit 1
+{ [ -d "$src" ] && [ ! -L "$src" ] && [ "$(realpath -e "$src")" = "$src" ]; } || exit 1
+{ [ ! -L "$base/env" ] && { [ ! -e "$base/env" ] || [ -d "$base/env" ]; }; } || exit 1
 if [ ! -d "$base/env" ]; then mkdir -m 700 -- "$base/env"; fi
-[ ! -e "$dst" ] && [ ! -L "$dst" ] && [ ! -e "$unit" ] && [ ! -L "$unit" ] && [ ! -e "$link" ] && [ ! -L "$link" ]
+{ [ ! -e "$dst" ] && [ ! -L "$dst" ] && [ ! -e "$unit" ] && [ ! -L "$unit" ] && [ ! -e "$link" ] && [ ! -L "$link" ]; } || exit 1
 ${boundedImportCopy(src, dst, base, IMPORT_MAX_COPY_MB * 1024 * 1024, MIN_FREE_DISK_MB * 1024 * 1024)}
 `;
     staged = true; // An SSH error may mean a partial copy exists.
@@ -328,7 +328,7 @@ ${boundedImportCopy(src, dst, base, IMPORT_MAX_COPY_MB * 1024 * 1024, MIN_FREE_D
     const command = resolveStartCommand(project, server.probe ? JSON.parse(server.probe) : null, project.port);
     generatedUnit = unitFile({ slug: project.slug, description: `Egg: ${project.name}`, workDir: currentLink(found.home, project.slug), envFile: currentEnvLink(found.home, project.slug), port: project.port, startCommand: command });
     await writeExclusive(session, unitPath, generatedUnit, false);
-    const stop = `${probeScript(plan.unit, repo, project.port)}\n[ "$sha" = ${shellQuote(plan.probe.sha)} ] && [ "$hash" = ${shellQuote(plan.probe.unitHash)} ] && [ "$pid" = ${shellQuote(plan.probe.pid)} ] && [ "$group" = ${shellQuote(plan.probe.group)} ] && [ "$work" = ${shellQuote(plan.probe.work)} ]\nsystemctl stop ${shellQuote(plan.unit)}\nstate=$(systemctl show ${shellQuote(plan.unit)} -p ActiveState --value)\n[ "$state" = inactive ] || [ "$state" = failed ]\n[ -z "$(ss -H -ltn 'sport = :${project.port}')" ]\n`;
+    const stop = `${probeScript(plan.unit, repo, project.port)}\n{ [ "$sha" = ${shellQuote(plan.probe.sha)} ] && [ "$hash" = ${shellQuote(plan.probe.unitHash)} ] && [ "$pid" = ${shellQuote(plan.probe.pid)} ] && [ "$group" = ${shellQuote(plan.probe.group)} ] && [ "$work" = ${shellQuote(plan.probe.work)} ]; } || exit 46\nsystemctl stop ${shellQuote(plan.unit)}\nstate=$(systemctl show ${shellQuote(plan.unit)} -p ActiveState --value)\n[ "$state" = inactive ] || [ "$state" = failed ]\n[ -z "$(ss -H -ltn 'sport = :${project.port}')" ]\n`;
     foreignMayBeStopped = true;
     const stopped = await session.script(stop, { timeoutMs: 60_000 });
     if (stopped.code !== 0) throw new Error("The original service could not be confirmed stopped.");

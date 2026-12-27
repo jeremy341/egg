@@ -55,7 +55,8 @@ export function lifecycleScript(args: {
   const container = dockerContainerName(args.slug, undefined, args.scope);
   const dockerArgs = [
     "docker", "update",
-    ...(args.memoryMb === undefined ? [] : [`--memory=${args.memoryMb}m`]),
+    // Docker refuses a limit above the swap limit set at creation (twice the memory), so move both.
+    ...(args.memoryMb === undefined ? [] : [`--memory=${args.memoryMb}m`, `--memory-swap=${args.memoryMb * 2}m`]),
     ...(args.cpuPercent === undefined ? [] : [`--cpus=${Math.max(0.01, args.cpuPercent / 100)}`]),
     container,
   ];
