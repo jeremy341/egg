@@ -40,6 +40,7 @@ import { ScorePreviewCard } from "@/components/score-preview-card";
 import { SecurityChecksCard } from "@/components/security-checks-card";
 import { AlertRulesCard } from "@/components/alert-rules-card";
 import { MoveProjectCard } from "@/components/move-project";
+import { ResourceLimitsCard } from "@/components/resource-limits-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import { serverAddress } from "@/lib/site";
@@ -685,6 +686,7 @@ export function ProjectSettings({
             </form>
           </Card>
 
+          <ResourceLimitsCard projectId={project.id} />
           <BuildSecretsCard projectId={project.id} dockerfile={project.deploymentMode === "dockerfile"} />
           <GithubBuildCard project={project} />
           {hasGitConnection(project) ? <GitConnectionCard project={project} /> : null}

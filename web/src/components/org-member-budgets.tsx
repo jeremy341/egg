@@ -90,7 +90,7 @@ function Budget({ orgId, userId, editable }: { orgId: string; userId: string; ed
       </p>
       {blocked.length > 0 ? (
         <Alert tone="warning" title="Some projects cannot deploy">
-          {blocked.join(", ")}. Set those limits in each project&apos;s settings.
+          {blocked.join(", ")}. A project&apos;s owner sets its limits in that project&apos;s Settings, under Resource limits.
         </Alert>
       ) : null}
       {editable ? (

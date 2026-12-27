@@ -40,6 +40,9 @@ export type Ceilings = { cpuCores: number | null; memoryLimitMb: number | null }
 /** The database or an open transaction. */
 type Reader = Pick<Db, "select">;
 
+/** Where a refusal is fixed. lib/deploy-timeline.ts shows messages with these words as written. */
+const WHERE = "under Resource limits in the project's Settings";
+
 const toHundredths = (cores: number) => Math.round(cores * 100);
 const fromHundredths = (hundredths: number) => hundredths / 100;
 
@@ -103,20 +106,20 @@ async function checkWithinBudget(
 
   if (budget.cpuCores !== null) {
     if (input.next.cpuCores === null) {
-      throw new HttpError(409, "Set a CPU ceiling on this project first: its owner has a CPU budget in this organization.", "conflict");
+      throw new HttpError(409, `Set a CPU limit ${WHERE} first: its owner has a CPU budget in this organization.`, "conflict");
     }
     const total = usage.cpuHundredths + toHundredths(input.next.cpuCores);
     if (total > toHundredths(budget.cpuCores)) {
-      throw new HttpError(409, `That ceiling would reserve ${fromHundredths(total)} CPU cores, more than the ${budget.cpuCores} this member has in this organization.`, "conflict");
+      throw new HttpError(409, `This would reserve ${fromHundredths(total)} CPU cores, over the owner's budget of ${budget.cpuCores}. Lower a limit ${WHERE}, or ask an organization admin for more.`, "conflict");
     }
   }
   if (budget.memoryLimitMb !== null) {
     if (input.next.memoryLimitMb === null) {
-      throw new HttpError(409, "Set a memory ceiling on this project first: its owner has a memory budget in this organization.", "conflict");
+      throw new HttpError(409, `Set a memory limit ${WHERE} first: its owner has a memory budget in this organization.`, "conflict");
     }
     const total = usage.memoryLimitMb + input.next.memoryLimitMb;
     if (total > budget.memoryLimitMb) {
-      throw new HttpError(409, `That ceiling would reserve ${total} MB, more than the ${budget.memoryLimitMb} MB this member has in this organization.`, "conflict");
+      throw new HttpError(409, `This would reserve ${total} MB of memory, over the owner's budget of ${budget.memoryLimitMb} MB. Lower a limit ${WHERE}, or ask an organization admin for more.`, "conflict");
     }
   }
 }
@@ -214,10 +217,10 @@ export async function setMemberBudget(actorId: string, orgId: string, userId: st
     } else {
       const usage = await usageOf(tx, orgId, userId);
       if (cpuCores !== null && usage.cpuHundredths > toHundredths(cpuCores)) {
-        throw new HttpError(409, `Their projects already reserve ${usage.cpuCores} CPU cores, more than this budget. Lower their ceilings first.`, "conflict");
+        throw new HttpError(409, `Their projects already reserve ${usage.cpuCores} CPU cores, more than this budget. Lower their project limits first.`, "conflict");
       }
       if (memoryLimitMb !== null && usage.memoryLimitMb > memoryLimitMb) {
-        throw new HttpError(409, `Their projects already reserve ${usage.memoryLimitMb} MB, more than this budget. Lower their ceilings first.`, "conflict");
+        throw new HttpError(409, `Their projects already reserve ${usage.memoryLimitMb} MB, more than this budget. Lower their project limits first.`, "conflict");
       }
       const now = new Date();
       await tx

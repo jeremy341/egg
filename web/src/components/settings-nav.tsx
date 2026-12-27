@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 
 const SECTIONS = [
   { id: "run-heading", label: "Build and Run" },
+  { id: "limits-heading", label: "Resource Limits" },
   { id: "builds-heading", label: "Where Builds Run" },
   { id: "connection-heading", label: "Git Connection" },
   { id: "env-heading", label: "Environment Variables" },

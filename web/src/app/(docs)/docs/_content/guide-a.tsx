@@ -1214,7 +1214,13 @@ export const GUIDE_A: Record<string, () => ReactNode> = {
       </List>
       <H3 id="projects-resource-limits" />
       <P>
-        Set production CPU and memory ceilings through{" "}
+        To set production CPU and memory limits, open the project’s <B>Settings</B>, fill <B>CPU limit (cores)</B>{" "}
+        and <B>Memory limit (MB)</B> under <B>Resource limits</B> and press <B>Save limits</B>. They apply at the next
+        production deploy. In an organization where you have a budget, the card shows what is already reserved, and a
+        change that does not fit is refused. See <InternalLink href="/docs/teams#teams-budgets">Member budgets</InternalLink>.
+      </P>
+      <P>
+        The API does the same through{" "}
         <C>GET /api/v1/projects/&#123;projectId&#125;/resource-limits</C> and{" "}
         <C>PUT /api/v1/projects/&#123;projectId&#125;/resource-limits</C>. Reading needs <C>projects:read</C> and
         changing a value needs <C>projects:write</C>. The SDK has{" "}

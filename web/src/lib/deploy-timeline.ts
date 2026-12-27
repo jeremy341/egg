@@ -168,6 +168,8 @@ const AS_WRITTEN: RegExp[] = [
   /^This project uses (pnpm|yarn), which needs corepack/,
   /^Set a start command for this project/,
   /^Nothing was changed on your container\./,
+  // A refused member budget, from server/member-quotas.ts.
+  /under Resource limits in the project's Settings/,
 ];
 
 function buildStepOf(logs: LogView[]): { kind: string; command: string } | null {
