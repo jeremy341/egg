@@ -113,10 +113,11 @@ export const GUIDE_G: Record<string, () => ReactNode> = {
         <li>A limit cannot be cleared while a budget covers it, and a move that would not fit is refused.</li>
         <li>Previews are not counted against a budget.</li>
       </List>
-      <Callout tone="warning" title="Project limits have no field in the dashboard">
-        The budget card tells you to set limits in each project’s settings, but the settings page has no field for
-        them. Set them through the API with a token that has <C>projects:write</C>:
-      </Callout>
+      <P>
+        The project’s owner sets its limits: open the project’s <B>Settings</B>, fill <B>CPU limit (cores)</B> and{" "}
+        <B>Memory limit (MB)</B> under <B>Resource limits</B> and press <B>Save limits</B>. The card shows how much of
+        the budget is reserved. Scripts can do the same with a token that has <C>projects:write</C>:
+      </P>
       <CodeBlock
         label="Set one project's limits"
         code={`curl -X PUT "$EGG_URL/api/v1/projects/$PROJECT_ID/resource-limits" \\
