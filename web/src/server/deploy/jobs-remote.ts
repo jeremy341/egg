@@ -248,7 +248,7 @@ export function jobRunEvents(args: { slug: string; jobId: string; unitDir: strin
     `result=$(printf '%s\\n' "$show" | sed -n 's/^Result=//p' | head -n 1)\n` +
     `exit_status=$(printf '%s\\n' "$show" | sed -n 's/^ExecMainStatus=//p' | head -n 1)\n` +
     `if printf '%s' "$run_id" | grep -qE '^[0-9a-f]{32}$'; then printf 'CURRENT|%s|%s|%s|%s\\n' "$active" "$run_id" "$result" "$exit_status"; fi\n` +
-    `journalctl --no-pager --identifier=${tag} --lines=${boundedEvents} --output=short-unix 2>/dev/null | cut -c1-512 | head -c 110000 || true\n` +
+    `journalctl --no-pager --identifier=${tag} --lines=${boundedEvents} --output=short-unix 2>/dev/null | cut -c1-512 | tail -c 110000 || true\n` +
     `true\n`
   );
 }
@@ -261,7 +261,7 @@ export function jobRunLogs(args: { slug: string; jobId: string; runId: string; l
   return (
     `version=$(journalctl --version 2>/dev/null | sed -nE '1s/^systemd ([0-9]+).*/\\1/p' | head -n 1 || true)\n` +
     `if ! printf '%s' "$version" | grep -qE '^[0-9]+$' || [ "$version" -lt 233 ]; then echo JOB_RUN_LOGS_UNAVAILABLE; exit 0; fi\n` +
-    `journalctl --no-pager --unit=${shellQuote(service)} _SYSTEMD_INVOCATION_ID=${shellQuote(args.runId)} --lines=${lineCount} --output=cat 2>/dev/null | grep -vE '^EGG_JOB_RUN_(START|END):' | cut -c1-2048 | head -c 245760 || true\n` +
+    `journalctl --no-pager --unit=${shellQuote(service)} _SYSTEMD_INVOCATION_ID=${shellQuote(args.runId)} --lines=${lineCount} --output=cat 2>/dev/null | grep -vE '^EGG_JOB_RUN_(START|END):' | cut -c1-2048 | tail -c 245760 || true\n` +
     `true\n`
   );
 }

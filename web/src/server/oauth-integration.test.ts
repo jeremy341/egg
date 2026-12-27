@@ -10,7 +10,7 @@ import { GET as serverMetadata } from "@/app/.well-known/oauth-authorization-ser
 import { GET as protectedResourceMetadataGet } from "@/app/.well-known/oauth-protected-resource/route";
 import { authenticate, v1Route } from "@/server/api-v1-http";
 import { getCurrentUser } from "@/server/auth/current";
-import { upsertUser } from "@/server/auth/session";
+import { SESSION_COOKIE, createSession, deleteSession, upsertUser } from "@/server/auth/session";
 import { randomToken } from "@/server/crypto";
 import { schema } from "@/server/db";
 import {
@@ -56,6 +56,7 @@ const REDIRECT_URI = "https://cli.example.com/oauth/callback";
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let user: Awaited<ReturnType<typeof upsertUser>>;
 let projectId: string;
+let cookie: string;
 
 /** A PKCE verifier that satisfies the RFC 7636 alphabet and length bounds. */
 const verifier = () => randomToken(48);
@@ -82,6 +83,7 @@ const failure = async (p: Promise<unknown>) => (await p.then(() => null, (e: unk
 beforeAll(async () => {
   ctx = await useFreshDb();
   user = await upsertUser({ id: "oauth-1", name: "Sam", email: "sam@example.com", slackId: null });
+  cookie = `${SESSION_COOKIE}=${(await createSession(user.id)).token}`;
   const server = await createServer(user.id, "oauth-api");
   projectId = (
     await createProject(user.id, {
@@ -174,7 +176,7 @@ describe("OAuth contract", () => {
       const grantRes = await authorizePost(
         new NextRequest(`${APP}/api/oauth/authorize`, {
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
+          headers: { "content-type": "application/x-www-form-urlencoded", cookie },
           body: form.toString(),
         }),
         undefined
@@ -759,7 +761,7 @@ describe("POST /api/oauth/token refuses a code that does not match its request",
       const granted = await authorizePost(
         new NextRequest(`${APP}/api/oauth/authorize`, {
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
+          headers: { "content-type": "application/x-www-form-urlencoded", cookie },
           body: consent.toString(),
         }),
         undefined
@@ -777,6 +779,31 @@ describe("POST /api/oauth/token refuses a code that does not match its request",
       code_verifier: codeVerifier,
     };
   }
+
+  it("makes no code for a session that ended after the sign-in check, as in a password reset", async () => {
+    const client = await registerClient({ userId: user.id, name: "Late", redirectUris: [REDIRECT_URI], scopes: ["mcp:read"] });
+    const { token } = await createSession(user.id);
+    await deleteSession(token);
+    const res = await authorizePost(
+      new NextRequest(`${APP}/api/oauth/authorize`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${SESSION_COOKIE}=${token}` },
+        body: new URLSearchParams({
+          response_type: "code",
+          client_id: client.clientId,
+          redirect_uri: REDIRECT_URI,
+          scope: "mcp:read",
+          state: "late",
+          code_challenge: pkceChallenge(verifier()),
+          code_challenge_method: "S256",
+          decision: "approve",
+        }).toString(),
+      }),
+      undefined
+    );
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/oauth/consent");
+    expect(await ctx.db.select().from(schema.oauthGrants).where(eq(schema.oauthGrants.clientId, client.clientId))).toHaveLength(0);
+  });
 
   for (const kind of ["confidential", "public"] as const) {
     it.each([

@@ -290,7 +290,7 @@ export async function runUi(deps = {}) {
     try {
       const result = await request(`/projects/${encodeURIComponent(project.id)}/deployments`, { method: "POST", body: {} });
       const deployment = result?.deployment;
-      if (view === "detail" && deployment) {
+      if (detailProjectId === project.id && deployment) {
         detailDeployments = [deployment, ...detailDeployments.filter((item) => item.id !== deployment.id)].slice(0, 8);
       }
       setMessage(`Deployment queued${deployment?.id ? `: ${deployment.id}` : ""}.`, 7000);
@@ -299,6 +299,8 @@ export async function runUi(deps = {}) {
       setMessage(`Deploy failed: ${errorText(error)}`, 7000);
     } finally {
       deploying = false;
+      // A project opened while the request ran was not loaded: refreshDetail waits for a deploy.
+      if (detailProjectId && detailProjectId !== project.id) void refreshDetail();
     }
   };
 

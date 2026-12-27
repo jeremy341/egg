@@ -5,8 +5,11 @@ import type { Endpoint, HttpMethod } from "@/server/api-v1-kit";
  * data (`x-destructive`) and which take or return secret values (`x-sensitive`).
  *
  * Most flags are already set where each route is defined (`destructive` and
- * `sensitive` on the endpoint). This table adds the ones no definition carries,
- * keyed by method and route path, so the flags are reviewed in one place.
+ * `sensitive` on the endpoint). `sensitive` there means the answer holds a secret,
+ * so it is never kept for an Idempotency-Key. An operation that only accepts a
+ * secret belongs here instead: its answer is safe to replay, and a retry gets it.
+ * This table adds the flags no definition carries, keyed by method and route path,
+ * so the flags are reviewed in one place.
  * `operationFlags` is the only reader: the OpenAPI document, the agent spec and
  * the MCP annotations all go through it, so they cannot disagree.
  *
@@ -29,6 +32,48 @@ export const OPERATION_FLAG_RULES: readonly OperationFlagRule[] = [
     path: "/projects/{projectId}/env/values",
     sensitive: true,
     reason: "Returns the values of variables that are marked non-secret.",
+  },
+  {
+    method: "POST",
+    path: "/projects/{projectId}/env",
+    sensitive: true,
+    reason: "Accepts variable values, which can be secrets.",
+  },
+  {
+    method: "PUT",
+    path: "/projects/{projectId}/env",
+    sensitive: true,
+    reason: "Accepts variable values, which can be secrets.",
+  },
+  {
+    method: "PUT",
+    path: "/projects/{projectId}/env/{key}",
+    sensitive: true,
+    reason: "Accepts a variable's value, which can be a secret.",
+  },
+  {
+    method: "POST",
+    path: "/environments/{environmentId}/variables",
+    sensitive: true,
+    reason: "Accepts shared variable values, which can be secrets.",
+  },
+  {
+    method: "PUT",
+    path: "/environments/{environmentId}/variables",
+    sensitive: true,
+    reason: "Accepts shared variable values, which can be secrets.",
+  },
+  {
+    method: "PUT",
+    path: "/projects/{projectId}/build-secrets/{name}",
+    sensitive: true,
+    reason: "Accepts the value of a build secret.",
+  },
+  {
+    method: "PUT",
+    path: "/registry-credentials",
+    sensitive: true,
+    reason: "Accepts a registry password or token.",
   },
   {
     method: "PUT",

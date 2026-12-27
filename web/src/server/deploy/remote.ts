@@ -525,8 +525,26 @@ export function cleanupOwnedProject(args: { home: string; slug: string; units: s
     `echo 'EGG_CLEANUP_WARNING: Shared application data was preserved. Remove it manually only after making a backup.'\n`;
 }
 
-export function runtimeLogs(unit: string, lines: number, since?: string, until?: number) {
-  return journalTail(unit, Math.max(1, Math.min(lines, 1000)), since, until);
+/** `skip` lines are read on top of the page: the newest ones, which an earlier page already showed. */
+export function runtimeLogs(unit: string, lines: number, since?: string, until?: number, skip = 0) {
+  return journalTail(unit, Math.max(1, Math.min(lines, 1000)) + Math.max(0, Math.min(skip, 99_999)), since, until);
+}
+
+/** Printed alone on a line between the two halves of `logsAround`. Journal output starts with a time or a space. */
+export const LOGS_AROUND_SPLIT = "EGG_LOGS_AROUND";
+
+/**
+ * The last `lines` entries up to a moment, then the first `lines` after it. Times are milliseconds since the
+ * epoch, passed as `@seconds`: older systemd releases do not read ISO 8601.
+ */
+export function logsAround(unit: string, lines: number, sinceMs: number, atMs: number, untilMs: number) {
+  const time = (ms: number, micros = "") => shellQuote(`@${Math.floor(ms / 1000)}.${String(Math.floor(ms % 1000)).padStart(3, "0")}${micros}`);
+  const read = `journalctl -u ${shellQuote(unit)} --no-pager -o short-iso`;
+  return (
+    `${read} -n ${Number(lines)} --since ${time(sinceMs)} --until ${time(atMs)} 2>&1 || true\n` +
+    `echo ${LOGS_AROUND_SPLIT}\n` +
+    `{ ${read} --since ${time(atMs, "001")} --until ${time(untilMs)} 2>&1 || true; } | head -n ${Number(lines)}\n`
+  );
 }
 
 /** Read systemd, uptime, and health-path status without changing the service; failures still yield a report. */

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import { assertSessionLive } from "@/server/auth/session-live";
 import { newId, randomToken, safeEqual, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
@@ -356,6 +357,8 @@ export type CreateGrantInput = {
   codeChallenge: string;
   /** Must be "S256"; PKCE "plain" is refused. */
   codeChallengeMethod?: string;
+  /** The browser session that approved. The code is only made while it is still signed in. */
+  sessionToken?: string;
 };
 
 /** Create a single-use authorization code after checking client, URI and scopes. */
@@ -391,7 +394,12 @@ export async function createGrant(input: CreateGrantInput, now = new Date()) {
     usedAt: null,
   };
   const db = await getDb();
-  await db.insert(schema.oauthGrants).values(row);
+  await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      if (input.sessionToken !== undefined) await assertSessionLive(tx, input.userId, input.sessionToken);
+      await tx.insert(schema.oauthGrants).values(row);
+    })
+  );
   return { code, expiresIn: CODE_TTL_MS / 1000, expiresAt: row.expiresAt, redirectUri };
 }
 

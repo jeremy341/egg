@@ -166,7 +166,7 @@ async function addGithubDeployKey(project: ProjectRow, publicKey: string, fetche
   if (res.status === 403 || res.status === 404) {
     throw new HttpError(
       502,
-      'GitHub refused the key. The GitHub App needs the "Deployments" write permission for this repository.',
+      'GitHub refused the key. The GitHub App needs the "Administration" write permission for this repository.',
       "upstream"
     );
   }

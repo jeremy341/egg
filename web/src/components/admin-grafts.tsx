@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/components/api";
+import { sentToConfirmSignIn } from "@/components/confirm-sign-in";
 import type { GraftListing } from "@/server/grafts/registry";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -27,6 +28,7 @@ export function AdminGrafts({ initial }: { initial: GraftListing[] }) {
       setGrafts((current) => current.map((graft) => graft.id === id ? result.graft : graft));
       router.refresh();
     } catch (err) {
+      if (sentToConfirmSignIn(err, "/admin/grafts")) return;
       setError(err instanceof Error ? err.message : "Could not update app availability.");
     } finally {
       setBusy(null);

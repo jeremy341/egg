@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { sentToConfirmSignIn } from "@/components/confirm-sign-in";
 import { LocalDateTime } from "@/components/local-time";
 import { PageHeader } from "@/components/page-header";
 import { Label } from "@/components/settings-ui";
@@ -151,6 +152,7 @@ export function AdminDashboard({
       setOverview((o) => ({ ...o, maintenance }));
       setSaved(true);
     } catch (err) {
+      if (sentToConfirmSignIn(err, "/admin#maintenance-heading")) return;
       setError(err instanceof Error ? err.message : "Could not save maintenance.");
     } finally {
       setPending(null);

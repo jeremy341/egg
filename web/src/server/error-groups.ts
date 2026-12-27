@@ -1,4 +1,4 @@
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { audit } from "@/server/audit";
 import { getReadableProject } from "@/server/projects";
@@ -22,12 +22,12 @@ export type ErrorGroupView = {
   assigneeId: string | null;
 };
 
-/** Errors read for grouping. Newer rows are kept if a project is over this. */
+/** Distinct message and file pairs read for grouping. The ones seen last are kept if a project is over this. */
 const GROUP_ROW_LIMIT = 20_000;
 
 /**
  * Error groups of the last `days` days, newest first. Groups are computed here
- * from the raw error rows, so no grouping has to be stored. A group's status
+ * from the stored errors, so no grouping has to be stored. A group's status
  * and assignee come from `analytics_error_groups`.
  */
 export async function errorGroups(
@@ -39,34 +39,41 @@ export async function errorGroups(
   const project = await getReadableProject(userId, projectId);
   const db = await getDb();
   const since = new Date(now.getTime() - days * 86_400_000);
+  const lastAt = sql<number>`max(${schema.analyticsErrors.at})`;
+  // The database adds up equal errors, so a noisy one cannot push the others out of the read.
   const rows = await db
     .select({
       message: schema.analyticsErrors.message,
       file: schema.analyticsErrors.file,
-      at: schema.analyticsErrors.at,
+      count: sql<number>`count(*)`,
+      firstAt: sql<number>`min(${schema.analyticsErrors.at})`,
+      lastAt,
     })
     .from(schema.analyticsErrors)
     .where(and(eq(schema.analyticsErrors.projectId, project.id), gte(schema.analyticsErrors.at, since)))
-    .orderBy(desc(schema.analyticsErrors.at))
+    .groupBy(schema.analyticsErrors.message, schema.analyticsErrors.file)
+    .orderBy(desc(lastAt))
     .limit(GROUP_ROW_LIMIT);
 
   const groups = new Map<string, ErrorGroupView>();
   for (const r of rows) {
     const fingerprint = fingerprintOf(r.message, r.file);
-    const at = r.at.getTime();
+    const count = Number(r.count);
+    const firstSeen = Number(r.firstAt);
+    const lastSeen = Number(r.lastAt);
     const g = groups.get(fingerprint);
     if (g) {
-      g.count += 1;
-      g.firstSeen = Math.min(g.firstSeen, at);
-      g.lastSeen = Math.max(g.lastSeen, at);
+      g.count += count;
+      g.firstSeen = Math.min(g.firstSeen, firstSeen);
+      g.lastSeen = Math.max(g.lastSeen, lastSeen);
     } else {
       groups.set(fingerprint, {
         fingerprint,
         message: displayMessage(r.message),
         file: normalizeFile(r.file),
-        count: 1,
-        firstSeen: at,
-        lastSeen: at,
+        count,
+        firstSeen,
+        lastSeen,
         status: "open",
         assigneeId: null,
       });

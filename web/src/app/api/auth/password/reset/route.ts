@@ -1,16 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { revokeAllSignIns } from "@/server/account";
 import { revokeAllApiAccess } from "@/server/api-tokens";
 import { audit } from "@/server/audit";
 import { localPasswordProblem } from "@/server/auth/local-password";
-import { removeAllPasskeys } from "@/server/auth/passkey";
 import {
   PASSWORD_AUTH_ERROR,
   authenticatePasswordAccount,
   generateRecoveryKey,
   normalizeEmail,
   replacePasswordCredential,
-  revokeAllSessions,
 } from "@/server/auth/password-signin";
 import { sha256Hex } from "@/server/crypto";
 import { HttpError, handle, readJson } from "@/server/http";
@@ -74,9 +73,7 @@ export const POST = handle(async (req: NextRequest) => {
     newRecoveryKey: recoveryKey,
   });
   if (!replaced) throw new HttpError(403, PASSWORD_AUTH_ERROR, "forbidden");
-  // Passkeys first, so a session opened with one in the meantime ends with the others.
-  await removeAllPasskeys(account.userId);
-  await revokeAllSessions(account.userId);
+  await revokeAllSignIns(account.userId);
   // After the sessions, so none of them can make a new token behind this.
   await revokeAllApiAccess(account.userId);
   await audit(account.userId, "account.password_reset");

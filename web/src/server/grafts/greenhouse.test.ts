@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { schema } from "@/server/db";
-import { createWorkspace, createWorkspaceInput, listUserWorkspaces } from "@/server/grafts/greenhouse";
+import { createWorkspace, createWorkspaceInput, listUserWorkspaces, listWorkspaceNotes } from "@/server/grafts/greenhouse";
 import { useFreshDb } from "@/server/test/db";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
@@ -29,5 +29,18 @@ describe("createWorkspace", () => {
   it("accepts a body the route has already parsed, with no branch", async () => {
     const parsed = createWorkspaceInput.parse({ projectId: "p", title: "No branch", goal: "g" });
     await expect(createWorkspace("owner", parsed)).resolves.toEqual(expect.any(String));
+  });
+});
+
+describe("listWorkspaceNotes", () => {
+  it("shows the newest 300 notes, oldest first", async () => {
+    await ctx.db.insert(schema.graftGreenhouseNotes).values(
+      Array.from({ length: 302 }, (_, i) => ({
+        id: `n${i}`, workspaceId: "owner", authorId: "owner", body: String(i), createdAt: new Date(now.getTime() + i * 1000),
+      }))
+    );
+    const notes = await listWorkspaceNotes("owner");
+    expect(notes).toHaveLength(300);
+    expect([notes[0].body, notes[299].body]).toEqual(["2", "301"]);
   });
 });

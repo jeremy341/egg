@@ -63,4 +63,23 @@ describe("egg ui", () => {
     ui.press("q");
     await ui.done;
   });
+
+  it("keeps a new deployment out of another project opened meanwhile, and loads that project", async () => {
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    const ui = start(async (path, method) => {
+      if (method === "POST") return slow.then(() => ({ deployment: { id: "dep_alpha", state: "queued" } }));
+      if (path === "/projects") return { projects: [project("alpha"), project("beta")] };
+      return { project: project(path.split("/")[2] ?? ""), deployments: [], lines: ["log of beta"] };
+    });
+    await vi.waitFor(() => expect(ui.screen()).toContain("> alpha"));
+    ui.press("d");
+    ui.press("y");
+    ui.press("j");
+    ui.press("\r");
+    release();
+    await vi.waitFor(() => expect(ui.screen()).toContain("log of beta"));
+    ui.press("q");
+    await ui.done;
+  });
 });

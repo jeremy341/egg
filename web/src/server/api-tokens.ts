@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "@/server/audit";
+import { assertSessionLive } from "@/server/auth/session-live";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
@@ -151,8 +152,11 @@ function parseProjectIds(raw: string): string[] {
   }
 }
 
-/** Create a token. Returns the raw secret once; it cannot be shown again. */
-export async function createApiToken(userId: string, raw: unknown, now = new Date()) {
+/**
+ * Create a token. Returns the raw secret once; it cannot be shown again. With `sessionToken` the token is only
+ * made while that browser session is still signed in.
+ */
+export async function createApiToken(userId: string, raw: unknown, now = new Date(), options: { sessionToken?: string } = {}) {
   const input = createTokenInput.parse(raw);
   const db = await getDb();
 
@@ -162,6 +166,7 @@ export async function createApiToken(userId: string, raw: unknown, now = new Dat
   // The count and the insert share one transaction: SQLite lets one writer in at a
   // time, so two tokens created together cannot both slip past the cap.
   const row = await db.transaction(async (tx) => {
+    if (options.sessionToken !== undefined) await assertSessionLive(tx, userId, options.sessionToken);
     const existing = await tx
       .select({ revokedAt: schema.apiTokens.revokedAt, expiresAt: schema.apiTokens.expiresAt })
       .from(schema.apiTokens)
@@ -259,48 +264,51 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
   const db = await getDb();
 
   const owned = and(eq(schema.apiTokens.id, tokenId), eq(schema.apiTokens.userId, userId));
-  const current = await db.select().from(schema.apiTokens).where(owned).get();
-  if (!current) throw notFound("Token not found");
-  if (current.revokedAt) throw new HttpError(409, "This token is revoked and cannot be edited.", "revoked");
-
-  const patch: Partial<Pick<TokenRow, "name" | "scopes" | "expiresAt">> = {};
+  const revoked = () => new HttpError(409, "This token is revoked and cannot be edited.", "revoked");
   const meta: Record<string, string> = {};
   const changed: string[] = [];
-  if (input.name !== undefined && input.name !== current.name) {
-    patch.name = input.name;
-    meta.name = input.name;
-    changed.push("name");
-  }
-  if (input.scopes !== undefined) {
-    const next = [...new Set(input.scopes)];
-    if (JSON.stringify(next) !== JSON.stringify(parseScopes(current.scopes))) {
-      patch.scopes = JSON.stringify(next);
-      meta.scopes = next.join(", ");
-      changed.push("scopes");
+
+  // Read and written in one transaction, so two edits at once cannot each pass the checks below against the
+  // same old row and together leave a container scope on a long-lived token.
+  const row = await db.transaction(async (tx) => {
+    const current = await tx.select().from(schema.apiTokens).where(owned).get();
+    if (!current) throw notFound("Token not found");
+    if (current.revokedAt) throw revoked();
+
+    const patch: Partial<Pick<TokenRow, "name" | "scopes" | "expiresAt">> = {};
+    if (input.name !== undefined && input.name !== current.name) {
+      patch.name = input.name;
+      meta.name = input.name;
+      changed.push("name");
     }
-  }
-  if (input.expiresInDays !== undefined) {
-    patch.expiresAt = new Date(now.getTime() + input.expiresInDays * DAY);
-    meta.expiresInDays = String(input.expiresInDays);
-    changed.push("expiry");
-  }
-  if (changed.length === 0) return summarize(current, now.getTime());
+    if (input.scopes !== undefined) {
+      const next = [...new Set(input.scopes)];
+      if (JSON.stringify(next) !== JSON.stringify(parseScopes(current.scopes))) {
+        patch.scopes = JSON.stringify(next);
+        meta.scopes = next.join(", ");
+        changed.push("scopes");
+      }
+    }
+    if (input.expiresInDays !== undefined) {
+      patch.expiresAt = new Date(now.getTime() + input.expiresInDays * DAY);
+      meta.expiresInDays = String(input.expiresInDays);
+      changed.push("expiry");
+    }
+    if (changed.length === 0) return current;
 
-  // The cap holds for what the token will be, not for what was sent: adding a container
-  // scope to a long-lived token, or lengthening a short-lived one, are both refused.
-  const nextScopes = patch.scopes !== undefined ? parseScopes(patch.scopes) : parseScopes(current.scopes);
-  const nextExpiry = patch.expiresAt ?? current.expiresAt;
-  if (holdsShortLivedScope(nextScopes) && nextExpiry.getTime() > now.getTime() + SHORT_LIVED_MAX_DAYS * DAY) {
-    throw new HttpError(
-      400,
-      `${SHORT_LIVED_NOTE} Set the expiry to 7 days in the same change, or remove that permission.`,
-      "short_lived"
-    );
-  }
+    // The cap holds for what the token will be, not for what was sent: adding a container
+    // scope to a long-lived token, or lengthening a short-lived one, are both refused.
+    const nextScopes = patch.scopes !== undefined ? parseScopes(patch.scopes) : parseScopes(current.scopes);
+    const nextExpiry = patch.expiresAt ?? current.expiresAt;
+    if (holdsShortLivedScope(nextScopes) && nextExpiry.getTime() > now.getTime() + SHORT_LIVED_MAX_DAYS * DAY) {
+      throw new HttpError(
+        400,
+        `${SHORT_LIVED_NOTE} Set the expiry to 7 days in the same change, or remove that permission.`,
+        "short_lived"
+      );
+    }
 
-  // Guard on "not revoked" again so a revoke that lands mid-edit wins. Renewing an expired
-  // token makes it active again, so it counts against the cap like a new one.
-  const rows = await db.transaction(async (tx) => {
+    // Renewing an expired token makes it active again, so it counts against the cap like a new one.
     if (patch.expiresAt && current.expiresAt.getTime() <= now.getTime()) {
       const existing = await tx
         .select({ revokedAt: schema.apiTokens.revokedAt, expiresAt: schema.apiTokens.expiresAt })
@@ -310,15 +318,16 @@ export async function updateApiToken(userId: string, tokenId: string, raw: unkno
         throw new HttpError(400, `You can have up to ${MAX_TOKENS_PER_USER} active tokens. Revoke one first.`, "limit");
       }
     }
-    return tx
+    const [updated] = await tx
       .update(schema.apiTokens)
       .set(patch)
       .where(and(owned, isNull(schema.apiTokens.revokedAt)))
       .returning();
+    if (!updated) throw revoked();
+    return updated;
   });
-  if (rows.length === 0) throw new HttpError(409, "This token is revoked and cannot be edited.", "revoked");
-  await audit(userId, "token.update", tokenId, { fields: changed.join(", "), ...meta });
-  return summarize(rows[0], now.getTime());
+  if (changed.length > 0) await audit(userId, "token.update", tokenId, { fields: changed.join(", "), ...meta });
+  return summarize(row, now.getTime());
 }
 
 export type Principal = { userId: string; tokenId: string; scopes: Scope[]; projectIds?: string[] };

@@ -253,7 +253,7 @@ describe("GitHub deploy keys", () => {
     const project = await linkedGithubProject("refusals");
     await expect(
       createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub(() => failed(403)).fetcher)
-    ).rejects.toMatchObject({ status: 502, code: "upstream" });
+    ).rejects.toMatchObject({ status: 502, code: "upstream", message: expect.stringContaining('"Administration" write') });
     await expect(
       createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub(() => failed(404)).fetcher)
     ).rejects.toMatchObject({ status: 502, code: "upstream" });

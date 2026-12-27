@@ -327,11 +327,16 @@ export function parseBackupListing(stdout: string): BackupListing {
   return listing;
 }
 
+/** What the remove script prints when the data on the server is not this database's to delete. */
+export const KEPT_EARLIER_DATA = "This database never started";
+
 /**
  * Remove the container, its network and the backup timer. The volume and the folder (with its
  * dumps) stay unless `deleteData`, which the caller only passes after an explicit confirmation.
+ * With `neverRan` (its first setup did not finish) they may be an earlier database's with the same
+ * name, so they only go when the folder names this database, as in `databaseSetupScript`.
  */
-export function databaseRemoveScript(t: DatabaseTarget, unitDir: string, deleteData: boolean): string {
+export function databaseRemoveScript(t: DatabaseTarget, unitDir: string, deleteData: boolean, neverRan = false): string {
   const stack = databaseStack(t.name, t.scope);
   const dir = databaseDir(t.home, t.name);
   const network = databaseNetwork(stack);
@@ -346,6 +351,11 @@ export function databaseRemoveScript(t: DatabaseTarget, unitDir: string, deleteD
     // Listed rather than inspected: a list that fails is not the same answer as "gone".
     `left=$(docker ps -aq --filter ${shellQuote(`name=^/?${stack}$`)}) && [ -z "$left" ] || { echo "The database container could not be removed." >&2; exit 1; }\n` +
     `docker network rm ${shellQuote(network)} >/dev/null 2>&1\n` +
+    (deleteData && neverRan
+      ? `if { docker volume inspect ${shellQuote(databaseVolume(stack))} >/dev/null 2>&1 || [ -e ${shellQuote(dir)} ]; } && ! grep -qF -- ${shellQuote(t.id)} ${shellQuote(`${dir}/compose.yaml`)} 2>/dev/null; then\n` +
+        `  echo ${shellQuote(`${KEPT_EARLIER_DATA}, so the data volume ${databaseVolume(stack)} and the folder ${dir} were kept: they may belong to an earlier database with this name. Remove them yourself after checking you no longer need them.`)}; exit 0\n` +
+        `fi\n`
+      : "") +
     (deleteData
       ? `docker volume rm ${shellQuote(databaseVolume(stack))} >/dev/null 2>&1\n` +
         `left=$(docker volume ls -q) && ! printf '%s\\n' "$left" | grep -qxF ${shellQuote(databaseVolume(stack))} || { echo "The data volume could not be removed." >&2; exit 1; }\n` +

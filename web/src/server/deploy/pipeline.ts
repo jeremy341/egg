@@ -1293,6 +1293,15 @@ export async function runDeployJob(
 
     // ---- switch over, with automatic revert
     const previous = dep.env === "production" ? await currentProduction(project.id, dep.id) : null;
+    // A revert starts the previous release again, and its log may print values the project no longer has.
+    if (previous?.releaseId) {
+      const stored = await readReleaseEnv(session, home, project.slug, previous.releaseId, signal).catch(() => ({}));
+      log.setSecrets([
+        ...Object.values(env), ...Object.values(buildArgs), ...Object.values(buildSecretValues), token ?? "",
+        ...(registryAuth.length > 0 ? [registryDockerConfigJson(registryAuth)] : []),
+        ...Object.values<string>(stored),
+      ]);
+    }
     throwIfCanceled(signal);
     if (dep.env === "production") await assertOwnerHasNotStopped(project.id);
     if (!(await beginActivation(deploymentId))) throw new DeployError("The deployment was canceled before activation.");

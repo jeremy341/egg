@@ -9,6 +9,7 @@ import {
 } from "@/server/auth/oauth-server";
 import { oauthCookieName, oauthCookieOptions, RETURN_COOKIE } from "@/server/auth/oauth-cookie";
 import { safeNextPath } from "@/server/auth/redirect";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { SCOPES } from "@/server/api-tokens";
 import { readCappedText } from "@/server/api-v1-http";
 import { config } from "@/server/config";
@@ -228,6 +229,7 @@ export const POST = handle(async (req: NextRequest) => {
       scopes: request.scopes,
       codeChallenge: request.codeChallenge,
       codeChallengeMethod: request.codeChallengeMethod,
+      sessionToken: readSessionToken(req.cookies) ?? "",
     });
     const url = new URL(grant.redirectUri);
     url.searchParams.set("code", grant.code);

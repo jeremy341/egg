@@ -105,12 +105,19 @@ describe("log service layer", () => {
 
   it("reads log context around a timestamp and marks clipped text", async () => {
     const at = Date.parse("2026-01-01T00:00:00.000Z");
-    mocks.fetchRuntimeLogContext.mockResolvedValue(Array.from({ length: 200 }, (_, i) => `${i}-` + "y".repeat(500)));
+    mocks.fetchRuntimeLogContext.mockResolvedValue({
+      lines: Array.from({ length: 200 }, (_, i) => `${i}-` + "y".repeat(500)),
+      truncated: false,
+    });
     const out = await apiGetLogContext(reader, "p-1", at, 30, 60, 200);
     expect(mocks.fetchRuntimeLogContext).toHaveBeenCalledWith(reader.userId, "p-1", at, 30, 60, 200);
     expect(out.at).toBe("2026-01-01T00:00:00.000Z");
     expect(out.truncated).toBe(true);
     expect(bytes(out)).toBeLessThanOrEqual(40 * 1024);
+
+    // Lines left out of the read are said too, even when the ones returned fit.
+    mocks.fetchRuntimeLogContext.mockResolvedValue({ lines: ["short"], truncated: true });
+    expect(await apiGetLogContext(reader, "p-1", at, 30, 60, 1)).toMatchObject({ lines: ["short"], truncated: true });
   });
 
   it("pages build output by id and caps a huge build line", async () => {

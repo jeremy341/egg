@@ -9,6 +9,7 @@ import { requireScope, tokenAllowsProject } from "@/server/api-tokens";
 import { MAX_DEPLOY_ARCHIVE_BYTES } from "@/server/builds/archives";
 import { reserveUploadSlot, streamArchiveToFile } from "@/server/builds/uploads";
 import { handle, HttpError, notFound } from "@/server/http";
+import { getProjectForUser } from "@/server/projects";
 import { enforceIngress } from "@/server/rate-limit";
 
 type Ctx = { params: Promise<{ projectId: string }> };
@@ -46,6 +47,8 @@ export const POST = handle<Ctx>(
     if (contentLength !== null && contentLength > MAX_DEPLOY_ARCHIVE_BYTES) {
       throw new HttpError(413, "That archive is too large.", "too_large");
     }
+    // Before the slot and the body: without this, any token could hold another account's upload slots.
+    await getProjectForUser(principal.userId, input.projectId);
     // The key is bound to the archive's bytes, so they are staged on disk and hashed before anything is queued.
     const release = reserveUploadSlot(input.projectId);
     let staged: Awaited<ReturnType<typeof streamArchiveToFile>>;

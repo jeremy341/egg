@@ -112,7 +112,6 @@ export const DEPLOY_FROM_URL_ENDPOINTS: Endpoint[] = [
     scope: "deployments:write",
     bucket: "write",
     status: 202,
-    sensitive: true,
     tag: "Deployments",
     summary: "Deploy from a GitHub URL",
     description: `Set the project's GitHub repository from a supported GitHub URL, choose the URL's branch or the repository's default branch, and queue a production deployment. Requires projects:write and deployments:write. The URL is never stored in the audit log. ${NOT_FOUND_NOTE}`,

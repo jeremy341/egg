@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb, schema } from "@/server/db";
 import { updateFeatures } from "@/server/analytics-config";
-import { flowSummary, summariseFlow, type FlowRow, type FlowSummary } from "@/server/analytics-flow";
+import { flowSummary, type FlowSummary } from "@/server/analytics-flow";
 import { upsertUser } from "@/server/auth/session";
 import { createProject } from "@/server/projects";
 import { createServer } from "@/server/servers";
@@ -15,13 +15,26 @@ let otherServerId: string;
 let n = 0;
 const now = new Date("2026-11-04T12:00:00Z");
 
-/** A page view on a UTC day and time, for the pure counting function. */
-const view = (visitor: string, day: string, time: string, path: string, referrer: string | null = null): FlowRow => ({
+type View = { visitor: string; at: Date; path: string; referrer: string | null };
+
+/** A page view on a UTC day and time. */
+const view = (visitor: string, day: string, time: string, path: string, referrer: string | null = null): View => ({
   visitor,
-  at: Date.parse(`${day}T${time}Z`),
+  at: new Date(`${day}T${time}Z`),
   path,
   referrer,
 });
+
+/** Stores the page views in a project of their own and reads its flow. */
+async function flowOf(rows: View[]): Promise<FlowSummary> {
+  const projectId = await newProject(userId, serverId);
+  await updateFeatures(userId, projectId, { referrers: true });
+  const db = await getDb();
+  for (let i = 0; i < rows.length; i += 1000) {
+    await db.insert(schema.pageviews).values(rows.slice(i, i + 1000).map((r) => ({ projectId, ...r })));
+  }
+  return flowSummary(userId, projectId, 30, new Date("2026-11-05T12:00:00Z"));
+}
 
 const linkValue = (s: FlowSummary, source: string, target: string) =>
   s.links.find((l) => l.source === source && l.target === target)?.value ?? 0;
@@ -50,15 +63,14 @@ afterAll(async () => {
   await ctx.cleanup();
 });
 
-describe("summariseFlow", () => {
-  it("names a direct first page and a single page visit as Left", () => {
-    const s = summariseFlow(
+describe("the counted flow", () => {
+  it("names a direct first page and a single page visit as Left", async () => {
+    const s = await flowOf(
       [
         view("a", "2026-11-04", "10:00:00", "/"),
         view("a", "2026-11-04", "10:05:00", "/pricing"),
         view("b", "2026-11-04", "11:00:00", "/"),
-      ],
-      30
+      ]
     );
     expect(s.enabled).toBe(true);
     expect(s.days).toBe(30);
@@ -68,22 +80,21 @@ describe("summariseFlow", () => {
     expect(linkValue(s, "first:/", "next:Left")).toBe(1);
   });
 
-  it("uses the first view's referrer and orders visits by time, not by input order", () => {
-    const s = summariseFlow(
+  it("uses the first view's referrer and orders visits by time, not by input order", async () => {
+    const s = await flowOf(
       [
         view("a", "2026-11-04", "10:05:00", "/pricing", "news.example"),
         view("a", "2026-11-04", "10:00:00", "/", "news.example"),
-      ],
-      30
+      ]
     );
     expect(linkValue(s, "from:news.example", "first:/")).toBe(1);
     expect(linkValue(s, "first:/", "next:/pricing")).toBe(1);
   });
 
-  it("groups the rest of each column as Other", () => {
+  it("groups the rest of each column as Other", async () => {
     // Ten visits from referrers a (3), b (2), c, d, e, f, g (1 each): f and g fall outside the top five.
     const referrers: [string, number][] = [["a.com", 3], ["b.com", 2], ["c.com", 1], ["d.com", 1], ["e.com", 1], ["f.com", 1], ["g.com", 1]];
-    const rows: FlowRow[] = [];
+    const rows: View[] = [];
     let k = 0;
     for (const [host, count] of referrers) {
       for (let i = 0; i < count; i++) {
@@ -91,7 +102,7 @@ describe("summariseFlow", () => {
         rows.push(view(`r${k}`, "2026-11-04", "09:00:00", "/", host));
       }
     }
-    const s = summariseFlow(rows, 30);
+    const s = await flowOf(rows);
     expect(s.visits).toBe(10);
     expect(linkValue(s, "from:a.com", "first:/")).toBe(3);
     expect(linkValue(s, "from:e.com", "first:/")).toBe(1);
@@ -100,7 +111,7 @@ describe("summariseFlow", () => {
 
     // Nine visits to /a (2) and /b to /h (1 each): /g and /h fall outside the top six first pages.
     const pages = ["/a", "/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h"];
-    const byPage = summariseFlow(pages.map((p, i) => view(`p${i}`, "2026-11-04", "09:00:00", p)), 30);
+    const byPage = await flowOf(pages.map((p, i) => view(`p${i}`, "2026-11-04", "09:00:00", p)));
     expect(linkValue(byPage, "from:Direct", "first:Other")).toBe(2);
     expect(linkValue(byPage, "first:Other", "next:Left")).toBe(2);
     expect(linkValue(byPage, "from:Direct", "first:/a")).toBe(2);
@@ -111,24 +122,42 @@ describe("summariseFlow", () => {
       view(`q${i}`, "2026-11-04", "08:00:00", "/"),
       view(`q${i}`, "2026-11-04", "08:01:00", p),
     ]);
-    const byNext = summariseFlow(rowsNext, 30);
+    const byNext = await flowOf(rowsNext);
     expect(linkValue(byNext, "first:/", "next:Other")).toBe(2);
     expect(linkValue(byNext, "first:/", "next:/n1")).toBe(2);
   });
 
-  it("counts each visit separately, even two visitors at the same time or one visitor hash on two days", () => {
-    const sameTime = summariseFlow(
-      [view("v1", "2026-11-04", "10:00:00", "/"), view("v2", "2026-11-04", "10:00:00", "/")],
-      30
+  it("counts each visit separately, even two visitors at the same time or one visitor hash on two days", async () => {
+    const sameTime = await flowOf(
+      [view("v1", "2026-11-04", "10:00:00", "/"), view("v2", "2026-11-04", "10:00:00", "/")]
     );
     expect(sameTime.visits).toBe(2);
     expect(linkValue(sameTime, "from:Direct", "first:/")).toBe(2);
 
-    const sameHashTwoDays = summariseFlow(
-      [view("v1", "2026-11-04", "10:00:00", "/"), view("v1", "2026-11-05", "10:00:00", "/")],
-      30
+    const sameHashTwoDays = await flowOf(
+      [view("v1", "2026-11-04", "10:00:00", "/"), view("v1", "2026-11-05", "10:00:00", "/")]
     );
     expect(sameHashTwoDays.visits).toBe(2);
+  });
+
+  it("counts every visit of a busy project", async () => {
+    // More page views than one read used to load: the oldest visits were dropped or cut in half.
+    const visits = 20_000;
+    const start = Date.parse("2026-11-04T00:00:00Z");
+    const rows = Array.from({ length: visits }, (_, i) =>
+      ["/", "/pricing", "/docs"].map((path, k): View => ({
+        visitor: `v${i}`,
+        at: new Date(start + i * 1000 + k * 60_000),
+        path,
+        referrer: k === 0 ? "news.example" : null,
+      }))
+    ).flat();
+    const s = await flowOf(rows);
+    expect(s.visits).toBe(visits);
+    expect(s.links).toEqual([
+      { source: "first:/", target: "next:/pricing", value: visits },
+      { source: "from:news.example", target: "first:/", value: visits },
+    ]);
   });
 });
 

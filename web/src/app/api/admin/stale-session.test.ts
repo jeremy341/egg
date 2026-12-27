@@ -1,6 +1,10 @@
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DELETE as revokeRoute, POST as grantRoute } from "@/app/api/admin/admins/route";
+import { PATCH as graftRoute } from "@/app/api/admin/grafts/[id]/route";
+import { PUT as maintenanceRoute } from "@/app/api/admin/maintenance/route";
+import { POST as recoverImportRoute } from "@/app/api/admin/recovery/adoptions/[planId]/route";
+import { POST as recoverBuildRoute } from "@/app/api/admin/recovery/[serverId]/route";
 import { PUT as administratorRoute } from "@/app/api/admin/users/[id]/administrator/route";
 import { POST as unbanRoute } from "@/app/api/admin/users/[id]/unban/route";
 import { getCurrentUser } from "@/server/auth/current";
@@ -64,6 +68,31 @@ describe("administration with a sign-in that is no longer fresh", () => {
     expect(await isAdmin()).toBe(false);
     expect((await administratorRoute(request("PUT", fresh, { administrator: true }), params())).status).toBe(200);
     await administratorRoute(request("PUT", fresh, { administrator: false }), params());
+  });
+
+  it("cannot turn on maintenance", async () => {
+    const on = { enabled: true, message: "Upgrading" };
+    await expectReauth(await maintenanceRoute(request("PUT", stale, on), undefined));
+    expect(await ctx.db.select().from(schema.instanceSettings)).toHaveLength(0);
+    expect((await maintenanceRoute(request("PUT", fresh, on), undefined)).status).toBe(200);
+    expect((await maintenanceRoute(request("PUT", fresh, { enabled: false }), undefined)).status).toBe(200);
+  });
+
+  it("cannot turn an Egg app on or off", async () => {
+    const forum = { params: Promise.resolve({ id: "forum" }) };
+    await expectReauth(await graftRoute(request("PATCH", stale, { enabled: true }), forum));
+    expect(await ctx.db.select().from(schema.graftInstallations)).toHaveLength(0);
+    expect((await graftRoute(request("PATCH", fresh, { enabled: true }), forum)).status).toBe(200);
+  });
+
+  it("cannot recover a build or an import", async () => {
+    const build = { params: Promise.resolve({ serverId: "none" }) };
+    const plan = { params: Promise.resolve({ planId: "none" }) };
+    await expectReauth(await recoverBuildRoute(request("POST", stale, {}), build));
+    await expectReauth(await recoverImportRoute(request("POST", stale, { confirm: true }), plan));
+    // Past the sign-in check, each reaches its own validation.
+    expect((await recoverBuildRoute(request("POST", fresh, {}), build)).status).toBe(400);
+    expect((await recoverImportRoute(request("POST", fresh, { confirm: true }), plan)).status).not.toBe(403);
   });
 
   it("cannot lift a ban", async () => {

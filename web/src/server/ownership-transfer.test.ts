@@ -72,6 +72,19 @@ describe("accepting, declining and expiry", () => {
     await cancelTransfer("owner", req.id, t0);
   });
 
+  it("refuses while the app does not fit the recipient's budget in the organization", async () => {
+    const req = await requestTransfer("owner", "p", "member", t0);
+    await ctx.db.insert(schema.orgMemberResourceQuotas).values({ orgId: "org", userId: "member", memoryLimitMb: 512, updatedAt: t0 });
+    await ctx.db.insert(schema.projectResourceLimits).values({ projectId: "p", memoryLimitMb: 1024, updatedAt: t0 });
+    await expect(acceptTransfer("member", req.id, t0)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("budget") });
+    expect((await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, "p")).get())?.userId).toBe("owner");
+    // Refused, not used up.
+    expect((await pendingTransfersFor("member", t0)).map((t) => t.id)).toContain(req.id);
+    await ctx.db.delete(schema.orgMemberResourceQuotas);
+    await ctx.db.delete(schema.projectResourceLimits);
+    await cancelTransfer("owner", req.id, t0);
+  });
+
   it("accepting moves ownership, and the previous owner stays as admin", async () => {
     const req = await requestTransfer("owner", "p", "member", t0);
     await expect(acceptTransfer("member", req.id, t0)).resolves.toEqual({ projectId: "p" });

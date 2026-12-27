@@ -67,6 +67,8 @@ describe("the flags in the generated documents", () => {
   it("flags the cases the table adds, and leaves a plain read unflagged", () => {
     expect(docOp("GET", "/projects/{projectId}/env/values")).toMatchObject({ "x-sensitive": true });
     expect(docOp("PUT", "/smtp")).toMatchObject({ "x-sensitive": true });
+    expect(docOp("POST", "/projects/{projectId}/env")).toMatchObject({ "x-sensitive": true });
+    expect(docOp("PUT", "/projects/{projectId}/build-secrets/{name}")).toMatchObject({ "x-sensitive": true });
     expect(docOp("PUT", "/projects/{projectId}/jobs/{jobId}/steps")).toMatchObject({ "x-destructive": true });
     expect(docOp("DELETE", "/projects/{projectId}")).toMatchObject({ "x-destructive": true });
     expect(flagKeys(docOp("GET", "/projects"))).toEqual([]);

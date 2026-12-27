@@ -112,7 +112,7 @@ base64 < "$real" | tr -d '\\n'
 exit 0
 `,
 
-  // $2 relative path, $3 overwrite (1 or 0). Content on stdin.
+  // $2 relative path, $3 overwrite (1 or 0), $4 content size in bytes. Content on stdin.
   write: `${prelude(true)}
 parent_of "$2"
 tgt="$PR/$NAME"
@@ -126,6 +126,8 @@ part="$tgt.partial.$$"
 trap 'rm -f -- "$part"' EXIT
 find "$(dirname -- "$tgt")" -maxdepth 1 -type f -name "$(basename -- "$tgt").partial.*" -mmin +1440 -exec rm -f -- {} \; 2>/dev/null || true
 ( set -C; umask 077; cat > "$part" ) || exit 51
+# A connection that drops part way ends the input like a complete upload does.
+[ "$(wc -c < "$part")" -eq "$4" ] || exit 51
 if [ -e "$tgt" ]; then
   chmod --reference="$tgt" -- "$part" 2>/dev/null || chmod 644 -- "$part"
 else
@@ -371,7 +373,7 @@ export async function writeFile(
   if (content.length > UPLOAD_LIMIT) {
     throw new HttpError(413, "That file is over the 50 MB limit.", "too_large");
   }
-  await run(session, SCRIPTS.write, [root, scope.path, overwrite ? "1" : "0"], {
+  await run(session, SCRIPTS.write, [root, scope.path, overwrite ? "1" : "0", String(content.length)], {
     stdin: content,
     timeoutMs: 120_000,
   });

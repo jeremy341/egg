@@ -28,7 +28,7 @@ import {
   type DatabaseDeps,
   type OffsiteDeps,
 } from "@/server/databases";
-import { databaseDir, databaseSetupScript } from "@/server/deploy/database-scripts";
+import { KEPT_EARLIER_DATA, databaseDir, databaseSetupScript } from "@/server/deploy/database-scripts";
 import { HttpError } from "@/server/http";
 import { S3Error } from "../../scripts/s3-lib.mjs";
 import { createProject } from "@/server/projects";
@@ -159,6 +159,7 @@ describe("creating a database", () => {
       const [row] = await ctx.db.select().from(schema.databases).where(eq(schema.databases.name, "in-flight"));
       early = status(startDatabase(userId, row.id, starter.deps));
       expect(await early).toBe(409);
+      expect(await status(deleteDatabase(userId, row.id, { confirmName: "in-flight" }, starter.deps))).toBe(409);
       return inner(server, fn);
     };
     await createDatabase(userId, { serverId, engine: "postgres", name: "in-flight" }, deps);
@@ -670,5 +671,14 @@ describe("a database that never ran", () => {
     const started = fake();
     await startDatabase(userId, database.id, started.deps);
     expect(started.scripts[0]).toContain("docker volume inspect");
+  });
+
+  it("reports an earlier database's data as kept when it is deleted with its data", async () => {
+    const database = await createDatabase(userId, { serverId, engine: "postgres", name: "shared-name" }, fake().deps);
+    await ctx.db.update(schema.databases).set({ state: "failed" }).where(eq(schema.databases.id, database.id));
+    const removed = fake(() => ({ code: 0, stdout: `${KEPT_EARLIER_DATA}, so its volume was kept.\n` }));
+    const result = await deleteDatabase(userId, database.id, { confirmName: "shared-name", deleteData: true }, removed.deps);
+    expect(removed.scripts[0]).toContain(KEPT_EARLIER_DATA);
+    expect(result).toMatchObject({ deleted: true, dataDeleted: false, keptVolume: database.volume });
   });
 });

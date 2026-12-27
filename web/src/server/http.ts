@@ -67,26 +67,31 @@ export function assertSameOrigin(req: NextRequest) {
 
 type Handler<C> = (req: NextRequest, ctx: C) => Promise<Response>;
 
-/** Route-layer backstop. Bearer APIs never inherit the browser's identity. */
+/** Who a request acts for. Bearer APIs never inherit the browser's identity. */
+async function requestUserId(req: NextRequest, path: string): Promise<string | null> {
+  if (path.startsWith("/api/v1/")) {
+    // An OAuth access token acts for its account just as a personal token does.
+    const { bearerFrom, principalFor } = await import("@/server/api-tokens");
+    const { principalForOAuthToken } = await import("@/server/oauth");
+    const secret = bearerFrom(req);
+    return ((await principalForOAuthToken(secret)) ?? (await principalFor(secret)))?.userId ?? null;
+  }
+  // Direct route-handler calls (tests, scripts) have no Next request scope,
+  // so session lookup cannot run. There is no user to check in that case.
+  try {
+    return (await getCurrentUser())?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Route-layer backstop. */
 async function enforceRequestMaintenance(req: NextRequest) {
   const { maintenanceExemptRequest, maintenanceState, maintenanceError } = await import("@/server/maintenance");
   const path = new URL(req.url).pathname;
   if (maintenanceExemptRequest(path, req.method.toUpperCase()) || !(await maintenanceState()).active) return;
-  let userId: string | null = null;
-  if (path.startsWith("/api/v1/")) {
-    const { bearerFrom, principalFor } = await import("@/server/api-tokens");
-    userId = (await principalFor(bearerFrom(req)))?.userId ?? null;
-  } else {
-    // Direct route-handler calls (tests, scripts) have no Next request scope,
-    // so session lookup cannot run. There is no user to check in that case.
-    try {
-      userId = (await getCurrentUser())?.id ?? null;
-    } catch {
-      userId = null;
-    }
-  }
   const { isInstanceAdmin } = await import("@/server/admin-identity");
-  if (!(await isInstanceAdmin(userId))) throw maintenanceError();
+  if (!(await isInstanceAdmin(await requestUserId(req, path)))) throw maintenanceError();
 }
 
 /** Suspended accounts after their grace period: the account's own writes are refused, reads are not. */
@@ -94,22 +99,7 @@ async function enforceAccountWrites(req: NextRequest) {
   const { accountExemptRequest, assertAccountCanWrite } = await import("@/server/account-standing");
   const path = new URL(req.url).pathname;
   if (accountExemptRequest(path, req.method.toUpperCase())) return;
-  let userId: string | null = null;
-  if (path.startsWith("/api/v1/")) {
-    // An OAuth access token writes for its account just as a personal token does.
-    const { bearerFrom, principalFor } = await import("@/server/api-tokens");
-    const { principalForOAuthToken } = await import("@/server/oauth");
-    const secret = bearerFrom(req);
-    userId = ((await principalForOAuthToken(secret)) ?? (await principalFor(secret)))?.userId ?? null;
-  } else {
-    // Direct route-handler calls (tests, scripts) have no Next request scope,
-    // so session lookup cannot run. There is no user to check in that case.
-    try {
-      userId = (await getCurrentUser())?.id ?? null;
-    } catch {
-      userId = null;
-    }
-  }
+  const userId = await requestUserId(req, path);
   if (userId) await assertAccountCanWrite(userId);
 }
 
