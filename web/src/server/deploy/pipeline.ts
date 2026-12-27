@@ -1540,7 +1540,8 @@ export async function runRollbackJob(
     // logger, exactly like the deploy path does, so log.mask actually masks them.
     // A rollback re-creates a container from an older release; it joins the networks of the app's databases now.
     const linked = await linkedDatabaseEnv(project);
-    log.setSecrets([...Object.values(await envForDeployment(project.id, dep.env)), ...Object.values(linked.env)]);
+    const secrets = [...Object.values(await envForDeployment(project.id, dep.env)), ...Object.values(linked.env)];
+    log.setSecrets(secrets);
     if (dep.triggeredBy && dep.triggeredBy !== project.userId) {
       throw new DeployError("The deployment actor no longer has permission to deploy this project.");
     }
@@ -1567,6 +1568,15 @@ export async function runRollbackJob(
         "That release is no longer on your server (old releases are removed to save disk space)."
       );
     }
+
+    // Both releases that may run here keep their own variables, which can differ from the current
+    // ones (a rotated or removed value). Mask those too, before anything echoes them.
+    for (const releaseId of [dep.releaseId, previous?.releaseId]) {
+      if (!releaseId) continue;
+      const stored = await readReleaseEnv(session, home, project.slug, releaseId, signal).catch(() => ({}));
+      secrets.push(...Object.values<string>(stored));
+    }
+    log.setSecrets(secrets);
 
     throwIfCanceled(signal);
     const oldUnit = await session.exec(`cat ${shellQuote(`${deps.unitDir}/${unit}`)}`);
@@ -1636,7 +1646,11 @@ export async function runRollbackJob(
       );
     }
     const waitSeconds = deps.healthTimeoutSeconds ?? project.healthDeployWaitSeconds;
-    const ok = await healthy(session, log, unit, project.workloadKind === "worker" ? null : dep.port, project, waitSeconds);
+    const ok = await healthy(session, log, unit, project.workloadKind === "worker" ? null : dep.port, project, waitSeconds).catch((err: unknown) => {
+      // As on the deploy path: a check that cannot finish counts as unhealthy, so the restore below still runs.
+      log.error(`The health check failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    });
     if (!ok) {
       await logJournal(session, log, unit);
       if (!previous) throw new DeployError("The older release did not become healthy, and there was no earlier live release to restore.");
