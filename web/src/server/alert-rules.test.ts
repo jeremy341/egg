@@ -97,6 +97,15 @@ describe("nextRuleState", () => {
     expect(states[2].status).toBe("firing");
   });
 
+  it("a firing or recovering rule that loses a reading still waits out its recovery", () => {
+    const firing = run([[0, 90], [1, 90], [2, 90], [3, null], [4, null], [5, 40]]);
+    expect(firing[5].status).toBe("recovering");
+    const recovering = run([[0, 90], [1, 90], [2, 90], [3, 40], [4, null], [5, 40]]);
+    expect(recovering[5].status).toBe("ok");
+    const short = run([[0, 90], [1, 90], [2, 90], [3, 40], [4, null], [4.5, 40]]);
+    expect(short[5].status).toBe("recovering");
+  });
+
   it("supports a below comparison", () => {
     const below: RuleInput = { comparison: "below", threshold: 10, durationMinutes: 0 };
     expect(run([[0, 5]], below)[0].status).toBe("firing");

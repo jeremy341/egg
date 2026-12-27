@@ -938,6 +938,35 @@ describe("notification destinations", () => {
     expect(testAudits.at(-1)).toMatchObject({ userId });
   });
 
+  it("forgets that a rule was firing when it is disabled or given another metric", async () => {
+    await clean();
+    const rule = await createAlertRule(userId, project.id, { name: "Hot", metric: "cpu", threshold: 90 });
+    const fire = () => ctx.db.update(schema.alertRules).set({ firedAt: new Date() }).where(eq(schema.alertRules.id, rule.id));
+    await fire();
+    expect(await updateAlertRule(userId, project.id, rule.id, { threshold: 95 })).toMatchObject({ firing: true });
+    expect(await updateAlertRule(userId, project.id, rule.id, { enabled: false })).toMatchObject({ firing: false });
+    await updateAlertRule(userId, project.id, rule.id, { enabled: true });
+    await fire();
+    expect(await updateAlertRule(userId, project.id, rule.id, { metric: "memory" })).toMatchObject({ firing: false });
+  });
+
+  it("stops sending to a former owner's destination after a transfer", async () => {
+    await clean();
+    const dest = await createNotificationDestination(userId, { name: "Old owner", kind: "discord", url: DISCORD });
+    await setProjectNotificationDestination(userId, project.id, dest.id, { events: ["alerts"] });
+    const next = await upsertUser({ id: "alerts-next-owner", name: "Next", email: null, slackId: null });
+    const move = (to: string) => ctx.db.update(schema.projects).set({ userId: to }).where(eq(schema.projects.id, project.id));
+    const fetcher = vi.fn(okFetch);
+    await move(next.id);
+    try {
+      await notifyDestinations(project, "alerts", "alert.down", { title: "t", detail: "d", link: "l" }, fetcher);
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await listProjectNotificationDestinations(next.id, project.id)).toEqual([]);
+    } finally {
+      await move(userId);
+    }
+  });
+
   it("replays failed deployment deliveries with their source data", async () => {
     await clean();
     const destination = await createNotificationDestination(userId, { name: "Ops", kind: "discord", url: DISCORD });

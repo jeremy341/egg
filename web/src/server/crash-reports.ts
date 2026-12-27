@@ -134,7 +134,8 @@ export async function getCrashReport(userId: string, reportId: string) {
   let best = "";
   for (let attempt = 0; attempt < 24; attempt++) {
     const ratio = (low + high) / 2;
-    const candidate = row.capturedLines.slice(0, Math.floor(row.capturedLines.length * ratio));
+    // The newest lines are the ones that say why it crashed, so the oldest are dropped.
+    const candidate = row.capturedLines.slice(row.capturedLines.length - Math.floor(row.capturedLines.length * ratio));
     if (Buffer.byteLength(JSON.stringify(response(candidate, true)), "utf8") <= MAX_REPORT_BYTES) {
       best = candidate;
       low = ratio;

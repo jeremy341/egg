@@ -1,7 +1,8 @@
 import { isIP } from "node:net";
-import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
 import { COUNTRY_CODE, countryName } from "@/lib/world-codes";
 import { type Count } from "@/lib/stats-format";
+import { windowStart } from "@/server/analytics-fields";
 import { getDb, schema } from "@/server/db";
 import { getReadableProject } from "@/server/projects";
 import { roundCount } from "@/server/stats";
@@ -120,11 +121,11 @@ export async function locationsSummary(
 ): Promise<LocationsSummary> {
   const project = await getReadableProject(userId, projectId);
   const db = await getDb();
-  const since = new Date(now.getTime() - days * 86_400_000);
+  const since = windowStart(days, now);
   const rows = await db
     .select({ code: schema.pageviews.country, visits: sql<number>`count(*)` })
     .from(schema.pageviews)
-    .where(and(eq(schema.pageviews.projectId, project.id), gte(schema.pageviews.at, since), isNotNull(schema.pageviews.country)))
+    .where(and(eq(schema.pageviews.projectId, project.id), gte(schema.pageviews.at, since), lte(schema.pageviews.at, now), isNotNull(schema.pageviews.country)))
     .groupBy(schema.pageviews.country)
     .orderBy(desc(sql`count(*)`))
     .limit(300);

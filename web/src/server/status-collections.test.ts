@@ -174,4 +174,18 @@ describe("status page collections", () => {
     await expect(deleteStatusCollection(other.id, collection.id)).rejects.toMatchObject({ status: 404 });
     expect((await getStatusCollection(owner.id, collection.id)).name).toBe("Private");
   });
+
+  it("drops an app from the page once it belongs to someone else", async () => {
+    const created = await createStatusCollection(owner.id, { name: "Transfers", projectIds: [firstProjectId, secondProjectId] });
+    const published = await publishStatusCollection(owner.id, created.id);
+    const key = published.url!.split("/").at(-1)!;
+    const move = (userId: string) => ctx.db.update(schema.projects).set({ userId }).where(eq(schema.projects.id, secondProjectId));
+    await move(other.id);
+    try {
+      expect((await getPublicCollection(key))?.members.map((m) => m.slug)).toEqual(["first-app"]);
+      expect((await getStatusCollection(owner.id, created.id)).projectIds).toEqual([firstProjectId]);
+    } finally {
+      await move(owner.id);
+    }
+  });
 });

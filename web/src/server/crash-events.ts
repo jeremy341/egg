@@ -144,7 +144,8 @@ export function journalTimestamp(line: string | undefined): Date | null {
 }
 
 /** Systemd's own narration in the unit journal, never the app's own output. */
-const SYSTEMD_NARRATION = /(^|\s)[\w@.-]*\.service:\s/;
+// Lines from systemd itself ("Stopped x.service", "Failed to start x.service") name the unit with no colon.
+const SYSTEMD_NARRATION = /(^|\s)([\w@.-]*\.service:|systemd\[\d+\]:)\s/;
 
 /**
  * The line the group key is made from. For an OOM kill, the kernel's own line

@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, lte } from "drizzle-orm";
+import { windowStart } from "@/server/analytics-fields";
 import { getFeatures } from "@/server/analytics-config";
 import { getDb, schema } from "@/server/db";
 import { getReadableProject } from "@/server/projects";
@@ -28,7 +29,6 @@ export type FlowRow = { visitor: string; at: number; path: string; referrer: str
 const MAX_ROW_LOAD = 50_000;
 const TOP_REFERRERS = 5;
 const TOP_PAGES = 6;
-const DAY_MS = 86_400_000;
 
 const DIRECT = "from:Direct";
 const LEFT = "next:Left";
@@ -110,7 +110,7 @@ export async function flowSummary(userId: string, projectId: string, days = 30, 
   if (!features.referrers) return { days, enabled: false, visits: 0, links: [] };
 
   const db = await getDb();
-  const since = new Date(now.getTime() - days * DAY_MS);
+  const since = windowStart(days, now);
   const rows = await db
     .select({
       visitor: schema.pageviews.visitor,

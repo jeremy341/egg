@@ -4,7 +4,7 @@ import { maskSecrets, secretNeedles } from "@/server/deploy/redact";
 export type Level = "info" | "warn" | "error";
 
 /** Most rows stored for one deployment; a runaway build gets one "truncated" line instead of more. */
-const MAX_LOG_ROWS = 20_000;
+export const MAX_LOG_ROWS = 20_000;
 const DEFAULT_LOG_BYTES = 4 * 1024 * 1024;
 const LIMIT_MESSAGE = "Further log output was dropped: this deployment reached its log limit.";
 

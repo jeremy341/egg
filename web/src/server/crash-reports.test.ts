@@ -144,7 +144,7 @@ describe("crash report capture and reads", () => {
       releaseId: `release-${index}`,
       createdAt: new Date(start + index * 1000),
       reason: "exit-code",
-      capturedLines: "x".repeat(100_000),
+      capturedLines: `${"x".repeat(100_000)}\nthe crash itself`,
     })));
 
     const page = await apiListCrashReports(reader, projectId, 2);
@@ -153,6 +153,7 @@ describe("crash report capture and reads", () => {
 
     const detail = await apiGetCrashReport(reader, "bounded-report-4");
     expect(detail.truncated).toBe(true);
+    expect(detail.capturedLines.endsWith("the crash itself")).toBe(true);
     expect(Buffer.byteLength(JSON.stringify(detail), "utf8")).toBeLessThanOrEqual(40 * 1024);
   });
 });
