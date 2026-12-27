@@ -29,7 +29,7 @@ export async function apiGetSmtpSettings(p: Principal) {
 
 export async function apiSaveSmtpSettings(p: Principal, input: z.output<typeof smtpSettingsInput>) {
   await requireAdmin(p);
-  return { settings: await saveSmtpSettings(input) };
+  return { settings: await saveSmtpSettings(input, p.userId) };
 }
 
 export const SMTP_ENDPOINTS: Endpoint[] = [

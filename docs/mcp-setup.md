@@ -43,6 +43,19 @@ Cookies are never read on this endpoint.
 
 3. Start a new session and ask the agent to call `get_me`. The answer lists the scopes the token has.
 
+## Codex
+
+1. Set `EGG_PAT` to your token in the shell that starts Codex.
+2. Add the server to `~/.codex/config.toml`. The file names the variable and never holds the token:
+
+   ```toml
+   [mcp_servers.egg]
+   url = "https://deploy.example.com/api/mcp"
+   bearer_token_env_var = "EGG_PAT"
+   ```
+
+3. Start a new session and ask the agent to call `get_me`.
+
 ## Cursor
 
 1. Open `~/.cursor/mcp.json` for every project, or `.cursor/mcp.json` in one project.

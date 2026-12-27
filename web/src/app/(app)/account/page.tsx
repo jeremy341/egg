@@ -17,9 +17,11 @@ import { characterFor, shownName } from "@/lib/preferences";
 import { getPreferences } from "@/server/preferences";
 import { localModeEnabled } from "@/server/config";
 import { LocalPasswordCard } from "@/components/local-password-card";
+import { EventEmailsCard } from "@/components/event-emails-card";
 import { CleanupCard } from "@/components/cleanup-card";
 import { PasswordSignInCard } from "@/components/password-signin-card";
 import { PasskeysCard } from "@/components/passkeys-card";
+import { VerifyEmail } from "@/components/verify-email";
 import { listPasskeys, passkeysAvailable } from "@/server/auth/passkey";
 import { hasOtherSignIn, passwordCredential, signInEnvironment } from "@/server/auth/password-signin";
 import { serverAddress } from "@/lib/site";
@@ -88,6 +90,16 @@ export default async function AccountPage() {
           </dl>
         </Card>
 
+        {user.email ? (
+          <Card
+            id="email-heading"
+            title="Email address"
+            description="Organization invitations and event emails need a verified address."
+          >
+            <VerifyEmail />
+          </Card>
+        ) : null}
+
         <Card
           id="github-heading"
           title="GitHub"
@@ -126,6 +138,8 @@ export default async function AccountPage() {
             permissions: normalizePermissions(permissionsOf(s)),
           }))}
         />
+
+        <EventEmailsCard />
 
         <WebhooksCard />
 

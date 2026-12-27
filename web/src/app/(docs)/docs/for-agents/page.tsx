@@ -34,6 +34,41 @@ const SETUP_PROMPT = [
 ].join(" ");
 
 /**
+ * How each client is pointed at /api/mcp. Every client names its config keys
+ * differently: VS Code uses `servers`, Cursor and Claude Code `mcpServers`, and
+ * Codex uses TOML. None of the snippets holds a real token.
+ */
+const CLAUDE_SETUP = `claude mcp add --transport http egg https://your-egg/api/mcp \\
+  --header "Authorization: Bearer egg_..."`;
+
+const CODEX_SETUP = `# ~/.codex/config.toml
+[mcp_servers.egg]
+url = "https://your-egg/api/mcp"
+bearer_token_env_var = "EGG_PAT"`;
+
+const CURSOR_SETUP = `{
+  "mcpServers": {
+    "egg": {
+      "url": "https://your-egg/api/mcp",
+      "headers": { "Authorization": "Bearer \${env:EGG_PAT}" }
+    }
+  }
+}`;
+
+const VSCODE_SETUP = `{
+  "servers": {
+    "egg": {
+      "type": "http",
+      "url": "https://your-egg/api/mcp",
+      "headers": { "Authorization": "Bearer \${input:egg-token}" }
+    }
+  },
+  "inputs": [
+    { "type": "promptString", "id": "egg-token", "description": "Egg access token", "password": true }
+  ]
+}`;
+
+/**
  * A public page for people who wire an agent to these docs or to Egg itself.
  * It says where the Markdown lives, what the buttons copy, and the three rules
  * an agent follows when it acts through the API.
@@ -148,6 +183,41 @@ export default function DocsForAgents() {
         Nothing in them needs a browser. The named guides are Markdown files in the repository, so an agent reads the
         same text a person reads in the file.
       </Callout>
+
+      <H2 id="for-agents-clients" title="Connect your agent" />
+      <P>
+        Egg serves MCP at <C>/api/mcp</C>. Make an access token on the Developer page with only the scopes the agent
+        needs. Then follow the steps for your client, with your Egg address in place of <C>your-egg</C>. After
+        connecting, ask the agent to call <C>get_me</C>: the answer lists what the token can do.
+      </P>
+
+      <H3 id="for-agents-claude" title="Claude Code" />
+      <P>
+        Run this once, with your token in place of <C>egg_...</C>. Claude Code saves it in your own settings, not in the
+        project. <C>/mcp</C> inside a session shows whether it connected.
+      </P>
+      <CodeBlock label="Shell" code={CLAUDE_SETUP} />
+
+      <H3 id="for-agents-codex" title="Codex" />
+      <P>
+        Add this to <C>~/.codex/config.toml</C> and set <C>EGG_PAT</C> to your token in the shell that starts Codex. The
+        file names the variable and never holds the token.
+      </P>
+      <CodeBlock label="TOML" code={CODEX_SETUP} />
+
+      <H3 id="for-agents-cursor" title="Cursor" />
+      <P>
+        Put this in <C>~/.cursor/mcp.json</C> for every project, or <C>.cursor/mcp.json</C> in one. Set <C>EGG_PAT</C>{" "}
+        where Cursor can read it, then reload the window.
+      </P>
+      <CodeBlock label="JSON" code={CURSOR_SETUP} />
+
+      <H3 id="for-agents-vscode" title="VS Code" />
+      <P>
+        Put this in <C>.vscode/mcp.json</C>. Start the server from the file or the MCP server list. VS Code asks for the
+        token the first time, so the file is safe to commit.
+      </P>
+      <CodeBlock label="JSON" code={VSCODE_SETUP} />
 
       <H2 id="for-agents-api" title="Call Egg's API" />
       <P>

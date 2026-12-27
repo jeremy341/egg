@@ -104,12 +104,12 @@ describe("the slow SSH buckets on the dashboard routes", () => {
   it("counts opening a terminal against the shared slow SSH bucket", async () => {
     expect((await openTerminal(req("/api/projects/p/terminal", "POST", {}), ctx("p"))).status).toBe(201);
     expect(shells).toHaveLength(1);
-    // Another open on the same project lands on the manager's 409, but each attempt still spends from the bucket.
+    // Further opens fill the project's tabs, then land on the manager's 409; each attempt still spends from the bucket.
     for (let i = 1; i < RATE_LIMITS.sshCall.limit; i++) {
-      expect((await openTerminal(req("/api/projects/p/terminal", "POST", {}), ctx("p"))).status).toBe(409);
+      expect((await openTerminal(req("/api/projects/p/terminal", "POST", {}), ctx("p"))).status).toBe(i < 3 ? 201 : 409);
     }
     // The next attempt is past the shared bucket and is refused before any SSH work.
     expect((await openTerminal(req("/api/projects/p/terminal", "POST", {}), ctx("p"))).status).toBe(429);
-    expect(shells).toHaveLength(1);
+    expect(shells).toHaveLength(3);
   });
 });

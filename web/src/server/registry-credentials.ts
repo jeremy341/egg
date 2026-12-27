@@ -3,8 +3,7 @@ import { z } from "zod";
 import { audit } from "@/server/audit";
 import { newId, open, seal } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
-import { assertOrgRole } from "@/server/organizations";
-import { HttpError, notFound } from "@/server/http";
+import { HttpError } from "@/server/http";
 import { getProjectForUser } from "@/server/projects";
 
 /** Store one sealed pull credential per registry host. Return only host and username; deployment writes
@@ -136,8 +135,10 @@ export async function deleteRegistryCredentialForUser(userId: string, projectId:
   return { deleted: true };
 }
 
-/** Open a project's own logins for image pulls; undecryptable rows are skipped with a warning. */
-async function ownCredentialsForDeploy(projectId: string): Promise<Array<{ registry: string; username: string; secret: string }>> {
+/** Open project credentials for image pulls; undecryptable rows are skipped with a warning. */
+export async function registryCredentialsForDeploy(
+  projectId: string
+): Promise<Array<{ registry: string; username: string; secret: string }>> {
   const db = await getDb();
   const rows = await db
     .select()
@@ -150,125 +151,6 @@ async function ownCredentialsForDeploy(projectId: string): Promise<Array<{ regis
     } catch (err) {
       console.warn(
         `Skipping registry credential ${r.registry} for project ${projectId}: it cannot be decrypted with the current APP_SECRET.`,
-        err instanceof Error ? err.message : err
-      );
-      return [];
-    }
-  });
-}
-
-/** The logins a deploy of this project pulls with: its own, plus its organization's for every other
- * registry. A project's own login for a registry always wins. The organization is read from the project
- * now, so a project moved out of an organization stops using its logins at its next deploy, and one moved
- * in starts. */
-export async function registryCredentialsForDeploy(
-  projectId: string
-): Promise<Array<{ registry: string; username: string; secret: string }>> {
-  const own = await ownCredentialsForDeploy(projectId);
-  const db = await getDb();
-  const project = await db
-    .select({ orgId: schema.projects.orgId })
-    .from(schema.projects)
-    .where(eq(schema.projects.id, projectId))
-    .get();
-  if (!project?.orgId) return own;
-  const shared = await orgRegistryCredentialsForDeploy(project.orgId);
-  const taken = new Set(own.map((c) => registryAuthKey(c.registry)));
-  return [...own, ...shared.filter((c) => !taken.has(registryAuthKey(c.registry)))];
-}
-
-// ----------------------------------------------------------------- organization logins
-
-/** The most logins one organization can store. */
-export const MAX_ORG_REGISTRY_CREDENTIALS = 20;
-
-function orgCredentialContext(orgId: string, registry: string) {
-  return `org-registry:${orgId}:${registry}`;
-}
-
-/** Create or replace an organization's login for one registry. Owners and admins only. The secret is sealed. */
-export async function setOrgRegistryCredential(actorId: string, orgId: string, raw: unknown) {
-  const input = registryCredentialInput.parse(raw);
-  await assertOrgRole(actorId, orgId, "admin");
-  const db = await getDb();
-  const valueEnc = seal(input.secret, orgCredentialContext(orgId, input.registry));
-  const now = new Date();
-  await withLockRetry(() =>
-    db.transaction(async (tx) => {
-      const existing = await tx
-        .select({ id: schema.orgRegistryCredentials.id })
-        .from(schema.orgRegistryCredentials)
-        .where(and(eq(schema.orgRegistryCredentials.orgId, orgId), eq(schema.orgRegistryCredentials.registry, input.registry)))
-        .get();
-      if (!existing) {
-        const count = await tx
-          .select({ n: sql<number>`count(*)` })
-          .from(schema.orgRegistryCredentials)
-          .where(eq(schema.orgRegistryCredentials.orgId, orgId))
-          .get();
-        if ((count?.n ?? 0) >= MAX_ORG_REGISTRY_CREDENTIALS) {
-          throw new HttpError(400, `An organization can have up to ${MAX_ORG_REGISTRY_CREDENTIALS} registry logins.`, "limit");
-        }
-      }
-      await tx
-        .insert(schema.orgRegistryCredentials)
-        .values({ id: newId(), orgId, registry: input.registry, username: input.username, secretEnc: valueEnc, createdAt: now, updatedAt: now })
-        .onConflictDoUpdate({
-          target: [schema.orgRegistryCredentials.orgId, schema.orgRegistryCredentials.registry],
-          set: { username: input.username, secretEnc: valueEnc, updatedAt: now },
-        });
-    })
-  );
-  await audit(actorId, "org.registry.set", orgId, { registry: input.registry }, { level: "organization", orgId });
-  return { registry: input.registry, username: input.username, createdAt: now.toISOString(), updatedAt: now.toISOString() };
-}
-
-/** The organization's logins: registry, username and timestamps. Owners and admins only. */
-export async function listOrgRegistryCredentials(actorId: string, orgId: string) {
-  await assertOrgRole(actorId, orgId, "admin");
-  const db = await getDb();
-  return db
-    .select({
-      registry: schema.orgRegistryCredentials.registry,
-      username: schema.orgRegistryCredentials.username,
-      createdAt: schema.orgRegistryCredentials.createdAt,
-      updatedAt: schema.orgRegistryCredentials.updatedAt,
-    })
-    .from(schema.orgRegistryCredentials)
-    .where(eq(schema.orgRegistryCredentials.orgId, orgId))
-    .orderBy(schema.orgRegistryCredentials.registry);
-}
-
-/** Remove one organization login. Owners and admins only; 404 when none is stored for that registry. */
-export async function deleteOrgRegistryCredential(actorId: string, orgId: string, rawRegistry: string) {
-  const registry = registryHostInput.parse(rawRegistry);
-  await assertOrgRole(actorId, orgId, "admin");
-  const db = await getDb();
-  const deleted = await db
-    .delete(schema.orgRegistryCredentials)
-    .where(and(eq(schema.orgRegistryCredentials.orgId, orgId), eq(schema.orgRegistryCredentials.registry, registry)))
-    .returning({ id: schema.orgRegistryCredentials.id });
-  if (deleted.length === 0) throw notFound("No registry login is stored for that registry.");
-  await audit(actorId, "org.registry.delete", orgId, { registry }, { level: "organization", orgId });
-  return { deleted: true };
-}
-
-/** Open an organization's logins for a deploy of one of its projects; undecryptable rows are skipped. */
-export async function orgRegistryCredentialsForDeploy(
-  orgId: string
-): Promise<Array<{ registry: string; username: string; secret: string }>> {
-  const db = await getDb();
-  const rows = await db
-    .select()
-    .from(schema.orgRegistryCredentials)
-    .where(eq(schema.orgRegistryCredentials.orgId, orgId))
-    .orderBy(schema.orgRegistryCredentials.registry);
-  return rows.flatMap((r) => {
-    try {
-      return [{ registry: r.registry, username: r.username, secret: open(r.secretEnc, orgCredentialContext(orgId, r.registry)) }];
-    } catch (err) {
-      console.warn(
-        `Skipping organization registry login ${r.registry}: it cannot be decrypted with the current APP_SECRET.`,
         err instanceof Error ? err.message : err
       );
       return [];

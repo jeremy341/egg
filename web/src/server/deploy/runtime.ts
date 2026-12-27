@@ -267,17 +267,35 @@ export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** Variables Egg generates outside the encrypted env file and must keep authoritative. */
 export const RESERVED_ENV = new Set(["PORT", "HOST", "PATH", "HOME", "NODE_ENV", "EGG"]);
 
-/** Use systemd EnvironmentFile escaping; omit empty values so they do not mask app defaults. */
+/**
+ * The per-release variables file, in systemd's EnvironmentFile format; empty values are omitted so they do
+ * not mask app defaults. systemd keeps a real newline inside double quotes but reads `\n` as two
+ * characters, so newlines are written as they are. Docker reads env files literally: it must never be
+ * given this file (see `dockerCreateCommand`).
+ */
 export function renderEnvFile(vars: Record<string, string>): string {
   const lines: string[] = [];
   for (const [k, v] of Object.entries(vars)) {
     if (!ENV_KEY.test(k)) throw new Error(`Invalid environment variable name: ${k}`);
     if (v === "") continue;
-    const escaped = v
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"')
-      .replace(/\r\n|[\r\n]/g, "\\n");
-    lines.push(`${k}="${escaped}"`);
+    if (v.includes("\0")) throw new Error(`The environment variable ${k} contains a NUL character.`);
+    lines.push(`${k}="${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`);
   }
   return lines.join("\n") + "\n";
+}
+
+/**
+ * The exact values in a file made by `renderEnvFile`. Releases made by earlier versions wrote a newline
+ * as `\n`; every real backslash was doubled then too, so both forms decode without ambiguity.
+ */
+export function parseEnvFile(text: string): Record<string, string> {
+  const vars: Record<string, string> = {};
+  const entry = /([A-Za-z_][A-Za-z0-9_]*)="((?:\\[\s\S]|[^"\\])*)"\n/y;
+  let end = 0;
+  for (let match = entry.exec(text); match; match = entry.exec(text)) {
+    vars[match[1]] = match[2].replace(/\\([\\"n])/g, (_, c: string) => (c === "n" ? "\n" : c));
+    end = entry.lastIndex;
+  }
+  if (text.slice(end).trim() !== "") throw new Error("The release's variables file is not in the expected format.");
+  return vars;
 }

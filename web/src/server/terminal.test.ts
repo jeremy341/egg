@@ -103,10 +103,20 @@ describe("opening", () => {
     expect(shells).toHaveLength(0);
   });
 
-  it("allows one open session per user per project, but not a second", async () => {
+  it("allows three tabs per user per project, but one through an access token", async () => {
     const { manager } = setup();
     await manager.open(ALICE, "p1", SIZE);
+    expect(await status(() => manager.open(ALICE, "p1", SIZE, { tokenId: "t" }))).toBe(409);
+    await manager.open(ALICE, "p1", SIZE);
+    await manager.open(ALICE, "p1", SIZE);
     expect(await status(() => manager.open(ALICE, "p1", SIZE))).toBe(409);
+    const ids = manager.list(ALICE, "p1").map((s) => s.sessionId);
+    expect(ids).toHaveLength(3);
+    expect(manager.active(ALICE, "p1")!.sessionId).toBe(ids[0]);
+    manager.close(ALICE, "p1", ids[0]);
+    expect(manager.list(ALICE, "p1").map((s) => s.sessionId)).toEqual(ids.slice(1));
+    expect(manager.list(BOB, "p1")).toEqual([]);
+    manager.close(ALICE, "p1", ids[1]);
     // Another project and another user are separate.
     expect(await status(() => manager.open(ALICE, "p2", SIZE))).toBe("ok");
     expect(await status(() => manager.open(BOB, "p3", SIZE))).toBe("ok");

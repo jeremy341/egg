@@ -33,14 +33,18 @@ import { CleanupCard } from "@/components/cleanup-card";
 import { AccessProtectionCard } from "@/components/access-protection-card";
 import { DbBackupCard } from "@/components/db-backup-card";
 import { ProjectDatabasesCard } from "@/components/project-databases-card";
+import { BuildSecretsCard } from "@/components/build-secrets-card";
+import { ProjectReferenceHelp, type ReferenceTarget } from "@/components/project-reference-help";
 import { ImageSourceCard } from "@/components/image-source-card";
 import { ScorePreviewCard } from "@/components/score-preview-card";
 import { SecurityChecksCard } from "@/components/security-checks-card";
 import { AlertRulesCard } from "@/components/alert-rules-card";
 import { MoveProjectCard } from "@/components/move-project";
+import { ResourceLimitsCard } from "@/components/resource-limits-card";
 import { HostingOptions, StartCommandHelp, runtimeHint, type TargetCapabilities } from "@/components/hosting-options";
 import { ContainerDeploymentFields, containerConfigurationError, containerDeploymentBody, defaultContainerForm } from "@/components/container-deployment-fields";
 import { serverAddress } from "@/lib/site";
+import { RELEASE_COMMAND_TIMEOUT_SECONDS } from "@/lib/release-command";
 import { wouldBlankStoredValue } from "@/lib/env-values";
 import { changedFields, mergeServerValues, useResetAfterLeaving, useServerForm, useServerValue } from "@/components/kept-page-state";
 
@@ -175,6 +179,7 @@ function runForm(project: ProjectView) {
     port: project.listenPort === null ? "" : String(project.listenPort),
     deploymentMode: project.deploymentMode,
     startCommand: project.startCommand ?? "",
+    releaseCommand: project.releaseCommand ?? "",
     productionBranch: project.branch,
     healthPath: project.healthPath,
     healthTimeout: String(project.healthTimeoutSeconds),
@@ -208,6 +213,7 @@ function runBody(
     deploymentMode: form.deploymentMode,
     ...containerDeploymentBody(form.deploymentMode, project.workloadKind, container),
     startCommand: form.startCommand.trim() || null,
+    releaseCommand: form.releaseCommand.trim() || null,
     productionBranch: form.productionBranch.trim(),
     healthIntervalSeconds: form.healthInterval === "" ? null : Number(form.healthInterval),
     ...(project.workloadKind === "web"
@@ -239,11 +245,14 @@ export function ProjectSettings({
   project,
   env: initialEnv,
   currentDeploymentId = null,
+  referenceTargets = [],
 }: {
   project: ProjectView;
   env: EnvVar[];
   /** The live production deployment, or null before the first one. */
   currentDeploymentId?: string | null;
+  /** The owner's other projects on the same server, for `${project:<id>}` references. */
+  referenceTargets?: ReferenceTarget[];
 }) {
   const router = useRouter();
 
@@ -647,15 +656,38 @@ export function ProjectSettings({
                           return;
                         }
                         editBuild(toBuildForm(s));
-                        setForm((f) => ({ ...f, startCommand: s.startCommand ?? "", healthPath: s.healthPath }));
+                        setForm((f) => ({ ...f, startCommand: s.startCommand ?? "", releaseCommand: s.releaseCommand ?? "", healthPath: s.healthPath }));
                       }}
                     />
+                    <div className="sm:col-span-2">
+                      <Label htmlFor="ps-release">Release command</Label>
+                      <Input
+                        id="ps-release"
+                        value={form.releaseCommand}
+                        onChange={(e) => setForm({ ...form, releaseCommand: e.target.value })}
+                        placeholder="npm run db:migrate"
+                        maxLength={500}
+                        autoComplete="off"
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        aria-describedby="ps-release-note"
+                        className="font-mono"
+                      />
+                      <p id="ps-release-note" className="mt-1.5 text-label text-muted-foreground">
+                        Optional. Runs once on each production deploy, after the build and before the new release goes
+                        live, for example to migrate a database. If it fails or takes longer than{" "}
+                        {RELEASE_COMMAND_TIMEOUT_SECONDS / 60} minutes, the deploy fails and the current release keeps
+                        running. Previews and rollbacks do not run it.
+                      </p>
+                    </div>
                   </FieldGroup>
                 </div>
               </SettingsGroup>
             </form>
           </Card>
 
+          <ResourceLimitsCard projectId={project.id} />
+          <BuildSecretsCard projectId={project.id} dockerfile={project.deploymentMode === "dockerfile"} />
           <GithubBuildCard project={project} />
           {hasGitConnection(project) ? <GitConnectionCard project={project} /> : null}
           {project.pushWebhook && project.deploymentMode !== "image" && project.repo ? <PushWebhookCard project={project} /> : null}
@@ -725,6 +757,15 @@ export function ProjectSettings({
             <Help label="How variables work" className="mt-4">
               <EnvHelp />
             </Help>
+
+            <ProjectReferenceHelp
+              native={project.deploymentMode === "native"}
+              targets={referenceTargets}
+              onInsert={(token) => {
+                setValue((current) => current + token);
+                valueRef.current?.focus();
+              }}
+            />
 
             <EnvImportButton
               projectId={project.id}

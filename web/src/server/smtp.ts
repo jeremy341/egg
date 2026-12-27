@@ -3,6 +3,7 @@ import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import type { Duplex } from "node:stream";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { audit } from "@/server/audit";
 import { open, seal } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError } from "@/server/http";
@@ -80,7 +81,7 @@ export async function getSmtpSettings(): Promise<SmtpSettings | null> {
 
 /** Save the single instance configuration. An omitted password keeps the existing sealed value,
  *  but never for another host: that would send it to a server it was not given for. */
-export async function saveSmtpSettings(raw: unknown): Promise<SmtpSettings> {
+export async function saveSmtpSettings(raw: unknown, actorId: string | null = null): Promise<SmtpSettings> {
   const input = smtpSettingsInput.parse(raw);
   const db = await getDb();
   const current = await db
@@ -119,6 +120,12 @@ export async function saveSmtpSettings(raw: unknown): Promise<SmtpSettings> {
       },
     })
   );
+  await audit(actorId, "smtp.update", "smtp", {
+    host: input.host,
+    port: input.port,
+    secure: input.secure,
+    passwordChanged: input.password !== undefined,
+  }, { level: "instance" });
   return {
     host: input.host,
     port: input.port,

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { apiScopesForMcpScopes } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
 import { randomToken } from "@/server/crypto";
 import { schema, getDb } from "@/server/db";
@@ -271,5 +272,27 @@ describe("redirect URI matching at the token step", () => {
     const issued = await login(c.clientId, ["mcp:read"]);
     expect(issued.access_token.startsWith(ACCESS_TOKEN_PREFIX)).toBe(true);
     expect(issued.access_token.startsWith(REFRESH_TOKEN_PREFIX)).toBe(false);
+  });
+});
+
+describe("organization budgets and approvals given before consent covered them", () => {
+  const scopesNow = async (token: string) => {
+    const p = await principalForOAuthToken(token, T0);
+    return apiScopesForMcpScopes(p!.scopes, p!.orgManage);
+  };
+
+  it("keeps orgs:manage from an older mcp:exec approval, also after a refresh, until a new consent", async () => {
+    const { clientId } = await client(["mcp:exec"]);
+    const old = await login(clientId, ["mcp:exec"]);
+    // What migration 0109 leaves on rows that existed before it.
+    const db = await getDb();
+    await db.update(schema.oauthRefreshTokens).set({ orgManage: false }).where(eq(schema.oauthRefreshTokens.tokenHash, hashToken(old.refresh_token)));
+
+    const refreshed = await exchangeRefreshToken({ refreshToken: old.refresh_token, clientId }, T0);
+    expect(await scopesNow(refreshed.access_token)).toContain("terminal:use");
+    expect(await scopesNow(refreshed.access_token)).not.toContain("orgs:manage");
+
+    const fresh = await login(clientId, ["mcp:exec"]);
+    expect(await scopesNow(fresh.access_token)).toContain("orgs:manage");
   });
 });

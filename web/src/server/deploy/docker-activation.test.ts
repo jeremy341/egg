@@ -70,7 +70,7 @@ function activateWithFakeServices({
     const create = dockerCreateCommand({
       container: "egg-demo",
       image: "egg-demo:abc12345",
-      envFile: "/srv/egg-demo/release.env",
+      env: {},
       hostPort: null,
       containerPort: null,
     });

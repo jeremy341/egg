@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/components/api";
 import { TypedConfirmDialog } from "@/components/container-typed-confirm";
 import { CopyField } from "@/components/copy-field";
+import { OffsiteCard } from "@/components/database-offsite-card";
 import { ENGINE_LABEL, databaseStatus, hourLabel } from "@/components/databases-view";
 import { Card, Label } from "@/components/settings-ui";
 import { StatusIndicator } from "@/components/status-dot";
@@ -15,7 +16,7 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import type { DatabaseView } from "@/server/databases";
+import type { DatabaseView, OffsiteResult } from "@/server/databases";
 
 type Project = { id: string; name: string };
 type Backups = {
@@ -158,7 +159,7 @@ function PowerCard({ db }: { db: DatabaseView }) {
   );
 }
 
-function BackupsCard({ db }: { db: DatabaseView }) {
+function BackupsCard({ db, version, onChanged }: { db: DatabaseView; version: number; onChanged: () => void }) {
   const router = useRouter();
   const [data, setData] = useState<Backups | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -168,10 +169,6 @@ function BackupsCard({ db }: { db: DatabaseView }) {
   const [keep, setKeep] = useState(String(db.backupKeep));
   const [saving, setSaving] = useState(false);
   const scheduleChanged = hour !== (db.backupHour === null ? "off" : String(db.backupHour)) || keep !== String(db.backupKeep);
-
-  // Bumped after a dump or a restore, to read the list again.
-  const [version, setVersion] = useState(0);
-  const load = useCallback(() => setVersion((n) => n + 1), []);
 
   useEffect(() => {
     let live = true;
@@ -185,9 +182,10 @@ function BackupsCard({ db }: { db: DatabaseView }) {
     setBackingUp(true);
     setNote(null);
     try {
-      const res = await api<{ file: string }>(`/api/databases/${db.id}/backups`, { body: {} });
-      setNote(`Saved ${res.file}.`);
-      load();
+      const res = await api<{ file: string; offsite: OffsiteResult | null }>(`/api/databases/${db.id}/backups`, { body: {} });
+      const failed = res.offsite?.failed[0];
+      setNote(`Saved ${res.file}.${failed ? ` It could not be copied to S3: ${failed.error}` : ""}`);
+      onChanged();
     } catch (e) {
       setNote(e instanceof Error ? e.message : "The dump failed.");
     } finally {
@@ -214,7 +212,7 @@ function BackupsCard({ db }: { db: DatabaseView }) {
       body: { file, confirmName: db.name },
     });
     setNote(`Restored ${res.restored}.${res.safetyDump ? ` The data from just before is saved as ${res.safetyDump}, so you can go back.` : ""}`);
-    load();
+    onChanged();
   }
 
   const stopped = db.state === "stopped";
@@ -222,7 +220,7 @@ function BackupsCard({ db }: { db: DatabaseView }) {
     <Card
       id="db-backups"
       title="Dumps"
-      description="Each dump is read back after it is written, to check that it restores. Dumps stay on the same server: copy them elsewhere if the server itself could be lost. There is no point-in-time restore, only the moment of each dump."
+      description="Each dump is read back after it is written, to check that it restores. Dumps are kept on the same server; turn on off-server copies below in case the server is lost. There is no point-in-time restore, only the moment of each dump."
       footer={
         <>
           <Note text={note} />
@@ -288,10 +286,13 @@ function BackupsCard({ db }: { db: DatabaseView }) {
 function DeleteCard({ db }: { db: DatabaseView }) {
   const router = useRouter();
   const [deleteData, setDeleteData] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const checkId = useId();
 
   async function remove() {
-    await api(`/api/databases/${db.id}`, { method: "DELETE", body: { confirmName: db.name, ...(deleteData ? { deleteData: true } : {}) } });
+    const result = await api<{ offsiteCopies: string; message: string }>(`/api/databases/${db.id}`, { method: "DELETE", body: { confirmName: db.name, ...(deleteData ? { deleteData: true } : {}) } });
+    // The database is gone, but its S3 copies are not yet: say so before leaving.
+    if (result.offsiteCopies === "pending") return setPending(result.message);
     router.push("/databases");
     router.refresh();
   }
@@ -323,10 +324,14 @@ function DeleteCard({ db }: { db: DatabaseView }) {
         </>
       }
     >
+      {pending ? (
+        <Alert tone="error" role="alert" title="Database deleted">{pending} <Link href="/databases" className="link">Back to databases</Link></Alert>
+      ) : null}
+      <p className="mb-2 text-label text-muted-foreground">Copies of its dumps in S3 are kept unless you also delete the data.</p>
       {db.serverConnected ? (
         <label htmlFor={checkId} className="flex items-start gap-2 text-label">
           <input id={checkId} type="checkbox" className="mt-0.5 size-4" checked={deleteData} onChange={(e) => setDeleteData(e.target.checked)} />
-          <span>Also delete the data volume and every dump. This cannot be undone.</span>
+          <span>Also delete the data volume and every dump, including copies in S3. This cannot be undone.</span>
         </label>
       ) : null}
       {db.projectName ? (
@@ -340,6 +345,9 @@ function DeleteCard({ db }: { db: DatabaseView }) {
 
 export function DatabaseDetail({ db, projects }: { db: DatabaseView; projects: Project[] }) {
   const s = databaseStatus(db);
+  // Bumped after a dump or a restore, so both lists are read again.
+  const [version, setVersion] = useState(0);
+  const changed = () => setVersion((n) => n + 1);
   return (
     <div className="space-y-6">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-muted-foreground">
@@ -350,7 +358,8 @@ export function DatabaseDetail({ db, projects }: { db: DatabaseView; projects: P
       </p>
       <ConnectionCard db={db} projects={projects} />
       <PowerCard db={db} />
-      <BackupsCard db={db} />
+      <BackupsCard db={db} version={version} onChanged={changed} />
+      <OffsiteCard db={db} version={version} onRestored={changed} />
       <DeleteCard db={db} />
     </div>
   );

@@ -10,7 +10,7 @@ The settings named here are read in `web/src/server/config.ts`. The rules are in
 - Creating projects, connecting servers and deploying to a server you own. Deploy targets are reached over SSH and do not depend on sign-in.
 - GitHub integration, if you set up a GitHub App (see the [self-hosting guide](README.md)).
 - The administrator area, the backup scripts and the rest of the instance settings.
-- Email, if you set `EMAIL_WEBHOOK_URL` (invitations and sign-in codes), or save SMTP settings with `PUT /api/v1/smtp` (sign-in codes and email notifications).
+- Email, if you set `EMAIL_WEBHOOK_URL` (invitations and sign-in codes), or save SMTP settings under Sign-ups and mail (sign-in codes and email notifications).
 
 Hack Club is one of four sign-in methods. It is optional.
 
@@ -122,7 +122,7 @@ Email code sign-in sends a six-digit code to an address. Enter the code on the l
 
 ### Steps
 
-1. Set up mail: either `EMAIL_WEBHOOK_URL`, or SMTP settings, which an instance administrator saves with `PUT /api/v1/smtp`. There is no settings page for SMTP. Without one of them the option does not appear.
+1. Set up mail: either `EMAIL_WEBHOOK_URL`, or SMTP settings, which an instance administrator saves under Instance administration, then Sign-ups and mail (or with `PUT /api/v1/smtp`). Without one of them the option does not appear.
 2. Set `EMAIL_CODE_SIGNIN=1` in `.env.local` or `.env`, and restart Egg.
 3. On the login page, choose **Email me a sign-in code**, enter your address, then the code.
 
@@ -131,7 +131,9 @@ The rules, all enforced by the server:
 - A code is valid for 10 minutes and works once. A new code makes the older ones stop working.
 - Only a keyed digest of the code is stored, never the code. Egg answers a request the same way whether or not an account exists, so the login page does not reveal which addresses have accounts.
 - After five wrong codes the code is burned and you need a new one. Requests and guesses are rate limited per address and per client address.
-- An account made this way has an id that starts with `em:`, and its address is treated as verified by the code. If your address already belongs to an account that signs in another way (Hack Club, an identity provider, or a password account), Egg refuses the code and does not merge the two.
+- An account made this way has an id that starts with `em:`, and its address is treated as verified by the code. If your address already belongs to an account that signs in another way (Hack Club, an identity provider, or a password account), Egg refuses the code and does not merge the two. A password account whose address has not been verified does not count: the code then makes a separate `em:` account.
+
+A password account starts with an unverified address, so it cannot accept organization invitations or receive event emails. The person verifies it under **Account**, **Email address**: Egg mails an 8-digit code (by the mail webhook or SMTP) that works once, for 10 minutes. On an instance with no mail, first make sure the person controls that mailbox, then run this in `web/` on the server: `pnpm run admin -- verify-email <email-or-id>`. Anyone can register an address they do not own, so check which account you are vouching for.
 - Closing sign-up with `SIGNUP_MODE=closed` stops new accounts from this method, and people who already have one can still sign in.
 
 Confirming a sensitive step again is done with a new code sent to the account's own address, on the confirmation page. An account with a password can use the password instead.
@@ -174,7 +176,7 @@ The environment chooses whether sign-up is open, invitation-only, or closed. The
 | `SIGNUP_MODE=open` | Environment (default) | New accounts are allowed. |
 | `SIGNUP_MODE=invite_only` | Environment | New accounts need a valid, unused invitation addressed to the same email. Invitations expire after 7 days by default. |
 | `SIGNUP_MODE=closed` | Environment | No new accounts from any sign-in method. Existing people keep signing in. |
-| `signups_enabled` | Administrator settings | Closes new accounts when set to `false`. |
+| `signups_enabled` | Sign-ups and mail, in instance administration | Closes new accounts when set to `false`. |
 
 An instance with no administrator and no users allows one first account, even when sign-up is invitation-only or closed. This lets the owner make the account they need to claim the instance.
 

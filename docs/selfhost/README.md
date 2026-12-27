@@ -501,7 +501,7 @@ Most names in the tables below are read in `web/src/server/config.ts`, which val
 | `AUTH_OIDC_ALLOWED_DOMAINS` | empty | A comma-separated list of email domains that may sign in. | You want to limit sign-in to some domains. |
 | `SETUP_TOKEN` | derived from `APP_SECRET` | At least 16 characters. The token that claims an instance with no administrator, shown in the server log while the instance is unclaimed. | You want to choose the claim token yourself. |
 | `SECURITY_REPORT_ADMIN_ID` | empty | The exact database id of the instance administrator. Turns on `/admin` and the private report inbox for that account. | You want an administrator account. |
-| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives organization invitation emails, and email sign-in codes, as JSON POSTs (`to`, `subject`, `text`). Egg signs them when `EMAIL_WEBHOOK_SECRET` is set. A failed delivery is dropped; without a mail transport, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
+| `EMAIL_WEBHOOK_URL` | none | An https endpoint that receives organization invitation emails, and email sign-in codes, as JSON POSTs (`to`, `subject`, `text`). Egg signs them when `EMAIL_WEBHOOK_SECRET` is set. Without it, both go through the saved SMTP server. A failed delivery is dropped; without a mail transport, Egg shows the invitation link once instead. | You want invitations delivered by your own mail service. |
 | `EMAIL_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters. When set, signs the mail webhook requests with HMAC-SHA256. Blank means unset. | You want the mail receiver to verify requests. |
 | `SECURITY_EVENT_WEBHOOK_SECRET` | none | Optional secret, at least 16 characters, that signs security event requests with HMAC-SHA256. Use a different value from `EMAIL_WEBHOOK_SECRET`: whoever receives events learns this secret and must not be able to sign mail requests. Blank means unset. | You want the event receiver to verify requests. |
 | `SECURITY_EVENT_WEBHOOK_URL` | none | An https endpoint for best-effort security event JSON POSTs. It is signed with `SECURITY_EVENT_WEBHOOK_SECRET` when set; otherwise requests are unsigned and `pnpm run doctor` warns. Delivery times out after 5 seconds and never delays sign-in or account changes. | You want security events sent to your own monitoring service. |
@@ -616,7 +616,7 @@ Do not pass a shell command string: the hook is executed directly, without eval.
 
 Egg can copy each new backup to AWS S3, Cloudflare R2, Backblaze B2, MinIO or any other S3-compatible store. It signs the requests itself, so there is nothing else to install and it works inside the Docker image.
 
-1. Make a private bucket, and a key that may write to it. A separate key that may also list and read is needed only to get a copy back.
+1. Make a private bucket, and a key that may write to it. A separate key that may also list and read is needed only to get a copy back. Off-server copies of one-click databases also need permission to list, read and delete, since Egg removes a database's copies when the database is deleted together with its data.
 2. Add the settings to **.env** (Docker Compose) or **web/.env.local**, then restart Egg:
 
        BACKUP_S3_ENDPOINT=https://s3.eu-central-1.amazonaws.com
@@ -634,7 +634,7 @@ Egg can copy each new backup to AWS S3, Cloudflare R2, Backblaze B2, MinIO or an
 
 The endpoint must be `https://`. `http://` is accepted only for `localhost` (or `127.0.0.1` and `[::1]`), for a store running on the same machine. Egg never sends a key or a copy over plain http to any other host.
 
-A copy is one upload of at most 5 GiB, named like the local file. Egg never deletes anything in the bucket, whatever **BACKUP_KEEP** says: set a lifecycle rule there to expire old copies, and turn on versioning or object lock if a stolen key must not be able to overwrite them.
+A copy is one upload of at most 5 GiB, named like the local file. Egg never deletes these copies, whatever **BACKUP_KEEP** says: set a lifecycle rule there to expire old copies, and turn on versioning or object lock if a stolen key must not be able to overwrite them.
 
 **Restore from S3.** Fetch the copy, then restore it like any other backup. From the repository root:
 
@@ -1038,6 +1038,8 @@ SQL
 Restart Egg after the transaction. If the deployment had already been canceled, its canceled state is retained and only the confirmed stopped job is released.
 
 ## What does not work yet without Hack Club or Nest
+
+[KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) collects the limits from all the self-host guides.
 
 The list of gaps, ranked, with the file and line for each, is in [docs/design/self-host-gaps.md](../design/self-host-gaps.md).
 

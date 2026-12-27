@@ -27,8 +27,10 @@ export const TERMINAL_LIMITS = {
   maxRows: 200,
   /** Sessions open at once on the whole server. */
   maxSessions: 50,
-  /** Sessions one user may hold at once (one per project), so one account cannot use the server's share. */
+  /** Sessions one user may hold at once, across all projects, so one account cannot use the server's share. */
   maxSessionsPerUser: 5,
+  /** Tabs one user may hold for one project in the browser. An access token still gets one. */
+  maxSessionsPerProject: 3,
   /** How long a closed session's reason is kept, so a stream that reconnects can still be told why. */
   closedMemoryMs: 2 * 60_000,
 } as const;
@@ -66,7 +68,14 @@ export type Subscriber = {
 
 export type Subscription =
   | { ended: CloseReason }
-  | { replay: Buffer; unsubscribe: () => void };
+  | {
+      replay: Buffer;
+      /** Offset (bytes since the session opened) of the first replayed byte. */
+      from: number;
+      /** True when the replay does not continue from the caller's offset, so its screen must be cleared. */
+      reset: boolean;
+      unsubscribe: () => void;
+    };
 
 export type ConnectedShell = {
   shell: ShellHandle;
@@ -207,8 +216,6 @@ const MAX_SUBSCRIBERS = 16;
 export class TerminalManager {
   private readonly deps: TerminalDeps;
   private readonly sessions = new Map<string, Session>();
-  /** `${userId}:${projectId}` -> session id, for the one-per-project rule. */
-  private readonly byProject = new Map<string, string>();
   /**
    * Keys whose session is still being opened (connecting), so a second click cannot start another.
    * `cancelled` is set when the user signs out or the terminal is switched off mid-connect.
@@ -230,7 +237,7 @@ export class TerminalManager {
     };
   }
 
-  /** Open a shell for the project's owner. Fails with 404 for anyone else and 409 if one is already open. */
+  /** Open a shell for the project's owner. Fails with 404 for anyone else and 409 past the per-project limit. */
   async open(
     userId: string,
     projectId: string,
@@ -242,10 +249,15 @@ export class TerminalManager {
     const project = await this.deps.getProject(userId, projectId);
 
     const key = `${userId}:${project.id}`;
-    if (this.byProject.has(key) || this.opening.has(key)) {
+    // One connect at a time per project, so a double click cannot start two.
+    const held = this.ofProject(userId, project.id).length;
+    const perProject = actor.tokenId ? 1 : TERMINAL_LIMITS.maxSessionsPerProject;
+    if (this.opening.has(key) || held >= perProject) {
       throw new HttpError(
         409,
-        "A terminal is already open for this project. Resume or close it first.",
+        held > 1
+          ? `This project already has ${held} terminals open. Close one first.`
+          : "A terminal is already open for this project. Resume or close it first.",
         "conflict"
       );
     }
@@ -305,7 +317,6 @@ export class TerminalManager {
         closed: false,
       };
       this.sessions.set(session.id, session);
-      this.byProject.set(key, session.id);
 
       // Logged before the shell can report a close, so the log reads open, then close.
       void this.deps.audit(userId, "terminal.open", project.id, {
@@ -327,11 +338,14 @@ export class TerminalManager {
     }
   }
 
-  /** The open session for this user and project, if any. Used to offer Resume. */
+  /** The oldest open session for this user and project, if any. */
   active(userId: string, projectId: string): SessionInfo | null {
-    const id = this.byProject.get(`${userId}:${projectId}`);
-    const session = id ? this.sessions.get(id) : undefined;
-    return session ? this.describe(session) : null;
+    return this.list(userId, projectId)[0] ?? null;
+  }
+
+  /** This user's open sessions for one project, oldest first. */
+  list(userId: string, projectId: string): SessionInfo[] {
+    return this.ofProject(userId, projectId).map((s) => this.describe(s));
   }
 
   /** Session details for its owner. 404 for anyone else. */
@@ -397,8 +411,11 @@ export class TerminalManager {
     return { data: bytes, offset: from + whole, start, missed, ended: null, expiresAt: this.deadline(s) };
   }
 
-  /** Stream from the buffered tail so reloads resume; recently closed sessions return their close reason. */
-  subscribe(userId: string, projectId: string, sessionId: string, sub: Subscriber): Subscription {
+  /**
+   * Stream from the buffered tail so reloads resume, or from `since` so a viewer that still holds its screen
+   * gets only what it missed. Recently closed sessions return their close reason.
+   */
+  subscribe(userId: string, projectId: string, sessionId: string, sub: Subscriber, since?: number): Subscription {
     this.forgetOld();
     const gone = this.closedMemory.get(sessionId);
     if (gone && gone.userId === userId && gone.projectId === projectId && !this.sessions.has(sessionId)) {
@@ -411,8 +428,18 @@ export class TerminalManager {
       throw new HttpError(429, "This terminal has too many live views open. Close one and try again.", "busy");
     }
     session.subscribers.add(sub);
+    const buffered = Buffer.concat(session.chunks);
+    const start = session.received - session.bufferedBytes;
+    const resumes = since !== undefined && since >= start && since <= session.received;
+    let skip = resumes ? since - start : 0;
+    if (!resumes && start > 0) {
+      // The buffer was cut at an arbitrary byte: skip the tail of a character that began before it.
+      while (skip < 3 && skip < buffered.length && (buffered[skip] & 0xc0) === 0x80) skip++;
+    }
     return {
-      replay: Buffer.concat(session.chunks),
+      replay: buffered.subarray(skip),
+      from: start + skip,
+      reset: !resumes,
       unsubscribe: () => {
         session.subscribers.delete(sub);
       },
@@ -460,6 +487,10 @@ export class TerminalManager {
   }
 
   // ---------------------------------------------------------------------
+
+  private ofProject(userId: string, projectId: string): Session[] {
+    return [...this.sessions.values()].filter((s) => s.userId === userId && s.projectId === projectId);
+  }
 
   /** The session if it exists and belongs to this user and project. The same 404 for every other case. */
   private owned(userId: string, projectId: string, sessionId: string): Session {
@@ -509,7 +540,8 @@ export class TerminalManager {
     }
     for (const sub of [...s.subscribers]) {
       try {
-        sub.onData(piece);
+        // The whole chunk, so a viewer's byte count stays in step with `received`.
+        sub.onData(chunk);
       } catch {
         s.subscribers.delete(sub);
       }
@@ -540,9 +572,6 @@ export class TerminalManager {
     if (s.timer) clearTimeout(s.timer);
     s.timer = null;
     this.sessions.delete(s.id);
-    const key = `${s.userId}:${s.projectId}`;
-    if (this.byProject.get(key) === s.id) this.byProject.delete(key);
-
     this.forgetOld();
     this.closedMemory.set(s.id, {
       userId: s.userId,

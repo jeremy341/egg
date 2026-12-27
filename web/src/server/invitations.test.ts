@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/server/db";
 import { sha256Hex } from "@/server/crypto";
 import { setMailSenderForTests, type MailMessage } from "@/server/mail";
+import * as smtp from "@/server/smtp";
 import { changeMemberRole, createOrganization, orgRoleOf, removeOrgMember } from "@/server/organizations";
 import { useFreshDb } from "@/server/test/db";
 import {
@@ -84,6 +85,16 @@ describe("delivery", () => {
     // The override throws, which sendMail reports as false.
     const inv = await createInvitation("owner", orgId, { email: "fallback@example.com", role: "member" }, t0);
     expect(inv.delivery).toBe("link");
+  });
+
+  it("uses the saved SMTP server when no mail webhook is set", async () => {
+    const settings = vi.spyOn(smtp, "getSmtpSettings").mockResolvedValue({} as never);
+    const send = vi.spyOn(smtp, "sendMail").mockResolvedValue(undefined as never);
+    const inv = await createInvitation("owner", orgId, { email: "smtp@example.com", role: "member" }, t0);
+    expect(inv.delivery).toBe("email");
+    expect(send).toHaveBeenCalledWith({}, "smtp@example.com", expect.stringContaining("invited"), expect.stringContaining("/invite/"));
+    settings.mockRestore();
+    send.mockRestore();
   });
 
   it("refuses an address that is already a member, and a bad address", async () => {

@@ -75,7 +75,7 @@ By default, sign-ins last 30 days. Set `SESSION_MAX_DAYS` to an integer from 1 t
 
 - **Set.** In `.env`, set `SIGNUP_MODE=closed`, or `invite_only` if people should join with an invitation. Then run `docker compose up -d` to apply the change. Doing this before step 6 also works: an instance with no administrator and no users still admits one first account. Only one, so claim the instance with it.
 - **Check.** Sign in as yourself. Your existing account still works. A new person cannot create an account with any sign-in method. If you have a second test identity, use it to confirm this.
-- **If you skip it.** With sign-up open, anyone who can reach an enabled sign-in method can create an account. The administrator setting `signups_enabled` also closes sign-up, but it is set in the app, not in `.env` ([INDEPENDENCE.md](INDEPENDENCE.md#signup-modes)).
+- **If you skip it.** With sign-up open, anyone who can reach an enabled sign-in method can create an account. The administrator setting `signups_enabled` also closes sign-up, but it is set in the app (Instance administration, then Sign-ups and mail), not in `.env` ([INDEPENDENCE.md](INDEPENDENCE.md#signup-modes)).
 
 ### 8. Check the administrator list
 
@@ -85,7 +85,7 @@ By default, sign-ins last 30 days. Set `SESSION_MAX_DAYS` to an integer from 1 t
 
 ### 9. Set up email and security events, if you need them
 
-- **Set.** Both are optional. `EMAIL_WEBHOOK_URL` receives organisation invitation emails and, if email-code sign-in is on, the codes. Email-code sign-in and email notification destinations can use SMTP instead. There is no settings page for SMTP: an instance administrator saves it with `PUT /api/v1/smtp`. For best-effort sign-in and account events, set `SECURITY_EVENT_WEBHOOK_URL`. Use public `https` destinations. Set `EMAIL_WEBHOOK_SECRET` (mail) and a different `SECURITY_EVENT_WEBHOOK_SECRET` (events), each at least 16 characters, to sign the requests.
+- **Set.** Both are optional. `EMAIL_WEBHOOK_URL` receives organisation invitation emails and, if email-code sign-in is on, the codes. Invitations, email-code sign-in and email notification destinations use SMTP instead when the webhook URL is not set. There is no settings page for SMTP: an instance administrator saves it with `PUT /api/v1/smtp`. For best-effort sign-in and account events, set `SECURITY_EVENT_WEBHOOK_URL`. Use public `https` destinations. Set `EMAIL_WEBHOOK_SECRET` (mail) and a different `SECURITY_EVENT_WEBHOOK_SECRET` (events), each at least 16 characters, to sign the requests.
 - **Check.** Create an organisation invitation and confirm the mail receiver gets its JSON POST. Sign in, then check the event receiver for `signin.succeeded`. Confirm it rejects a stale or invalid signature. Event delivery has a 5-second timeout and does not delay the app request.
 - **If you skip it.** Email and security event delivery remain off. A failed delivery is dropped, not retried; without a mail webhook, Egg shows an invitation link once. Requests without a secret are unsigned. Payload fields are in [Outbound connections](OUTBOUND-CONNECTIONS.md), and the [self-hosting guide](README.md#settings-one-by-one) has a short Node receiver.
 

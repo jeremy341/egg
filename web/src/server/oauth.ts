@@ -383,6 +383,8 @@ export async function createGrant(input: CreateGrantInput, now = new Date()) {
     userId: input.userId,
     codeHash: hashToken(code),
     scopes: JSON.stringify(scopes),
+    // The consent screen for mcp:exec names organization budgets, so this approval covers them.
+    orgManage: hasScope(scopes, "mcp:exec"),
     codeChallenge: input.codeChallenge,
     redirectUri,
     expiresAt: new Date(now.getTime() + CODE_TTL_MS),
@@ -413,9 +415,10 @@ export type TokenResponse = {
 /** Inserts access and refresh tokens in the caller's transaction. */
 async function issueTokens(
   tx: Tx,
-  args: { clientId: string; userId: string; scopes: McpScope[]; familyId: string; refreshExpiresAt: Date; now: Date }
+  args: { clientId: string; userId: string; scopes: McpScope[]; orgManage: boolean; familyId: string; refreshExpiresAt: Date; now: Date }
 ): Promise<TokenResponse> {
   const { clientId, userId, familyId, now } = args;
+  const orgManage = args.orgManage && hasScope(args.scopes, "mcp:exec");
   const scopes = JSON.stringify(args.scopes);
   const accessToken = `${ACCESS_TOKEN_PREFIX}${randomToken(32)}`;
   const refreshToken = `${REFRESH_TOKEN_PREFIX}${randomToken(32)}`;
@@ -425,6 +428,7 @@ async function issueTokens(
     userId,
     tokenHash: hashToken(accessToken),
     scopes,
+    orgManage,
     expiresAt: new Date(now.getTime() + TOKEN_TTL_MS),
     createdAt: now,
     familyId,
@@ -436,6 +440,7 @@ async function issueTokens(
     userId,
     tokenHash: hashToken(refreshToken),
     scopes,
+    orgManage,
     expiresAt: args.refreshExpiresAt,
     usedAt: null,
     createdAt: now,
@@ -508,6 +513,7 @@ export async function exchangeCode(input: ExchangeCodeInput, now = new Date()): 
         clientId: grant.clientId,
         userId: grant.userId,
         scopes: parseScopes(grant.scopes),
+        orgManage: grant.orgManage,
         familyId: newId(),
         refreshExpiresAt: new Date(now.getTime() + REFRESH_TTL_MS),
         now,
@@ -575,6 +581,7 @@ export async function exchangeRefreshToken(input: RefreshInput, now = new Date()
         clientId: row.clientId,
         userId: row.userId,
         scopes: wanted,
+        orgManage: row.orgManage,
         familyId: row.familyId,
         refreshExpiresAt: row.expiresAt,
         now,
@@ -645,6 +652,7 @@ export type OAuthPrincipal = {
   tokenId: string;
   clientId: string;
   scopes: McpScope[];
+  orgManage: boolean;
 };
 
 /** Expired and unknown bearer tokens both return null, preventing token-state probing. */
@@ -657,7 +665,7 @@ export async function principalForOAuthToken(secret: string | null, now = new Da
     .where(eq(schema.oauthTokens.tokenHash, hashToken(secret)))
     .get();
   if (!row || row.expiresAt.getTime() <= now.getTime()) return null;
-  return { userId: row.userId, tokenId: row.id, clientId: row.clientId, scopes: parseScopes(row.scopes) };
+  return { userId: row.userId, tokenId: row.id, clientId: row.clientId, scopes: parseScopes(row.scopes), orgManage: row.orgManage };
 }
 
 // ---------------------------------------------------------------------------

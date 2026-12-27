@@ -17,6 +17,8 @@ const PERSISTENT_BUCKETS = [
   "signIn",
   "passwordEmailSlow",
   "adminGrant",
+  "emailVerifySend",
+  "emailVerifyGuess",
 ] as const satisfies readonly RateBucket[];
 export type PersistentRateBucket = (typeof PERSISTENT_BUCKETS)[number];
 

@@ -113,6 +113,44 @@ export const DOCS_NAV: DocsGroup[] = [
         ],
       },
       {
+        id: "release-and-secrets",
+        title: "Release command and build secrets",
+        subsections: [
+          { id: "release-command", title: "Release command" },
+          { id: "release-secrets", title: "Build-only secrets" },
+        ],
+      },
+      {
+        id: "connect-apps",
+        title: "Connect apps together",
+        subsections: [
+          { id: "connect-apps-apps", title: "Another app" },
+          { id: "connect-apps-databases", title: "A one-click database" },
+        ],
+      },
+      {
+        id: "backups",
+        title: "Backups and restore",
+        subsections: [
+          { id: "backups-what", title: "What is backed up" },
+          { id: "backups-dumps", title: "Database dumps and restore" },
+          { id: "backups-offsite", title: "Copies in S3" },
+          { id: "backups-own-database", title: "A database you brought" },
+          { id: "backups-egg", title: "Egg's own database" },
+        ],
+      },
+      {
+        id: "teams",
+        title: "Teams and organizations",
+        subsections: [
+          { id: "teams-create", title: "Make an organization" },
+          { id: "teams-roles", title: "Roles" },
+          { id: "teams-invite", title: "Invite people" },
+          { id: "teams-projects", title: "Move projects" },
+          { id: "teams-budgets", title: "Member CPU and memory budgets" },
+        ],
+      },
+      {
         id: "build-github-actions",
         title: "Build with GitHub Actions",
         subsections: [
@@ -164,6 +202,8 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "container-leftovers", title: "Removing leftovers" },
           { id: "container-adopt", title: "Adopting an app that already runs" },
           { id: "container-terminal", title: "The terminal" },
+          { id: "container-terminal-tabs", title: "Tabs and reconnecting" },
+          { id: "container-terminal-keys", title: "Search and keys" },
           { id: "container-files", title: "The Files tab" },
         ],
       },
@@ -326,6 +366,18 @@ export const DOCS_NAV: DocsGroup[] = [
         ],
       },
       {
+        id: "signin",
+        title: "Signing in and account security",
+        subsections: [
+          { id: "signin-methods", title: "Ways to sign in" },
+          { id: "signin-passkeys", title: "Passkeys" },
+          { id: "signin-confirm", title: "Confirming it is you" },
+          { id: "signin-sessions", title: "Sessions" },
+          { id: "signin-tokens", title: "Access tokens" },
+          { id: "signin-emails", title: "Event emails" },
+        ],
+      },
+      {
         id: "account",
         title: "Account",
         subsections: [
@@ -365,6 +417,17 @@ export const DOCS_NAV: DocsGroup[] = [
           { id: "selfhost-apps", title: "Hack Club and GitHub apps" },
           { id: "selfhost-server", title: "Run on a Linux server with Docker Compose" },
           { id: "selfhost-platforms", title: "What works where" },
+        ],
+      },
+      {
+        id: "run-beta",
+        title: "Run Egg for a beta",
+        subsections: [
+          { id: "run-beta-checklist", title: "Before you invite people" },
+          { id: "run-beta-mail", title: "Mail" },
+          { id: "run-beta-signup", title: "Signup modes and invites" },
+          { id: "run-beta-turnstile", title: "Bot protection" },
+          { id: "run-beta-upgrade", title: "Upgrades" },
         ],
       },
       {

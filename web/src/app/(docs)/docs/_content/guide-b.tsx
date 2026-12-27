@@ -129,7 +129,7 @@ const TERMINAL_PROBLEMS: [string, ReactNode][] = [
   ],
   [
     "A terminal is already open for this project. Resume or close it first.",
-    "409. Only one terminal per project and person. Press Resume terminal, or Close it, then open a new one.",
+    "409. Press Resume terminal or Close it, then open a new one. The browser allows three per project; an access token gets one.",
   ],
   [
     "You can have 5 terminals open at once. Close one first.",
@@ -940,12 +940,14 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
   account: () => (
     <Section
       id="account"
-      intro="Your Hack Club sign-in, the Settings page, the browsers that are signed in, how to download your data, and how to delete your account."
+      intro="Your sign-in, the Settings page, the browsers that are signed in, how to download your data, and how to delete your account."
     >
       <P>
-        Open Account from the account menu. It has cards for Profile, GitHub, Container permissions, Webhooks,
-        Where you are signed in, Your data and Delete account. How Egg looks and what new projects start with are on a separate
-        page, Settings, which is in the same menu.
+        Open Account from the account menu. It has cards for Profile, GitHub, Container permissions, Event emails,
+        Webhooks, Sign in with a password, Passkeys, Where you are signed in, Your data and Delete account. How Egg
+        looks and what new projects start with are on a separate page, Settings, which is in the same menu.{" "}
+        <InternalLink href={docsHref("signin")}>Signing in and account security</InternalLink> covers passkeys,
+        sessions, tokens and event emails.
       </P>
       <List>
         <li>
@@ -1072,18 +1074,17 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       <H2 id="account-signin" />
       {steps("account-signin-steps", "Sign in", [
         { title: "Open the login page", body: "Its heading is “Log in to Egg”." },
-        { title: "Press Continue with Hack Club", body: "Approve at Hack Club." },
+        { title: "Pick how to sign in", body: "With Hack Club set up, press Continue with Hack Club and approve there." },
         { title: "Land on Projects", body: "Egg sets a session cookie that lasts 30 days by default." },
       ])}
       <P>
         The account menu has <B>Sign out</B>. It ends this browser’s session and closes every terminal your account
-        has open. Some switches, the data download and deleting your account ask you to confirm with Hack Club again. That is a second
-        sign-in that counts for 5 minutes, and it must be the same Hack Club account. A copy of Egg running in local
-        mode has no Hack Club account, so it skips the confirmation.
+        has open. Some switches, the data download and deleting your account ask you to confirm it is you again. That
+        sign-in counts for 5 minutes, and it must be the same account.
       </P>
       <P>
-        Hack Club is the way to sign in until you add another. The <B>Sign in with a password</B> card on Account
-        can also turn on sign-in with your email and a password. It is off until you turn it on. You can turn it on
+        The <B>Sign in with a password</B> card on Account
+        can turn on sign-in with your email and a password. It is off until you turn it on. You can turn it on
         only within 5 minutes of a sign-in. If your last one is older, Egg answers “Confirm your sign-in
         first. Turning on password sign-in needs a sign-in in the last 5 minutes.” Sign in again, then
         retry. The account must share an email address with Egg, the password needs at least 12 characters, and Egg
@@ -1448,10 +1449,10 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       <P>
         The terminal is a live shell on your container in the browser, started in{" "}
         <C>~/.egg/&lt;project&gt;</C>. It is off until you turn it on for a server, and turning it on needs a
-        Hack Club sign-in from the last 5 minutes. Anything you type runs for real.
+        sign-in from the last 5 minutes. Anything you type runs for real.
       </P>
       {steps("container-terminal-steps", "Open a terminal", [
-        { title: "Turn on Terminal", body: "In Account, under Container permissions, then confirm with Hack Club." },
+        { title: "Turn on Terminal", body: "In Account, under Container permissions, then confirm it is you if Egg asks." },
         {
           title: "Open the project’s Terminal tab",
           body: "With the switch off the page says “The terminal is turned off for this server.” and links to Account with a Go to Account button.",
@@ -1469,14 +1470,6 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           It closes when you sign out, when another of your sessions is ended, when you delete your account, when you
           switch the terminal off, and when the connection drops or the shell exits.
         </li>
-        <li>
-          Leaving the page keeps the terminal open until it times out. Come back and press <B>Resume terminal</B>,
-          which replays the last 64 KB of output, or <B>Close it</B>.
-        </li>
-        <li>
-          The terminal takes every key while it has focus, including Tab. Press Escape, then Tab, to move focus to
-          Close terminal. Copy with Ctrl+Shift+C and paste with Ctrl+V.
-        </li>
         <li>Only the opening and closing are recorded, with the duration and the reason. Keystrokes and output never are.</li>
       </List>
       <Table
@@ -1492,6 +1485,45 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           ["This terminal is no longer open", "It closed or timed out while you were away.", "Open a new terminal"],
         ]}
       />
+      <P>Tabs, search and the extra keys have not yet been tried against a real container.</P>
+
+      <H2 id="container-terminal-tabs" />
+      <P>
+        Press <B>New terminal</B> for another shell. A project can have three at once, in tabs, and one account can have
+        five across all its projects. Each tab is its own shell with its own time limits. A tab whose shell has ended
+        says <B>(ended)</B>; press <B>Close tab</B> to remove it.
+      </P>
+      <List>
+        <li>
+          If the connection to Egg drops, the page reconnects by itself and adds what you missed. Coming back online or
+          back to the browser tab tries again. After several failures it says so; press <B>Reconnect</B>.
+        </li>
+        <li>
+          Leaving the page keeps the shells open until they time out. When you come back, press <B>Resume terminal</B>{" "}
+          (or <B>Resume terminals</B>), which replays up to the last 64 KB of output, or <B>Close it</B> (<B>Close them</B>
+          ).
+        </li>
+        <li>An access token gets one terminal per project.</li>
+      </List>
+
+      <H2 id="container-terminal-keys" />
+      <Table
+        caption="Terminal keys and buttons"
+        head={["To do this", "Keys or button"]}
+        rows={[
+          ["Search the output", "Ctrl+Shift+F, Cmd+F on a Mac, or the search button. Enter goes to the previous match, Shift+Enter to the next, Escape closes."],
+          ["Copy", "Ctrl+Shift+C, Ctrl+Insert or Copy. Plain Ctrl+C still interrupts."],
+          ["Paste", "Ctrl+V, Ctrl+Shift+V or Paste."],
+          ["Interrupt", "Ctrl+C, also a button under the screen."],
+          ["Leave the terminal with the keyboard", "Press Escape, then Tab. Focus moves to Close terminal."],
+          ["Text size", "The Smaller text and Larger text buttons, from 10 to 24. Saved in this browser."],
+          ["Fill the window", "Full screen, then Exit full screen."],
+        ]}
+      />
+      <P>
+        On a touch screen there are also buttons for Esc, Tab, Ctrl, the arrows, Home, End, PgUp, PgDn and the symbols
+        <C>|</C>, <C>/</C>, <C>-</C> and <C>~</C>. Press <B>Ctrl</B>, then a letter.
+      </P>
 
       <H2 id="container-files" />
       <P>
@@ -1539,7 +1571,7 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
       {limits("container-limits", [
         ["Terminal idle", "10 minutes", "“Terminal closed after a pause”. Anything running in it was stopped.", "server/terminal.ts (TERMINAL_LIMITS.idleMs)"],
         ["Terminal total", "60 minutes", "“Terminal reached its time limit”.", "server/terminal.ts (TERMINAL_LIMITS.maxAgeMs)"],
-        ["Terminals open", "1 per project per person, 5 per account, 50 on the server", "“A terminal is already open for this project. Resume or close it first.”, “You can have 5 terminals open at once. Close one first.” or “Too many terminals are open right now. Try again soon.”", "server/terminal.ts (TERMINAL_LIMITS.maxSessionsPerUser, maxSessions)"],
+        ["Terminals open", "3 per project in the browser (1 through an access token), 5 per account, 50 on the server", "“A terminal is already open for this project. Resume or close it first.”, “You can have 5 terminals open at once. Close one first.” or “Too many terminals are open right now. Try again soon.”", "server/terminal.ts (TERMINAL_LIMITS.maxSessionsPerProject, maxSessionsPerUser, maxSessions)"],
         ["Terminal input", "8 KB a request, 300 requests a minute", "“Send at most 8192 bytes at a time.” or “Too many requests for terminal input.” Wait and retry.", "server/terminal.ts (inputBytes), server/rate-limit.ts (RATE_LIMITS.terminalInput)"],
         ["Terminal size", "20 to 400 columns, 5 to 200 rows", "“The terminal size must be 20 to 400 columns and 5 to 200 rows.”", "server/terminal.ts (TERMINAL_LIMITS.minCols to maxRows)"],
         ["Terminal output kept", "The last 64 KB", "A reload resumes with that much.", "server/terminal.ts (TERMINAL_LIMITS.bufferBytes)"],
@@ -2529,6 +2561,9 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           [<C key="10">notifications:read</C>, "Read notification settings.", "get_notifications"],
           [<C key="notifications-write">notifications:write</C>, "Create and route notification destinations, and send test or replayed messages.", "test_notification, test_notification_destination, replay_destination_events"],
           [<C key="11">alerts:read</C>, "Read alert settings and history.", "get_alerts"],
+          [<C key="alerts-write">alerts:write</C>, "Create, change and delete custom alert rules.", "create_alert_rule, update_alert_rule, delete_alert_rule"],
+          [<C key="jobs-read">jobs:read</C>, "Read scheduled jobs, their timer state, recent output and run history.", "list_jobs, list_job_runs, get_job"],
+          [<C key="jobs-write">jobs:write</C>, "Create, change, run and delete saved jobs. Lasts 7 days at most.", "create_job, update_job, run_job, delete_job"],
           [<C key="12">analytics:read</C>, "Read visitor analytics.", "get_analytics"],
           [<C key="13">activity:read</C>, "Read your activity log and a project’s change feed.", "get_activity, get_changes"],
           [<C key="14">resources:read</C>, "Read CPU, memory and disk, now and over time, and a project’s resource limits and usage.", "get_server_usage, get_resource_history, get_project_resources, get_resource_quota"],
@@ -2538,12 +2573,15 @@ export const GUIDE_B: Record<string, () => ReactNode> = {
           [<C key="18">terminal:use</C>, "Open and use a shell on the container.", "terminal_status, terminal_open, terminal_send, terminal_read, terminal_resize, terminal_close"],
           [<C key="19">webhooks:read</C>, "Read your webhooks and their recent deliveries, never their secrets.", "GET /webhooks routes"],
           [<C key="20">webhooks:write</C>, "Create, change, delete and test webhooks, and replace a webhook secret.", "POST, PATCH, DELETE /webhooks routes"],
+          [<C key="orgs">orgs:manage</C>, "Set organization members’ CPU and memory budgets, in organizations where you are an owner or admin.", "set_member_resource_quota"],
         ]}
       />
       <P>
-        You get write permissions for projects, deployments, variables, domains, files, notifications and webhooks, and{" "}
-        <C>terminal:use</C> lets you run commands. Alerts, analytics, resources, activity, the container and logs are
-        read only, and no permission changes alert settings: those stay in the browser. <C>test_notification</C> needs{" "}
+        You get write permissions for projects, deployments, variables, domains, files, notifications, webhooks,
+        alert rules, jobs and organization budgets, and{" "}
+        <C>terminal:use</C> lets you run commands. Analytics, resources, activity, the container and logs are
+        read only. <C>alerts:write</C> changes custom alert rules; no permission changes the other alert settings,
+        which stay in the browser. <C>test_notification</C> needs{" "}
         <C>notifications:write</C> and posts a real message to your channel. Send it only when you ask for it, and tell
         an agent to do the same.
       </P>

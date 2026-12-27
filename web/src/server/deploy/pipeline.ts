@@ -43,6 +43,7 @@ import {
   ENV_KEY,
   RESERVED_ENV,
   StartCommandError,
+  parseEnvFile,
   renderEnvFile,
   resolveStartCommand,
 } from "@/server/deploy/runtime";
@@ -530,6 +531,7 @@ async function restoreContainerRelease(a: {
     );
   }
   const container = remote.dockerContainerName(project.slug, undefined, scope);
+  const env = await readReleaseEnv(session, home, project.slug, previous.releaseId);
   await runRemoteScript(session, log, a.label, remote.dockerActivationScript({
     unit: a.unit,
     container,
@@ -540,7 +542,7 @@ async function restoreContainerRelease(a: {
     create: remote.dockerCreateCommand({
       container,
       image: remote.dockerImageTag(project.slug, previous.releaseId, false, scope),
-      envFile: envFileOf(home, project.slug, previous.releaseId),
+      env,
       hostPort: previous.port === 0 ? null : previous.port,
       containerPort: project.containerPort ?? null,
       portMappings: portMappingsFor(project, previous),
@@ -548,6 +550,16 @@ async function restoreContainerRelease(a: {
       ...stored.extras,
     }),
   }));
+}
+
+/** The variables a release was deployed with, from its file on the server (not the project's current ones). */
+async function readReleaseEnv(session: NestSession, home: string, slug: string, releaseId: string, signal?: AbortSignal) {
+  // A release made before the files moved to env/ still has its own .env.
+  const file = shellQuote(envFileOf(home, slug, releaseId));
+  const legacy = shellQuote(`${releaseDir(home, slug, releaseId)}/.env`);
+  const read = await session.exec(`if [ -f ${file} ]; then cat ${file}; else cat ${legacy}; fi`, { signal });
+  if (read.code !== 0) throw new DeployError(`The variables file of release ${releaseId.slice(0, 8)} could not be read.`);
+  return parseEnvFile(read.stdout);
 }
 
 function unitPaths(project: Project, dep: Deployment, home: string, scope: string) {
@@ -816,6 +828,13 @@ export async function runDeployJob(
     for (const note of references.notes) log.info(note);
     if (references.problems.length > 0) throw new DeployError(references.problems.join(" "));
     Object.assign(env, references.env);
+    if (dockerMode) {
+      try {
+        remote.dockerEnv(env);
+      } catch (err) {
+        throw new DeployError((err as Error).message);
+      }
+    }
     const token =
       !githubBuild && !prebuiltImage && project.installationId && deps.installationToken
         ? await deps.installationToken(project.installationId)
@@ -994,11 +1013,11 @@ export async function runDeployJob(
     let resolvedCompose: unknown;
 
     /** The `docker create` call for one release. Preview releases use the preview image tag. */
-    const dockerCreateFor = (releaseId: string, envFile: string) =>
+    const dockerCreateFor = (releaseId: string) =>
       remote.dockerCreateCommand({
         container: dockerContainer,
         image: remote.dockerImageTag(project.slug, releaseId, dep.env === "preview", scope),
-        envFile,
+        env,
         hostPort: dep.port === 0 ? null : dep.port,
         containerPort: project.containerPort ?? null,
         portMappings: deploymentPortMappings,
@@ -1221,7 +1240,7 @@ export async function runDeployJob(
         await runReleaseCommand(session!, log, dockerReleaseCommandScript({
           container: `${dockerContainer}-release`,
           image: dockerImage,
-          envFile: envFileOf(home, project.slug, dep.releaseId),
+          env,
           command: project.releaseCommand,
           volumes: composeVolumes,
           networks: [...(composeMode ? [`${composeProject}_default`] : []), ...linked.networks],
@@ -1299,7 +1318,7 @@ export async function runDeployJob(
             unit: unitInfo.unit,
             container: dockerContainer,
             candidate: `${dockerContainer}-next`,
-            create: dockerCreateFor(dep.releaseId, envFileOf(home, project.slug, dep.releaseId)),
+            create: dockerCreateFor(dep.releaseId),
             release: { home, slug: project.slug, releaseId: dep.releaseId },
             networks: linked.networks,
           })
@@ -1335,7 +1354,7 @@ export async function runDeployJob(
           unit: unitInfo.unit,
           container: dockerContainer,
           candidate: `${dockerContainer}-next`,
-          create: dockerCreateFor(dep.releaseId, envFileOf(home, project.slug, dep.releaseId)),
+          create: dockerCreateFor(dep.releaseId),
         })
       );
     } else {
@@ -1575,6 +1594,7 @@ export async function runRollbackJob(
         );
       }
       const container = remote.dockerContainerName(project.slug, undefined, scope);
+      const env = await readReleaseEnv(session, home, project.slug, dep.releaseId, signal);
       await markSwitch(deploymentId);
       await runRemoteScript(
         session,
@@ -1589,7 +1609,7 @@ export async function runRollbackJob(
           create: remote.dockerCreateCommand({
             container,
             image: remote.dockerImageTag(project.slug, dep.releaseId, false, scope),
-            envFile: envFileOf(home, project.slug, dep.releaseId),
+            env,
             hostPort: dep.port === 0 ? null : dep.port,
             containerPort: withReleasePorts(project, dep).containerPort,
             portMappings: portMappingsFor(withReleasePorts(project, dep), dep),

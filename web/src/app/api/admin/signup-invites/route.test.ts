@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { NextRequest } from "next/server";
 import { resetConfigForTests } from "@/server/config";
 import type { SessionUser } from "@/server/auth/session";
-import { upsertUser } from "@/server/auth/session";
+import { createSession, upsertUser } from "@/server/auth/session";
 import { rateLimiter } from "@/server/rate-limit";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
@@ -17,6 +17,7 @@ import { GET, POST } from "@/app/api/admin/signup-invites/route";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let admin: SessionUser;
+let session: string;
 
 beforeAll(async () => {
   ctx = await useFreshDb();
@@ -38,6 +39,7 @@ beforeEach(async () => {
   admin = await upsertUser({ id: "signup-invite-admin", name: "Admin", email: "admin@example.com", slackId: null });
   await ctx.db.insert(schema.instanceAdmins).values({ userId: admin.id, grantedBy: admin.id, grantedAt: new Date() });
   vi.mocked(authed).mockResolvedValue(admin);
+  session = (await createSession(admin.id, null, undefined, { freshAuth: true })).token;
 });
 
 afterEach(() => {
@@ -49,7 +51,7 @@ function request(path: string, method: string, body?: unknown) {
   return new NextRequest(`https://egg.example.com${path}`, {
     method,
     headers: {
-      origin: "https://egg.example.com",
+      origin: "https://egg.example.com", cookie: `__Host-egg_session=${session}`,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

@@ -18,6 +18,8 @@ export const users = sqliteTable("users", {
   name: text("name").notNull(),
   email: text("email"),
   emailVerified: integer("email_verified", { mode: "boolean" }).notNull().default(false),
+  /** The address whose mailbox this account proved to Egg itself (an emailed code, or the host operator). */
+  emailProven: text("email_proven"),
   slackId: text("slack_id"),
   createdAt: ts("created_at").notNull(),
   /**
@@ -1829,6 +1831,8 @@ export const oauthGrants = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     codeHash: text("code_hash").notNull().unique(),
     scopes: text("scopes").notNull(),
+    /** Set only by a consent that covered organization budgets; older `mcp:exec` approvals stay without it. */
+    orgManage: integer("org_manage", { mode: "boolean" }).notNull().default(false),
     codeChallenge: text("code_challenge").notNull(),
     redirectUri: text("redirect_uri").notNull(),
     expiresAt: ts("expires_at").notNull(),
@@ -1851,6 +1855,8 @@ export const oauthTokens = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
     scopes: text("scopes").notNull(),
+    /** Set only by a consent that covered organization budgets; older `mcp:exec` approvals stay without it. */
+    orgManage: integer("org_manage", { mode: "boolean" }).notNull().default(false),
     expiresAt: ts("expires_at").notNull(),
     createdAt: ts("created_at").notNull(),
     /** The refresh-token family this access token belongs to, so revoking the family revokes it too. */
@@ -1876,6 +1882,8 @@ export const oauthRefreshTokens = sqliteTable(
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
     scopes: text("scopes").notNull(),
+    /** Set only by a consent that covered organization budgets; older `mcp:exec` approvals stay without it. */
+    orgManage: integer("org_manage", { mode: "boolean" }).notNull().default(false),
     /** Absolute: rotation carries this forward, so a family cannot be kept alive forever. */
     expiresAt: ts("expires_at").notNull(),
     usedAt: ts("used_at"),
@@ -2060,12 +2068,8 @@ export const projectRegistryCredentials = sqliteTable(
 
 export type ProjectRegistryCredentialRow = typeof projectRegistryCredentials.$inferSelect;
 
-/**
- * A registry login shared by every project of one organization. Its secret is sealed like the project
- * and user logins, and no endpoint returns it. Only owners and admins of the organization manage it.
- * A project uses it only while the project is in that organization, and a login of its own for the
- * same registry wins (see registryCredentialsForDeploy).
- */
+/** Unused. Organization-wide registry logins were removed (a member who owned a project could read the
+ * password from their own server); the table stays because migration 0102 is already applied. */
 export const orgRegistryCredentials = sqliteTable(
   "org_registry_credentials",
   {
@@ -2297,6 +2301,20 @@ export const emailLoginCodes = sqliteTable(
   (t) => [index("email_login_codes_email_idx").on(t.email, t.createdAt)]
 );
 
+/**
+ * The pending code that proves a signed-in account controls its email address. One per account: a new
+ * code replaces the old one. Only a keyed digest is stored, bound to the account and the address.
+ */
+export const emailVerificationCodes = sqliteTable("email_verification_codes", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  codeHash: text("code_hash").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+});
+
 /** One-time links that let an operator sign an existing account in without its identity provider. */
 export const loginLinks = sqliteTable(
   "login_links",
@@ -2401,3 +2419,16 @@ export const databases = sqliteTable(
 );
 
 export type DatabaseRow = typeof databases.$inferSelect;
+
+/**
+ * Deleted databases whose S3 copies are still to be removed. A trigger on `databases` (migration 0110)
+ * adds the row, so cascades are covered; it goes once the database's folder in the bucket is empty.
+ */
+export const databaseOffsitePurges = sqliteTable("database_offsite_purges", {
+  databaseId: text("database_id").primaryKey(),
+  /** Off-server copies were on when the database was deleted. */
+  hadOffsite: integer("had_offsite", { mode: "boolean" }).notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  createdAt: ts("created_at").notNull(),
+});

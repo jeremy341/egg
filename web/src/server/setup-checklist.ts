@@ -122,7 +122,7 @@ async function email(): Promise<SetupItem> {
       : noPassword
         ? "SMTP has a username but no saved password."
         : ready
-          ? "SMTP is saved for sign-in codes and alerts, while invitation links are still shared by hand."
+          ? "SMTP is saved for sign-in codes, invitations and alerts."
           : "Egg cannot send email, so sign-in codes and email alerts do not work.",
     link: { href: guide("sign-in"), label: "Email settings" },
   };
