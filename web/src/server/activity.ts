@@ -22,7 +22,7 @@ export const KIND_PREFIXES: Record<Exclude<ActivityKind, "other">, readonly stri
   deployments: ["deploy.", "deployment.", "hook.", "push_webhook.", "build_token.", "build_credentials.", "build_secret."],
   domains: ["domain."],
   servers: ["server.", "container."],
-  access: ["token.", "account.", "auth.", "oauth.", "webhook.", "admin.", "host.", "instance.", "settings.", "signup_invite.", "graft.", "security_report.", "provider.", "key.", "registry.", "org.", "destination.", "backup."],
+  access: ["token.", "account.", "auth.", "oauth.", "webhook.", "admin.", "host.", "instance.", "settings.", "smtp.", "signup_invite.", "graft.", "security_report.", "provider.", "key.", "registry.", "org.", "destination.", "backup."],
   monitoring: ["monitor.", "alert_rule."],
   terminal: ["terminal.", "file."],
 };

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { NextRequest } from "next/server";
 import { resetConfigForTests } from "@/server/config";
 import type { SessionUser } from "@/server/auth/session";
-import { upsertUser } from "@/server/auth/session";
+import { createSession, upsertUser } from "@/server/auth/session";
 import { rateLimiter } from "@/server/rate-limit";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
@@ -18,6 +18,7 @@ import { DELETE } from "@/app/api/admin/signup-invites/[id]/route";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let admin: SessionUser;
+let session: string;
 
 beforeAll(async () => {
   ctx = await useFreshDb();
@@ -39,6 +40,7 @@ beforeEach(async () => {
   admin = await upsertUser({ id: "signup-invite-admin-delete", name: "Admin", email: "admin@example.com", slackId: null });
   await ctx.db.insert(schema.instanceAdmins).values({ userId: admin.id, grantedBy: admin.id, grantedAt: new Date() });
   vi.mocked(authed).mockResolvedValue(admin);
+  session = (await createSession(admin.id, null, undefined, { freshAuth: true })).token;
 });
 
 afterEach(() => {
@@ -51,7 +53,7 @@ it("lets an administrator revoke an unused invite", async () => {
   const response = await DELETE(
     new NextRequest(`https://egg.example.com/api/admin/signup-invites/${invite.id}`, {
       method: "DELETE",
-      headers: { origin: "https://egg.example.com" },
+      headers: { origin: "https://egg.example.com", cookie: `__Host-egg_session=${session}` },
     }),
     { params: Promise.resolve({ id: invite.id }) },
   );
@@ -68,7 +70,7 @@ it("does not let a signed-in non-administrator revoke an invite", async () => {
   const response = await DELETE(
     new NextRequest(`https://egg.example.com/api/admin/signup-invites/${invite.id}`, {
       method: "DELETE",
-      headers: { origin: "https://egg.example.com" },
+      headers: { origin: "https://egg.example.com", cookie: `__Host-egg_session=${session}` },
     }),
     { params: Promise.resolve({ id: invite.id }) },
   );

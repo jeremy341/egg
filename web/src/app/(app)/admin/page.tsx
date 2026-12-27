@@ -42,6 +42,9 @@ async function AdminContent() {
                 <Link href="/admin/backups" className={buttonVariants({ variant: "outline", size: "sm" })}>
                   Backups
                 </Link>
+                <Link href="/admin/signups" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                  Sign-ups and mail
+                </Link>
                 <Link href="/admin/users" className={buttonVariants({ variant: "outline", size: "sm" })}>
                   Accounts and bans
                 </Link>

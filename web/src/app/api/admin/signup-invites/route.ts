@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
+import { requireFreshAdminRequest } from "@/server/admin-request";
 import { authed, handle, ok, readJson } from "@/server/http";
 import { createSignupInvite, listSignupInvites } from "@/server/signup-invites";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -19,6 +20,7 @@ export const GET = handle(async () => {
 export const POST = handle(async (req: NextRequest) => {
   const user = await authed();
   enforceRateLimit("adminGrant", user.id);
+  await requireFreshAdminRequest(req, user.id);
   const body = await readJson(req, createInput);
   return ok(await createSignupInvite(user.id, body), 201);
 });
