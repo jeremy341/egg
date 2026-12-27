@@ -96,3 +96,19 @@ export function diffLogLines(previous = [], current = []) {
 
   return now.slice();
 }
+
+/** Log reads share the API's small allowance of 10 a minute, so follow loops pause this long between them. */
+export const LOG_POLL_MS = 7000;
+
+/** Run one API read, waiting as long as the server asks each time it answers 429. */
+export async function waitOutRateLimit(read, sleep) {
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      if (error?.status !== 429) throw error;
+      // A sleep that answers false means the caller was told to stop.
+      if ((await sleep((error.retryAfterSeconds ?? 60) * 1000)) === false) throw error;
+    }
+  }
+}

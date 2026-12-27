@@ -68,13 +68,32 @@ describe("observe-events CLI commands", () => {
     });
     expect(r.code).toBe(0);
     expect(r.calls.map((call) => call.path)).toEqual(["/api/v1/deployments/dep_1/logs"]);
-    expect(new URLSearchParams(r.calls[0].search).get("limit")).toBe("25");
+    expect(new URLSearchParams(r.calls[0].search).get("limit")).toBe("1000");
     expect(JSON.parse(r.out)).toEqual({
       deploymentId: "dep_1",
       lines: [{ id: 2, at: "2026-11-25T10:01:00Z", level: "error", message: "keep this" }],
       nextAfter: 3,
       more: false,
     });
+  });
+
+  it("--tail keeps the newest lines across every page, waiting out a rate limit", async () => {
+    const line = (id: number) => ({ id, at: "2026-11-25T10:00:00Z", level: "info", message: `line ${id}` });
+    let out = "";
+    const answers = [
+      reply(200, { deploymentId: "dep_1", lines: [line(1), line(2)], nextAfter: 2, more: true }),
+      reply(429, { error: { code: "rate_limited", message: "slow down" } }),
+      reply(200, { deploymentId: "dep_1", lines: [line(3), line(4)], nextAfter: 4, more: false }),
+    ];
+    const r = await run(["observe", "logs", "dep_1", "--tail", "3", "--json"], {
+      env: ENV,
+      fetch: routes({ "GET /api/v1/deployments/dep_1/logs": () => answers.shift()! }).fetch,
+      stdout: { isTTY: true, write: (s: string) => void (out += s) },
+      stderr: { write: () => {} },
+      sleep: async () => undefined,
+    });
+    expect(r).toBe(0);
+    expect(JSON.parse(out).lines.map((entry: { id: number }) => entry.id)).toEqual([2, 3, 4]);
   });
 
   it("resolves a deployment to the project anomaly summary", async () => {

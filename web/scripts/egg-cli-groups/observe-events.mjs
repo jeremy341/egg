@@ -1,3 +1,5 @@
+import { LOG_POLL_MS, waitOutRateLimit } from "../../egg-cli-lib.mjs";
+
 // CLI group "observe-events". Orchard source files: observe, events, audit.
 // Each export is consumed by web/scripts/egg-cli.mjs. Owned by one child at a time.
 // commands: registry entries { name, args, options?, required?, description, runner }.
@@ -214,8 +216,8 @@ export const runners = {
       throw new kit.UsageError("--level must be info, warn, or error.");
     }
 
-    const read = (after) => nest.getDeploymentLogs(deploymentId, { after, limit: tail });
-    let page = await read(undefined);
+    // The API returns the oldest lines first, so the last --tail lines are only known after reading every page.
+    const read = (after) => waitOutRateLimit(() => nest.getDeploymentLogs(deploymentId, { after, limit: 1000 }), deps.sleep);
     const visibleLines = (value) => filterLogLines(value.lines ?? [], { level, search: flags.search });
     const printLines = (lines) => {
       for (const line of lines) {
@@ -223,31 +225,31 @@ export const runners = {
         out(flags.json ? kit.json(safe) : `${kit.clean(`${safe.at} ${safe.level} ${safe.message}`)}\n`);
       }
     };
+    let after;
+    let page;
+    /** Read until no page is left, handing each one to `take`. */
+    const drain = async (take) => {
+      for (;;) {
+        const previousAfter = after;
+        page = await read(after);
+        after = page.nextAfter;
+        take(visibleLines(page));
+        if (!page.more || after === previousAfter) return;
+      }
+    };
+    let recent = [];
+    await drain((lines) => {
+      recent = recent.concat(lines).slice(-tail);
+    });
     if (!flags.follow) {
-      const data = { ...page, lines: visibleLines(page) };
+      const data = { ...page, lines: recent, more: false };
       return kit.printData(data, flags, deps, out, (visible) => renderLogLines(visible, kit));
     }
 
-    printLines(visibleLines(page));
-    let after = page.nextAfter;
+    printLines(recent);
     for (;;) {
-      while (page.more) {
-        const previousAfter = after;
-        page = await read(after);
-        if (page.nextAfter === previousAfter && (page.lines?.length ?? 0) === 0) {
-          page = { ...page, more: false };
-          break;
-        }
-        after = page.nextAfter;
-        printLines(visibleLines(page));
-      }
-
-      if ((await deps.sleep(deps.pollMs ?? 1000)) === false) return;
-      page = await read(after);
-      if (page.nextAfter !== after) {
-        after = page.nextAfter;
-        printLines(visibleLines(page));
-      }
+      if ((await deps.sleep(deps.logPollMs ?? LOG_POLL_MS)) === false) return;
+      await drain(printLines);
     }
   },
 
@@ -294,7 +296,8 @@ export const runners = {
         const fresh = [];
         let cursor;
         do {
-          const page = await nest.getChanges(project.id, { limit: 100, ...(cursor ? { cursor } : {}) });
+          // Every project is one read each round, so many projects can use up the read allowance.
+          const page = await waitOutRateLimit(() => nest.getChanges(project.id, { limit: 100, ...(cursor ? { cursor } : {}) }), deps.sleep);
           const items = page.items ?? [];
           const unseen = items.filter((item) => !(Date.parse(item.time) <= sinceMs) && !seen.has(keyOf(item)));
           fresh.push(...unseen);

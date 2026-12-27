@@ -17,9 +17,23 @@ export const commands = [
   },
 ];
 
+// The API answers 20 stacks a page, so one read would silently leave the rest out.
+async function allStacks(nest) {
+  const first = await nest.listComposeStacks();
+  if (!first?.nextCursor) return first;
+  const stacks = [...first.stacks];
+  let cursor = first.nextCursor;
+  while (cursor) {
+    const page = await nest.rawRequest("GET", "/compose-stacks", { cursor });
+    stacks.push(...page.stacks);
+    cursor = page.nextCursor;
+  }
+  return { ...first, stacks, items: stacks, nextCursor: null };
+}
+
 export const runners = {
   async composeList(nest, _args, flags, out, deps, _fail, kit) {
-    const data = await nest.listComposeStacks();
+    const data = await allStacks(nest);
     return kit.printData(data, flags, deps, out, (visible) => {
       const stacks = Array.isArray(visible) ? visible : Array.isArray(visible.stacks) ? visible.stacks : [];
       if (stacks.length === 0) return "No Compose stacks yet.\n";

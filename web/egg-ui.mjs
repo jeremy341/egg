@@ -149,7 +149,7 @@ export async function runUi(deps = {}) {
   let detailProject = null;
   let detailDeployments = [];
   let detailLogs = [];
-  let confirmingDeploy = false;
+  let confirmingDeploy = null; // the project named in the pending confirmation
   let refreshingProjects = false;
   let refreshingDetail = false;
   let deploying = false;
@@ -228,9 +228,12 @@ export async function runUi(deps = {}) {
     if (refreshingProjects || closing) return;
     refreshingProjects = true;
     try {
-      projects = await request("/projects");
-      const maximum = Math.max(0, visibleProjects().length - 1);
-      selectedIndex = Math.min(selectedIndex, maximum);
+      const next = await request("/projects");
+      // The list is newest first, so a new or deleted project moves rows: keep the same project selected.
+      const selectedId = selectedProject()?.id;
+      projects = next;
+      const found = visibleProjects().findIndex((project) => project.id === selectedId);
+      selectedIndex = found >= 0 ? found : Math.min(selectedIndex, Math.max(0, visibleProjects().length - 1));
       if (showToast) setMessage(`Refreshed ${projects?.projects?.length ?? 0} projects.`);
       else render();
     } catch (error) {
@@ -244,7 +247,8 @@ export async function runUi(deps = {}) {
   const refreshDetail = async () => {
     if (refreshingDetail || deploying || closing || !detailProjectId) return;
     refreshingDetail = true;
-    const projectId = encodeURIComponent(detailProjectId);
+    const requestedId = detailProjectId;
+    const projectId = encodeURIComponent(requestedId);
     try {
       const results = await Promise.allSettled([
         request(`/projects/${projectId}`),
@@ -253,6 +257,7 @@ export async function runUi(deps = {}) {
       ]);
       const unauthorized = results.find((result) => result.status === "rejected" && result.reason instanceof ApiError && result.reason.status === 401);
       if (unauthorized) return handleUnauthorized(unauthorized.reason);
+      if (requestedId !== detailProjectId) return; // Another project was opened or the view closed.
       const [projectResult, deploymentResult, logResult] = results;
       if (projectResult.status === "fulfilled") detailProject = projectResult.value?.project ?? detailProject;
       if (deploymentResult.status === "fulfilled") detailDeployments = deploymentResult.value?.deployments ?? [];
@@ -269,12 +274,13 @@ export async function runUi(deps = {}) {
       setMessage(`Detail refresh failed: ${errorText(error)}`);
     } finally {
       refreshingDetail = false;
+      if (detailProjectId && detailProjectId !== requestedId) void refreshDetail();
     }
   };
 
   const deploy = async () => {
-    const project = selectedProject() ?? detailProject;
-    confirmingDeploy = false;
+    const project = confirmingDeploy;
+    confirmingDeploy = null;
     if (!project || deploying) {
       setMessage("No project is selected.");
       return;
@@ -324,7 +330,7 @@ export async function runUi(deps = {}) {
     if (confirmingDeploy) {
       if (key === "y" || key === "Y") void deploy();
       else if (key === "n" || key === "N" || key === "escape") {
-        confirmingDeploy = false;
+        confirmingDeploy = null;
         setMessage("Deploy canceled.");
       }
       return;
@@ -352,9 +358,10 @@ export async function runUi(deps = {}) {
     } else if (key === "enter" && view === "list") {
       openSelected();
     } else if (key === "d") {
-      if (!selectedProject() && view !== "detail") return setMessage("No project is selected.");
-      confirmingDeploy = true;
-      setMessage("Queue a production deployment? Press y to confirm or n to cancel.", 0);
+      const target = view === "detail" ? detailProject : selectedProject();
+      if (!target) return setMessage("No project is selected.");
+      confirmingDeploy = target;
+      setMessage(`Queue a production deployment of ${target.slug}? Press y to confirm or n to cancel.`, 0);
     } else if (key === "r") {
       if (view === "detail") void refreshDetail();
       else void refreshProjects(true);

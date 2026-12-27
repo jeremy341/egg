@@ -162,7 +162,10 @@ async function load() {
   }
 }
 
+let shown = 0; // counts Details clicks, so a slow answer for an earlier project is dropped
+
 async function showDetail(p, scopes) {
+  const request = ++shown;
   $("detail").hidden = false;
   $("detail-h").textContent = p.name;
   const body = $("detail-body");
@@ -176,6 +179,7 @@ async function showDetail(p, scopes) {
   }
   try {
     const { analytics } = await api("/projects/" + encodeURIComponent(p.id) + "/analytics?days=30");
+    if (request !== shown) return;
     body.append(el("p", analytics.views + " page views and " + analytics.visitors + " visitors in the last " + analytics.days + " days."));
     const max = Math.max(1, ...analytics.daily.map((d) => d.views));
     const bars = el("div", undefined, "bars");
@@ -189,6 +193,7 @@ async function showDetail(p, scopes) {
     }
     body.append(bars);
   } catch (e) {
+    if (request !== shown) return;
     note.textContent = e.message;
     note.hidden = false;
   }

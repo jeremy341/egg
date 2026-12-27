@@ -2,6 +2,7 @@
 // commands: registry entries { name, args, options?, required?, description, runner }.
 // runners: async (nest, args, flags, out, deps, fail, kit) => void.
 import { readFileSync } from "node:fs";
+import { parseDotenv } from "./bindings-env.mjs";
 
 export const commands = [
   { name: "deploy env get", args: ["id"], description: "Show deployment environment variable names and readable values.", runner: "deployEnvGet" },
@@ -99,22 +100,6 @@ function parseAssignment(input, source = "assignment") {
   return { key, value: input.slice(equals + 1) };
 }
 
-function parseDotenv(text) {
-  const result = [];
-  for (const [index, raw] of text.split(/\r?\n/).entries()) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const assignment = line.startsWith("export ") ? line.slice(7).trimStart() : line;
-    const parsed = parseAssignment(assignment, `file line ${index + 1}`);
-    let value = parsed.value.trim();
-    if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    result.push({ ...parsed, value });
-  }
-  return result;
-}
-
 function safeFailure(error, values, kit) {
   let message = error instanceof Error ? error.message : String(error);
   for (const value of values) {
@@ -174,7 +159,7 @@ export const runners = {
     let assignments;
     try {
       assignments = [parseAssignment(assignment)];
-      if (flags.file !== undefined) assignments.push(...parseDotenv(readFileSync(flags.file, "utf8")));
+      if (flags.file !== undefined) assignments.push(...parseDotenv(readFileSync(flags.file, "utf8"), kit));
     } catch (error) {
       throw new kit.UsageError(error instanceof Error ? error.message : String(error));
     }

@@ -94,7 +94,7 @@ function parseAssignment(entry, kit, source) {
   return { key, value, target: "all" };
 }
 
-function parseDotenv(contents, kit) {
+export function parseDotenv(contents, kit) {
   const entries = [];
   for (const [index, line] of contents.split(/\r?\n/).entries()) {
     let value = line.trim();
@@ -105,11 +105,14 @@ function parseDotenv(contents, kit) {
 
     const key = value.slice(0, split).trim();
     let entryValue = value.slice(split + 1).trim();
+    // A comment may follow a quoted value; it is not part of it.
+    entryValue = /^("(?:\\.|[^"\\])*"|'[^']*')\s+#.*$/.exec(entryValue)?.[1] ?? entryValue;
     if (entryValue.length >= 2 && ((entryValue[0] === "\"" && entryValue.at(-1) === "\"")
       || (entryValue[0] === "'" && entryValue.at(-1) === "'"))) {
       const quote = entryValue[0];
       entryValue = entryValue.slice(1, -1);
-      if (quote === "\"") entryValue = entryValue.replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\\"/g, "\"").replace(/\\\\/g, "\\");
+      // One pass, so that the "\\n" of an escaped backslash followed by n is not read as a new line.
+      if (quote === "\"") entryValue = entryValue.replace(/\\(["\\nr])/g, (_match, char) => ({ n: "\n", r: "\r" })[char] ?? char);
     } else {
       entryValue = entryValue.replace(/\s+#.*$/, "").trimEnd();
     }

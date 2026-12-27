@@ -436,6 +436,20 @@ describe("egg logs", () => {
     expect(afters[1]).toBe("?after=1");
   });
 
+  it("with --follow waits out a 429 and paces itself inside the log read allowance", async () => {
+    const answers = [
+      reply(429, { error: { code: "rate_limited", message: "slow down" } }),
+      reply(200, { deploymentId: "dep_1", lines: [line(1, "a")], nextAfter: 1, more: false }),
+    ];
+    const states = ["building", "ready"];
+    const r = await egg(["logs", "dep_1", "--follow"], {
+      "GET /api/v1/deployments/dep_1/logs": () => answers.shift() ?? reply(200, { deploymentId: "dep_1", lines: [], nextAfter: 1, more: false }),
+      "GET /api/v1/deployments/dep_1": () => reply(200, { deployment: { ...deployment({ state: states.shift() }), port: 3000, startedAt: null, finishedAt: null } }),
+    });
+    expect(r.code).toBe(0);
+    expect(r.sleeps).toEqual([60_000, 7000]);
+  });
+
   it("with --follow exits 1 when the deployment ends in error", async () => {
     const r = await egg(["logs", "dep_1", "--follow"], {
       "GET /api/v1/deployments/dep_1/logs": reply(200, { deploymentId: "dep_1", lines: [], nextAfter: 0, more: false }),

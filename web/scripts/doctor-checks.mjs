@@ -618,6 +618,9 @@ export function checkRefusedValues({ env }) {
   if (!isOn(env, "LOCAL_MODE") && given("LOCAL_MODE_SECRET") && String(env.LOCAL_MODE_SECRET).length < MIN_SECRET_LENGTH) {
     bad.push(`LOCAL_MODE_SECRET (needs at least ${MIN_SECRET_LENGTH} characters)`);
   }
+  if (isSet(env, "TURNSTILE_SITE_KEY") !== isSet(env, "TURNSTILE_SECRET_KEY")) {
+    bad.push("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY (needs both, or neither)");
+  }
   if (bad.length === 0) return result(name, true, "blocker", "No value that Egg would refuse");
   return result(name, false, "blocker", `Egg refuses ${bad.join(", ")}`, "Correct each one in .env.local, or remove the line to use the default. For these, a blank line is not always the same as no line.");
 }
