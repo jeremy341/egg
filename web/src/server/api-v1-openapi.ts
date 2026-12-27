@@ -62,7 +62,13 @@ function parameters(ep: Endpoint, defs: Json): Json[] {
   return [...make("path", ep.pathParams), ...make("query", ep.query)];
 }
 
+/** Operations whose HTTP route does not speak JSON, so the registry's schemas do not describe the wire. */
+const RAW_REQUEST_TYPE: Record<string, string> = { deploy_project_archive: "application/gzip" };
+const RAW_RESPONSE_TYPE: Record<string, string> = { get_prometheus_metrics: "text/plain" };
+
 function requestBody(ep: Endpoint, defs: Json): Json | undefined {
+  const raw = RAW_REQUEST_TYPE[ep.id];
+  if (raw) return { required: true, content: { [raw]: { schema: { type: "string", format: "binary" } } } };
   if (Object.keys(ep.body).length === 0) return undefined;
   const schema = schemaOf(z.object(ep.body).strict(), "input", defs);
   const required = ((schema.required as string[] | undefined) ?? []).length > 0;
@@ -106,7 +112,7 @@ export function buildOpenApi(): Json {
       responses: {
         [String(ep.status)]: {
           description: "Success.",
-          content: { "application/json": { schema: schemaOf(ep.response, "output", defs) } },
+          content: { [RAW_RESPONSE_TYPE[ep.id] ?? "application/json"]: { schema: schemaOf(ep.response, "output", defs) } },
         },
         ...Object.fromEntries(errors.map((s) => [String(s), errorResponse(s)])),
       },

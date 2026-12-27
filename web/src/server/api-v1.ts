@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import { count, eq } from "drizzle-orm";
 import { type LogLevel, type LogRange } from "@/lib/log-filter";
 import { audit } from "@/server/audit";
@@ -556,5 +556,12 @@ export async function callEndpoint(p: Principal, ep: Endpoint, raw: unknown): Pr
   }
   const parsed = ep.input.safeParse(raw ?? {});
   if (!parsed.success) throw zodToHttp(parsed.error);
-  return ep.run(p, parsed.data as never);
+  try {
+    return await ep.run(p, parsed.data as never);
+  } catch (err) {
+    // Services validate with their own, stricter schemas. That is a 400 on every transport, and MCP only
+    // knows HttpError: without this it reports a bad argument as a retryable internal error.
+    if (err instanceof ZodError) throw zodToHttp(err);
+    throw err;
+  }
 }
