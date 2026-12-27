@@ -152,6 +152,9 @@ export const RATE_LIMITS = {
   // under what would fill the client table within the grace period that protects new registrations.
   clientRegistration: { limit: 10, windowMs: 60_000, what: "app registrations" },
   passwordEmailSlow: { limit: 60, windowMs: 60 * 60_000, what: "password sign-in for this account" },
+  // Proving an email address: codes sent (per account and per address) and codes entered (per account).
+  emailVerifySend: { limit: 5, windowMs: 60 * 60_000, what: "verification emails" },
+  emailVerifyGuess: { limit: 20, windowMs: 60 * 60_000, what: "verification codes" },
   badToken: { limit: 60, windowMs: 60_000, what: "unrecognised access tokens" },
   // Every request one personal access token makes to the public API and MCP, whatever its bucket. Per token, on top
   // of the per-user buckets in api-v1-kit.ts.

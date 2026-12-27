@@ -131,7 +131,9 @@ The rules, all enforced by the server:
 - A code is valid for 10 minutes and works once. A new code makes the older ones stop working.
 - Only a keyed digest of the code is stored, never the code. Egg answers a request the same way whether or not an account exists, so the login page does not reveal which addresses have accounts.
 - After five wrong codes the code is burned and you need a new one. Requests and guesses are rate limited per address and per client address.
-- An account made this way has an id that starts with `em:`, and its address is treated as verified by the code. If your address already belongs to an account that signs in another way (Hack Club, an identity provider, or a password account), Egg refuses the code and does not merge the two.
+- An account made this way has an id that starts with `em:`, and its address is treated as verified by the code. If your address already belongs to an account that signs in another way (Hack Club, an identity provider, or a password account), Egg refuses the code and does not merge the two. A password account whose address has not been verified does not count: the code then makes a separate `em:` account.
+
+A password account starts with an unverified address, so it cannot accept organization invitations or receive event emails. The person verifies it under **Account**, **Email address**: Egg mails an 8-digit code (by the mail webhook or SMTP) that works once, for 10 minutes. On an instance with no mail, first make sure the person controls that mailbox, then run this in `web/` on the server: `pnpm run admin -- verify-email <email-or-id>`. Anyone can register an address they do not own, so check which account you are vouching for.
 - Closing sign-up with `SIGNUP_MODE=closed` stops new accounts from this method, and people who already have one can still sign in.
 
 Confirming a sensitive step again is done with a new code sent to the account's own address, on the confirmation page. An account with a password can use the password instead.

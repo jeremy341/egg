@@ -120,6 +120,8 @@ export const LABELS: Record<string, string> = {
   "backup.upload": "Copied a database backup to S3 storage",
   "host.login_link": "Created a sign-in link from the host",
   "account.register": "Created an account",
+  "account.email_verify": "Verified their email address",
+  "host.verify_email": "Marked an email address as verified on the server",
   "account.session_trimmed": "Removed older sign-in sessions to meet the per-account limit",
   "signup_invite.create": "Created a sign-up invitation",
   "signup_invite.list": "Viewed sign-up invitations",
