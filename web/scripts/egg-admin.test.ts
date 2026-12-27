@@ -90,6 +90,11 @@ describe("egg-admin", { timeout: 180_000 }, () => {
     expect(admins.out).toContain(`${owner.id}\tList Test\tlist@example.test\tpw\tyes\tno`);
   });
 
+  it("accepts the leading -- that pnpm run passes through", async () => {
+    const result = run(["--", "--db", dbFile, "list-users"], {}, false);
+    expect(result.status, result.out).toBe(0);
+  });
+
   it("grants administration by email and records a host audit row", async () => {
     const target = await user({ signInId: "hc:grant-target", email: "grant@example.test" });
 

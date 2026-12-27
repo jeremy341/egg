@@ -34,7 +34,8 @@ function parseArgs(argv) {
   let dbPath;
   let force = false;
   let minutes;
-  for (let i = 0; i < argv.length; i++) {
+  // pnpm passes the "--" of `pnpm run admin -- <command>` through to the script.
+  for (let i = argv[0] === "--" ? 1 : 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--db") {
       if (dbPath !== undefined || !argv[i + 1] || argv[i + 1].startsWith("--")) {
