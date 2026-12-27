@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { getDb, schema } from "@/server/db";
+import { isUniqueViolation } from "@/server/db/errors";
 import { assertGitRef, assertGitSha } from "@/server/deploy/build";
 import { assertRepoAccess } from "@/server/github/access";
 import { GithubError, installationToken, headers } from "@/server/github/app";
@@ -61,7 +62,7 @@ export async function reconcileRepository(userId: string, projectId: string, exp
     deploymentId = (await enqueueDeployment(project, { env: "production", source: "webhook", branch: drift.branch,
       commitSha: expectedSha, triggeredBy: userId })).id;
   } catch (err) {
-    if (!(err instanceof Error) || !/UNIQUE constraint failed/.test(err.message)) throw err;
+    if (!isUniqueViolation(err)) throw err;
     const concurrent = await existing();
     if (!concurrent) throw err;
     deploymentId = concurrent.id;

@@ -1,6 +1,5 @@
-import { z } from "zod";
+import { z, ZodError } from "zod";
 import { count, eq } from "drizzle-orm";
-import { type LogLevel, type LogRange } from "@/lib/log-filter";
 import { audit } from "@/server/audit";
 import { requireScope, tokenAllowsProject, type Principal } from "@/server/api-tokens";
 import {
@@ -91,7 +90,7 @@ import {
   rollback,
 } from "@/server/projects";
 import { deploymentPage, domainViews, projectViews } from "@/server/queries";
-import { fetchRuntimeLogContext, fetchRuntimeLogPage, fetchRuntimeLogs, fetchUsage } from "@/server/runtime-info";
+import { fetchRuntimeLogs, fetchUsage } from "@/server/runtime-info";
 import { SshError } from "@/server/ssh/connection";
 
 /** `ENDPOINTS` drives REST, OpenAPI and MCP; browser-only account, session, token, server-permission and leftover controls stay outside this API. */
@@ -199,33 +198,6 @@ export async function apiGetLogs(p: Principal, projectId: string, lines: number)
   requireScope(p, "logs:read");
   const out = await fetchRuntimeLogs(p.userId, projectId, lines);
   return capLogResponse({ projectId }, out);
-}
-
-export async function apiSearchLogs(
-  p: Principal,
-  projectId: string,
-  input: { q?: string; range: LogRange; level: LogLevel; limit: number; before?: string },
-) {
-  requireScope(p, "logs:read");
-  const page = await fetchRuntimeLogPage(p.userId, projectId, input.limit, input.q ?? "", {
-    range: input.range,
-    level: input.level,
-    before: input.before,
-  });
-  return capLogResponse({ projectId, source: "service-journal", older: page.older }, page.lines);
-}
-
-export async function apiGetLogContext(
-  p: Principal,
-  projectId: string,
-  at: number,
-  beforeSeconds: number,
-  afterSeconds: number,
-  limit: number,
-) {
-  requireScope(p, "logs:read");
-  const lines = await fetchRuntimeLogContext(p.userId, projectId, at, beforeSeconds, afterSeconds, limit);
-  return capLogResponse({ projectId, at: new Date(at).toISOString(), source: "service-journal" }, lines);
 }
 
 export async function apiListDomains(p: Principal, limit = 100, cursor?: string) {
@@ -556,5 +528,12 @@ export async function callEndpoint(p: Principal, ep: Endpoint, raw: unknown): Pr
   }
   const parsed = ep.input.safeParse(raw ?? {});
   if (!parsed.success) throw zodToHttp(parsed.error);
-  return ep.run(p, parsed.data as never);
+  try {
+    return await ep.run(p, parsed.data as never);
+  } catch (err) {
+    // Services validate with their own, stricter schemas. That is a 400 on every transport, and MCP only
+    // knows HttpError: without this it reports a bad argument as a retryable internal error.
+    if (err instanceof ZodError) throw zodToHttp(err);
+    throw err;
+  }
 }

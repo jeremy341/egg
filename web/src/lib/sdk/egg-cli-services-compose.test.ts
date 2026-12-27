@@ -77,6 +77,17 @@ describe("Egg Compose CLI", () => {
     expect(JSON.parse(redeployed.out)).toEqual(result);
   });
 
+  it("lists compose stacks from every page", async () => {
+    const r = await egg(["compose", "list"], {
+      "GET /api/v1/compose-stacks": ({ url }) => url.searchParams.get("cursor") === "next"
+        ? reply(200, { stacks: [{ id: "stk_21", name: "Last" }], nextCursor: null })
+        : reply(200, { stacks: [{ id: "stk_1", name: "First" }], nextCursor: "next" }),
+    });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("First");
+    expect(r.out).toContain("Last");
+  });
+
   it("parses compose delete, requires an exact stack name, and removes its deployments", async () => {
     const stack = { id: "stk_1", name: "Store" };
 

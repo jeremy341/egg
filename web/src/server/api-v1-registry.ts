@@ -105,7 +105,6 @@ export const REGISTRY_ENDPOINTS: Endpoint[] = [
     path: "/registry-credentials",
     scope: "env:write",
     bucket: "write",
-    sensitive: true,
     tag: "Environment",
     summary: "Set a registry login",
     description:

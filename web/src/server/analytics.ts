@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { and, desc, eq, gte, isNull, lt, lte, sql, type AnyColumn } from "drizzle-orm";
 import { z } from "zod";
 import { featuresForKey, getAnalyticsDefaults } from "@/server/analytics-config";
-import { cleanPath, cleanReferrer, allowlistedUtm } from "@/server/analytics-fields";
+import { cleanPath, cleanReferrer, allowlistedUtm, windowStart } from "@/server/analytics-fields";
 import { countryToStore } from "@/server/analytics-locations";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
@@ -255,9 +255,7 @@ export async function analyticsSummary(
   const db = await getDb();
   // Midnight of the daily series' first day (sinceDay-style), so the pages and
   // referrers lists cover the same days as the chart and not a rolling window.
-  const since = new Date(
-    `${new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`
-  );
+  const since = windowStart(days, now);
   const where = and(eq(schema.pageviews.projectId, project.id), gte(schema.pageviews.at, since), lte(schema.pageviews.at, now));
 
   const rows = await db
@@ -318,7 +316,8 @@ export async function campaignsSummary(
 ): Promise<CampaignsSummary> {
   const project = await getReadableProject(userId, projectId);
   const db = await getDb();
-  const since = new Date(now.getTime() - days * 86_400_000);
+  // The same calendar days as the daily chart and the page lists, not a rolling window.
+  const since = windowStart(days, now);
   const rows = await db
     .select({
       campaign: schema.pageviews.utmCampaign,
@@ -331,6 +330,7 @@ export async function campaignsSummary(
       and(
         eq(schema.pageviews.projectId, project.id),
         gte(schema.pageviews.at, since),
+        lte(schema.pageviews.at, now),
         sql`${schema.pageviews.utmCampaign} is not null`
       )
     )

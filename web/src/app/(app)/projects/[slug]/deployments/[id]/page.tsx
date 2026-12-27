@@ -17,6 +17,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/server/auth/current";
 import { deploymentTimeline } from "@/server/deployment-timeline";
+import { MAX_LOG_ROWS } from "@/server/deploy/logger";
 import { HttpError } from "@/server/http";
 import { deploymentLogs } from "@/server/projects";
 import { deploymentView } from "@/server/queries";
@@ -50,7 +51,8 @@ async function Content({ params }: Props) {
   const { deployment: d, project, domains, postDeployCheck, postDeployWaiting } = data;
   if (project.slug !== slug) notFound();
 
-  const logs = (await deploymentLogs(user.id, id)).map((l) => ({
+  // All of it: a failure says why at the end, and a finished deployment has no stream to fetch the rest.
+  const logs = (await deploymentLogs(user.id, id, 0, MAX_LOG_ROWS)).map((l) => ({
     id: l.id,
     at: l.at.toISOString(),
     level: l.level,

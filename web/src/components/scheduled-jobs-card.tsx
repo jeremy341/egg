@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PauseIcon, PencilSimpleIcon, PlayIcon, TerminalWindowIcon, TrashIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { settleOutput } from "@/components/job-output";
 import { Card, Label } from "@/components/settings-ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -306,9 +307,10 @@ export function ScheduledJobsCard({ projectId }: { projectId: string }) {
     setOpen({ id: job.id, lines: null });
     try {
       const res = await api<{ lines: string[] }>(`/api/projects/${projectId}/jobs/${job.id}/logs`);
-      setOpen({ id: job.id, lines: res.lines });
+      setOpen((cur) => settleOutput(cur, { id: job.id, lines: res.lines }));
     } catch (err) {
-      setOpen({ id: job.id, lines: [], error: err instanceof Error ? err.message : "Could not read the output" });
+      const error = err instanceof Error ? err.message : "Could not read the output";
+      setOpen((cur) => settleOutput(cur, { id: job.id, lines: [], error }));
     }
   }
 

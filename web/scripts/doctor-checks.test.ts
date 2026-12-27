@@ -732,6 +732,12 @@ describe("values Egg refuses", () => {
     if (!accepted) expect(check).toMatchObject({ severity: "blocker", message: expect.stringContaining(key) });
   });
 
+  it("refuses one Turnstile key without the other, as config.ts does", () => {
+    expect(checkRefusedValues({ env: { TURNSTILE_SITE_KEY: "site" } })).toMatchObject({ ok: false, severity: "blocker" });
+    expect(checkRefusedValues({ env: { TURNSTILE_SECRET_KEY: "secret", TURNSTILE_SITE_KEY: " " } }).ok).toBe(false);
+    expect(checkRefusedValues({ env: { TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" } }).ok).toBe(true);
+  });
+
   it("names every bad setting without printing a value", () => {
     const r = checkRefusedValues({ env: { TRUST_PROXY: "hidden-one", APP_URL: "hidden-two", METRICS_TOKEN: "hidden-three" } });
     expect(r.message).toContain("TRUST_PROXY");

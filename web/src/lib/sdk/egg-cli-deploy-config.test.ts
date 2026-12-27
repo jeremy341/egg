@@ -84,6 +84,27 @@ describe("deploy-config CLI commands", () => {
     expect(`${r.out}${r.err}`).not.toContain(value);
   });
 
+  it("leaves trailing comments out of dotenv values and reads quoted escapes", async () => {
+    const directory = await mkdtemp(join(process.cwd(), ".deploy-config-env-"));
+    const file = join(directory, ".env");
+    await writeFile(file, 'PORT=3000 # web\nQUOTED="a # b" # note\nDIR="C:\\\\new"\nTWO="x\\ny"\n');
+    try {
+      const ok = reply(200, { env: { key: "K", target: "all" } });
+      const r = await egg(["deploy", "env", "set", "dep_1", "K=v", "--file", file], Object.fromEntries(
+        ["K", "PORT", "QUOTED", "DIR", "TWO"].map((key) => [`PUT /api/v1/projects/dep_1/env/${key}`, ok]),
+      ));
+      expect(r.code).toBe(0);
+      expect(r.calls.slice(1).map((call) => call.body)).toEqual([
+        { value: "3000" },
+        { value: "a # b" },
+        { value: "C:\\new" },
+        { value: "x\ny" },
+      ]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reads dotenv assignments and keeps their values out of JSON output", async () => {
     const directory = await mkdtemp(join(process.cwd(), ".deploy-config-env-"));
     const file = join(directory, ".env");

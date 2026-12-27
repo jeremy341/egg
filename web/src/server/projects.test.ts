@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
-import { createProject, listProjects, revealEnvVar, setEnvVar } from "@/server/projects";
+import { createProject, listProjects, revealEnvVar, setEnvVar, updateServiceConfiguration } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 
@@ -112,5 +112,17 @@ describe("listProjects", () => {
     const ids = (await listProjects(userId)).map((p) => p.id);
     expect(ids).toContain(projectId);
     expect(ids).not.toContain(sharedProjectId);
+  });
+});
+
+describe("server port allocation", () => {
+  it("refuses a port another service already holds as a second listener", async () => {
+    await updateServiceConfiguration(userId, projectId, { ports: [
+      { containerPort: 3400, servicePort: 3400, protocol: "TCP" },
+      { containerPort: 3402, servicePort: 3402, protocol: "TCP" },
+    ] });
+    const serverId = (await ctx.db.select().from(schema.projects).where(eq(schema.projects.id, projectId)).get())!.serverId;
+    await expect(createProject(userId, { ...base, serverId, name: "Port Thief", port: 3402 }))
+      .rejects.toMatchObject({ status: 409 });
   });
 });

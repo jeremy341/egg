@@ -63,3 +63,15 @@ describe("an authorization request made while signed out", () => {
     }
   });
 });
+
+describe("a self-registered client with a bad request", () => {
+  it("gets the error page, not a server error, for a redirect URI it did not register", async () => {
+    const url = new URL("/api/oauth/authorize", APP);
+    url.searchParams.set("client_id", open);
+    url.searchParams.set("redirect_uri", "https://elsewhere.example/callback");
+    const res = await authorize(new NextRequest(url));
+    expect(res.status).toBe(303);
+    const to = new URL(res.headers.get("location")!);
+    expect([to.pathname, to.searchParams.get("error")]).toEqual(["/oauth/consent", "invalid_client"]);
+  });
+});

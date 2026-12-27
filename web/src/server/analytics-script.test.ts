@@ -79,6 +79,7 @@ function browser(
   // Observers the script makes, so a test can feed them entries.
   const observers: { type: string; opts: Record<string, unknown>; fn: (l: { getEntries: () => unknown[] }) => void; live: boolean }[] = [];
   class FakeObserver {
+    static supportedEntryTypes = ["layout-shift"];
     fn: (l: { getEntries: () => unknown[] }) => void;
     mine: (typeof observers)[number] | null = null;
     constructor(fn: (l: { getEntries: () => unknown[] }) => void) {
@@ -421,7 +422,8 @@ describe("the analytics script", () => {
       b.doc.hidden = true;
       b.fire("document", "visibilitychange");
       const [v] = await sentOf(b, "vitals");
-      expect(v).toEqual({ e: "vitals", p: "/", pt: 1, ttfb: 123 });
+      // No shift of the page's own is a score of 0, and is reported as one.
+      expect(v).toEqual({ e: "vitals", p: "/", pt: 1, cls: 0, ttfb: 123 });
       expect((await b.sent()).some((m) => m.e === "err")).toBe(false);
     });
 

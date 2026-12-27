@@ -66,7 +66,6 @@ export const BUILD_SECRET_ENDPOINTS: Endpoint[] = [
     path: "/projects/{projectId}/build-secrets/{name}",
     scope: "env:write",
     bucket: "write",
-    sensitive: true,
     tag: "Environment",
     summary: "Set a build-only secret",
     description: `Create or replace one build-only secret for a Dockerfile project. The value is write-only: it is stored encrypted and is never shown again. A production build can read it with \`RUN --mount=type=secret,id=NAME\`; the value stays out of image layers, build args and the runtime environment. Preview builds never receive it, so a Dockerfile that needs it fails on a preview. Only use when the user asked, and never repeat the value back in your own output. ${NOT_FOUND_NOTE}`,

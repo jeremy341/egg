@@ -858,6 +858,10 @@ export async function updateAlertRule(
   if (input.holdSeconds !== undefined) set.holdSeconds = input.holdSeconds;
   if (input.resolveSeconds !== undefined) set.resolveSeconds = input.resolveSeconds;
   if (input.enabled !== undefined) set.enabled = input.enabled;
+  // A disabled rule is not checked, and a breach of one metric says nothing about another: start clean.
+  if (input.enabled === false || metric !== row.metric) {
+    Object.assign(set, { breachStartedAt: null, recoveredAt: null, firedAt: null });
+  }
   const db = await getDb();
   await db
     .update(schema.alertRules)
@@ -1190,7 +1194,8 @@ export async function listProjectNotificationDestinations(
       schema.notificationDestinations,
       eq(schema.notificationDestinations.id, schema.projectNotificationRoutes.destinationId)
     )
-    .where(eq(schema.projectNotificationRoutes.projectId, project.id))
+    // A route a former owner added stays after a transfer; it is not the new owner's to see.
+    .where(and(eq(schema.projectNotificationRoutes.projectId, project.id), eq(schema.notificationDestinations.userId, userId)))
     .orderBy(desc(schema.projectNotificationRoutes.createdAt));
   return rows.map((r) => ({
     destination: toDestinationView(r.destination),
@@ -1226,7 +1231,11 @@ export async function setProjectNotificationDestination(
         const count = await tx
           .select({ n: sql<number>`count(*)` })
           .from(schema.projectNotificationRoutes)
-          .where(eq(schema.projectNotificationRoutes.projectId, project.id))
+          .innerJoin(
+            schema.notificationDestinations,
+            eq(schema.notificationDestinations.id, schema.projectNotificationRoutes.destinationId)
+          )
+          .where(and(eq(schema.projectNotificationRoutes.projectId, project.id), eq(schema.notificationDestinations.userId, userId)))
           .get();
         if ((count?.n ?? 0) >= MAX_ROUTES_PER_PROJECT) {
           throw new HttpError(409, `A project can send to up to ${MAX_ROUTES_PER_PROJECT} destinations. Remove one first.`, "limit");
@@ -1310,6 +1319,14 @@ async function routesFor(projectId: string, group: NotificationEvent): Promise<D
     .innerJoin(
       schema.notificationDestinations,
       eq(schema.notificationDestinations.id, schema.projectNotificationRoutes.destinationId)
+    )
+    // Only the current owner's destinations: a former owner's routes survive a transfer.
+    .innerJoin(
+      schema.projects,
+      and(
+        eq(schema.projects.id, schema.projectNotificationRoutes.projectId),
+        eq(schema.projects.userId, schema.notificationDestinations.userId)
+      )
     )
     .where(
       and(

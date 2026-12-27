@@ -2,7 +2,7 @@ import { and, desc, eq, gt, inArray, ne } from "drizzle-orm";
 import { audit } from "@/server/audit";
 import { emitSecurityEvent } from "@/server/security-events";
 import { keyedDigestHex, sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import { HttpError, notFound } from "@/server/http";
 import { terminals } from "@/server/terminal";
 import { assertNoCleanupDeletion } from "@/server/cleanup-guards";
@@ -94,6 +94,28 @@ export async function revokeOtherSessions(userId: string, currentToken: string |
   await audit(userId, "account.sessions_revoke_all", null, { count: gone.length });
   emitSecurityEvent({ type: "sessions.revoked_all", userId });
   return gone.length;
+}
+
+/**
+ * After a password reset: end every session and passkey, since whoever had the account may have added their own.
+ * They go together, so a passkey being added or used to sign in meanwhile cannot outlive the reset: adding one
+ * needs a live session (`assertSessionLive`), and a sign-in checks its passkey again (`stillHeld`).
+ */
+export async function revokeAllSignIns(userId: string): Promise<void> {
+  const db = await getDb();
+  const gone = await withLockRetry(() =>
+    db.transaction(async (tx) => ({
+      passkeys: await tx.delete(schema.passkeys).where(eq(schema.passkeys.userId, userId)).returning({ id: schema.passkeys.id }),
+      sessions: await tx.delete(schema.sessions).where(eq(schema.sessions.userId, userId)).returning({ id: schema.sessions.id }),
+    }))
+  );
+  if (gone.sessions.length > 0) await terminals().closeAllForUser(userId, "signed-out");
+  if (gone.passkeys.length > 0) {
+    await audit(userId, "account.passkey_remove", null, { count: gone.passkeys.length, reason: "password_reset" });
+    emitSecurityEvent({ type: "account.passkey_removed", userId });
+  }
+  await audit(userId, "account.sessions_revoke_all", null, { count: gone.sessions.length });
+  emitSecurityEvent({ type: "sessions.revoked_all", userId });
 }
 
 export async function listInstallations(userId: string) {

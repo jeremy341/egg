@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { api } from "@/components/api";
+import { sentToConfirmSignIn } from "@/components/confirm-sign-in";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
@@ -292,15 +293,20 @@ function RecoveryJobAction({
           pendingLabel="Recovering…"
           tone="destructive"
           onConfirm={async () => {
-            await api(`/api/admin/recovery/${serverId}`, {
-              body: {
-                confirm: true,
-                workerStoppedConfirmed: true,
-                workerId: job.workerId,
-                holder: job.deploymentId,
-                lockAt,
-              },
-            });
+            try {
+              await api(`/api/admin/recovery/${serverId}`, {
+                body: {
+                  confirm: true,
+                  workerStoppedConfirmed: true,
+                  workerId: job.workerId,
+                  holder: job.deploymentId,
+                  lockAt,
+                },
+              });
+            } catch (err) {
+              if (sentToConfirmSignIn(err, `/container/${serverId}`)) return;
+              throw err;
+            }
             setConfirmed(false);
             await onRecovered();
           }}

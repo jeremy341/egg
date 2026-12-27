@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createApiToken, createTokenInput, listApiTokens } from "@/server/api-tokens";
+import { readSessionToken } from "@/server/auth/session-cookie";
 import { authed, handle, readJson } from "@/server/http";
 
 /** Never cache anything here: a response can hold a token secret. */
@@ -18,6 +19,8 @@ export const GET = handle(async () => {
 export const POST = handle(async (req) => {
   const user = await authed();
   const input = await readJson(req, createTokenInput);
-  const { token, secret } = await createApiToken(user.id, input);
+  const { token, secret } = await createApiToken(user.id, input, new Date(), {
+    sessionToken: readSessionToken(req.cookies) ?? "",
+  });
   return NextResponse.json({ token, secret }, { status: 201, headers: NO_STORE });
 });

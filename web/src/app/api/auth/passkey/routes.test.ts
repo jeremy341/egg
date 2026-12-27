@@ -8,6 +8,7 @@ import { POST as SIGN_IN_OPTIONS } from "@/app/api/auth/passkey/options/route";
 import { POST as REAUTH_OPTIONS } from "@/app/api/auth/passkey/reauth/options/route";
 import { POST as REAUTH } from "@/app/api/auth/passkey/reauth/verify/route";
 import { POST as SIGN_IN } from "@/app/api/auth/passkey/verify/route";
+import { POST as RESET } from "@/app/api/auth/password/reset/route";
 import { GET as REAUTH_START } from "@/app/api/auth/reauth/route";
 import { loadAccountExportInput } from "@/server/account-export-data";
 import { buildAccountExport } from "@/server/account-export";
@@ -30,6 +31,20 @@ vi.mock("next/headers", async (orig) => ({
   cookies: async () => ({ get: (name: string) => name === "egg_session" && currentCookie ? { value: currentCookie } : undefined }),
 }));
 
+// The real check, with a hook so a test can make something happen while it runs.
+let whileVerifying: (() => Promise<unknown>) | undefined;
+vi.mock("@simplewebauthn/server", async (orig) => {
+  const actual = await orig<typeof import("@simplewebauthn/server")>();
+  return {
+    ...actual,
+    verifyRegistrationResponse: async (...args: Parameters<typeof actual.verifyRegistrationResponse>) => {
+      const result = await actual.verifyRegistrationResponse(...args);
+      await whileVerifying?.();
+      return result;
+    },
+  };
+});
+
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 beforeAll(async () => {
   ctx = await useFreshDb();
@@ -44,6 +59,7 @@ beforeEach(async () => {
   resetConfigForTests();
   rateLimiter().clear();
   currentCookie = "";
+  whileVerifying = undefined;
   await ctx.db.delete(schema.rateLimitHits);
   await ctx.db.delete(schema.users);
   await ctx.db.delete(schema.passkeyChallenges);
@@ -209,6 +225,28 @@ describe("adding a passkey", () => {
       body: { name: "x", response: authenticator.register(second.body) },
     });
     expect(duplicate.status).toBe(409);
+  });
+});
+
+describe("adding a passkey while the password is reset", () => {
+  it("leaves no passkey behind when the reset lands before the passkey is stored", async () => {
+    const { user } = await person();
+    const recoveryKey = generateRecoveryKey();
+    await createPasswordCredential(user.id, "a long enough password", recoveryKey);
+    const asked = await options(ADD_OPTIONS, "/api/account/passkeys/options");
+    whileVerifying = async () => {
+      const newPassword = "another long enough password";
+      const res = await call(RESET, "/api/auth/password/reset", {
+        body: { email: "ident!sam@example.test", recoveryKey, newPassword, confirmPassword: newPassword },
+      });
+      expect(res.status).toBe(200);
+    };
+    const added = await call(ADD, "/api/account/passkeys", {
+      cookie: asked.cookie,
+      body: { name: "Theirs", response: virtualAuthenticator().register(asked.body) },
+    });
+    expect(added.status).toBe(401);
+    expect(await ctx.db.select().from(schema.passkeys)).toHaveLength(0);
   });
 });
 

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { NextRequest } from "next/server";
 import { eq } from "drizzle-orm";
 import { SCOPES, principalFor, requireScope } from "@/server/api-tokens";
-import { upsertUser } from "@/server/auth/session";
+import { SESSION_COOKIE, createSession, deleteSession, upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
 import { useFreshDb } from "@/server/test/db";
 
@@ -47,7 +47,8 @@ const valid = { name: "CI bot", scopes: ["projects:read", "deployments:read"], e
 
 async function createAs(person: Person, body: unknown = valid) {
   vi.mocked(getCurrentUser).mockResolvedValue(person as never);
-  const res = await createRoute(json("/api/tokens", "POST", body), undefined);
+  const { token } = await createSession(person.id);
+  const res = await createRoute(json("/api/tokens", "POST", body, { cookie: `${SESSION_COOKIE}=${token}` }), undefined);
   return { res, body: await bodyOf(res) };
 }
 
@@ -87,6 +88,14 @@ describe("token routes", () => {
     expect(body.token?.prefix).toBe(body.secret?.slice(0, 10));
     // The secret works as a bearer token straight away.
     expect(await principalFor(body.secret ?? null)).toMatchObject({ userId: sam.id, scopes: valid.scopes });
+  });
+
+  it("makes no token for a session that ended after the sign-in check, as in a password reset", async () => {
+    const { token } = await createSession(sam.id);
+    await deleteSession(token);
+    const res = await createRoute(json("/api/tokens", "POST", valid, { cookie: `${SESSION_COOKIE}=${token}` }), undefined);
+    expect(res.status).toBe(401);
+    expect(await ctx.db.select().from(schema.apiTokens)).toHaveLength(0);
   });
 
   it("lists the user's tokens and never includes a secret or a hash", async () => {
@@ -199,6 +208,18 @@ describe("token routes", () => {
       expect((await patch(id, { expiresInDays: 7 })).status).toBe(200);
       // Taking the permission away lifts the cap again.
       expect((await patch(id, { scopes: ["projects:read"], expiresInDays: 365 })).status).toBe(200);
+    });
+
+    it("holds when a container permission and a longer expiry are sent at the same moment", async () => {
+      const made = (await createAs(sam, { ...valid, expiresInDays: 7 })).body.token?.id as string;
+      const results = await Promise.all([
+        patch(made, { scopes: ["projects:read", "terminal:use"] }),
+        patch(made, { expiresInDays: 365 }),
+      ]);
+      expect(results.map((res) => res.status).sort()).toEqual([200, 400]);
+      const row = await ctx.db.select().from(schema.apiTokens).where(eq(schema.apiTokens.id, made)).get();
+      const long = row!.expiresAt.getTime() > Date.now() + 7 * 86_400_000;
+      expect(long && row!.scopes.includes("terminal:use")).toBe(false);
     });
 
     it("leaves tokens that never held a container permission alone", async () => {
@@ -388,5 +409,15 @@ describe("token routes", () => {
     const { res, body } = await createAs(sam, { ...valid, name: "one more" });
     expect(res.status).toBe(400);
     expect(body.error?.code).toBe("limit");
+  });
+
+  it("does not let renewing an expired token pass the cap of 25", async () => {
+    const first = (await createAs(sam)).body.token?.id as string;
+    await ctx.db.update(schema.apiTokens).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(schema.apiTokens.id, first));
+    for (let i = 0; i < 25; i++) expect((await createAs(sam, { ...valid, name: `t${i}` })).res.status).toBe(201);
+    const res = await editRoute(json(`/api/tokens/${first}`, "PATCH", { expiresInDays: 30 }), idCtx(first));
+    expect(res.status).toBe(400);
+    expect((await bodyOf(res)).error?.code).toBe("limit");
+    expect(await expiresOf(first)).toBeLessThan(Date.now());
   });
 });

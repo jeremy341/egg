@@ -65,10 +65,17 @@ export const runners = {
 
   async notifyChannelCreate(nest, _args, flags, out, deps, _fail, kit) {
     const events = parseEvents(flags.events, kit);
+    let projectId;
+    if (flags.project) {
+      const { projects } = await nest.listProjects();
+      const found = projects.find((project) => project.slug === flags.project) ?? projects.find((project) => project.id === flags.project);
+      if (!found) throw new kit.Failure(`No project with the slug or id "${kit.clean(flags.project)}".`);
+      projectId = found.id;
+    }
     const data = await nest.createNotificationChannel({
       url: flags.webhookUrl,
       events,
-      ...(flags.project ? { projectId: flags.project } : {}),
+      ...(projectId ? { projectId } : {}),
     });
     // This endpoint returns its signing secret once. The checklist explicitly
     // requires showing that value on creation, so redact the object through

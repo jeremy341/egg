@@ -253,7 +253,7 @@ describe("GitHub deploy keys", () => {
     const project = await linkedGithubProject("refusals");
     await expect(
       createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub(() => failed(403)).fetcher)
-    ).rejects.toMatchObject({ status: 502, code: "upstream" });
+    ).rejects.toMatchObject({ status: 502, code: "upstream", message: expect.stringContaining('"Administration" write') });
     await expect(
       createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub(() => failed(404)).fetcher)
     ).rejects.toMatchObject({ status: 502, code: "upstream" });
@@ -407,5 +407,17 @@ describe("ownership between users", () => {
 
     expect((await listKeysForUser(otherId)).map((k) => k.id)).not.toContain(key.id);
     expect((await rowOf(key.id))!.revokedAt).toBeNull();
+  });
+});
+
+describe("revoking a key after the project changed hands", () => {
+  it("lets the person who made the key revoke it, without calling GitHub", async () => {
+    const project = await linkedGithubProject("handed-over");
+    const { key } = await createProjectKey(ownerId, project.id, { kind: "github_deploy" }, new Date(), fakeGithub().fetcher);
+    await ctx.db.update(schema.projects).set({ userId: otherId }).where(eq(schema.projects.id, project.id));
+    const github = fakeGithub(deleted);
+    await expect(revokeKey(ownerId, key.id, new Date(), github.fetcher)).resolves.toEqual({ revoked: true });
+    expect(github.calls).toEqual([]);
+    expect((await rowOf(key.id))?.revokedAt).not.toBeNull();
   });
 });

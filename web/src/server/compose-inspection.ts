@@ -347,7 +347,7 @@ function logsScript(serverId: string, slug: string, service: string, lines: numb
     'printf "EGG_COMPOSE_STATUS\\tok\\n"\n' +
     'set +o pipefail >/dev/null 2>&1\n' +
     dockerCompose + ' logs --no-color --tail ' + shellQuote(String(tail)) + " " + shellQuote(service) +
-    " 2>/dev/null | head -c " + String(LOG_MAX_OUTPUT_BYTES) + "\n";
+    " 2>&1 | tail -c " + String(LOG_MAX_OUTPUT_BYTES) + "\n";
   return { script };
 }
 
@@ -355,6 +355,8 @@ function sanitizeLogLines(text: string, maxLines: number): { lines: string[]; tr
   const byteTruncated = Buffer.byteLength(text, "utf8") >= LOG_MAX_OUTPUT_BYTES;
   const rawLines = text.split(/\r?\n/);
   const lineTruncated = rawLines.length > maxLines + 1;
+  // `tail -c` keeps the newest output, so a cut leaves a partial line at the start.
+  if (byteTruncated && rawLines.filter((line) => line.length > 0).length > 1) rawLines.shift();
   const lines = rawLines
     .filter((line) => line.length > 0)
     .slice(-maxLines)

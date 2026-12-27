@@ -85,6 +85,19 @@ afterAll(async () => {
   await ctx.cleanup();
 });
 
+describe("grouping a crash loop that systemd gave up on", () => {
+  it("keys on the app's output, not on systemd's closing lines", () => {
+    const lines = [
+      `${at(1)}host node[41]: Error: database is locked`,
+      `${at(2)}host systemd[1]: egg-app.service: Failed with result 'exit-code'.`,
+      `${at(3)}host systemd[1]: Stopped egg-app.service - Egg app.`,
+      `${at(4)}host systemd[1]: egg-app.service: Start request repeated too quickly.`,
+      `${at(5)}host systemd[1]: Failed to start egg-app.service - Egg app.`,
+    ];
+    expect(pickErrorLine(lines, "start_limit")).toBe(lines[0]);
+  });
+});
+
 describe("detectCrashFromJournal", () => {
   it("sees the kernel's OOM kill and systemd's oom-kill result", () => {
     const lines = [

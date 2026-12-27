@@ -75,7 +75,8 @@ async function startZombieScope(unit: string): Promise<number> {
   expect(await sh(`kill -0 ${pid} 2>/dev/null && echo alive || echo dead`)).toBe("alive");
   return pid;
 }
-const alive = async (pid: number) => (await sh(`kill -0 ${pid} 2>/dev/null && echo alive || echo dead`)) === "alive";
+/** A killed process that its parent has not reaped yet still answers `kill -0`, so a zombie counts as stopped. */
+const alive = async (pid: number) => /^[^Z]/.test(await sh(`ps -o stat= -p ${pid} || true`));
 
 /** Stand in for systemctl that cannot stop anything, so a scope stays up however it is asked to stop. */
 const STOP_DOES_NOTHING = 'systemctl() { case "$1" in stop|reset-failed) return 0;; *) command systemctl "$@";; esac; }\n';

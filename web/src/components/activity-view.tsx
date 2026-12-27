@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import { usePathname, useRouter } from "next/navigation";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react";
 import { loadMoreActivity } from "@/app/(app)/activity/actions";
+import { appendActivityPage } from "@/components/activity-append";
 import { ActivityFilterBar } from "@/components/activity-filters";
 import { groupRuns } from "@/components/activity-runs";
 import { ActivityRow, ActivityRun } from "@/components/activity-row";
@@ -105,6 +106,7 @@ function ActivityResults({
 
   async function loadMore() {
     if (!cursor || loading) return;
+    const from = data;
     setLoading(true);
     setFailed(false);
     try {
@@ -115,14 +117,7 @@ function ActivityResults({
         cursor,
       });
       focusAfterLoad.current = next.items[0]?.id ?? null;
-      setData((prev) => {
-        const have = new Set(prev.items.map((i) => i.id));
-        return {
-          ...next,
-          items: [...prev.items, ...next.items.filter((i) => !have.has(i.id))],
-          total: next.total ?? prev.total,
-        };
-      });
+      setData((prev) => appendActivityPage(prev, from, next));
     } catch {
       setFailed(true);
     } finally {

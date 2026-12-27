@@ -107,11 +107,16 @@ async function assertOwnedProjects(db: Db | Tx, userId: string, projectIds: stri
   if (owned.length !== projectIds.length) throw notFound("Project not found");
 }
 
+/** A member row outlives an ownership transfer, and a page may only show its own owner's apps. */
+const stillOwned = eq(schema.projects.userId, schema.statusPageCollections.userId);
+
 async function projectIdsFor(db: Db | Tx, collectionId: string): Promise<string[]> {
   const rows = await db
     .select({ projectId: schema.statusPageCollectionMembers.projectId })
     .from(schema.statusPageCollectionMembers)
-    .where(eq(schema.statusPageCollectionMembers.collectionId, collectionId))
+    .innerJoin(schema.projects, eq(schema.statusPageCollectionMembers.projectId, schema.projects.id))
+    .innerJoin(schema.statusPageCollections, eq(schema.statusPageCollectionMembers.collectionId, schema.statusPageCollections.id))
+    .where(and(eq(schema.statusPageCollectionMembers.collectionId, collectionId), stillOwned))
     .orderBy(asc(schema.statusPageCollectionMembers.position), asc(schema.statusPageCollectionMembers.projectId));
   return rows.map((row) => row.projectId);
 }
@@ -159,7 +164,9 @@ export async function listStatusCollections(userId: string): Promise<StatusColle
   const members = await db
     .select({ collectionId: schema.statusPageCollectionMembers.collectionId, projectId: schema.statusPageCollectionMembers.projectId })
     .from(schema.statusPageCollectionMembers)
-    .where(inArray(schema.statusPageCollectionMembers.collectionId, rows.map((row) => row.id)))
+    .innerJoin(schema.projects, eq(schema.statusPageCollectionMembers.projectId, schema.projects.id))
+    .innerJoin(schema.statusPageCollections, eq(schema.statusPageCollectionMembers.collectionId, schema.statusPageCollections.id))
+    .where(and(inArray(schema.statusPageCollectionMembers.collectionId, rows.map((row) => row.id)), stillOwned))
     .orderBy(asc(schema.statusPageCollectionMembers.position), asc(schema.statusPageCollectionMembers.projectId));
   const byCollection = new Map<string, string[]>();
   for (const member of members) {
@@ -263,7 +270,8 @@ export async function getPublicCollection(statusKey: string, now = new Date()): 
     })
     .from(schema.statusPageCollectionMembers)
     .innerJoin(schema.projects, eq(schema.statusPageCollectionMembers.projectId, schema.projects.id))
-    .where(eq(schema.statusPageCollectionMembers.collectionId, collection.id))
+    .innerJoin(schema.statusPageCollections, eq(schema.statusPageCollectionMembers.collectionId, schema.statusPageCollections.id))
+    .where(and(eq(schema.statusPageCollectionMembers.collectionId, collection.id), stillOwned))
     .orderBy(asc(schema.statusPageCollectionMembers.position), asc(schema.projects.slug));
 
   // Use only successful production deploys; preview activity and failed builds

@@ -58,22 +58,37 @@ export function isBreached(value: number, rule: Pick<RuleInput, "comparison" | "
 }
 
 /**
+ * The status a rule had before it lost its reading, told from the timers that "no_data" keeps: a firing rule
+ * holds both (see nextRuleState), a recovering one only the recovery start.
+ */
+export function statusBeforeGap(state: RuleState): AlertRuleStatus {
+  if (state.status !== "no_data" || !state.recoverSince) return state.status;
+  return state.breachSince ? "firing" : "recovering";
+}
+
+/**
  * Pure: the next state given the last one and this check's value (null when
  * there was no reading).
  *
  * - No reading: "no_data". The breach timer is kept, so a metric that was
- *   already over the line does not have to start its wait again.
+ *   already over the line does not have to start its wait again. A firing or
+ *   recovering rule is still that when the reading comes back.
  * - Over the line: "over" until it has stayed there for the rule's duration,
  *   then "firing". A firing or recovering rule that goes over again fires at once.
  * - Back under the line: a firing rule becomes "recovering" and stays so until
  *   it has been under for the duration, then "ok".
  */
 export function nextRuleState(prev: RuleState, value: number | null, rule: RuleInput, now: Date): RuleState {
-  if (value === null) return { ...prev, status: "no_data" };
+  if (value === null) {
+    // A firing rule has no recovery start of its own, so the breach start marks it for statusBeforeGap.
+    const recoverSince = prev.status === "firing" ? prev.breachSince : prev.recoverSince;
+    return { ...prev, status: "no_data", recoverSince };
+  }
+  const status = statusBeforeGap(prev);
   const durationMs = rule.durationMinutes * 60_000;
   if (isBreached(value, rule)) {
     const breachSince = prev.breachSince ?? now;
-    const wasActive = prev.status === "firing" || prev.status === "recovering";
+    const wasActive = status === "firing" || status === "recovering";
     const elapsed = now.getTime() - breachSince.getTime();
     return {
       status: wasActive || elapsed >= durationMs ? "firing" : "over",
@@ -81,10 +96,10 @@ export function nextRuleState(prev: RuleState, value: number | null, rule: RuleI
       recoverSince: null,
     };
   }
-  if (prev.status === "firing") {
+  if (status === "firing") {
     return { status: "recovering", breachSince: null, recoverSince: now };
   }
-  if (prev.status === "recovering") {
+  if (status === "recovering") {
     const since = prev.recoverSince ?? now;
     const done = now.getTime() - since.getTime() >= durationMs;
     return done
@@ -280,17 +295,13 @@ export async function evaluateRules(
   for (const rule of rows) {
     if (!isRuleMetric(rule.metric)) continue;
     const value = metricValue(rule.metric, reading);
-    const next = nextRuleState(
-      { status: rule.status, breachSince: rule.breachSince, recoverSince: rule.recoverSince },
-      value,
-      rule,
-      now
-    );
+    const prev = { status: rule.status, breachSince: rule.breachSince, recoverSince: rule.recoverSince };
+    const next = nextRuleState(prev, value, rule, now);
     await db
       .update(schema.alertRules)
       .set({ ...next, lastValue: value, evaluatedAt: now, updatedAt: now })
       .where(eq(schema.alertRules.id, rule.id));
-    const t = transitionOf(rule.status, next.status);
+    const t = transitionOf(statusBeforeGap(prev), next.status);
     if (t === "fired") fired.push(rule.id);
     if (t === "resolved") resolved.push(rule.id);
   }

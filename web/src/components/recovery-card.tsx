@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/components/api";
+import { sentToConfirmSignIn } from "@/components/confirm-sign-in";
 import { recoveryBody } from "@/components/operator-requests";
 import { Card } from "@/components/settings-ui";
 import { Alert } from "@/components/ui/alert";
@@ -124,7 +125,12 @@ export function RecoveryCard() {
                   pendingLabel="Resolving…"
                   tone="destructive"
                   onConfirm={async () => {
-                    await api(`/api/admin/recovery/adoptions/${encodeURIComponent(plan.id)}`, { method: "POST", body: { confirm: true } });
+                    try {
+                      await api(`/api/admin/recovery/adoptions/${encodeURIComponent(plan.id)}`, { method: "POST", body: { confirm: true } });
+                    } catch (err) {
+                      if (sentToConfirmSignIn(err, "/admin#recovery-heading")) return;
+                      throw err;
+                    }
                     setNotice("The import was resolved and the original service is running.");
                     void load();
                     router.refresh();
@@ -153,9 +159,13 @@ function LockRow({ lock, onRecovered }: { lock: Lock; onRecovered: (message: str
       workerStoppedConfirmed: stopped,
     });
     if (!body.ok) throw new Error(body.error);
-    const { message } = await api<{ message: string }>(`/api/admin/recovery/${encodeURIComponent(lock.serverId)}`, { method: "POST", body: body.value });
-    setStopped(false);
-    onRecovered(`Build ${lock.holder?.slice(0, 8)} was recovered. ${message}`);
+    try {
+      const { message } = await api<{ message: string }>(`/api/admin/recovery/${encodeURIComponent(lock.serverId)}`, { method: "POST", body: body.value });
+      setStopped(false);
+      onRecovered(`Build ${lock.holder?.slice(0, 8)} was recovered. ${message}`);
+    } catch (err) {
+      if (!sentToConfirmSignIn(err, "/admin#recovery-heading")) throw err;
+    }
   }
 
   return (

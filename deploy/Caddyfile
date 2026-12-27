@@ -32,12 +32,14 @@
 #
 # Global server timeouts. Without these a slow client can hold a connection open
 # indefinitely, which is the cheapest way to exhaust Caddy's file descriptors.
+# read_body covers the whole body, so it must leave time for a 500 MiB upload on a slow line.
+# There is no write timeout: it covers the whole response, so it would cut off live build logs,
+# the terminal stream and large downloads.
 {
 	servers {
 		timeouts {
 			read_header 10s
-			read_body 30s
-			write 60s
+			read_body 30m
 			idle 120s
 		}
 	}

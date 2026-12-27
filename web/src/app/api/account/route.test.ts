@@ -11,6 +11,7 @@ vi.mock("@/server/http", async (original) => ({
 
 import { authed } from "@/server/http";
 import { DELETE } from "@/app/api/account/route";
+import { POST as startCleanup } from "@/app/api/account/cleanup/route";
 
 let ctx: Awaited<ReturnType<typeof useFreshDb>>;
 let token: string;
@@ -39,5 +40,19 @@ describe("DELETE /api/account", () => {
     const res = await DELETE(request(body, token), undefined);
     expect(res.status).toBe(400);
     expect(await ctx.db.select().from(schema.users)).toHaveLength(1);
+  });
+});
+
+describe("POST /api/account/cleanup", () => {
+  it("schedules nothing when the sign-in is not fresh", async () => {
+    const [{ id }] = await ctx.db.select().from(schema.users);
+    const stale = (await createSession(id)).token;
+    const res = await startCleanup(new NextRequest("http://localhost:3000/api/account/cleanup", {
+      method: "POST", body: JSON.stringify({ confirm: "Route" }),
+      headers: { "content-type": "application/json", cookie: `egg_session=${stale}` },
+    }), undefined);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("reauth_required");
+    expect(await ctx.db.select().from(schema.cleanupJobs)).toHaveLength(0);
   });
 });

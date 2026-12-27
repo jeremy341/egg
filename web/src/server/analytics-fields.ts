@@ -231,3 +231,10 @@ export function cleanError(raw: { message?: unknown; file?: unknown; line?: unkn
     typeof raw.line === "number" && Number.isInteger(raw.line) && raw.line > 0 && raw.line < 10_000_000 ? raw.line : null;
   return { message, file, line };
 }
+
+// ------------------------------------------------------------ windows
+
+/** Midnight UTC at the start of the first of the `days` calendar days that end today. */
+export function windowStart(days: number, now: Date): Date {
+  return new Date(`${new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10)}T00:00:00Z`);
+}

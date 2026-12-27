@@ -21,6 +21,7 @@ import {
   DATABASE_NAME,
   DATABASE_VERSIONS,
   ENGINE_PORT,
+  KEPT_EARLIER_DATA,
   NOT_RUNNING_EXIT,
   VOLUME_EXISTS_EXIT,
   connectionUrl,
@@ -42,6 +43,7 @@ import { DEFAULT_UNIT_DIR, serverDiscriminator } from "@/server/deploy/layout";
 import { ENV_KEY, RESERVED_ENV } from "@/server/deploy/runtime";
 import { HttpError, notFound } from "@/server/http";
 import { getServerForUser, withServerSession } from "@/server/servers";
+import { servicePortsForProject } from "@/server/service-config";
 import { shellQuote, type NestSession } from "@/server/ssh/connection";
 import { serverAddress } from "@/lib/site";
 import { backupStorage } from "@/server/db-backup";
@@ -292,14 +294,14 @@ async function composeReady(session: Session) {
   return { ok: caps.docker.composeAvailable, reason: caps.docker.reason };
 }
 
-/** A free loopback port for this engine on the server: not an app's, not another database's. */
+/** A free loopback port for this engine on the server: not one of an app's, not another database's. */
 async function pickPort(tx: Parameters<Parameters<Db["transaction"]>[0]>[0], serverId: string, engine: DatabaseEngine, wanted?: number) {
   const apps = await tx
-    .select({ port: schema.projects.port, listenPort: schema.projects.listenPort })
+    .select()
     .from(schema.projects)
     .where(eq(schema.projects.serverId, serverId));
   const dbs = await tx.select({ port: schema.databases.hostPort }).from(schema.databases).where(eq(schema.databases.serverId, serverId));
-  const used = new Set<number>([...apps.flatMap((a) => [a.port, a.listenPort ?? 0]), ...dbs.map((d) => d.port)]);
+  const used = new Set<number>([...apps.flatMap((a) => [a.port, a.listenPort ?? 0, ...servicePortsForProject(a).map((p) => p.servicePort)]), ...dbs.map((d) => d.port)]);
   if (wanted !== undefined) {
     if (used.has(wanted)) throw new HttpError(409, `Port ${wanted} is already used by an app or a database on this server.`, "conflict");
     return wanted;
@@ -383,6 +385,20 @@ export async function createDatabase(userId: string, raw: unknown, deps: Databas
   return getDatabase(userId, id);
 }
 
+/** A first setup that failed or was cut off may never have checked for another database's volume. */
+const neverRan = (row: DatabaseRow) => row.state === "failed" || row.state === "creating";
+
+/**
+ * Nothing else may change the server while createDatabase runs: a delete would remove the record of a
+ * container that then starts anyway. A row left "creating" by a restart of Egg can be changed once no
+ * setup can still be running.
+ */
+function assertNotBeingSetUp(row: DatabaseRow) {
+  if (row.state === "creating" && Date.now() - row.createdAt.getTime() < 2 * SETUP_TIMEOUT_MS) {
+    throw new HttpError(409, "The database is still being set up. Try again when it has finished.", "conflict");
+  }
+}
+
 async function withDatabaseSession<T>(row: DatabaseRow, deps: DatabaseDeps, fn: (session: Session, target: DatabaseTarget, password: string) => Promise<T>): Promise<T> {
   const db = await getDb();
   const server = await db.select().from(schema.servers).where(eq(schema.servers.id, row.serverId)).get();
@@ -400,11 +416,12 @@ async function withDatabaseSession<T>(row: DatabaseRow, deps: DatabaseDeps, fn: 
 export async function startDatabase(userId: string, id: string, deps: DatabaseDeps = defaultDeps): Promise<DatabaseView> {
   await assertAccountCanWrite(userId);
   const row = await ownedRow(userId, id);
+  assertNotBeingSetUp(row);
   const db = await getDb();
   let started = false;
   try {
     await withDatabaseSession(row, deps, async (session, target, password) => {
-      await run(session, databaseSetupScript(target, password, { up: true, fresh: false }), "The database could not be started");
+      await run(session, databaseSetupScript(target, password, { up: true, fresh: neverRan(row) }), "The database could not be started");
       started = true;
       // A first setup that failed never got as far as the timer.
       await run(session, databaseScheduleScript(target, unitDir(), row.backupHour), "The database runs, but its backup schedule could not be set");
@@ -430,9 +447,11 @@ export async function startDatabase(userId: string, id: string, deps: DatabaseDe
 export async function stopDatabase(userId: string, id: string, deps: DatabaseDeps = defaultDeps): Promise<DatabaseView> {
   await assertAccountCanWrite(userId);
   const row = await ownedRow(userId, id);
+  assertNotBeingSetUp(row);
   await withDatabaseSession(row, deps, (session, target) => run(session, databaseStopScript(target), "The database could not be stopped", 120_000));
   const db = await getDb();
-  await db.update(schema.databases).set({ state: "stopped", stoppedAt: new Date(), updatedAt: new Date() }).where(eq(schema.databases.id, row.id));
+  await db.update(schema.databases)// A database that never ran keeps that state, so Start still checks whose volume it would use.
+    .set({ state: neverRan(row) ? row.state : "stopped", stoppedAt: new Date(), updatedAt: new Date() }).where(eq(schema.databases.id, row.id));
   await audit(userId, "database.stop", row.projectId, { name: row.name });
   return getDatabase(userId, id);
 }
@@ -450,9 +469,10 @@ export async function updateDatabase(userId: string, id: string, raw: unknown, d
   const scheduleChanged = (input.backupHour !== undefined && input.backupHour !== row.backupHour) || (input.backupKeep !== undefined && input.backupKeep !== row.backupKeep);
   const next = { ...row, backupHour: input.backupHour === undefined ? row.backupHour : input.backupHour, backupKeep: input.backupKeep ?? row.backupKeep };
   if (scheduleChanged) {
+    assertNotBeingSetUp(row);
     // The kept count lives in backup.sh and the hour in the timer, so both are written again.
     await withDatabaseSession(next, deps, async (session, target, password) => {
-      await run(session, databaseSetupScript(target, password, { up: false, fresh: false }), "The backup settings could not be saved");
+      await run(session, databaseSetupScript(target, password, { up: false, fresh: neverRan(row) }), "The backup settings could not be saved");
       await run(session, databaseScheduleScript(target, unitDir(), next.backupHour), "The backup schedule could not be set");
     });
   }
@@ -538,10 +558,11 @@ async function stageDump(session: Session, target: DatabaseTarget, file: string,
   if (!stamp) throw new HttpError(400, "Choose one of this database's dumps.", "validation");
   const when = `${stamp[1]}${stamp[2]}${stamp[3]}.${stamp[4]}`;
   const abort = new AbortController();
+  const { size } = await stat(local);
   const source = createReadStream(local);
   source.once("error", () => abort.abort());
   const res = await session.exec(
-    `umask 077 && mkdir -p ${shellQuote(folder)} && cd ${shellQuote(folder)} && { cat > ${shellQuote(partial)} && TZ=UTC touch -t ${when} ${shellQuote(partial)} && mv -f ${shellQuote(partial)} ${shellQuote(file)}; } || { rm -f ${shellQuote(partial)}; exit 1; }`,
+    `umask 077 && mkdir -p ${shellQuote(folder)} && cd ${shellQuote(folder)} && { cat > ${shellQuote(partial)} && [ "$(wc -c < ${shellQuote(partial)})" -eq ${size} ] && TZ=UTC touch -t ${when} ${shellQuote(partial)} && mv -f ${shellQuote(partial)} ${shellQuote(file)}; } || { rm -f ${shellQuote(partial)}; exit 1; }`,
     { stdinStream: source, signal: abort.signal, timeoutMs: RESTORE_TIMEOUT_MS }
   );
   if (res.code !== 0) throw new HttpError(502, "The copy could not be put back on the server, so nothing was restored.", "ssh");
@@ -621,7 +642,11 @@ async function copyOneDump(
     // The database may have been deleted, and its folder emptied, while this dump was on its way.
     const db = await getDb();
     const kept = await db.select({ id: schema.databases.id }).from(schema.databases).where(eq(schema.databases.id, databaseId)).get();
-    if (!kept) await db.insert(schema.databaseOffsitePurges).values({ databaseId, hadOffsite: true, createdAt: new Date() }).onConflictDoNothing();
+    // Only this dump goes: the other copies were kept on purpose, or are already queued for removal.
+    if (!kept) {
+      await o.remove(storage, offsiteKey(databaseId, dump.file));
+      throw new Error("The database was deleted during the copy, so this copy was removed again.");
+    }
   } finally {
     sink.destroy();
     await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -784,17 +809,20 @@ export async function deleteDatabase(userId: string, id: string, raw: unknown, d
   // A disconnected server cannot be asked for anything, and may be gone for good. Its record must not be stuck.
   const forget = server?.status === "disconnected";
   if (forget && deleteData) throw new HttpError(409, "The server is disconnected, so its data cannot be deleted from here. Connect it again, or remove only Egg's record.", "disconnected");
+  if (!forget) assertNotBeingSetUp(row);
   const out = forget
     ? "Removed Egg's record. Nothing on the server was touched."
     : await withDatabaseSession(row, deps, (session, target) =>
-      run(session, databaseRemoveScript(target, unitDir(), deleteData), "The database could not be removed", 180_000));
+      run(session, databaseRemoveScript(target, unitDir(), deleteData, neverRan(row)), "The database could not be removed", 180_000));
+  // The script leaves an earlier database's volume and folder alone, and says so.
+  const dataDeleted = deleteData && !out.includes(KEPT_EARLIER_DATA);
   // The delete trigger queues every database for removal from S3. Take this one back off, in the same
   // transaction so no scheduled pass can act on it, when the data is being kept.
   await db.transaction(async (tx) => {
     await tx.delete(schema.databases).where(eq(schema.databases.id, row.id));
     if (!deleteData) await tx.delete(schema.databaseOffsitePurges).where(eq(schema.databaseOffsitePurges.databaseId, row.id));
   });
-  await audit(userId, "database.delete", row.projectId, { name: row.name, deleteData });
+  await audit(userId, "database.delete", row.projectId, { name: row.name, deleteData: dataDeleted });
   const [purge] = await purgeDeletedDatabaseCopies(deps, row.id).catch((err: unknown) => {
     console.warn(`S3 copies of deleted database ${row.id} are still queued: ${errorText(err)}`);
     return [{ databaseId: row.id, status: "pending" as const }];
@@ -804,7 +832,7 @@ export async function deleteDatabase(userId: string, id: string, raw: unknown, d
     : offsiteCopies === "deleted" ? " Its copies in S3 were deleted."
     : offsiteCopies === "pending" ? " Its copies in S3 could not be deleted yet. Egg keeps trying, and the reason is in Egg's log." : "";
   const stack = databaseStack(row.name, serverDiscriminator(row.serverId));
-  return { deleted: true, dataDeleted: deleteData, keptVolume: deleteData ? null : databaseVolume(stack), offsiteCopies, message: `${out.trim().split(/\r?\n/).pop() ?? ""}${offsiteNote}` };
+  return { deleted: true, dataDeleted, keptVolume: dataDeleted ? null : databaseVolume(stack), offsiteCopies, message: `${out.trim().split(/\r?\n/).pop() ?? ""}${offsiteNote}` };
 }
 
 /**

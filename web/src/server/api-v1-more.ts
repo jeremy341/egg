@@ -1118,7 +1118,6 @@ export const EXPANDED_ENDPOINTS: Endpoint[] = [
     path: "/projects/{projectId}/env/{key}",
     scope: "env:write",
     bucket: "write",
-    sensitive: true,
     tag: "Environment",
     summary: "Set an environment variable",
     // Opt out of framing: the key is strictly validated and the value is never returned.

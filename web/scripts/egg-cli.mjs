@@ -16,7 +16,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { doctorCommand } from "./doctor.mjs";
 import { startEgg } from "./egg-start.mjs";
-import { hidingValue } from "../egg-cli-lib.mjs";
+import { hidingValue, LOG_POLL_MS, waitOutRateLimit } from "../egg-cli-lib.mjs";
 
 import { GROUPS } from "./egg-cli-groups/index.mjs";
 import {
@@ -708,13 +708,16 @@ async function waitForDeployment(nest, initial, flags, deps) {
 }
 
 /** Print log lines newer than `after`; returns the id of the last one seen. */
-async function printLogs(nest, id, after, emit) {
+async function printLogs(nest, id, after, emit, deps) {
   let last = after;
-  for await (const line of nest.deploymentLogLines(id, { after })) {
-    if (line.id <= last) continue;
-    last = line.id;
-    emit(line);
-  }
+  // A long log takes several pages. After a 429 the read resumes from the last line printed.
+  await waitOutRateLimit(async () => {
+    for await (const line of nest.deploymentLogLines(id, { after: last })) {
+      if (line.id <= last) continue;
+      last = line.id;
+      emit(line);
+    }
+  }, deps.sleep);
   return last;
 }
 
@@ -1055,22 +1058,22 @@ const BASE_COMMAND_RUNNERS = {
     if (!flags.follow) {
       if (flags.json || !deps.isTTY) {
         const lines = [];
-        await printLogs(nest, id, 0, (line) => lines.push(line));
+        await printLogs(nest, id, 0, (line) => lines.push(line), deps);
         return out(json({ deploymentId: id, lines: redactSecrets(lines, flags.showSecrets) }));
       }
-      await printLogs(nest, id, 0, emit);
+      await printLogs(nest, id, 0, emit, deps);
       return;
     }
     let after = 0;
     for (;;) {
-      after = await printLogs(nest, id, after, emit);
+      after = await printLogs(nest, id, after, emit, deps);
       const { deployment } = await nest.getDeployment(id);
       if (FINAL_STATES.has(deployment.state)) {
-        await printLogs(nest, id, after, emit);
+        await printLogs(nest, id, after, emit, deps);
         if (deployment.state === "ready") return;
         throw new Failure(`Deployment ${id} finished with state ${deployment.state}${deployment.error ? `: ${clean(deployment.error)}` : ""}.`);
       }
-      await deps.sleep(deps.pollMs);
+      await deps.sleep(deps.logPollMs);
     }
   },
 
@@ -1481,6 +1484,7 @@ export async function run(argv, deps = {}) {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: () => Date.now(),
     pollMs: POLL_MS,
+    logPollMs: deps.pollMs ?? LOG_POLL_MS,
     ...deps,
     isTTY,
   };

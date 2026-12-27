@@ -160,6 +160,15 @@ describe("referrers and campaigns", () => {
     expect((await views(p.id))[0]).toMatchObject({ referrer: null, utmSource: null, utmMedium: null, utmCampaign: null, vid: null });
   });
 
+  it("counts campaigns over the same calendar days as the daily chart", async () => {
+    const p = await newProject();
+    await updateFeatures(userId, p.id, { campaigns: true, utmAllowlist: { campaign: ["spring"] } });
+    // One day before the 30-day window of `later` begins, yet less than 30 * 24 hours before it.
+    const later = new Date("2026-12-03T08:00:00Z");
+    await recordHit(p.key, { p: "/", uc: "spring" }, who(), new Date("2026-11-03T09:00:00Z"));
+    expect((await campaignsSummary(userId, p.id, 30, later)).rows).toEqual([]);
+  });
+
   it("add up by campaign for the owner, with source and medium", async () => {
     const p = await newProject();
     await updateFeatures(userId, p.id, { referrers: true, campaigns: true, utmAllowlist: {

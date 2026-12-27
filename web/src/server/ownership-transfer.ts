@@ -4,6 +4,7 @@ import { audit } from "@/server/audit";
 import { getDb, schema, type Db } from "@/server/db";
 import { isUniqueViolation } from "@/server/db/errors";
 import { HttpError, notFound } from "@/server/http";
+import { assertProjectWithinBudget } from "@/server/member-quotas";
 import { orgRoleOf } from "@/server/organizations";
 
 /** Requests expire in seven days; recipients must still be project/org members on acceptance.
@@ -196,6 +197,16 @@ export async function acceptTransfer(userId: string, transferId: string, now = n
     won = true;
     // The owner row moves to the recipient. The recipient's old member row goes; the previous owner stays as admin.
     await tx.update(schema.projects).set({ userId, updatedAt: now }).where(eq(schema.projects.id, transfer.projectId));
+    // Its ceilings now count against the recipient's budget in the organization, as they do after a move.
+    const stored = await tx
+      .select({ cpuCores: schema.projectResourceLimits.cpuCores, memoryLimitMb: schema.projectResourceLimits.memoryLimitMb })
+      .from(schema.projectResourceLimits)
+      .where(eq(schema.projectResourceLimits.projectId, transfer.projectId))
+      .get();
+    await assertProjectWithinBudget(tx, transfer.projectId, {
+      cpuCores: stored?.cpuCores ?? null,
+      memoryLimitMb: stored?.memoryLimitMb ?? null,
+    });
     await tx.delete(schema.projectMembers).where(and(eq(schema.projectMembers.projectId, transfer.projectId), eq(schema.projectMembers.userId, userId)));
     await tx
       .insert(schema.projectMembers)

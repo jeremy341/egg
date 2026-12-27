@@ -88,20 +88,24 @@ export async function grantInstanceAdminById(actorId: string, raw: unknown, fres
 
 async function grantAdminTo(actorId: string, targetId: string) {
   const db = await getDb();
-  const target = await db
-    .select({ id: schema.users.id, name: schema.users.name, status: schema.users.status })
-    .from(schema.users)
-    .where(eq(schema.users.id, targetId))
-    .get();
-  if (!target) throw new HttpError(404, "That account does not exist.", "not_found");
-  // A banned account cannot be given administration. Lift the ban first, then grant.
-  if (target.status === "suspended") {
-    throw new HttpError(400, "Lift the ban on this account before making it an administrator.", "invalid");
-  }
-  const already = await isInstanceAdmin(target.id);
+  // Checked and inserted together, so a ban that arrives at the same time cannot leave a banned administrator.
+  const { target, already } = await db.transaction(async (tx) => {
+    const target = await tx
+      .select({ id: schema.users.id, name: schema.users.name, status: schema.users.status })
+      .from(schema.users)
+      .where(eq(schema.users.id, targetId))
+      .get();
+    if (!target) throw new HttpError(404, "That account does not exist.", "not_found");
+    // A banned account cannot be given administration. Lift the ban first, then grant.
+    if (target.status === "suspended") {
+      throw new HttpError(400, "Lift the ban on this account before making it an administrator.", "invalid");
+    }
+    const already = await isInstanceAdmin(target.id, tx);
+    if (!already) await tx.insert(schema.instanceAdmins).values({ userId: target.id, grantedBy: actorId, grantedAt: new Date() });
+    return { target, already };
+  });
   if (already) return { userId: target.id, name: target.name, changed: false };
 
-  await db.insert(schema.instanceAdmins).values({ userId: target.id, grantedBy: actorId, grantedAt: new Date() });
   await audit(actorId, "admin.grant", target.id, undefined, { level: "instance" });
   emitSecurityEvent({ type: "admin.granted", userId: actorId });
   return { userId: target.id, name: target.name, changed: true };

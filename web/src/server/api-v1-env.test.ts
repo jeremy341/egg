@@ -101,10 +101,10 @@ describe("the environment endpoint descriptions", () => {
       destructive: false,
       untrusted: false,
     });
-    for (const [id, method, sensitive, destructive] of [
-      ["add_env_vars", "POST", true, false],
-      ["set_env_vars", "PUT", true, true],
-      ["delete_env_vars", "DELETE", true, true],
+    for (const [id, method, destructive] of [
+      ["add_env_vars", "POST", false],
+      ["set_env_vars", "PUT", true],
+      ["delete_env_vars", "DELETE", true],
     ] as const) {
       expect(endpoint(id)).toMatchObject({
         method,
@@ -113,7 +113,8 @@ describe("the environment endpoint descriptions", () => {
         bucket: "write",
         tag: "Environment",
         readOnly: false,
-        sensitive,
+        // No value comes back, so a retry with the same Idempotency-Key gets the kept answer.
+        sensitive: undefined,
         destructive,
       });
     }

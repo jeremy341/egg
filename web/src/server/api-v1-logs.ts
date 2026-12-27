@@ -89,8 +89,9 @@ export async function apiGetLogContext(
   limit: number,
 ) {
   requireScope(p, "logs:read");
-  const lines = await fetchRuntimeLogContext(p.userId, projectId, at, beforeSeconds, afterSeconds, limit);
-  return capLogResponse({ projectId, at: new Date(at).toISOString(), source: "service-journal" as const }, lines);
+  const context = await fetchRuntimeLogContext(p.userId, projectId, at, beforeSeconds, afterSeconds, limit);
+  const answer = capLogResponse({ projectId, at: new Date(at).toISOString(), source: "service-journal" as const }, context.lines);
+  return { ...answer, truncated: answer.truncated || context.truncated };
 }
 
 /** Read one deployment's build output, oldest first, with an `after` cursor. */
@@ -257,7 +258,7 @@ export const LOG_ENDPOINTS: Endpoint[] = [
       at: logAt.describe("The moment, as Unix milliseconds or an ISO timestamp with a time zone."),
       beforeSeconds: z.coerce.number().int().min(1).max(3600).default(60).describe("Seconds before the moment, 1 to 3600."),
       afterSeconds: z.coerce.number().int().min(1).max(3600).default(60).describe("Seconds after the moment, 1 to 3600."),
-      limit: z.coerce.number().int().min(1).max(200).default(100).describe("Maximum lines to read, 1 to 200."),
+      limit: z.coerce.number().int().min(1).max(200).default(100).describe("Maximum lines to return, 1 to 200. The ones nearest the moment are kept."),
     },
     response: z.object({
       projectId: z.string(),

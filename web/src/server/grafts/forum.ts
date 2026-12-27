@@ -113,7 +113,8 @@ export async function getForumThread(userId: string, id: string): Promise<{ thre
     .from(schema.graftForumVotes)
     .where(and(eq(schema.graftForumVotes.threadId, id), eq(schema.graftForumVotes.userId, userId)))
     .get();
-  const replies = await db
+  // The newest 300, so a reply just posted to a long topic still shows.
+  const newestReplies = await db
     .select({
       id: schema.graftForumReplies.id,
       threadId: schema.graftForumReplies.threadId,
@@ -125,11 +126,11 @@ export async function getForumThread(userId: string, id: string): Promise<{ thre
     .from(schema.graftForumReplies)
     .innerJoin(schema.users, eq(schema.users.id, schema.graftForumReplies.authorId))
     .where(eq(schema.graftForumReplies.threadId, id))
-    .orderBy(schema.graftForumReplies.createdAt)
+    .orderBy(desc(schema.graftForumReplies.createdAt))
     .limit(300);
   return {
     thread: { ...toThreadView(row), hasVoted: Boolean(vote) },
-    replies: replies.map((reply) => ({ ...reply, createdAt: reply.createdAt.toISOString() })),
+    replies: newestReplies.reverse().map((reply) => ({ ...reply, createdAt: reply.createdAt.toISOString() })),
   };
 }
 

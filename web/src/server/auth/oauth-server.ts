@@ -62,7 +62,11 @@ export const registrationInput = z.object({
   client_name: z.string().trim().min(1, "Give the client a name.").max(100),
   redirect_uris: z.array(redirectUriInput).min(1, "Give at least one redirect URI.").max(MAX_REDIRECT_URIS),
   token_endpoint_auth_method: z.literal("none").optional(),
-  grant_types: z.array(z.literal("authorization_code")).min(1).optional(),
+  // Common MCP clients also list refresh_token. RFC 7591 lets the server answer with fewer grants than asked for.
+  grant_types: z
+    .array(z.enum(["authorization_code", "refresh_token"]))
+    .refine((grants) => grants.includes("authorization_code"), "The authorization_code grant is required.")
+    .optional(),
   response_types: z.array(z.literal("code")).min(1).optional(),
 });
 

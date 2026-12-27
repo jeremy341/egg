@@ -1721,7 +1721,7 @@ export class Egg {
   deleteDatabase(
     databaseId: string,
     input: { confirmName: string; deleteData?: boolean }
-  ): Promise<{ deleted: boolean; dataDeleted: boolean; keptVolume: string | null; offsiteCopies: "deleted" | "pending" | "none"; message: string }> {
+  ): Promise<{ deleted: boolean; dataDeleted: boolean; keptVolume: string | null; offsiteCopies: "kept" | "deleted" | "pending" | "none"; message: string }> {
     return this.request("DELETE", `/databases/${seg(databaseId)}`, {}, input, DATABASE_REMOVE_TIMEOUT_MS);
   }
 

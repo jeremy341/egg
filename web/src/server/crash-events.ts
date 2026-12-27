@@ -1,6 +1,7 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { newId, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
+import { isUniqueViolation } from "@/server/db/errors";
 import { getReadableProject } from "@/server/projects";
 
 /**
@@ -144,7 +145,8 @@ export function journalTimestamp(line: string | undefined): Date | null {
 }
 
 /** Systemd's own narration in the unit journal, never the app's own output. */
-const SYSTEMD_NARRATION = /(^|\s)[\w@.-]*\.service:\s/;
+// Lines from systemd itself ("Stopped x.service", "Failed to start x.service") name the unit with no colon.
+const SYSTEMD_NARRATION = /(^|\s)([\w@.-]*\.service:|systemd\[\d+\]:)\s/;
 
 /**
  * The line the group key is made from. For an OOM kill, the kernel's own line
@@ -254,10 +256,6 @@ export type CrashOccurrence = {
   at: Date | null;
 };
 
-function uniqueViolation(err: unknown): boolean {
-  return err instanceof Error && /UNIQUE constraint failed/i.test(err.message);
-}
-
 /**
  * Store one crash occurrence under its group: first sight inserts the row,
  * a later journal-timestamped sighting of the same shape increments `count`
@@ -296,7 +294,7 @@ export async function recordCrashEvent(o: CrashOccurrence): Promise<schema.Crash
         });
       } catch (err) {
         // Two probes catching the same first crash at once: the loser adopts the winner's row.
-        if (!uniqueViolation(err)) throw err;
+        if (!isUniqueViolation(err)) throw err;
       }
     } else if (o.at && o.at.getTime() > existing.lastSeenAt.getTime()) {
       await db

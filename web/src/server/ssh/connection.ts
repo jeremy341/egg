@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { Client, type ConnectConfig } from "ssh2";
@@ -352,6 +353,8 @@ export class NestSession {
    * it works even if the bastion does not forward SFTP.
    */
   async uploadFile(localPath: string, remotePath: string, opts: { signal?: AbortSignal } = {}): Promise<void> {
+    // A dropped connection ends `cat` like a complete upload does, hence the size check before the rename.
+    const { size } = await stat(localPath);
     const source = createReadStream(localPath);
     // A read error (file removed, I/O failure) must fail this upload, not crash the process.
     // It stops the remote cat the same way an abort does, so no truncated file is moved into place.
@@ -367,7 +370,7 @@ export class NestSession {
     let result: ExecResult;
     try {
       result = await this.exec(
-        `cat > ${shellQuote(remotePath)}.partial && mv ${shellQuote(remotePath)}.partial ${shellQuote(remotePath)}`,
+        `cat > ${shellQuote(remotePath)}.partial && [ "$(wc -c < ${shellQuote(remotePath)}.partial)" -eq ${size} ] && mv ${shellQuote(remotePath)}.partial ${shellQuote(remotePath)}`,
         { stdinStream: source, timeoutMs: 10 * 60_000, signal: cancel.signal }
       );
     } catch (err) {

@@ -300,6 +300,17 @@ ln -s ../incoming/11111111-1111-4111-8111-111111111111.buildenv $r/shared/env-vi
     expect(byName.shared.type).toBe("dir");
   });
 
+  it("keeps the old file when an upload is cut off part way", async () => {
+    await sh("printf 'whole file' > .egg/app/shared/data/cut.txt");
+    // A dropped connection ends the remote cat cleanly, with only part of the content.
+    const cut: FileSession = { exec: (command, opts) => session.exec(command, { ...opts, stdin: Buffer.from("01234") }) };
+    expect(await status(writeFile(cut, root, "shared/data/cut.txt", Buffer.from("0123456789"), true))).not.toBeNull();
+    expect(await text(`${root}/shared/data/cut.txt`)).toBe("whole file");
+    await writeFile(session, root, "shared/data/cut.txt", Buffer.alloc(0), true);
+    expect(await text(`${root}/shared/data/cut.txt`)).toBe("");
+    await sh("rm .egg/app/shared/data/cut.txt; ! ls .egg/app/shared/data | grep partial");
+  });
+
   it("lists names with spaces, quotes and newlines intact", async () => {
     const res = await listDir(session, root, "shared/data");
     const names = res.entries.map((e) => e.name);

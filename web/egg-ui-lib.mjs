@@ -70,7 +70,7 @@ export function formatDeploymentAge(createdAt, now = Date.now()) {
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days}d ago`;
   const weeks = Math.floor(days / 7);
-  if (weeks < 52) return `${weeks}w ago`;
+  if (days < 365) return `${weeks}w ago`;
   return `${Math.floor(days / 365)}y ago`;
 }
 

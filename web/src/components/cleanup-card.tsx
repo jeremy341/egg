@@ -60,8 +60,13 @@ export function CleanupCard({ name, projectId }: { name: string; projectId?: str
     return () => { alive = false; stop(); };
   }, [cleanupId, cleanupState, projectId, router]);
   async function request() {
-    const result = await api<{ cleanup: Status }>(endpoint, { method: "POST", body: { confirm: confirmation } });
-    setStatus(result.cleanup); setError(null);
+    try {
+      const result = await api<{ cleanup: Status }>(endpoint, { method: "POST", body: { confirm: confirmation } });
+      setStatus(result.cleanup); setError(null);
+    } catch (err) {
+      if (apiErrorCode(err) !== "reauth_required") throw err;
+      router.push(`/account/confirm?next=${encodeURIComponent("/account#cleanup-account-heading")}`);
+    }
   }
   async function retry() {
     setBusy(true); setError(null);

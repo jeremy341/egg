@@ -5,6 +5,7 @@ import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { newId } from "@/server/crypto";
 import { getDb, schema, type Db } from "@/server/db";
+import { isUniqueViolation } from "@/server/db/errors";
 import { DEFAULT_UNIT_DIR, serverDiscriminator, unitName } from "@/server/deploy/layout";
 import { cleanupOwnedProject } from "@/server/deploy/remote";
 import { jobUnitNames } from "@/server/scheduled-jobs";
@@ -138,7 +139,7 @@ export async function requestProjectCleanup(userId: string, projectId: string) {
     });
   } catch (err) {
     if (err instanceof HttpError) throw err;
-    if (isUnique(err)) throw new HttpError(409, "Cleanup is already in progress for this account.", "cleanup_in_progress");
+    if (isUniqueViolation(err)) throw new HttpError(409, "Cleanup is already in progress for this account.", "cleanup_in_progress");
     throw err;
   }
   await audit(userId, "project.cleanup_request", project.id, { name: project.name });
@@ -312,10 +313,6 @@ export async function cancelCleanup(
     )
   )).returning({ id: schema.cleanupJobs.id });
   if (!gone.length) throw new HttpError(409, "Cleanup has started and cannot be canceled safely.", "conflict");
-}
-
-function isUnique(err: unknown) {
-  return err instanceof Error && /UNIQUE constraint failed/.test(err.message);
 }
 
 function parseWarnings(raw: string | null): string[] {

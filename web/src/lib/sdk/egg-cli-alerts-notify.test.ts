@@ -57,11 +57,14 @@ describe("Egg alert and notification commands", () => {
     };
     const r = await egg([
       "notify", "channels", "create", "--webhook-url", "https://hooks.example.com/egg",
-      "--events", "deployment.ready,deployment.failed", "--project", "p_1", "--json",
-    ], { "POST /api/v1/notification-channels": reply(201, created) });
+      "--events", "deployment.ready,deployment.failed", "--project", "my-app", "--json",
+    ], {
+      "GET /api/v1/projects": reply(200, { projects: [{ id: "p_1", slug: "my-app" }] }),
+      "POST /api/v1/notification-channels": reply(201, created),
+    });
 
     expect(r.code, r.err).toBe(0);
-    expect(r.calls).toMatchObject([{
+    expect(r.calls).toMatchObject([{ method: "GET", path: "/api/v1/projects" }, {
       method: "POST",
       path: "/api/v1/notification-channels",
       body: {

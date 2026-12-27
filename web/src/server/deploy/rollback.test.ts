@@ -75,9 +75,12 @@ describe("rolling back after the project's ports changed", () => {
     { containerPort: extra, servicePort: extra, protocol: "TCP" },
   ]);
 
-  it("runs the old release, and the restored one, with their own ports", async () => {
-    const userId = (await upsertUser({ id: "u3", name: "Lee", email: null, slackId: null })).id;
-    const server = await createServer(userId, "lee-r");
+  it.each([
+    ["fails", "u3", "lee-r"],
+    ["cannot finish", "u5", "kim-r"],
+  ])("runs the old release, and the restored one, with their own ports, when the health check %s", async (how, id, nest) => {
+    const userId = (await upsertUser({ id, name: "Lee", email: null, slackId: null })).id;
+    const server = await createServer(userId, nest);
     const created = await createProject(userId, {
       serverId: server.id,
       name: "Ports",
@@ -107,12 +110,18 @@ describe("rolling back after the project's ports changed", () => {
     const scripts: string[] = [];
     const session = {
       // No unit file yet, so the live release is put back as a container.
-      exec: async (command: string) => ({ code: command.startsWith("cat ") ? 1 : 0, stdout: "", stderr: "" }),
-      script: async (script: string) => {
+      exec: async (command: string) => {
+        // The release was deployed with a value the project no longer has.
+        if (command.startsWith("if [ -f ")) return { code: 0, stdout: 'API_KEY="rotated-away-value"\n', stderr: "" };
+        return { code: command.startsWith("cat ") ? 1 : 0, stdout: "", stderr: "" };
+      },
+      script: async (script: string, options?: { onLine?: (line: string, stream: string) => void }) => {
         scripts.push(script);
+        options?.onLine?.("starting with rotated-away-value", "stdout");
         if (script.includes("'docker' 'create'")) creates += 1;
         // The older release does not answer its health check, so the live one is put back.
         const unhealthy = creates === 1 && script.includes("deadline=");
+        if (unhealthy && how === "cannot finish") throw new Error("The SSH connection was lost.");
         return { code: unhealthy ? 1 : 0, stdout: "", stderr: "" };
       },
       close: () => {},
@@ -124,6 +133,9 @@ describe("rolling back after the project's ports changed", () => {
     expect(target).toContain("'-p' '127.0.0.1:9001:9001'");
     expect(restored).toContain("'-p' '127.0.0.1:3500:8181'");
     expect(restored).toContain("'-p' '127.0.0.1:9002:9002'");
+    const logged = await ctx.db.select().from(schema.deploymentLogs).where(eq(schema.deploymentLogs.deploymentId, dep.id));
+    expect(logged.some((l) => l.message.includes("starting with ***"))).toBe(true);
+    expect(logged.map((l) => l.message).join("\n")).not.toContain("rotated-away-value");
   });
 });
 

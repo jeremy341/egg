@@ -14,7 +14,7 @@ import { closeDbForTests, getDb, schema } from "@/server/db";
 import { HttpError } from "@/server/http";
 import { createServer } from "@/server/servers";
 import { rateLimiter } from "@/server/rate-limit";
-import { endpointById } from "@/server/api-v1";
+import { endpointById, ENDPOINTS } from "@/server/api-v1";
 import { SENSITIVE_TOOLS } from "@/server/mcp-toolsets";
 import { useFreshDb } from "@/server/test/db";
 import { POST as createProjectRoute } from "@/app/api/v1/projects/route";
@@ -312,6 +312,10 @@ describe("answers that show a secret", () => {
   it("are never kept for replay by any tool that is marked as returning one", () => {
     const kept = [...SENSITIVE_TOOLS].filter((id) => endpointById(id)?.sensitive !== true);
     expect(kept).toEqual([]);
+  });
+
+  it("are the only ones withheld: a write that shows no secret can always be retried", () => {
+    expect(ENDPOINTS.filter((ep) => ep.sensitive).map((ep) => ep.id).sort()).toEqual([...SENSITIVE_TOOLS].sort());
   });
 });
 

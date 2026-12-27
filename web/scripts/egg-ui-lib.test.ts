@@ -58,6 +58,7 @@ describe("egg-ui-lib", () => {
     expect(formatDeploymentAge("2026-05-04T09:00:00.000Z", now)).toBe("3h ago");
     expect(formatDeploymentAge("2026-05-02T12:00:00.000Z", now)).toBe("2d ago");
     expect(formatDeploymentAge("2026-04-04T12:00:00.000Z", now)).toBe("4w ago");
+    expect(formatDeploymentAge("2025-05-05T12:00:00.000Z", now)).toBe("52w ago");
     expect(formatDeploymentAge("2025-05-04T12:00:00.000Z", now)).toBe("1y ago");
     expect(formatDeploymentAge("invalid", now)).toBe("unknown");
   });

@@ -644,6 +644,11 @@ export async function assertPortFree(tx: Tx, serverId: string, port: number, mes
     .where(and(eq(schema.databases.serverId, serverId), eq(schema.databases.hostPort, port)))
     .get();
   if (database) throw new HttpError(409, `Port ${port} is used by the database ${database.name} on this server.`, "conflict");
+  // A service with several listeners also holds its second and later ports.
+  const listeners = await tx.select().from(schema.projects).where(eq(schema.projects.serverId, serverId));
+  if (listeners.some((p) => p.id !== exceptId && servicePortsForProject(p).some((s) => s.servicePort === port))) {
+    throw new HttpError(409, message, "conflict");
+  }
 }
 
 export async function updateProject(userId: string, projectId: string, raw: unknown) {
@@ -912,6 +917,13 @@ export async function updateServiceConfiguration(
             throw new HttpError(409, "One of those ports is already used by another project on this server.", "conflict");
           }
         }
+        // assertPortFree below sees only a changed first port; a database can hold any of them.
+        const database = await tx
+          .select({ name: schema.databases.name, port: schema.databases.hostPort })
+          .from(schema.databases)
+          .where(and(eq(schema.databases.serverId, project.serverId), inArray(schema.databases.hostPort, [...requested])))
+          .get();
+        if (database) throw new HttpError(409, `Port ${database.port} is used by the database ${database.name} on this server.`, "conflict");
         const deployments = await tx
           .select({ projectId: schema.deployments.projectId, env: schema.deployments.env, port: schema.deployments.port })
           .from(schema.deployments)
@@ -1107,6 +1119,7 @@ export async function mergeEnvVars(userId: string, projectId: string, raw: unkno
   const db = await getDb();
 
   await withLockRetry(() => db.transaction(async (tx) => {
+    await assertAccountCanWrite(userId, { db: tx });
     await assertCleanupAllowsWork(tx, userId, project.id);
     const existing = await tx
       .select({ key: schema.envVars.key, target: schema.envVars.target })
@@ -1144,6 +1157,7 @@ export async function replaceEnvVars(userId: string, projectId: string, raw: unk
   const project = await assertOwned(userId, projectId);
   const db = await getDb();
   const removed = await withLockRetry(() => db.transaction(async (tx) => {
+    await assertAccountCanWrite(userId, { db: tx });
     await assertCleanupAllowsWork(tx, userId, project.id);
     const existing = await tx
       .select({ key: schema.envVars.key, target: schema.envVars.target, secret: schema.envVars.secret })
@@ -1221,6 +1235,7 @@ export async function deleteEnvVar(userId: string, projectId: string, envId: str
   const project = await getProjectAtLevel(userId, projectId, "edit");
   const db = await getDb();
   const [removed] = await db.transaction(async (tx) => {
+    await assertAccountCanWrite(userId, { db: tx });
     await assertCleanupAllowsWork(tx, userId, project.id);
     return tx.delete(schema.envVars)
       .where(and(eq(schema.envVars.id, envId), eq(schema.envVars.projectId, project.id)))
@@ -1400,6 +1415,8 @@ export async function redeploy(userId: string, deploymentId: string, via: Action
     commitSha: dep.commitSha,
     commitMessage: dep.commitMessage,
     author: dep.author,
+    // Without this a redeployed preview outlives its pull request: closing the PR finds previews by number.
+    prNumber: dep.prNumber,
     triggeredBy: userId,
   });
 }

@@ -14,6 +14,7 @@ import { localCredential } from "@/server/auth/local-credential";
 import { oauthCookieName, oauthCookieOptions } from "@/server/auth/oauth-cookie";
 import { hasOtherSignIn, passwordCredential, signInEnvironment } from "@/server/auth/password-signin";
 import type { SessionUser } from "@/server/auth/session";
+import { assertSessionLive } from "@/server/auth/session-live";
 import { config, localModeEnabled } from "@/server/config";
 import { newId, randomToken, sha256Hex } from "@/server/crypto";
 import { getDb, schema, withLockRetry } from "@/server/db";
@@ -256,6 +257,8 @@ export async function finishRegistration(
   const createdAt = new Date();
   await withLockRetry(() =>
     db.transaction(async (tx) => {
+      // A password reset may have ended this session while the device was signing.
+      await assertSessionLive(tx, user.id, sessionToken);
       const [{ held }] = await tx
         .select({ held: count() })
         .from(schema.passkeys)
@@ -399,15 +402,6 @@ export async function renamePasskey(userId: string, id: string, name: string) {
     .returning({ id: schema.passkeys.id });
   if (renamed.length === 0) throw notFound("Passkey not found");
   await audit(userId, "account.passkey_rename", null, { name });
-}
-
-/** A password reset ends every passkey too: whoever had the account may have added their own. */
-export async function removeAllPasskeys(userId: string): Promise<void> {
-  const db = await getDb();
-  const removed = await db.delete(schema.passkeys).where(eq(schema.passkeys.userId, userId)).returning({ id: schema.passkeys.id });
-  if (removed.length === 0) return;
-  await audit(userId, "account.passkey_remove", null, { count: removed.length, reason: "password_reset" });
-  emitSecurityEvent({ type: "account.passkey_removed", userId });
 }
 
 /** Whether the account could still sign in with no passkey at all. */

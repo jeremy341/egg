@@ -100,8 +100,10 @@ export const GET = handle<Ctx>(async (req, { params }) => {
               .from(schema.deployments)
               .where(and(
                 eq(schema.deployments.id, id),
+                // Same rule as projectAccess(): the project's owner, or an owner/admin of its organization.
                 sql`exists (select 1 from ${schema.projects} p where p.id = ${schema.deployments.projectId}
-                  and p.user_id = ${user.id})`
+                  and (p.user_id = ${user.id} or exists (select 1 from org_members m where m.org_id = p.org_id
+                    and m.user_id = ${user.id} and m.role in ('owner', 'admin'))))`
               ))
               .get();
             if (canceled) break;

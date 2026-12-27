@@ -9,7 +9,8 @@ export const createWorkspaceInput = z.object({
   projectId: z.string().min(1).max(100),
   title: z.string().trim().min(3).max(120),
   goal: z.string().trim().min(1).max(4000),
-  branch: z.string().trim().max(255).optional().transform((value) => value || null),
+  // The route parses the body and createWorkspace parses it again, so the parsed null must be accepted too.
+  branch: z.string().trim().max(255).nullish().transform((value) => value || null),
 });
 
 export const updateWorkspaceInput = z.object({
@@ -201,9 +202,10 @@ export async function listWorkspaceNotes(workspaceId: string): Promise<Greenhous
     .from(schema.graftGreenhouseNotes)
     .innerJoin(schema.users, eq(schema.users.id, schema.graftGreenhouseNotes.authorId))
     .where(eq(schema.graftGreenhouseNotes.workspaceId, workspaceId))
-    .orderBy(schema.graftGreenhouseNotes.createdAt)
+    // The newest 300, shown oldest first. Ordering the other way would hide every new note once there are more.
+    .orderBy(desc(schema.graftGreenhouseNotes.createdAt), desc(schema.graftGreenhouseNotes.id))
     .limit(300);
-  return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
+  return rows.reverse().map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
 }
 
 export async function createWorkspaceNote(userId: string, workspaceId: string, raw: unknown): Promise<void> {

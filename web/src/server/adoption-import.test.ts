@@ -1,4 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createSession, upsertUser } from "@/server/auth/session";
 import { deleteAccount } from "@/server/account";
@@ -69,6 +73,24 @@ describe("controlled import planning", () => {
     }, close() {} };
     await expect(confirmImport(owner, projectId, plan.id, { confirm: true }, token, async () => changed as never)).rejects.toThrow(/changed/i);
     expect(scripts.some(script => script.includes('systemctl stop'))).toBe(false);
+  });
+  it("does not stop the service when it changed between the last check and the stop", async () => {
+    const plan = await planImport(owner, projectId, { unit: "example.service", candidateId }, async () => probe() as never);
+    const token = (await createSession(owner, null, undefined, { freshHackClubAuth: true })).token;
+    let stop = "";
+    const session = { ...probe(), exec: async () => ({ code: 0, stdout: "", stderr: "" }), script: async (s: string) => {
+      if (s.includes("du -skl")) return ROOM_OK;
+      if (s.includes("systemctl stop 'example.service'")) { stop = s; return { code: 46, stdout: "", stderr: "" }; }
+      if (s.includes("git -C")) return probe().script();
+      return { code: 0, stdout: "", stderr: "" };
+    } };
+    await expect(confirmImport(owner, projectId, plan.id, { confirm: true }, token, async () => session as never)).rejects.toThrow(/stopped/i);
+    // Run the guard itself with a different process id than planned.
+    const guard = stop.slice(stop.indexOf('{ [ "$sha" = '));
+    const vars = `sha=${"a".repeat(40)} hash=${"b".repeat(64)} pid=999 group=/system.slice/example.service work=/home/user/app`;
+    const run = spawnSync("bash", ["-s"], { input: `set -euo pipefail\n${vars}\nsystemctl() { echo "called $*"; }\n${guard}`, encoding: "utf8" });
+    expect(run.status).toBe(46);
+    expect(run.stdout).not.toContain("called stop");
   });
   it("requires a fresh authenticated session before any remote mutation", async () => {
     const plan = await planImport(owner, projectId, { unit: "example.service", candidateId }, async () => probe() as never);
@@ -394,6 +416,18 @@ describe("import copy: the checks themselves", () => {
     expect(script).toContain("timeout 60 du -skl --");
     expect(script).toContain("df -Pk --");
     expect(script).not.toMatch(/\b(rm|cp|mv|systemctl)\b/);
+  });
+
+  it("removes nothing under a folder that Egg does not manage", () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "egg-unmanaged-")));
+    try {
+      const dst = join(base, "releases", "x");
+      mkdirSync(dst, { recursive: true });
+      // No .egg-managed marker: `set -e` alone does not stop at a failed test on the left of `&&`.
+      const run = spawnSync("bash", ["-s"], { input: removePartialCopyScript(base, dst) });
+      expect(run.status).not.toBe(0);
+      expect(existsSync(dst)).toBe(true);
+    } finally { rmSync(base, { recursive: true, force: true }); }
   });
 
   it("removes only a release folder inside the project's own releases folder", () => {

@@ -160,6 +160,8 @@ const VITALS = `  var vit = {};
       off.push(function () { po.disconnect(); });
     } catch (e) {}
   }
+  // A page that never shifts scores 0, which has to be reported too.
+  try { if (PerformanceObserver.supportedEntryTypes.indexOf("layout-shift") > -1) vit.cls = 0; } catch (e) {}
   watch("largest-contentful-paint", function (e) { vit.lcp = e.startTime; });
   watch("layout-shift", function (e) { if (!e.hadRecentInput) vit.cls = shift += e.value; });
   watch("paint", function (e) { if (e.name === "first-contentful-paint") vit.fcp = e.startTime; });

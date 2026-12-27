@@ -188,6 +188,10 @@ async function assertNameNotHeld(db: Db, userId: string, username: string): Prom
 export async function rotateServerKey(userId: string, serverId: string) {
   await assertNoServerCleanup(userId, serverId, true);
   const server = await getServerForUser(userId, serverId);
+  // Rotating would set a disconnected server back to "pending", skipping the connect checks.
+  if (server.status === "disconnected") {
+    throw new HttpError(409, `${server.nestUsername} is disconnected. Connect it again to get a new key.`, "disconnected");
+  }
   const key = generateServerKey(`egg:${server.nestUsername}`);
   const db = await getDb();
   await db
@@ -443,6 +447,9 @@ export async function testServer(
     );
   }
   const db = await getDb();
+  // A disconnect or a new key during the test drops the key that was tested. The result is then about a
+  // connection that is gone, so it must not overwrite the newer state.
+  const tested = and(eq(schema.servers.id, server.id), eq(schema.servers.keyFingerprint, server.keyFingerprint));
 
   try {
     if (!server.hostKeyFingerprint && !opts.confirmHostKey) {
@@ -458,7 +465,7 @@ export async function testServer(
       await db
         .update(schema.servers)
         .set({ lastError: message, lastCheckedAt: new Date() })
-        .where(eq(schema.servers.id, server.id));
+        .where(tested);
       return { ok: false, error: message, kind: "host-key-unconfirmed", hostKey: seen.hostKeyFingerprint };
     }
 
@@ -467,7 +474,7 @@ export async function testServer(
     try {
       const probe = await probeSession(session);
       const issues = probeIssues(probe);
-      await db
+      const saved = await db
         .update(schema.servers)
         .set({
           status: "connected",
@@ -476,7 +483,11 @@ export async function testServer(
           lastCheckedAt: new Date(),
           hostKeyFingerprint: server.hostKeyFingerprint ?? session.hostKeyFingerprint,
         })
-        .where(eq(schema.servers.id, server.id));
+        .where(tested)
+        .returning({ id: schema.servers.id });
+      if (saved.length === 0) {
+        throw new HttpError(409, "This server's key changed during the test. Run the test again.", "server_changed");
+      }
       return { ok: true, probe, issues };
     } finally {
       session.close();
@@ -490,7 +501,7 @@ export async function testServer(
     await db
       .update(schema.servers)
       .set({ status: "error", lastError: message, lastCheckedAt: new Date() })
-      .where(eq(schema.servers.id, server.id));
+      .where(tested);
     return { ok: false, error: message, kind: error?.kind ?? "unknown" };
   }
 }

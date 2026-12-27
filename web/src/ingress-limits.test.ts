@@ -211,3 +211,15 @@ describe("deploy/Caddyfile body limits", () => {
     expect(hits[0].bytes).toBeLessThanOrEqual(bufferedBytes());
   });
 });
+
+describe("Caddy server timeouts", () => {
+  const caddyfile = readFileSync(new URL("../../deploy/Caddyfile", import.meta.url), "utf8");
+
+  it("sets no write timeout, which would cut off live streams and downloads", () => {
+    expect(caddyfile).not.toMatch(/^\s*write\s+\d/m);
+  });
+
+  it("leaves enough time to read the largest upload body", () => {
+    expect(caddyfile).toMatch(/^\s*read_body 30m$/m);
+  });
+});

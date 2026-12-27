@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { eq } from "drizzle-orm";
 import { upsertUser } from "@/server/auth/session";
 import { getDb, schema } from "@/server/db";
-import { createProject, deployBranch } from "@/server/projects";
+import { createProject, deployBranch, redeploy } from "@/server/projects";
 import { createServer } from "@/server/servers";
 import { useFreshDb } from "@/server/test/db";
 import { closePullRequestPreviews, reconcileClosedPreviews } from "@/server/github/pulls";
@@ -84,5 +84,13 @@ describe("closed pull-request preview cleanup", () => {
     await ctx.db.update(schema.jobs).set({ state: "done" }).where(eq(schema.jobs.deploymentId, dep.id));
     await reconcileClosedPreviews();
     expect((await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, dep.id)).get())?.cleanedUp).toBe(true);
+  });
+
+  it("removes a redeployed preview when its pull request closes", async () => {
+    const dep = await preview("ready");
+    const again = await redeploy(userId, dep.id);
+    expect(again.prNumber).toBe(7);
+    expect((await closePullRequestPreviews(projectId, 7)).canceled).toBe(1);
+    expect((await ctx.db.select().from(schema.deployments).where(eq(schema.deployments.id, again.id)).get())?.state).toBe("canceled");
   });
 });

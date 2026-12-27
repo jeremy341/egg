@@ -4,7 +4,9 @@ import { PixelField } from "@/components/pixel-field";
 import { Button } from "@/components/ui/button";
 import { pixel } from "@/lib/fonts";
 
-export const metadata = { title: "Sign in with a link", referrer: "no-referrer" as const };
+// Not "no-referrer": browsers then send `Origin: null` with the form below, and the same-origin check refuses it.
+// "strict-origin" still never puts the token in a Referer header.
+export const metadata = { title: "Sign in with a link", referrer: "strict-origin" as const };
 
 type SearchParams = Promise<{
   token?: string | string[];

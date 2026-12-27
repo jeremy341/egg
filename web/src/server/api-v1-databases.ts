@@ -313,13 +313,13 @@ export const DATABASE_ENDPOINTS: Endpoint[] = [
     bucket: "ssh",
     tag: "Resources",
     summary: "Delete a database",
-    description: `DESTRUCTIVE. Removes the database container, its backup timer and its record in Egg. The data volume and the dumps are KEPT on the server unless deleteData is true, which deletes them for good. Its copies in S3 storage are deleted either way. confirmName must exactly match the database name either way. Unlink or redeploy the app afterwards, or it keeps a variable that points nowhere. Only use when the user asked, and only pass deleteData when the user explicitly asked to delete the data. ${NOT_FOUND_NOTE}`,
+    description: `DESTRUCTIVE. Removes the database container, its backup timer and its record in Egg. The data volume and the dumps are KEPT on the server unless deleteData is true, which deletes them for good. Its copies in S3 storage follow the data: kept unless deleteData is true. confirmName must exactly match the database name either way. Unlink or redeploy the app afterwards, or it keeps a variable that points nowhere. Only use when the user asked, and only pass deleteData when the user explicitly asked to delete the data. ${NOT_FOUND_NOTE}`,
     pathParams: { databaseId },
     body: {
       confirmName: z.string().min(1).max(64).describe("The exact database name to confirm."),
       deleteData: z.boolean().optional().describe("Also delete the data volume and every dump. Cannot be undone. Default false."),
     },
-    response: z.object({ deleted: z.boolean(), dataDeleted: z.boolean(), keptVolume: z.string().nullable(), offsiteCopies: z.enum(["deleted", "pending", "none"]).describe("The S3 copies: deleted now, still to be deleted, or none found."), message: z.string() }),
+    response: z.object({ deleted: z.boolean(), dataDeleted: z.boolean(), keptVolume: z.string().nullable(), offsiteCopies: z.enum(["kept", "deleted", "pending", "none"]).describe("The S3 copies: kept with the data, deleted now, still to be deleted, or none found."), message: z.string() }),
     errors: [400, 404, 502],
     destructive: true,
     run: async (p, { databaseId: id, ...input }) => {

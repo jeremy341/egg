@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { useFreshDb } from "@/server/test/db";
+import { plantGrant } from "@/server/test/oauth-grant";
 import { upsertUser } from "@/server/auth/session";
 import { maintenanceBlocksUser, maintenanceState, saveMaintenance } from "@/server/maintenance";
 import { handle, ok } from "@/server/http";
@@ -73,6 +74,16 @@ describe("instance maintenance", () => {
     const route = handle(async () => ok({ ran: true }), { skipOriginCheck: true });
     const request = new NextRequest("http://localhost:3000/api/v1/webhooks", { method: "POST", headers: { authorization: `Bearer ${token.secret}`, cookie: "egg_session=admin-cookie" } });
     expect((await route(request, undefined)).status).toBe(503);
+  });
+  it("lets an administrator through with an OAuth access token, and nobody else", async () => {
+    await saveMaintenance(admin.id, { enabled: true, message: "Upgrading" });
+    const route = handle(async () => ok({ ran: true }), { skipOriginCheck: true });
+    const write = async (userId: string) => {
+      const { access_token } = await plantGrant(userId);
+      return route(new NextRequest("http://localhost:3000/api/v1/projects", { method: "POST", headers: { authorization: `Bearer ${access_token}` } }), undefined);
+    };
+    expect((await write(admin.id)).status).toBe(200);
+    expect((await write(person.id)).status).toBe(503);
   });
   it("keeps administration endpoints restricted to the exact configured account", async () => {
     await expect(adminOverview(person.id)).rejects.toMatchObject({ status: 403 });

@@ -71,7 +71,7 @@ describe("deployment lifecycle scripts", () => {
 
   it("updates Docker resource limits for the scoped application container", () => {
     const script = lifecycleScript({ action: "scale", unit: "egg-demo.service", deploymentMode: "dockerfile", slug: "demo", scope: "a1b2c3d4", memoryMb: 1024, cpuPercent: 150 });
-    expect(script).toContain("docker' 'update' '--memory=1024m' '--cpus=1.5' 'egg-demo-a1b2c3d4'");
+    expect(script).toContain("docker' 'update' '--memory=1024m' '--memory-swap=2048m' '--cpus=1.5' 'egg-demo-a1b2c3d4'");
   });
 });
 

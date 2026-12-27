@@ -17,6 +17,7 @@ import {
 import { upsertUser } from "@/server/auth/session";
 import { createProject, deployBranch } from "@/server/projects";
 import { serverViews } from "@/server/queries";
+import { NestSession, SshError } from "@/server/ssh/connection";
 import { terminals } from "@/server/terminal";
 import { startMockSsh, type MockSsh } from "@/server/test/mock-ssh";
 import { useFreshDb } from "@/server/test/db";
@@ -82,6 +83,13 @@ describe("server lifecycle", () => {
     const rotated = await rotateServerKey(otherUserId, row.id);
     expect(rotated.publicKey).not.toBe(row.publicKey);
     expect(rotated.status).toBe("pending");
+  });
+
+  it("does not bring a disconnected server back by rotating its key", async () => {
+    const row = await createServer(otherUserId, "kim-gone");
+    await ctx.db.update(schema.servers).set({ status: "disconnected" }).where(eq(schema.servers.id, row.id));
+    await expect(rotateServerKey(otherUserId, row.id)).rejects.toMatchObject({ status: 409, code: "disconnected" });
+    expect((await getServerForUser(otherUserId, row.id)).status).toBe("disconnected");
   });
 
   it("deletes a server", async () => {
@@ -160,6 +168,33 @@ describe("disconnecting a server", () => {
     expect(kept?.status).toBe("disconnected");
     expect(kept?.lastError).toBeNull();
     expect((await listServers(owner)).map((s) => s.id)).not.toContain(server.id);
+  });
+
+  it("does not write a test's result over a disconnect that happened during the test", async () => {
+    const owner = await newUser();
+    const connect = vi.spyOn(NestSession, "connect");
+    try {
+      const looked = (await serverWithProject(owner, "race-look", 3315)).server;
+      connect.mockImplementationOnce(async () => {
+        await deleteServer(owner, looked.id);
+        return { close() {}, hostKeyFingerprint: "SHA256:" + "D".repeat(43) } as unknown as NestSession;
+      });
+      await testServer(owner, looked.id);
+
+      const failed = (await serverWithProject(owner, "race-fail", 3316)).server;
+      connect.mockImplementationOnce(async () => {
+        await deleteServer(owner, failed.id);
+        throw new SshError("Could not reach Nest.", "network");
+      });
+      await testServer(owner, failed.id);
+
+      for (const { id } of [looked, failed]) {
+        const row = await ctx.db.select().from(schema.servers).where(eq(schema.servers.id, id)).get();
+        expect(row).toMatchObject({ status: "disconnected", lastError: null });
+      }
+    } finally {
+      connect.mockRestore();
+    }
   });
 
   it("does not disconnect a server while an SSH operation is open", async () => {
@@ -434,6 +469,26 @@ describe("testing a connection", () => {
     expect(saved.lastError).toBeNull();
     expect(saved.hostKeyFingerprint).toBe(mock.hostKeyFingerprint);
     expect(saved.probe).toContain("uid");
+  });
+
+  it("does not call a server connected when its key was replaced during the test", async () => {
+    const row = await createServer(userId, "sam-rotated", { host: "127.0.0.1", port: 1 });
+    const host = await startMockSsh({ authorizedKeys: [row.publicKey] });
+    await ctx.db.update(schema.servers).set({ port: host.port }).where(eq(schema.servers.id, row.id));
+    const connect = NestSession.connect.bind(NestSession);
+    const spy = vi.spyOn(NestSession, "connect").mockImplementationOnce(async (options) => {
+      const session = await connect(options);
+      await ctx.db.update(schema.servers).set({ keyFingerprint: "SHA256:new", status: "pending" }).where(eq(schema.servers.id, row.id));
+      return session;
+    });
+    try {
+      await expect(testServer(userId, row.id, { confirmHostKey: host.hostKeyFingerprint }))
+        .rejects.toMatchObject({ status: 409, code: "server_changed" });
+      expect(await getServerForUser(userId, row.id)).toMatchObject({ status: "pending", probe: null });
+    } finally {
+      spy.mockRestore();
+      await host.stop();
+    }
   });
 
   it("refuses every other kind of connection until the host key is confirmed, then pins exactly what was confirmed", async () => {

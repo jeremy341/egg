@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { createApiToken, revokeApiToken } from "@/server/api-tokens";
 import { upsertUser } from "@/server/auth/session";
 import { schema } from "@/server/db";
+import { hashToken } from "@/server/oauth";
 import { createProject } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
 import { createServer } from "@/server/servers";
@@ -100,5 +101,21 @@ describe("GET /api/v1/me", () => {
     expect(op.security).toEqual([{ bearerAuth: [] }]);
     const tool = TOOLS.find((t) => t.name === "get_me")!;
     expect(tool.annotations.readOnlyHint).toBe(true);
+  });
+
+  it("answers an OAuth access token, naming it after its client", async () => {
+    const secret = "egg_oauth_me-test";
+    const expiresAt = new Date(Date.now() + 3_600_000);
+    await ctx.db.insert(schema.oauthClients).values({
+      id: "oc-me", userId: sam.id, name: "Agent app", clientId: "client-me", clientSecretHash: "x",
+      redirectUris: "[]", scopes: "[]", createdAt: new Date(),
+    });
+    await ctx.db.insert(schema.oauthTokens).values({
+      id: "ot-me", clientId: "client-me", userId: sam.id, tokenHash: hashToken(secret),
+      scopes: JSON.stringify(["mcp:read"]), expiresAt, createdAt: new Date(),
+    });
+    const res = await get(secret);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { token: { name: string } }).token.name).toBe("Agent app");
   });
 });
