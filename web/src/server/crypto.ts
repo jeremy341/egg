@@ -42,11 +42,8 @@ export function open(sealed: string, context: string): string {
   if (version !== VERSION || !iv || !tag || ct === undefined) {
     throw new Error("Unrecognised sealed value");
   }
-  const decipher = createDecipheriv(
-    "aes-256-gcm",
-    key(),
-    Buffer.from(iv, "base64url")
-  );
+  // Without authTagLength, Node also accepts a tag cut down to 4 bytes, which is far easier to forge.
+  const decipher = createDecipheriv("aes-256-gcm", key(), Buffer.from(iv, "base64url"), { authTagLength: 16 });
   decipher.setAAD(Buffer.from(context, "utf8"));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([
