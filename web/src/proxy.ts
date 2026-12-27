@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { expireOauthCookie, oauthCookieName, RETURN_COOKIE } from "@/server/auth/oauth-cookie";
 import { readSessionToken } from "@/server/auth/session-cookie";
 import { resumableOauthPath } from "@/server/auth/redirect";
-import { contentSecurityPolicy } from "@/lib/csp";
+import { contentSecurityPolicy, OAUTH_CONSENT_PATHS } from "@/lib/csp";
 import { trustProxyEnabled, turnstileConfigured } from "@/server/config";
 import { refusalText, admitRequest, type Admission } from "@/server/rate-limit-core";
 import { recordIngress } from "@/server/backend-metrics";
@@ -82,7 +82,8 @@ export function proxy(req: NextRequest) {
   // Every page, not only /login: a client-side navigation keeps the policy of the document it started on.
   if (turnstileConfigured() && !req.nextUrl.pathname.startsWith("/api/")) {
     const production = process.env.NODE_ENV === "production";
-    res.headers.set("Content-Security-Policy", contentSecurityPolicy({ production, turnstile: true }));
+    const externalForm = OAUTH_CONSENT_PATHS.includes(req.nextUrl.pathname);
+    res.headers.set("Content-Security-Policy", contentSecurityPolicy({ production, turnstile: true, externalForm }));
   }
   return res;
 }

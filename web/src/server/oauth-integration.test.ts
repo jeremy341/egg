@@ -23,6 +23,7 @@ import {
   hashToken,
   pkceChallenge,
   principalForOAuthToken,
+  protectedResourceMetadata,
   registerClient,
   revokeToken,
 } from "@/server/oauth";
@@ -793,4 +794,21 @@ describe("POST /api/oauth/token refuses a code that does not match its request",
       expect(await res.json()).toHaveProperty("access_token");
     });
   }
+});
+
+describe("metadata and registration that real MCP clients rely on", () => {
+  it("registers a public client that also lists the refresh_token grant", async () => {
+    const { POST } = await import("@/app/api/oauth/register/route");
+    const res = await POST(new NextRequest(`${APP}/api/oauth/register`, {
+      method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.9" },
+      body: JSON.stringify({ client_name: "SDK client", redirect_uris: [REDIRECT_URI], grant_types: ["authorization_code", "refresh_token"] }),
+    }), undefined);
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as { grant_types: string[] }).grant_types).toEqual(["authorization_code"]);
+  });
+
+  it("names the same issuer in both documents when APP_URL ends in a slash", () => {
+    const [server] = protectedResourceMetadata(`${APP}/`).authorization_servers;
+    expect(server).toBe(APP);
+  });
 });

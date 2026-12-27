@@ -313,3 +313,12 @@ describe("an invitation needs an inviter who may still invite", () => {
     await expect(resendInvitation("admin", id, t0)).rejects.toMatchObject({ status: 403 });
   });
 });
+
+describe("inviting the same address twice at once", () => {
+  it("leaves only one invitation that can be accepted", async () => {
+    const input = { email: "twice@example.com", role: "member" as const };
+    await Promise.all([createInvitation("owner", orgId, input, t0), createInvitation("owner", orgId, input, t0)]);
+    const pending = await pendingInvitations("owner", orgId, t0);
+    expect(pending.filter((row) => row.email === input.email)).toHaveLength(1);
+  });
+});

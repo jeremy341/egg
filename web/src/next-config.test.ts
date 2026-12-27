@@ -37,6 +37,18 @@ describe("security headers", () => {
     }
   });
 
+  it("lets the OAuth consent forms be redirected to the app, and no other page's forms", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const source of ["/oauth/consent", "/oauth/public-consent"]) {
+      expect((await headersFor(source))["content-security-policy"]).toContain("form-action 'self' https: http:;");
+    }
+    vi.stubEnv("TURNSTILE_SITE_KEY", "site-value");
+    vi.stubEnv("TURNSTILE_SECRET_KEY", "secret-value");
+    const csp = (path: string) => proxy(new NextRequest(`http://localhost${path}`)).headers.get("content-security-policy");
+    expect(csp("/oauth/consent")).toContain("form-action 'self' https: http:;");
+    expect(csp("/login")).toContain("form-action 'self';");
+  });
+
   it("allows eval only outside production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     expect((await headersFor())["content-security-policy"]).not.toContain("'unsafe-eval'");

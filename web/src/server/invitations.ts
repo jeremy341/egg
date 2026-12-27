@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { audit } from "@/server/audit";
 import { config } from "@/server/config";
 import { sha256Hex } from "@/server/crypto";
-import { getDb, schema } from "@/server/db";
+import { getDb, schema, withLockRetry } from "@/server/db";
 import type { OrgRole } from "@/server/db/schema";
 import { mailConfigured, sendMail } from "@/server/mail";
 import { HttpError, notFound } from "@/server/http";
@@ -101,28 +101,33 @@ export async function createInvitation(
   const id = randomUUID();
   const expiresAt = new Date(now.getTime() + INVITATION_DAYS * DAY_MS);
   // Inviting the same address again replaces the earlier invitation, so cancelling the one listed leaves no other link working.
-  await db
-    .update(schema.invitations)
-    .set({ cancelledAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(schema.invitations.orgId, orgId),
-        eq(schema.invitations.email, email),
-        isNull(schema.invitations.acceptedAt),
-        isNull(schema.invitations.cancelledAt)
-      )
-    );
-  await db.insert(schema.invitations).values({
-    id,
-    orgId,
-    email,
-    role: input.role,
-    tokenHash: sha256Hex(token),
-    invitedBy: actorId,
-    expiresAt,
-    createdAt: now,
-    updatedAt: now,
-  });
+  // One transaction, so two invitations made at once cannot both stay open.
+  await withLockRetry(() =>
+    db.transaction(async (tx) => {
+      await tx
+        .update(schema.invitations)
+        .set({ cancelledAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(schema.invitations.orgId, orgId),
+            eq(schema.invitations.email, email),
+            isNull(schema.invitations.acceptedAt),
+            isNull(schema.invitations.cancelledAt)
+          )
+        );
+      await tx.insert(schema.invitations).values({
+        id,
+        orgId,
+        email,
+        role: input.role,
+        tokenHash: sha256Hex(token),
+        invitedBy: actorId,
+        expiresAt,
+        createdAt: now,
+        updatedAt: now,
+      });
+    })
+  );
   const delivery = await deliver(email, await orgName(orgId), token);
   await audit(actorId, "org.invite", id, { role: input.role, delivery: delivery.delivery }, { level: "organization", orgId });
   return { id, email, role: input.role, expiresAt, ...delivery };

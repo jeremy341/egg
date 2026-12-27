@@ -680,7 +680,8 @@ export function protectedResourceMetadata(appUrl: string) {
   const base = appUrl.replace(/\/+$/, "");
   return {
     resource: `${base}${MCP_RESOURCE_PATH}`,
-    authorization_servers: [appUrl],
+    // Must match the `issuer` in the authorization-server metadata exactly.
+    authorization_servers: [base],
     scopes_supported: [...OAUTH_SCOPES],
     bearer_methods_supported: ["header"],
   };
