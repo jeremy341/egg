@@ -69,7 +69,7 @@ if (!token) {
   let count = 0;
   for (const [key, value] of Object.entries(vars)) {
     if (typeof value !== "string" || value === "" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-    for (const line of value.split(/\\r?\\n/)) if (line !== "") console.log("::add-mask::" + line);
+    for (const line of value.split(/\\r?\\n/)) if (line !== "") console.log("::add-mask::" + line.replace(/%/g, "%25"));
     const end = "EGG_" + crypto.randomBytes(16).toString("hex");
     fs.appendFileSync(process.env.GITHUB_ENV, key + "<<" + end + "\\n" + value + "\\n" + end + "\\n");
     count++;

@@ -253,6 +253,17 @@ describe("the step that loads build variables", () => {
     expect(r.out + r.err).not.toContain("PRODTOKEN");
   });
 
+  it("escapes percent signs so the runner masks the value as it is", async () => {
+    const s = await serve(() => ({ status: 200, body: { SECRET: "a%25b%0Ac" } }));
+    const file = path.join(temp(), "github_env");
+    writeFileSync(file, "");
+    const r = await runNode(envStepScript("production"), envFor(s.url, "production", file));
+    await s.close();
+    // The runner turns %25 back into %, %0A into a newline: unescaped, it would mask a different string.
+    expect(r.out.split("\n")).toContain("::add-mask::a%2525b%250Ac");
+    expect(readFileSync(file, "utf8")).toContain("\na%25b%0Ac\n");
+  });
+
   it("asks for preview variables with the preview script", async () => {
     const s = await serve(() => ({ status: 200, body: {} }));
     const file = path.join(temp(), "github_env");
