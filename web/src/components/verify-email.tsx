@@ -47,7 +47,7 @@ export function VerifyEmail({ onVerified }: { onVerified?: () => void }) {
   }
 
   const failure = error ? <Alert tone="error" role="alert">{error}</Alert> : null;
-  if (!status) return failure ?? <p className="text-label text-muted-foreground">Checking your email address…</p>;
+  if (!status) return failure ?? <p className="text-label text-muted-foreground">Checking your email addressâ€¦</p>;
   if (!status.email) return <p className="text-muted-foreground">Your account does not share an email address.</p>;
   if (status.verified) return <Alert tone="success" role="status">{status.email} is verified.</Alert>;
   if (!status.mailAvailable) {
