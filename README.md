@@ -24,6 +24,8 @@ Egg runs the dashboard and the deployment worker. Your application runs on the t
 | Inspect a release | Build logs, searchable runtime logs, service health, and rollback |
 | Review a branch before shipping | Branch previews and previews for same-repository pull requests. Fork PRs are not built. |
 | Operate a running app | Domains, environment variables, restarts, scheduled jobs, and uptime alerts |
+| Add a database | Postgres or Redis on your own server, with a generated password, daily dumps and restore. Needs Docker Compose; not yet run against a real container |
+| Run an app without a Git repository | Container image apps from a registry. Needs Docker Compose; not yet run against a real container |
 | Check what users are seeing | Opt-in page analytics and a public project status page |
 | Work from a terminal or script | The [Egg CLI](docs/developers/cli.md), typed SDK, or REST API |
 
@@ -53,7 +55,7 @@ Egg offers Model Context Protocol (MCP) endpoints at `/api/mcp` and `/api/mcp/co
 
 [Hack Club Orchard](https://github.com/hackclub/orchard) inspired Egg's MCP and AI-agent features, especially its grouped tools, compact endpoint, scoped access, and deployment-inspection workflow. Thanks to the Orchard team and contributors. Read [Orchard's MCP docs](https://docs.orchard.hackclub.com/mcp/) for the original approach and [Egg's Orchard comparison](docs/design/orchard-comparison.md) for how the two map.
 
-Egg isn't an Orchard distribution and doesn't require it to run. Orchard manages a Kubernetes-backed app platform; Egg focuses on deploying to an existing Nest container. Egg does not provision Orchard clusters or managed Postgres.
+Egg isn't an Orchard distribution and doesn't require it to run. Orchard manages a Kubernetes-backed app platform; Egg focuses on deploying to an existing Nest container. Egg does not provision Orchard clusters or managed database services: its Postgres and Redis run on your own server.
 
 ## More documentation
 
