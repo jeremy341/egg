@@ -87,6 +87,7 @@ Upgrade notes:
 - Take a backup (`pnpm backup`) before upgrading, and follow the self-host guide in `docs/selfhost/`.
 - `APP_SECRET` is stored separately from the database backup (see the [feature checklist](../design/orchard-feature-checklist.md), platform backup row), so back it up deliberately too.
 - Nothing in this release has been deployed to a real Nest container. The container paths are covered by tests against a mock SSH server.
+- Dependency security update: `tar` is now 8.2.4 (was 8.1.3) and `ws` is pinned to 8.23.4 (was 8.23.1), which clears the high-severity production audit advisories for both.
 
 ## Known limits (not fixed in this release)
 
