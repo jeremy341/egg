@@ -320,7 +320,7 @@ ${Buffer.from("abc").toString("base64")}` });
     reply = () => ({ code: 38 });
     const res = await write(upload({ path: "shared/a.txt" }, "x"), ctxFor(projectId));
     expect(await errorOf(res)).toMatchObject({ status: 409, code: "exists" });
-    expect(calls.find((c) => c.stdin !== undefined)!.command.endsWith("'shared/a.txt' '0'")).toBe(true);
+    expect(calls.find((c) => c.stdin !== undefined)!.command.endsWith("'shared/a.txt' '0' '1'")).toBe(true);
     expect((await auditRows()).filter((r) => r.action === "file.write").map((r) => JSON.parse(r.meta!).path)).not.toContain(
       "shared/a.txt"
     );

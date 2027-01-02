@@ -8,6 +8,7 @@ import { upsertUser } from "@/server/auth/session";
 import { newId, sha256Hex } from "@/server/crypto";
 import { schema } from "@/server/db";
 import { createNotificationDestination, setNotifications } from "@/server/notify";
+import { LOGS_AROUND_SPLIT } from "@/server/deploy/remote";
 import { createProject, deployBranch, revealEnvVar, setEnvVar } from "@/server/projects";
 import { rateLimiter } from "@/server/rate-limit";
 import { enableStatusPage } from "@/server/status-page";
@@ -820,13 +821,13 @@ describe("runtime query endpoints", () => {
   it("reads log context inside the requested timestamp window", async () => {
     const secret = await token(["logs:read"]);
     const at = Date.parse("2026-11-24T10:00:00.000Z");
-    scriptReply = () => ({ code: 0, stdout: "before\nneedle\nafter\n" });
+    scriptReply = () => ({ code: 0, stdout: `before\nneedle\n${LOGS_AROUND_SPLIT}\nafter\n` });
     const res = await run(logContextRoute, req(`/projects/${projectId}/logs/context?at=${at}&beforeSeconds=30&afterSeconds=45`, { secret }), { projectId });
     expect(res.status).toBe(200);
-    expect((await res.json()).lines).toEqual(["before", "needle", "after"]);
+    expect(await res.json()).toMatchObject({ lines: ["before", "needle", "after"], truncated: false });
     const command = session.script.mock.calls.at(-1)?.[0] as string;
-    expect(command).toContain("--since '2026-11-24T09:59:30.000Z'");
-    expect(command).toContain("--until '@1795514445'");
+    expect(command).toContain("--since '@1795514370.000' --until '@1795514400.000'");
+    expect(command).toContain("--since '@1795514400.000001' --until '@1795514445.000'");
   });
 
   it("lists and triages project client-error groups with separate read and write scopes", async () => {

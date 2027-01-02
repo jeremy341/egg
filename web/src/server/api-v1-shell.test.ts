@@ -638,7 +638,7 @@ describe("changing files", () => {
     const call = remoteCalls().find((c) => c.kind === "write")!;
     expect(call.opts!.stdin!.toString("utf8")).toBe(content);
     expect(call.command).toContain("'shared/notes/a.txt'");
-    expect(call.command).toMatch(/ '0'$/); // no overwrite unless asked
+    expect(call.command.endsWith(` '0' '${Buffer.byteLength(content)}'`)).toBe(true); // no overwrite unless asked, then the size
 
     const [entry] = await auditRows("file.write");
     expect(entry.meta).toEqual({ path: "shared/notes/a.txt", via: "api", token: t.id });
@@ -652,7 +652,7 @@ describe("changing files", () => {
     expect((await put({ path: "shared/x.bin", content: b64(bytes), encoding: "base64", overwrite: true })).status).toBe(200);
     const call = remoteCalls().find((c) => c.kind === "write")!;
     expect(call.opts!.stdin!.equals(bytes)).toBe(true);
-    expect(call.command).toMatch(/ '1'$/);
+    expect(call.command).toMatch(/ '1' '4'$/);
 
     execReply = (kind) => (kind === "home" ? { code: 0, stdout: "/home/sam" } : { code: 38 });
     expect(await errorOf(await put({ path: "shared/x.bin", content: "a" }))).toMatchObject({ status: 409, code: "exists" });
